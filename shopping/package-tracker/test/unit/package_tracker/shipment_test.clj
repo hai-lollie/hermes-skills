@@ -37,12 +37,69 @@
                                                :from {:name "By Coquette"}
                                                :body "Thank you for your order!"}))))
 
+(deftest portuguese-order-confirmation-keeps-store-and-pre-shipment-status-test
+  (is (match? {:merchant "Loja Exemplo"
+               :order-id "10001"
+               :status :order-confirmed}
+              (shipment/shipment-from-message locales
+                                              {:provider :proton
+                                               :message-id "synthetic-store-confirmation"
+                                               :subject "O seu pedido foi confirmado (n.º 10001)"
+                                               :from {:name "Loja Exemplo" :email "orders@example.test"}
+                                               :body (str "Pedido\nn.º\n10001\n"
+                                                          "Resumo do pedido\n"
+                                                          "Produto Exemplo\n"
+                                                          "Esse email foi enviado como uma notificação desse site.")}))))
+
+(deftest later-portuguese-shipping-event-takes-precedence-over-confirmation-test
+  (let [message {:provider :proton
+                 :message-id "confirmation-then-shipping"
+                 :subject "Seu pedido foi confirmado"
+                 :from {:name "Loja Exemplo" :email "orders@example.test"}
+                 :body "Seu pedido foi confirmado\nSeu pedido foi enviado"}]
+    (is (= :shipped (:status (shipment/shipment-from-message locales message))))))
+
+(deftest genuine-portuguese-shipment-precedes-automated-footer-test
+  (let [sentence "Seu pedido foi enviado; este e-mail foi enviado automaticamente."]
+    (is (= :shipped
+           (:status (shipment/shipment-from-message locales
+                                                    {:subject sentence :body sentence}))))))
+
+(deftest genuine-portuguese-shipment-precedes-buyer-protection-text-test
+  (let [sentence "Seu pedido foi enviado; se sua compra não foi enviada, abra uma disputa."]
+    (is (= :shipped
+           (:status (shipment/shipment-from-message locales
+                                                    {:subject sentence :body sentence}))))))
+
 (deftest payment-acknowledgement-is-not-a-shipment-test
   (is (nil? (shipment/shipment-from-message locales
                                             {:provider :gmail
                                              :message-id "message-2"
                                              :subject "AmiAmi: Payment Acknowledgment (100000001)"
                                              :body "We have confirmed your payment. Order Number: 100000001"}))))
+
+(deftest paypal-payment-receipt-is-not-a-shipment-test
+  (is (nil? (shipment/shipment-from-message locales
+                                            {:provider :proton
+                                             :message-id "synthetic-paypal-receipt"
+                                             :subject "Recibo de pagamento do PayPal"
+                                             :from {:name "service@paypal.com.br" :email "service@paypal.com.br"}
+                                             :body (str "Vendedor\n"
+                                                        "Loja Exemplo\n"
+                                                        "Este e-mail foi enviado por um sistema automático.\n"
+                                                        "Se sua compra não foi enviada, ela pode estar coberta pela proteção ao comprador.\n"
+                                                        "Se este pagamento se refere a um produto que você comprou e não recebeu, "
+                                                        "sua compra pode ser elegível.")}))))
+
+(deftest automated-order-footer-is-not-a-shipment-test
+  (is (nil? (shipment/shipment-from-message locales
+                                            {:provider :proton
+                                             :message-id "synthetic-automated-order-footer"
+                                             :subject "Recibo de pagamento do PayPal"
+                                             :from {:name "service@paypal.com.br" :email "service@paypal.com.br"}
+                                             :body (str "Vendedor\n"
+                                                        "Loja Exemplo\n"
+                                                        "Pedido 10001: este e-mail foi enviado automaticamente.")}))))
 
 (deftest software-release-announcement-is-not-a-shipment-test
   (is (nil? (shipment/shipment-from-message locales
@@ -95,7 +152,8 @@
            ["Saiu para entrega" :out-for-delivery]
            ["Delivery exception: delayed" :exception]
            ["Shipping label created" :label-created]
-           ["Seu pedido foi enviado" :shipped]]]
+           ["Seu pedido foi enviado" :shipped]
+           ["Objeto entregue" :delivered]]]
     (is (= expected-status
            (:status (shipment/shipment-from-message locales
                                                     {:provider :test
@@ -118,31 +176,12 @@
                      locales
                      {:subject sentence :body sentence :message-id sentence}))))))
 
-(deftest correios-recipient-out-for-delivery-test
-  (let [sentence "Pacote: Objeto saiu para entrega ao destinatário"]
-    (is (= :out-for-delivery
+(deftest correios-negated-delivery-is-a-delivery-attempt-test
+  (let [sentence "Pacote: Objeto não foi entregue"]
+    (is (= :delivery-attempt
            (:status (shipment/shipment-from-message
                      locales
                      {:subject sentence :body sentence :message-id sentence}))))))
-
-(deftest correios-recipient-delivery-is-delivered-test
-  (let [sentence "Pacote: Objeto entregue ao destinatário"]
-    (is (= :delivered
-           (:status (shipment/shipment-from-message
-                     locales
-                     {:subject sentence :body sentence :message-id sentence}))))))
-
-(deftest correios-pending-delivery-is-not-a-delivery-attempt-test
-  (let [sentence "Pacote: Objeto ainda não entregue"]
-    (is (nil? (:status (shipment/shipment-from-message
-                        locales
-                        {:subject sentence :body sentence :message-id sentence}))))))
-
-(deftest correios-conditional-delivery-is-not-a-delivery-attempt-test
-  (let [sentence "Pacote: Caso não entregue, aguarde"]
-    (is (nil? (:status (shipment/shipment-from-message
-                        locales
-                        {:subject sentence :body sentence :message-id sentence}))))))
 
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery

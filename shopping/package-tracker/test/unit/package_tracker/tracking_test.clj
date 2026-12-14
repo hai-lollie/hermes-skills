@@ -77,3 +77,18 @@
         state (tracking/record-messages locales {} [old-confirmation] "2026-12-12T12:00:00Z")]
     (is (= 1 (count (:shipments state))))
     (is (empty? (:pending state)))))
+
+(deftest portuguese-order-confirmation-creates-expected-pulse-text-test
+  (let [message {:provider :proton
+                 :message-id "synthetic-store-confirmation"
+                 :subject "O seu pedido foi confirmado (n.º 10001)"
+                 :sent-at "2026-12-14T09:00:00Z"
+                 :from {:name "Loja Exemplo" :email "orders@example.test"}
+                 :body (str "Pedido\nn.º\n10001\n"
+                            "Resumo do pedido\n"
+                            "Produto Exemplo\n"
+                            "Esse email foi enviado como uma notificação desse site.")}
+        shipment-id "order:loja exemplo:10001"
+        state (tracking/record-messages locales {} [message] "2026-12-14T12:00:00Z")]
+    (is (match? {:pending {shipment-id {:what "Loja Exemplo order 10001: Order confirmed."}}}
+                state))))

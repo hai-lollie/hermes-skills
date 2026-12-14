@@ -1,6 +1,6 @@
 ---
 name: package-tracker
-description: Use when tracking email packages and syncing delivery updates.
+description: Use when tracking packages or resolving delivery exceptions.
 ---
 
 # Package Tracker
@@ -14,6 +14,9 @@ Read shipping email from injected providers, keep durable shipment state, and se
 - Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`.
 - Only extract fields supported by message text. Omit unknown dates, codes and carriers.
 - Treat future expectations as non-events: "await the delivery attempt" is not a failed delivery.
+- Do not turn an estimated-delivery phrase in a marketing newsletter into a shipment unless the same message also contains a shipping status or tracking code.
+- Require order or parcel context in the same sentence as a delivery-status phrase. Status words alone also describe software releases and automated receipts, so they are not shipment evidence.
+- Allow a labeled tracking code to establish parcel context across line breaks, then accept terse status lines elsewhere in that message. Pin software-announcement and payment-receipt negatives plus a legitimate multiline status with regression tests.
 - Use synthetic order numbers and tracking codes in fixtures. Scan for private identifiers before publishing.
 - `scan` deletes normalized JSON mail only after the state write succeeds. Never delete source email.
 - Never call checkout, purchase or order-cancellation tools.
@@ -30,6 +33,32 @@ Read shipping email from injected providers, keep durable shipment state, and se
 5. Correios and LinkCorreios forms may require Cloudflare Turnstile. Do not bypass the verification. `https://www.ship24.com/track/<code>` can expose server-rendered Correios events; cite Ship24 as the retrieval source, not as a direct Correios response, and preserve the displayed time without inventing a timezone.
 6. Correios's production SRO Rastro API is contract-restricted, not a universal anonymous recipient lookup. It uses `POST https://api.correios.com.br/token/v1/autentica` with Meu Correios plus an API access code, then `GET https://api.correios.com.br/srorastro/v1/objetos/<code>?resultado=T` with the bearer token. Confirm sender-contract eligibility before designing an integration.
 7. PacoteVício documents its own intermediary API at `GET https://api.pacotevicio.dev/v1/track/<code>` with `X-API-Key`. Its public GitHub repository contains documentation only, so do not speculate about its upstream collection mechanism.
+
+## On-demand marketplace order checks
+
+When Lollie asks about a specific marketplace order rather than a mail sweep:
+
+1. Open the signed-in marketplace order history, locate the exact order ID, and follow its own tracking link. Expand **all updates**: the summary can hide earlier attempts and the detailed carrier exception.
+2. Extract the carrier and tracking code, then check the latest carrier status using the courier-lookup rules above. Compare event times across sources and attribute each status to its retrieval source.
+3. Treat a newer **official or user-confirmed** carrier exception as the operational status when a marketplace page still promises another attempt or shows an old estimate. If only an aggregator shows the exception and its wording conflicts with an official or user-confirmed result, report the conflict as unconfirmed and give conditional next steps. Never claim a return to sender or recommend a replacement solely from an aggregator event.
+4. For a **confirmed** return-to-sender event, do not suggest waiting for the current parcel or promise that redelivery can be arranged. Direct Lollie to the marketplace or seller's replacement/reshipment path; if the recorded failure was an unanswered courier, also advise arranging someone to receive the replacement.
+5. For an Amazon Brazil third-party seller order, open **Problema com o pedido**, then **O pacote não chegou** and **Preciso de mais ajuda** to expose the seller-contact choices. To pursue delivery rather than a refund, select **Solicito uma substituição - o pacote não chegou**. Give Lollie the deep link and a paste-ready Portuguese message with the order ID, tracking code, latest exception, and an explicit request for reshipment and a new tracking code. Never click **Enviar** unless she explicitly asks to submit it.
+6. Lead with the latest status, then give the shortest actionable steps. Do not repeat the delivery address or unrelated order contents.
+
+## Resolve a payment-processor shipment card
+
+When a shipment is known only by a payment sender such as PayPal:
+
+1. Read the receipt for the seller, items and transaction date, then search every configured mail provider for the seller and exact order ID. Correlate by seller plus items or amount, never by payment sender alone.
+2. Treat payment-sent wording and automated email-sent footers as non-shipping text. Require an actual order or parcel shipment phrase, a labeled tracking code or a carrier event before saying the order shipped.
+3. Report the store, order ID, contents when they disambiguate the purchase, shipping service and tracking code separately. A selected shipping service is not proof of carrier acceptance; without a tracking code or carrier scan, say the physical location is unknown.
+4. Ensure Pulse text names the merchant or shipment contents, never only the payment processor. Inspect existing cards before creating a correction, and do not add a duplicate merely to rewrite an already-done card.
+
+## Remove a false shipment
+
+1. Match the exact shipment key, then remove it from both `:shipments` and `:pending` through `plugin.tracking-store/save-state!` so the state replacement stays atomic.
+2. Re-read the state and verify the shipment and any pending reminder are gone before reporting cleanup.
+3. When Pulse is available, use [references/pulse-reconciliation.md](references/pulse-reconciliation.md) for feed access. Close only an exact still-open card or brief line, never an already-done card or a whole brief, and verify no open match remains.
 
 ## Reconcile a confirmed delivery
 
@@ -103,6 +132,8 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 ## Development
 
 Use test-first changes. Unit tests live in `test/unit`; provider, filesystem, architecture and real-fixture tests live in `test/integration`. See [command.md](command.md) for test, lint and mutation commands. Follow `references/fixtures.md` when collecting or refreshing real-mail fixtures.
+
+For locale-status changes, include the surrounding receipt or footer text that made the phrase ambiguous, a genuine shipping positive control and an assertion on the final Pulse text. Extraction-only tests miss misleading merchant labels, while a narrowed pattern without a positive control can suppress real courier updates.
 
 Architecture tests enforce short one-line docstrings, plugin placement and transitive `!` naming. Inspect every mutation survivor rather than weakening assertions to hide it.
 

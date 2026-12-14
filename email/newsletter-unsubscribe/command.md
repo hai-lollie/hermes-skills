@@ -44,7 +44,7 @@ clojure -X:run :command :deliver
 
 `:pending` prints the durable outbox as EDN. `:deliver` prints the regular-chat approval report without clearing it. With no pending report it prints nothing; the cron response is then `[SILENT]`.
 
-After delivery is explicitly confirmed, acknowledge the exact report ID printed at the top of the report:
+After all approved actions have succeeded and been recorded with `:resolve`, acknowledge the exact report ID printed at the top of the report:
 
 ```bash
 clojure -X:run :command :ack :report-id '"2026-12-14T12:00:00Z"'

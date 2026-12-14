@@ -99,4 +99,6 @@
     (when (and (= :unsubscribe action) (not-any? :unsubscribe (:messages campaign)))
       (throw (ex-info "Campaign has no verified HTTPS unsubscribe link"
                       {:campaign-id campaign-id})))
-    (assoc-in state [:resolutions campaign-id] {:action action :resolved-at resolved-at})))
+    (if (= :unsubscribe (get-in state [:resolutions campaign-id :action]))
+      state
+      (assoc-in state [:resolutions campaign-id] {:action action :resolved-at resolved-at}))))

@@ -11,7 +11,7 @@
   (let [message {:headers {"list-unsubscribe" (str "<mailto:leave@example.com>, "
                                                    "<https://example.com/leave?id=42&amp;source=email>")}
                  :body "News updates"}]
-    (is (match? {:url "https://example.com/leave?id=42&source=email"
+    (is (match? {:url "https://example.com/leave?id=42&amp;source=email"
                  :source :list-unsubscribe}
                 (subscription/from-message locales message)))))
 
@@ -47,3 +47,16 @@
   (doseq [body ["<a data-href=\"https://example.com/account\">Unsubscribe</a>"
                 "<!-- <a href=\"https://example.com/account\">Unsubscribe</a> -->"]]
     (is (nil? (subscription/from-message locales {:body body})))))
+
+(deftest plain-text-link-must-directly-follow-the-unsubscribe-label-test
+  (doseq [body ["Unsubscribe unrelated terms https://example.com/account"
+                "Unsubscribe Visit https://example.com/account"
+                "<a href=\"mailto:leave@example.com\">Unsubscribe</a> https://example.com/account"]]
+    (is (nil? (subscription/from-message locales {:body body}))))
+  (is (match? {:url "https://example.com/u/123" :source :body}
+              (subscription/from-message locales {:body "Unsubscribe: https://example.com/u/123"}))))
+
+(deftest invalid-first-plain-text-candidate-does-not-hide-later-https-link-test
+  (let [body "Unsubscribe: https:///invalid, https://example.com/secure"]
+    (is (match? {:url "https://example.com/secure" :source :body}
+                (subscription/from-message locales {:body body})))))

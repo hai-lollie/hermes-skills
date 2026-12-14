@@ -7,25 +7,34 @@
   "Return a normalized HTTPS URL, or nil for unsafe candidates."
   [candidate]
   (try
-    (let [uri (URI. (str/replace candidate "&amp;" "&"))]
+    (let [uri (URI. candidate)]
       (when (and (= "https" (str/lower-case (or (.getScheme uri) "")))
                  (.getHost uri))
         (str uri)))
     (catch Exception _ nil)))
 
 (defn- plain-body-link
-  "Extract an HTTPS URL following localized unsubscribe text."
+  "Extract an HTTPS URL directly identified by localized unsubscribe text."
   [locales body]
-  (let [plain-body (.text (Jsoup/parse (or body "")))]
-    (->> locales
-         (mapcat :unsubscribe-patterns)
-         (keep (fn [pattern]
-                 (let [link-pattern (re-pattern
-                                     (str "(?is)(?:" pattern ").{0,200}?(https://[^\\s<>\"']+)"))]
-                   (when-let [[_ candidate] (re-find link-pattern plain-body)]
-                     (when-let [url (https-url (str/replace candidate #"[).,;]+$" ""))]
-                       {:url url :source :body})))))
-         first)))
+  (let [document (Jsoup/parse (or body ""))]
+    (when (empty? (.select document "a[href]"))
+      (let [plain-body (.text document)]
+        (->> locales
+             (mapcat :unsubscribe-patterns)
+             (keep (fn [pattern]
+                     (let [label-pattern
+                           (re-pattern
+                            (str "(?is)(?:" pattern ")\\s*(?::|[-–—]|here\\s*:?)?\\s*"))
+                           matcher (re-matcher label-pattern plain-body)]
+                       (when (.find matcher)
+                         (let [candidates (subs plain-body (.end matcher))]
+                           (some (fn [segment]
+                                   (when-let [[_ candidate]
+                                              (re-matches #"\s*(https://[^\s<>\"']+)" segment)]
+                                     (when-let [url (https-url (str/replace candidate #"[).,;]+$" ""))]
+                                       {:url url :source :body})))
+                                 (str/split candidates #"\s*,\s*")))))))
+             first)))))
 
 (defn- anchor-body-link
   "Extract an HTTPS URL from a real anchor with localized link text."

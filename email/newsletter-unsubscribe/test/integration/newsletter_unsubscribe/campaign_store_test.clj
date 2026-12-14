@@ -64,3 +64,17 @@
     (store/write-fully! short-write! buffer)
     (is (= 6 @writes))
     (is (zero? (.remaining buffer)))))
+
+(deftest first-save-syncs-each-created-directory-parent-test
+  (let [workspace (temporary-directory!)
+        state-file (str workspace "/one/two/campaigns.edn")
+        synced (atom [])]
+    (with-redefs [store/sync-directory! (fn [path]
+                                          (swap! synced conj (str path)))]
+      (store/save-state! state-file {:version 1}))
+    (is (= [workspace (str workspace "/one") (str workspace "/one/two")] @synced))
+    (reset! synced [])
+    (with-redefs [store/sync-directory! (fn [path]
+                                          (swap! synced conj (str path)))]
+      (store/save-state! state-file {:version 2}))
+    (is (= [(str workspace "/one/two")] @synced))))

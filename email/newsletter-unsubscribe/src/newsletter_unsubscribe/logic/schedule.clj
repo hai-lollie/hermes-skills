@@ -26,6 +26,6 @@
   "Map unique weekday and fixed-time pairs to independent cron schedules."
   [{:keys [weekdays times timezone]}]
   (let [pairs (for [weekday weekdays fixed-time times] [weekday fixed-time])]
-    (when-not (apply distinct? pairs)
+    (when (and (seq pairs) (not (apply distinct? pairs)))
       (throw (ex-info "Duplicate delivery schedule" {:weekdays weekdays :times times})))
     (mapv (fn [[weekday fixed-time]] (cron-schedule weekday fixed-time timezone)) pairs)))

@@ -15,11 +15,22 @@
                                  (PosixFilePermissions/fromString
                                   (if directory? "rwx------" "rw-------"))))
 
+(declare sync-directory!)
+
 (defn- ensure-directory!
-  "Create a runtime directory and restrict it to the current owner."
+  "Create directories, secure them, and sync each new directory's parent."
   [path]
-  (Files/createDirectories (.toPath (io/file path)) (make-array FileAttribute 0))
-  (owner-only! path true))
+  (let [directory (.getAbsoluteFile (io/file path))
+        new-directories (->> (iterate #(.getParentFile %) directory)
+                             (take-while #(and % (not (.exists %))))
+                             reverse
+                             vec)]
+    (Files/createDirectories (.toPath directory) (make-array FileAttribute 0))
+    (doseq [new-directory new-directories]
+      (owner-only! new-directory true)
+      (sync-directory! (.toPath (.getParentFile new-directory))))
+    (owner-only! directory true)
+    new-directories))
 
 (defn read-edn!
   "Read one EDN file, returning an empty map when it is absent."

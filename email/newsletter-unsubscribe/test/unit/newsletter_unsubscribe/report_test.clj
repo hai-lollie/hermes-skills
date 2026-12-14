@@ -32,10 +32,13 @@
         campaign-id (first (keys (:campaigns reported)))
         resolved (report/resolve-campaign reported campaign-id :unsubscribe
                                           "2026-12-14T12:05:00Z")
-        next-scan (report/record-campaigns resolved [campaign] "2026-12-21T12:00:00Z")]
+        acknowledged (report/acknowledge-report resolved "2026-12-14T12:00:00Z"
+                                                "2026-12-14T12:06:00Z")
+        next-scan (report/record-campaigns acknowledged [campaign] "2026-12-21T12:00:00Z")]
     (is (match? {:resolutions {campaign-id {:action :unsubscribe}}}
                 resolved))
-    (is (match? {:campaigns {} :pending {}} next-scan))))
+    (is (empty? (:campaigns next-scan)))
+    (is (empty? (:pending next-scan)))))
 
 (deftest report-normalizes-controls-and-exposes-opaque-campaign-id-test
   (let [hostile (-> campaign
@@ -64,3 +67,12 @@
     (is (thrown? clojure.lang.ExceptionInfo
                  (report/acknowledge-report reported "stale-report" "2026-12-14T12:05:00Z")))
     (is (= {} (:pending (report/acknowledge-report reported report-id "2026-12-14T12:05:00Z"))))))
+
+(deftest trash-never-overwrites-a-verified-unsubscribe-test
+  (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+        campaign-id (first (keys (:campaigns reported)))
+        unsubscribed (report/resolve-campaign reported campaign-id :unsubscribe
+                                              "2026-12-14T12:05:00Z")
+        trashed-later (report/resolve-campaign unsubscribed campaign-id :trash
+                                               "2026-12-14T12:06:00Z")]
+    (is (= :unsubscribe (get-in trashed-later [:resolutions campaign-id :action])))))

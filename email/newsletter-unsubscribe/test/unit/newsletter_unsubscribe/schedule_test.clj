@@ -8,3 +8,10 @@
               (schedule/cron-schedules {:timezone "America/Sao_Paulo"
                                         :weekdays [:monday]
                                         :times ["09:00"]}))))
+
+(deftest empty-schedules-return-no-cron-entries-test
+  (doseq [delivery-schedule [{:weekdays [] :times []}
+                             {:weekdays nil :times nil}
+                             {:weekdays [:monday] :times []}
+                             {:weekdays [] :times ["09:00"]}]]
+    (is (= [] (schedule/cron-schedules delivery-schedule)))))

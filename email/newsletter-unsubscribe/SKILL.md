@@ -5,13 +5,15 @@ description: Use when finding frequent newsletters and reviewing unsubscribe or 
 
 # Newsletter Unsubscribe
 
-Find senders with more than one newsletter inside a rolling seven-day window, then present a weekly approval report. Pure Clojure code lives in `logic/`; side effects and their callers use `!` names under `plugin/`.
+Find senders using the configured lookback and rolling frequency window, then present a weekly approval report. Pure Clojure code lives in `logic/`; side effects and their callers use `!` names under `plugin/`.
+
+`config.edn` sets `:lookback-days 28`, `:frequency-window-days 7`, and `:minimum-messages-per-window 2`. Set the minimum to `1` to list every newsletter inside the lookback, or raise it to require more messages inside the rolling window.
 
 ## Safety and privacy
 
 - Collection is read-only. Never mark seen, move, delete, flag or answer mail during a scan.
 - A scheduled scan only proposes choices. Unsubscribe and Trash actions require a later explicit selection in the continuable report chat.
-- Use only an HTTPS URL extracted from the selected message's `List-Unsubscribe` header or localized unsubscribe text. Never guess a URL or send a `mailto:` unsubscribe request.
+- Use only an HTTPS URL extracted from the selected message's `List-Unsubscribe` header or localized unsubscribe text. Never guess a URL or send a `mailto:` request automatically. The separately approved Proton reply fallback is documented below.
 - Stop and ask when an unsubscribe page requires login, CAPTCHA, multiple preference choices or an ambiguous confirmation.
 - Trash only the exact approved message identities after revalidation. Never add newer matches silently; prefer Trash over permanent deletion and protect flagged mail.
 - Do not print message bodies or recipient addresses in chat, cron reports or logs. Durable state contains only sender, subject, dates, provider identities and unsubscribe links.
@@ -28,7 +30,17 @@ Read [command.md](command.md) before running commands. Run them from the skill d
    - Follow `nextPage` until exhausted, up to 500 envelopes per provider. If the cap is reached or a provider fails, report the coverage gap rather than claiming a complete sweep.
    - Treat hits as candidates only. Read each selected message immediately without changing flags.
    - Never reuse numeric IMAP IDs across sweeps or separate searches. Persist the RFC `messageId` when available.
-   - Write one JSON file per message into the configured `messages-dir`:
+   - Secure the staging directory before writing any body. Use a restrictive creation-time mask and create each file empty with its final permissions:
+
+     ```bash
+     umask 077
+     install -d -m 0700 /path/to/messages-dir
+     install -m 0600 /dev/null /path/to/messages-dir/000000.json
+     ```
+
+     Only then write the normalized JSON into that file. Subsequent files use the next deterministic name. Do not rely on `chmod` after content is written.
+
+   - Write one JSON object per message into the configured `messages-dir`:
 
      ```json
      {
@@ -51,7 +63,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 
 ## Answer an approval selection
 
-When the user replies in the attached report chat, their reply confirms delivery, so the operator may run `:ack` with the exact report ID printed at the top of that report. Load [references/approved-actions.md](references/approved-actions.md). Map every number to the opaque campaign ID printed in that report, perform only the selected actions, verify each result, then record it with `:resolve`. Never resolve against rendered sender or subject text alone, and never record an unverified action.
+When the user replies in the attached report chat, their reply confirms delivery. Load [references/approved-actions.md](references/approved-actions.md) and retain the matching report snapshot through `:pending`. Map every number to the opaque campaign ID printed in that report, perform only the selected actions, verify each result, and record it with `:resolve`. Keep the report pending throughout verification. Only after every selected action is resolved, run `:ack` with the exact report ID printed at the top. Never resolve against rendered sender or subject text alone, and never record an unverified action.
 
 ## Install or update the weekly cron
 

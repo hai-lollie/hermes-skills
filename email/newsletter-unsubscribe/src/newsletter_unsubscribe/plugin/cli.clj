@@ -11,7 +11,8 @@
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
   (merge {:providers "providers.edn"}
-         (select-keys settings [:messages-dir :state-file])
+         (select-keys settings [:messages-dir :state-file :lookback-days :frequency-window-days
+                                :minimum-messages-per-window])
          (select-keys options [:messages-dir :providers :at :campaign-id :report-id :action])))
 
 (defn- current-instant!
@@ -48,7 +49,9 @@
     (fn []
       (let [messages (store/read-messages! (:messages-dir options))
             previous-state (store/read-state! (:state-file options))
-            campaigns (newsletter/campaigns locales messages (current-instant! options))
+            campaigns (newsletter/campaigns locales messages (current-instant! options)
+                                            (select-keys options [:lookback-days :frequency-window-days
+                                                                  :minimum-messages-per-window]))
             state (report/record-campaigns previous-state campaigns (current-instant! options))]
         (store/save-state! (:state-file options) state)
         (store/delete-messages! (:messages-dir options))

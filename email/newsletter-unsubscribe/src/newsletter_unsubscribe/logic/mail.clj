@@ -18,6 +18,13 @@
                   (when canonical [canonical header-value]))))
         headers))
 
+(defn- message-body
+  "Choose the first nonblank HTML, text, or fallback body in that order."
+  [message]
+  (->> [(:html message) (:text message) (:body message)]
+       (filter #(and (string? %) (not (str/blank? %))))
+       first))
+
 (defn normalize-message
   "Shape provider mail into the newsletter extractor's privacy boundary."
   [provider envelope message]
@@ -30,4 +37,4 @@
      :from (if (sequential? sender) (first sender) sender)
      :subject (or (:subject message) (:subject envelope))
      :headers (normalized-headers (:headers message))
-     :body (or (:html message) (:text message) (:body message) "")}))
+     :body (or (message-body message) "")}))

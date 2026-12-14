@@ -29,3 +29,9 @@
                                            {:id "folder-local-7" :date "2026-12-12T12:00:00Z"}
                                            {:subject "No RFC ID"})]
     (is (match? {:message-id nil :envelope-id "folder-local-7"} normalized))))
+
+(deftest blank-html-does-not-hide-nonempty-text-body-test
+  (let [normalized (mail/normalize-message {:id :gmail :mailbox "Inbox"}
+                                           {:id "envelope-8" :date "2026-12-12T12:00:00Z"}
+                                           {:html "" :text "Plain unsubscribe text" :body "Fallback body"})]
+    (is (= "Plain unsubscribe text" (:body normalized)))))

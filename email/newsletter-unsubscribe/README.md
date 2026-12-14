@@ -43,11 +43,16 @@ For another Hermes profile, install under that profile's `$HERMES_HOME` instead.
 {:schedule {:timezone "America/Sao_Paulo"
             :weekdays [:monday]
             :times ["09:00"]}
+ :lookback-days 28
+ :frequency-window-days 7
+ :minimum-messages-per-window 2
  :locale-files ["src/newsletter_unsubscribe/en_us.edn"
                 "src/newsletter_unsubscribe/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/newsletter-unsubscribe/messages"
  :state-file "${HERMES_HOME}/newsletter-unsubscribe/campaigns.edn"}
 ```
+
+The default scan looks back 28 days and requires two messages inside a rolling seven-day window. Set `:minimum-messages-per-window` to `1` to list every newsletter inside the lookback, or change either window through a private config override.
 
 Use private `*.local.edn` overrides for personal settings. Runtime JSON mail is deleted after a successful state write. Runtime directories and files use owner-only POSIX permissions. Durable state stores no mail bodies, recipients or attachments.
 

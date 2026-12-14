@@ -102,3 +102,37 @@
                               :headers {} :body "<p data-href=\"https://example.com/unsubscribe\">News</p>")]
     (is (empty? (newsletter/campaigns locales [commented attribute-only]
                                       "2026-12-14T12:00:00Z")))))
+
+(deftest minimum-one-includes-every-newsletter-inside-the-lookback-test
+  (let [single (newsletter-message "single" "2026-12-12T12:00:00Z" "Single")]
+    (is (match? [{:messages [{:message-id "single"}]}]
+                (newsletter/campaigns locales [single] "2026-12-14T12:00:00Z"
+                                      {:lookback-days 28
+                                       :frequency-window-days 7
+                                       :minimum-messages-per-window 1})))))
+
+(deftest frequency-window-and-lookback-are-configurable-test
+  (let [messages [(newsletter-message "one" "2026-12-08T12:00:00Z" "First")
+                  (newsletter-message "two" "2026-12-12T12:00:00Z" "Second")]
+        options {:lookback-days 7 :frequency-window-days 3 :minimum-messages-per-window 2}]
+    (is (empty? (newsletter/campaigns locales messages "2026-12-14T12:00:00Z" options)))
+    (is (match? [{:messages [{:message-id "one"} {:message-id "two"}]}]
+                (newsletter/campaigns locales messages "2026-12-14T12:00:00Z"
+                                      (assoc options :frequency-window-days 4))))))
+
+(deftest duplicate-dates-sort-by-instant-not-string-representation-test
+  (let [later-instant (newsletter-message "shared" "2026-12-12T12:00:00-03:00" "Later")
+        earlier-instant (newsletter-message "shared" "2026-12-12T13:00:00Z" "Earlier")
+        other (newsletter-message "other" "2026-12-08T12:00:00Z" "Other")]
+    (is (match? [{:messages [{:message-id "other"}
+                             {:message-id "shared" :sent-at "2026-12-12T13:00:00Z"}]}]
+                (newsletter/campaigns locales [later-instant earlier-instant other]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest zero-or-negative-scan-options-are-rejected-test
+  (doseq [options [{:lookback-days 0}
+                   {:frequency-window-days 0}
+                   {:minimum-messages-per-window 0}
+                   {:minimum-messages-per-window -1}]]
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (newsletter/campaigns locales [] "2026-12-14T12:00:00Z" options)))))

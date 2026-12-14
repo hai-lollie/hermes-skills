@@ -36,7 +36,7 @@ clojure -X:run :command :ack \
   :size 12345
 ```
 
-Acknowledgement requires a pending fiscal ID and destination-handler verification. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
+Acknowledgement requires a pending fiscal ID, a valid ISO-8601 offset verification timestamp and destination-handler verification. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
 
 ## Development commands
 

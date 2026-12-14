@@ -26,7 +26,7 @@ The default handler is Proton Drive with root `77_NFe`. Change `root` in `config
 
 ## Architecture
 
-Pure extraction, naming and outbox transitions live under `logic/`. Mail commands, HTTP, PDF reading, filesystem state and the CLI live under `plugin/`. Side-effecting functions and their callers use `!` names. The pending outbox is written before upload; acknowledgement requires destination verification and removes the local PDF.
+Pure extraction, naming and outbox transitions live under `logic/`. Mail commands, validated HTTP, PDF reading, locked filesystem state and the CLI live under `plugin/`. Side-effecting functions and their callers use `!` names. The pending outbox is written before upload; acknowledgement requires destination verification and removes the local PDF. Archive and acknowledgement share a JVM and interprocess lock, with unique atomic tempfiles for every state write.
 
 Tests use synthetic data only. Unit tests are offline under `test/unit`. Integration tests use real temporary files, generated PDFs, a local HTTP server and injected mail providers under `test/integration`.
 

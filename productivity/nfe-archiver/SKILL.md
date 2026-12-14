@@ -13,11 +13,11 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 - Read mail only. Never mark seen, move, delete, flag or answer messages.
 - Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
 - Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.
-- Require HTTPS for downloads. Limit response bytes, reject non-PDF HTML, and never execute page scripts in the downloader.
+- Require HTTPS for downloads. Validate scheme, host and resolved public addresses on every manual redirect, require the `%PDF-` signature regardless of declared MIME type, limit response bytes, and never execute page scripts in the downloader.
 - Classify from PDF content: medical-care evidence selects `health`; purchase and other service documents select `shopping`.
 - Use the issue year and recipient tax ID from the PDF. Health filenames also use the NFS-e issue date in `MMMdd` form with Portuguese month abbreviations.
 - Keep mail bodies in memory. Persist only pending document metadata, challenge references and verified archive state. Do not print the plan, recipient IDs or health details in chat or cron reports.
-- Never acknowledge an upload until its exact Proton Drive destination is visible and verified.
+- Never acknowledge an upload until its exact Proton Drive destination is visible and verified, with an ISO-8601 offset timestamp. Archive and acknowledgement share a JVM and interprocess state lock, and every state write uses a unique atomic tempfile.
 
 ## Archive one sweep
 

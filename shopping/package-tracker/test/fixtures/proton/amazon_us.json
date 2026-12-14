@@ -1,0 +1,1 @@
+{"id":"fixture-amazon-us","messageId":"fixture-amazon-us@example.invalid","date":"2026-12-07T18:27:22Z","from":[{"email":"shipment-tracking@amazon.com","name":"Amazon.com"}],"subject":"Shipped 2 items: Books","text":null,"html":"<p>Your package was shipped!</p><p>Arriving December 15</p><p>Order # 112-0000000-0000000</p>"}

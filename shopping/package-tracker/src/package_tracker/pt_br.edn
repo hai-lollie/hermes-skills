@@ -1,0 +1,18 @@
+{:locale "pt-BR"
+ :tracking-code-patterns ["(?i)(?:código de rastreio|código de rastreamento|id de rastreamento|número de rastreamento|rápido número de rastreamento)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
+ :order-id-patterns ["(?i)(?:pedido\\s*(?:n[.º°o]*|número)\\s*[:#]?\\s*|pedido\\s+#\\s*)([A-Z0-9-]{4,})"
+                     "(?i)\\bpedido\\s+([A-Z][A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
+ :carrier-patterns ["(?i)Transportadora\\s*[:#]?\\s*([^\\r\\n]+)"]
+ :status-rules [{:status :delivered :patterns ["(?i)\\bentregue\\b"]}
+                {:status :delivery-attempt :patterns ["(?im)^\\s*tentativa de entrega\\b|não conseguimos entregar"]}
+                {:status :out-for-delivery :patterns ["(?i)(?:saiu para entrega|em rota de entrega)"]}
+                {:status :exception :patterns ["(?i)(?:problema na entrega|atraso)"]}
+                {:status :label-created :patterns ["(?i)etiqueta criada"]}
+                {:status :in-transit :patterns ["(?i)(?:em trânsito|a caminho)"]}
+                {:status :shipped :patterns ["(?i)(?:foi enviado|pedido enviado|pacote foi enviado)"]}]
+ :delivery-dates [{:pattern "(?i)(?:previsão de entrega|entrega prevista|data de entrega)\\D{0,30}(\\d{1,2}) de ([a-zà-ÿ]+) de (\\d{4})"
+                   :date-format "d MMMM uuuu" :locale "pt-BR" :portuguese-word-date true}
+                  {:pattern "(?i)(?:previsão de entrega|entrega prevista|data de entrega)\\D{0,30}(\\d{1,2})/(\\d{1,2})/(\\d{4})"
+                   :date-format "dd/MM/uuuu" :locale "pt-BR" :numeric-date true}
+                  {:pattern "(?i)\\bChega hoje\\b" :relative-days 0}
+                  {:pattern "(?i)\\bChega amanhã\\b" :relative-days 1}]}

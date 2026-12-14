@@ -1,0 +1,21 @@
+{:locale "en-US"
+ :tracking-code-patterns ["(?i)(?:registration number|tracking (?:number|code)|tracking id)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
+                          "(?i)\\bAWB\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
+                          "(?i)\\b(SHIPITOBR\\d{7})\\b"]
+ :order-id-patterns ["(?i)\\bOrder (?:Number|#)\\s*[:#]?\\s*([A-Z0-9-]+)"
+                     "(?i)\\bOrder\\s+([A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
+ :carrier-patterns ["(?i)Shipping method\\s*[:#]?\\s*([^\\r\\n]+)"
+                    "(?i)Carrier\\s*[:#]?\\s*([^\\r\\n]+)"
+                    "(?i)\\b(FedEx|Global-e)\\s+tracking number\\b"]
+ :status-rules [{:status :delivered :patterns ["(?i)\\bdelivered\\b"]}
+                {:status :delivery-attempt :patterns ["(?i)delivery attempt"]}
+                {:status :out-for-delivery :patterns ["(?i)out for delivery"]}
+                {:status :exception :patterns ["(?i)(?:delivery exception|\\bdelayed\\b)"]}
+                {:status :label-created :patterns ["(?i)shipping label created"]}
+                {:status :in-transit :patterns ["(?i)(?:\\bin transit\\b|on its way|on the way)"]}
+                {:status :shipped :patterns ["(?i)(?:\\bshipped\\b|being shipped)"]}
+                {:status :order-confirmed :patterns ["(?im)^\\s*Order\\b[^\\r\\n]*\\bconfirmed\\b"]}]
+ :delivery-dates [{:pattern "(?i)(?:estimated delivery|expected delivery|delivery date|arriving)\\D{0,30}?([A-Za-z]+ \\d{1,2}, \\d{4})"
+                   :date-format "MMMM d, uuuu" :locale "en-US"}
+                  {:pattern "(?i)\\bArriving\\s+([A-Za-z]+ \\d{1,2})"
+                   :date-format "MMMM d, uuuu" :locale "en-US" :append-reference-year true}]}

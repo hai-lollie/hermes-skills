@@ -1,0 +1,7 @@
+{:lookback-days 45
+ :query-terms ["tracking" "rastreio" "shipped"]
+ :providers [{:id :local-command
+              :type :command
+              :mailbox "All Mail"
+              :search-command ["bb" "-e" "(println \"{\\\"envelopes\\\":[]}\")"]
+              :read-command ["bb" "-e" "(println \"{}\")" "{message-id}"]}]}

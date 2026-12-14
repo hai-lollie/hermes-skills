@@ -1,0 +1,79 @@
+(ns package-tracker.tracking-test
+  (:require [clojure.test :refer [deftest is]]
+            [matcher-combinators.test :refer [match?]]
+            [package-tracker.plugin.config :as config]
+            [package-tracker.logic.tracking :as tracking]))
+
+(def ^:private locales
+  (config/load-locales! (config/load-config! "config.edn")))
+
+(def ^:private shipped-message
+  {:provider :gmail
+   :message-id "message-1"
+   :subject "Bookstore: Shipping Confirmation"
+   :sent-at "2026-12-12T09:00:00Z"
+   :from {:name "Bookstore" :email "orders@example.test"}
+   :body "Your order shipped. Tracking number: AB123456789CD. Order Number: B-1001. Estimated delivery: December 15, 2026"})
+
+(deftest new-shipment-creates-an-outbox-reminder-test
+  (let [state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+        shipment-id "tracking:AB123456789CD"]
+    (is (match? {:shipments {shipment-id {:shipment {:merchant "Bookstore"
+                                                     :order-id "B-1001"
+                                                     :carrier nil
+                                                     :tracking-code "AB123456789CD"
+                                                     :status :shipped
+                                                     :estimated-delivery "2026-12-15"}}}
+                 :pending {shipment-id {:shipment-id shipment-id
+                                        :what "Bookstore order B-1001: Shipped. Tracking: AB123456789CD. Estimated delivery: 2026-12-15."
+                                        :when "2026-12-15"}}}
+                state))))
+
+(deftest repeated-scan-does-not-duplicate-a-pending-reminder-test
+  (let [first-state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+        second-state (tracking/record-messages locales first-state [shipped-message] "2026-12-12T15:00:00Z")]
+    (is (= 1 (count (:pending second-state))))
+    (is (= (get-in first-state [:pending "tracking:AB123456789CD" :created-at])
+           (get-in second-state [:pending "tracking:AB123456789CD" :created-at])))))
+
+(deftest pulse-acknowledgement-suppresses-until-a-real-change-test
+  (let [shipment-id "tracking:AB123456789CD"
+        scanned (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+        acknowledged (tracking/acknowledge-pulse scanned shipment-id
+                                                 {:id "pulse-1" :comes-at "2026-12-15"}
+                                                 "2026-12-12T12:01:00Z")
+        unchanged (tracking/record-messages locales acknowledged [shipped-message] "2026-12-12T15:00:00Z")
+        delivered-message (assoc shipped-message
+                                 :message-id "message-2"
+                                 :sent-at "2026-12-15T10:00:00Z"
+                                 :subject "Bookstore: Delivered"
+                                 :body "Your package was delivered. Tracking number: AB123456789CD. Order Number: B-1001")
+        changed (tracking/record-messages locales unchanged [delivered-message] "2026-12-15T12:00:00Z")]
+    (is (empty? (:pending unchanged)))
+    (is (= "pulse-1" (get-in unchanged [:shipments shipment-id :last-pulse :id])))
+    (is (match? {:pending {shipment-id {:what "Bookstore order B-1001: Delivered. Tracking: AB123456789CD."}}}
+                changed))))
+
+(deftest same-tracking-code-across-providers-is-one-shipment-test
+  (let [proton-copy (assoc shipped-message :provider :proton :message-id "message-copy")
+        state (tracking/record-messages locales {} [shipped-message proton-copy] "2026-12-12T12:00:00Z")]
+    (is (= 1 (count (:shipments state))))
+    (is (= 1 (count (:pending state))))))
+
+(deftest historical-delivered-mail-is-baselined-without-pulse-spam-test
+  (let [old-delivered (assoc shipped-message
+                             :subject "Bookstore: Delivered"
+                             :body "Your package was delivered. Tracking number: AB123456789CD."
+                             :sent-at "2026-11-20T10:00:00Z")
+        state (tracking/record-messages locales {} [old-delivered] "2026-12-12T12:00:00Z")]
+    (is (= 1 (count (:shipments state))))
+    (is (empty? (:pending state)))))
+
+(deftest historical-order-confirmation-is-baselined-without-pulse-spam-test
+  (let [old-confirmation (assoc shipped-message
+                                :subject "Order #B-1001 confirmed"
+                                :body "Thank you for your order!"
+                                :sent-at "2026-11-20T10:00:00Z")
+        state (tracking/record-messages locales {} [old-confirmation] "2026-12-12T12:00:00Z")]
+    (is (= 1 (count (:shipments state))))
+    (is (empty? (:pending state)))))

@@ -1,0 +1,124 @@
+# Package Tracker for Hermes Agent 🌸
+
+Read shipping email, extract delivery evidence with Clojure, and route only new or changed package updates through an available delivery adapter. Conduit Pulse is optional. No duplicate four-times-daily cards for the same shipment. ✨
+
+## What is Hermes?
+
+[Hermes Agent](https://hermes-agent.nousresearch.com/docs/) is an open-source AI agent framework from Nous Research. It runs in a terminal, desktop app and messaging platforms, with reusable skills, persistent state, MCP connectors and scheduled jobs.
+
+This repository is a **Hermes skill**: a reusable operating procedure plus a Clojure implementation. Once installed, Hermes exposes it as `/package-tracker`.
+
+## What the skill does
+
+- Searches Gmail and Proton Mail through read-only MCP descriptors
+- Supports custom external command providers
+- Injects English and Portuguese rules from EDN files
+- Extracts merchant, order, carrier, tracking code, status and estimated delivery
+- Deduplicates shipments across providers and repeated runs
+- Keeps a persistent outbox until the configured delivery adapter confirms each reminder
+- Runs on fixed daily schedules without noisy unchanged reports
+
+It does **not** mark mail as read, change folders, contact carrier websites, infer missing fields or place orders.
+
+## Requirements
+
+- Hermes Agent
+- Clojure CLI
+- Gmail or Proton Mail connectors, or your own provider adapter
+- Babashka for the integration fixture commands
+- Optional: the Conduit plugin with Pulse enabled for Pulse cards
+
+## Install
+
+Clone into the active Hermes skills directory:
+
+```bash
+git clone <repository-url> ~/.hermes/skills/shopping/package-tracker
+cd ~/.hermes/skills/shopping/package-tracker
+clojure -M:test
+```
+
+Ask Hermes to reload skills, then run:
+
+```text
+/package-tracker
+```
+
+For other Hermes profiles, install under that profile's `$HERMES_HOME` instead of the default `~/.hermes`.
+
+## Configure
+
+### Mail providers
+
+`providers.edn` contains credential-free Gmail and Proton descriptors. Authenticate the connectors through Hermes, never by adding keys or passwords to this repository.
+
+A provider can also be an external command with argv templates. Search commands return JSON envelopes; read commands return one JSON message. Commands run directly without a shell. See `providers.command.example.edn`.
+
+### Schedule and runtime paths
+
+`config.edn` defines fixed local times, locale files, the temporary mail directory, durable state and the tempfile used for atomic writes:
+
+```clojure
+{:schedule {:timezone "America/Sao_Paulo"
+            :times ["03:00" "10:00" "15:00" "21:00"]}
+ :locale-files ["src/package_tracker/en_us.edn"
+                "src/package_tracker/pt_br.edn"]
+ :messages-dir "${HERMES_HOME}/package-tracker/messages"
+ :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
+ :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"}
+```
+
+Each time becomes an independent Hermes cron entry. Ask Hermes to install the schedules using `SKILL.md`, or manage them with its cron tools.
+
+### Notification plugins
+
+Delivery uses Clojure `defprotocol` and `defrecord` behind `DeliveryPlugin`:
+
+- **ConduitPulsePlugin (`hermes-conduit`)** requires the `hermes-conduit` plugin and an injected `conduit_pulse_add` effect. It creates Pulse cards when available.
+- **SchedulerChatPlugin (`default-scheduler`)** is the default when Conduit is absent or Pulse is off. Pending updates appear in the scheduler's regular chat, with no Conduit dependency.
+
+`main!` selects Conduit only when its Pulse effect is injected, otherwise it injects the scheduler implementation. A custom plugin can be supplied with `:delivery-plugin`.
+
+For Conduit response fields, read `references/pulse.md`. For the regular-chat fallback, read `references/scheduler-chat.md`.
+
+## Use the Clojure commands
+
+The entrypoint is `package-tracker.plugin.cli/main!`. Clojure CLI passes it an EDN map:
+
+```bash
+clojure -X:run :command :schedules
+clojure -X:run :command :fetch
+clojure -X:run :command :scan
+clojure -X:run :command :pending
+clojure -X:run :command :deliver
+```
+
+See [command.md](command.md) for configuration overrides, outbox acknowledgement, development commands and an optional Hermes quick command.
+
+## Why `logic/` and `plugin/`?
+
+The directory names make side effects visible:
+
+- `logic/` contains pure schedule, normalization, extraction and outbox functions.
+- `plugin/` contains adapters that read files, call providers, execute commands or print output.
+- A function calling a `!` function also ends in `!`.
+
+Here, `plugin/` means **Clojure side-effect adapters inside this skill**, not a Hermes desktop UI plugin. The utility is a strict boundary: domain behavior stays deterministic and easy to test, while integrations remain replaceable. 💙
+
+## Real-mail fixtures with privacy
+
+The Proton fixture set contains eleven sanitized examples derived from real shipping messages, including Amazon BR/US, axes femme, By Coquette, Cafellow, DHL, FedEx, JetPens, PETKIT, Popbox and Shipito.
+
+Fixtures preserve useful mail shapes while replacing message IDs, order numbers, tracking codes, products and recipient details with synthetic values. Runtime mail and tracking state stay outside the repository. See `references/fixtures.md` for the collection procedure.
+
+## Develop and contribute
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+clojure-lsp diagnostics --raw --filenames src,test
+```
+
+Unit tests live in `test/unit`. Integration tests cover command execution, filesystem state, architecture rules and sanitized real-mail fixtures. Mutation testing uses `clj-mutate`; see [command.md](command.md) for the complete loop.
+
+Please preserve the read-only mail guarantee, privacy boundaries, short docstrings and `logic/` versus `plugin/` separation. Small, tested provider or locale additions are especially welcome. 🎀

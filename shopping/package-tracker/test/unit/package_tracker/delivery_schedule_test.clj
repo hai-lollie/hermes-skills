@@ -1,0 +1,32 @@
+(ns package-tracker.delivery-schedule-test
+  (:require [matcher-combinators.test :refer [match?]]
+            [package-tracker.logic.delivery-schedule :as schedule]
+            [clojure.test :refer [deftest is]])
+  (:import [clojure.lang ExceptionInfo]))
+
+(deftest fixed-times-become-independent-cron-schedules-test
+  (is (match? [{:time "03:00"
+                :schedule "0 3 * * *"
+                :timezone "America/Sao_Paulo"}
+               {:time "10:05"
+                :schedule "5 10 * * *"
+                :timezone "America/Sao_Paulo"}]
+              (schedule/cron-schedules
+               {:timezone "America/Sao_Paulo"
+                :times ["03:00" "10:05"]}))))
+
+(deftest invalid-fixed-times-are-refused-test
+  (doseq [fixed-time ["3:00" "24:00" "12:60" "03h00" ""]]
+    (is (thrown-with-msg?
+         ExceptionInfo
+         #"Invalid delivery time"
+         (schedule/cron-schedules
+          {:timezone "America/Sao_Paulo" :times [fixed-time]}))
+        (str "refused invalid fixed time: " (pr-str fixed-time)))))
+
+(deftest duplicate-fixed-times-are-refused-test
+  (is (thrown-with-msg?
+       ExceptionInfo
+       #"Duplicate delivery time"
+       (schedule/cron-schedules
+        {:timezone "America/Sao_Paulo" :times ["03:00" "03:00"]}))))

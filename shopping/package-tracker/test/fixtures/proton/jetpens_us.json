@@ -1,0 +1,1 @@
+{"id":"fixture-jetpens-us","messageId":"fixture-jetpens-us@example.invalid","date":"2026-10-15T00:03:06Z","from":[{"email":"jetpens@jetpens.com","name":"JetPens"}],"subject":"Your JetPens order has shipped (#1000001)","text":null,"html":"<h3>Your order is on the way</h3><p>Order number: <a href=\"https://example.invalid/orders/1000001\">1000001</a></p><p>Track your package</p>"}

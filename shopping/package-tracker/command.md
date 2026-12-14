@@ -1,0 +1,90 @@
+# Package Tracker command reference
+
+This file contains exact shell invocations. It is documentation, not an auto-registered command file.
+
+Hermes automatically exposes the installed skill as `/package-tracker`. Hermes also supports `quick_commands` for direct shell execution without an LLM, but this skill does not install global quick commands for you.
+
+## Prerequisites
+
+Run from the skill directory. `main!` loads `config.edn` and the locale maps before executing the command.
+
+```bash
+clojure -X:run :command :schedules
+```
+
+The default `:command` is `:scan`.
+
+## Fetch command-backed providers
+
+```bash
+clojure -X:run :command :fetch
+```
+
+Use another provider descriptor with an EDN string value:
+
+```bash
+clojure -X:run :command :fetch :providers '"/path/to/providers.edn"'
+```
+
+MCP providers are read by the Hermes agent using the configured search and read tools. They are not subprocesses.
+
+## Scan normalized mail
+
+```bash
+clojure -X:run :command :scan
+```
+
+The scan reads `messages-dir`, updates `state-file` through `tempfile`, prints pending reminders as EDN, then removes the temporary JSON messages.
+
+Use a different entrypoint configuration when needed:
+
+```bash
+clojure -X:run :command :scan :config '"/path/to/config.edn"'
+```
+
+## Inspect the pending outbox
+
+```bash
+clojure -X:run :command :pending
+```
+
+Entries remain pending until a successful delivery plugin write is acknowledged.
+
+## Deliver pending reminders
+
+```bash
+clojure -X:run :command :deliver
+```
+
+`main!` injects `ConduitPulsePlugin` when a `:pulse-add!` effect is supplied. Without it, the default is `SchedulerChatPlugin`, which prints ordinary chat reminders. A prebuilt custom implementation may be supplied as `:delivery-plugin`.
+
+For the fallback cron procedure, read `references/scheduler-chat.md`. For Conduit response fields, read `references/pulse.md` only when the plugin is present.
+
+## Acknowledge a delivered reminder
+
+The `:ack` command marks an outbox entry as delivered. For Conduit Pulse response fields, read `references/pulse.md` only when the Conduit plugin is present.
+
+## Development commands
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+clojure-lsp diagnostics --raw --filenames src,test
+for source in $(find src -name '*.clj'); do
+  clojure -M:mutate "$source" --test-command "clojure -M:test" \
+    --test-roots test/unit,test/integration --no-coverage --max-workers 4 || exit 1
+done
+```
+
+## Optional Hermes quick command
+
+To expose a direct scan without an LLM, add a personal entry to `~/.hermes/config.yaml`:
+
+```yaml
+quick_commands:
+  package-scan:
+    type: exec
+    command: cd /path/to/package-tracker && clojure -X:run :command :scan
+```
+
+Then use `/package-scan`. Replace the path with your installation directory. Do not check this personal entry into the skill repository.

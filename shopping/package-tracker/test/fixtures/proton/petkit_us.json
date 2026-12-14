@@ -1,0 +1,1 @@
+{"id":"fixture-petkit-us","messageId":"fixture-petkit-us@example.invalid","date":"2026-11-12T01:09:19Z","from":[{"email":"support@petkit.com","name":"PETKIT"}],"subject":"A shipment from order #ABCD000001EF is on the way","text":null,"html":"<h2>Your order is on the way</h2><p>It&#39;s being shipped. Track your shipment.</p><p>FedEx tracking number: 123456789012</p>"}

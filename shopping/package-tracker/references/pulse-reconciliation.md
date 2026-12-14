@@ -1,0 +1,59 @@
+# Pulse shipment reconciliation
+
+Use this procedure when a shipment's delivered status is confirmed and its Pulse item must be closed manually. Match the exact tracking code, never only the carrier name, because one carrier can have several open shipments.
+
+## 1. Read the Pulse feed
+
+Import the Conduit plugin as a package from its parent directory, then use its control functions rather than editing Pulse's database directly:
+
+```python
+import json
+import os
+import sys
+from pathlib import Path
+
+home = Path(os.environ.get("HERMES_HOME", str(Path.home() / ".hermes")))
+sys.path.insert(0, str(home / "plugins"))
+from conduit_push import pulse, pulse_control
+
+store = pulse.open_store(home)
+feed = pulse_control.feed(store, home, proposals=True, looks=True)
+```
+
+Search each card's complete JSON for the exact tracking code. A morning brief nests shipment text in `look.facts.open`, so inspecting only card titles misses it.
+
+```python
+matches = [
+    card for card in feed["cards"]
+    if tracking_code in json.dumps(card, ensure_ascii=False, default=str)
+]
+```
+
+Stop and report when there is no exact match or the match is ambiguous. Do not guess a card or item ID.
+
+## 2. Close the matching item
+
+For a morning brief card (`kind == "brief"`), pair each entry in `look.facts.open` with the entry at the same index in `look.facts.open_items`. Select the item ID whose text contains the exact tracking code, then close that line:
+
+```python
+changed = pulse_control.brief_line(store, brief_card["id"], item_id, "done")
+```
+
+Do not pass the brief container to `done`: that would close unrelated lines. For a follow-up or report-item card that directly represents the shipment, use:
+
+```python
+changed = pulse_control.done(store, card["id"], True)
+```
+
+## 3. Verify before reporting
+
+Require `changed is True`, then re-read the open items and card state:
+
+```python
+open_items = pulse_control.items(store, home=home)
+updated = pulse_control.feed(store, home, proposals=True, looks=True)
+```
+
+Confirm the exact tracking code is absent from `open_items`. For a brief, also confirm its `look.facts.line_marks[str(item_id)]["what"]` is `"done"`. Report completion only after these checks pass.
+
+Pulse's Done action has no source-link field. Preserve the official tracking URL in durable shipment state or the completion report, and never claim it was embedded in the Pulse card.

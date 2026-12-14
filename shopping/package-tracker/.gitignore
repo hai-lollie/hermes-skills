@@ -1,0 +1,9 @@
+.cpcache/
+.lsp/
+.clj-kondo/.cache/
+.nrepl-port
+.metrics/
+.heretic/
+target/
+*.local.edn
+messages/

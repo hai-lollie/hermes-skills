@@ -1,0 +1,7 @@
+{:schedule {:timezone "America/Sao_Paulo"
+            :times ["03:00" "10:00" "15:00" "21:00"]}
+ :locale-files ["src/package_tracker/en_us.edn"
+                "src/package_tracker/pt_br.edn"]
+ :messages-dir "${HERMES_HOME}/package-tracker/messages"
+ :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
+ :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"}

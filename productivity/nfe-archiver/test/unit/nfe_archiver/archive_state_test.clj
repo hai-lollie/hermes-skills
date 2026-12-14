@@ -11,3 +11,14 @@
         state (archive/record-document {} document)]
     (is (match? {:pending {(:fiscal-id document) document}}
                 (archive/record-document state document)))))
+
+(deftest verified-upload-moves-the-document-to-archived-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :local-path "/runtime/health.pdf"
+                  :remote-path "Proton/NFe/2026/health/invoice.pdf"
+                  :sha256 "abc123"}
+        pending (archive/record-document {} document)
+        verification {:verified-at "2026-12-14T18:00:00-03:00" :size 12345}]
+    (is (match? {:pending {}
+                 :archived {(:fiscal-id document) (merge document verification)}}
+                (archive/acknowledge-document pending (:fiscal-id document) verification)))))

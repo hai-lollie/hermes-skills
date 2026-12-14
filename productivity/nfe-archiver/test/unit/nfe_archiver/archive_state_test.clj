@@ -22,3 +22,12 @@
     (is (match? {:pending {}
                  :archived {(:fiscal-id document) (merge document verification)}}
                 (archive/acknowledge-document pending (:fiscal-id document) verification)))))
+
+(deftest archived-document-does-not-return-to-the-outbox-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :local-path "/runtime/health.pdf"
+                  :remote-path "Proton/NFe/2026/health/invoice.pdf"
+                  :sha256 "abc123"}
+        pending (archive/record-document {} document)
+        archived (archive/acknowledge-document pending (:fiscal-id document) {:verified-at "2026-12-14"})]
+    (is (= archived (archive/record-document archived document)))))

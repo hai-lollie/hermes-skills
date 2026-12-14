@@ -3,7 +3,9 @@
 (defn record-document
   "Keep one pending outbox entry for a fiscal document."
   [state {:keys [fiscal-id] :as document}]
-  (update state :pending (fnil assoc {}) fiscal-id document))
+  (if (get-in state [:archived fiscal-id])
+    state
+    (update state :pending (fnil assoc {}) fiscal-id document)))
 
 (defn acknowledge-document
   "Mark a pending document archived after destination verification."

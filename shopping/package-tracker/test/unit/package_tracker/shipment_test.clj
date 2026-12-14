@@ -44,6 +44,14 @@
                                              :subject "AmiAmi: Payment Acknowledgment (100000001)"
                                              :body "We have confirmed your payment. Order Number: 100000001"}))))
 
+(deftest software-release-announcement-is-not-a-shipment-test
+  (is (nil? (shipment/shipment-from-message locales
+                                            {:provider :proton
+                                             :message-id "linear-announcement"
+                                             :subject "Introducing the new Linear"
+                                             :from {:name "Karri Saarinen" :email "karri@updates.linear.app"}
+                                             :body "A new generation of agents has shipped code for you. Read the new features."}))))
+
 (deftest portuguese-delivery-attempt-uses-sender-as-merchant-test
   (is (match? {:merchant "Amazon.com.br"
                :status :delivery-attempt

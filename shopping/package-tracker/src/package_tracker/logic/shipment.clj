@@ -63,12 +63,20 @@
         (locale-patterns locales :carrier-patterns)))
 
 (defn- delivery-status
-  "Match the first delivery milestone declared by the locale rules."
+  "Match the first delivery milestone declared with shipment context."
   [locales text]
-  (some (fn [rule]
-          (when (some #(re-find (re-pattern %) text) (:patterns rule))
-            (:status rule)))
-        (mapcat :status-rules locales)))
+  (let [shipment-sentences (if (tracking-code locales text)
+                             [text]
+                             (filter (fn [sentence]
+                                       (some #(re-find (re-pattern %) sentence)
+                                             (locale-patterns locales :shipment-context-patterns)))
+                                     (str/split text #"(?<=[.!?])\s+|[\r\n]+")))]
+    (some (fn [rule]
+            (when (some (fn [sentence]
+                          (some #(re-find (re-pattern %) sentence) (:patterns rule)))
+                        shipment-sentences)
+              (:status rule)))
+          (mapcat :status-rules locales))))
 
 (defn- message-instant
   "Convert the message sent-at value to an instant when valid."

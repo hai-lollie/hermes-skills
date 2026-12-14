@@ -1,4 +1,5 @@
 {:locale "en-US"
+ :shipment-context-patterns ["(?i)\\b(?:order|package|parcel|shipment|shipping|delivery)\\b"]
  :tracking-code-patterns ["(?i)(?:registration number|tracking (?:number|code)|tracking id)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
                           "(?i)\\bAWB\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
                           "(?i)\\b(SHIPITOBR\\d{7})\\b"]

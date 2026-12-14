@@ -44,4 +44,5 @@
                            (:subject-names naming-rules))]
     (assoc document :friendly-name
            (or (get-in naming-rules [:issuer-names (:issuer-id document)])
-               subject-name))))
+               subject-name
+               (str "NFe-" (subs (:fiscal-id document) 0 8))))))

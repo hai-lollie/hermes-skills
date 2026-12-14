@@ -24,3 +24,8 @@
         naming-rules {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}]
     (is (= "MopShark"
            (:friendly-name (mail-message/name-fiscal-document document message naming-rules))))))
+
+(deftest unnamed-document-falls-back-to-a-unique-fiscal-label-test
+  (let [document {:fiscal-id "12345678901234567890123456789012345678901234"}]
+    (is (= "NFe-12345678"
+           (:friendly-name (mail-message/name-fiscal-document document {} {}))))))

@@ -37,6 +37,15 @@
                     (reify com.sun.net.httpserver.HttpHandler
                       (handle [_ exchange]
                         (respond! exchange "text/html" "<p>Human verification required</p>"))))
+    (.createContext server "/redirect-private"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (.set (.getResponseHeaders exchange) "Location" (str base-url "/internal"))
+                        (.sendResponseHeaders exchange 302 -1))))
+    (.createContext server "/internal"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (respond! exchange "application/pdf" "%PDF-1.7 internal"))))
     (.start server)
     {:server server :base-url base-url}))
 
@@ -49,7 +58,7 @@
               downloaded (flow/invoke #(download/download-pdf!
                                         (str base-url "/contribuinte/notaprint.aspx")
                                         destination
-                                        {:allow-http? true}))]
+                                        {:allow-http? true :allow-private? true}))]
              (match? {:kind :pdf :path destination} downloaded)
              (match? "%PDF-1.7 fixture" (slurp destination))
              (flow/invoke #(io/delete-file destination)))
@@ -59,10 +68,21 @@
               destination (flow/return (str workspace "/challenge.pdf"))
               refusal (flow/invoke #(try
                                       (download/download-pdf! (str base-url "/challenge") destination
-                                                              {:allow-http? true})
+                                                              {:allow-http? true :allow-private? true})
                                       (catch clojure.lang.ExceptionInfo exception
                                         (ex-data exception))))]
              (match? {:reason :unsupported-download} refusal)
+             (match? false (.exists (io/file destination))))
+  (flow/flow "a redirect into a private address is refused"
+             [base-url (flow/get-state :base-url)
+              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-private" (make-array FileAttribute 0))))
+              destination (flow/return (str workspace "/private.pdf"))
+              refusal (flow/invoke #(try
+                                      (download/download-pdf! (str base-url "/redirect-private") destination
+                                                              {:allow-http? true})
+                                      (catch clojure.lang.ExceptionInfo exception
+                                        (ex-data exception))))]
+             (match? {:reason :private-address} refusal)
              (match? false (.exists (io/file destination))))
   (flow/flow "the fixture server stops"
              [server (flow/get-state :server)]

@@ -23,3 +23,10 @@
            (download/document-response {:url "https://nfe.example.invalid/download"
                                         :content-type "application/octet-stream"
                                         :body pdf-bytes})))))
+
+(deftest html-mislabeled-as-pdf-is-rejected-test
+  (let [html-bytes (.getBytes "<html>Sign in required</html>" java.nio.charset.StandardCharsets/UTF_8)]
+    (is (= {:kind :unsupported}
+           (download/document-response {:url "https://nfe.example.invalid/login"
+                                        :content-type "application/pdf"
+                                        :body html-bytes})))))

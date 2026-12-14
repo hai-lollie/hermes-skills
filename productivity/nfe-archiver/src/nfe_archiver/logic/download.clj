@@ -10,10 +10,9 @@
 (defn document-response
   "Classify one HTTP response and discover any embedded PDF link."
   [{:keys [url content-type body]}]
-  (if (or (str/includes? (or content-type "") "application/pdf")
-          (and (bytes? body)
-               (<= 5 (count body))
-               (= "%PDF-" (String. body 0 5 java.nio.charset.StandardCharsets/UTF_8))))
+  (if (and (bytes? body)
+           (<= 5 (count body))
+           (= "%PDF-" (String. body 0 5 java.nio.charset.StandardCharsets/UTF_8)))
     {:kind :pdf :bytes body}
     (if-let [pdf-link (when (str/includes? (or content-type "") "text/html")
                         (iframe-pdf-link body))]

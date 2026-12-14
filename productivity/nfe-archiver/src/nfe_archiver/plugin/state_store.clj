@@ -2,7 +2,8 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io])
   (:import [java.math BigInteger]
-           [java.nio.file CopyOption Files StandardCopyOption]
+           [java.nio.channels FileChannel]
+           [java.nio.file CopyOption Files OpenOption StandardCopyOption StandardOpenOption]
            [java.security MessageDigest]))
 
 (defn read-state!
@@ -12,21 +13,42 @@
     (edn/read-string (slurp state-path))
     {:pending {} :archived {}}))
 
+(def ^:private state-lock
+  "Serialize archive state transitions inside this JVM."
+  (Object.))
+
+(defn with-state-lock!
+  "Run one critical section while holding the archive's interprocess lock."
+  [state-path critical-section]
+  (locking state-lock
+    (let [lock-file (.getAbsoluteFile (io/file (str state-path ".lock")))]
+      (.mkdirs (.getParentFile lock-file))
+      (with-open [channel (FileChannel/open (.toPath lock-file)
+                                            (into-array OpenOption [StandardOpenOption/CREATE
+                                                                    StandardOpenOption/WRITE]))]
+        (let [lock (.lock channel)]
+          (try
+            (critical-section)
+            (finally (.release lock))))))))
+
 (defn save-state!
-  "Write archive state through an atomic sibling-file replacement."
+  "Write archive state through a unique atomic sibling-file replacement."
   [state-path tempfile state]
   (let [target (.getAbsoluteFile (io/file state-path))
-        temporary (.getAbsoluteFile (io/file tempfile))]
-    (.mkdirs (.getParentFile target))
-    (.mkdirs (.getParentFile temporary))
-    (spit temporary (pr-str state))
-    (try
-      (Files/move (.toPath temporary) (.toPath target)
-                  (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
-                                          StandardCopyOption/ATOMIC_MOVE]))
-      (catch java.nio.file.AtomicMoveNotSupportedException _
-        (Files/move (.toPath temporary) (.toPath target)
-                    (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))
+        parent (.toPath (.getParentFile target))]
+    (Files/createDirectories parent (make-array java.nio.file.attribute.FileAttribute 0))
+    (let [temporary (Files/createTempFile parent (.getName (io/file tempfile)) ".tmp"
+                                          (make-array java.nio.file.attribute.FileAttribute 0))]
+      (try
+        (spit (.toFile temporary) (pr-str state))
+        (try
+          (Files/move temporary (.toPath target)
+                      (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
+                                              StandardCopyOption/ATOMIC_MOVE]))
+          (catch java.nio.file.AtomicMoveNotSupportedException _
+            (Files/move temporary (.toPath target)
+                        (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))
+        (finally (Files/deleteIfExists temporary))))
     state))
 
 (defn file-sha256!

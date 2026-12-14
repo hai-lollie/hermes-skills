@@ -134,17 +134,22 @@
                                 (mapv #(archive-file-safely! settings handler message %) paths))
                               collected-files))
         entries (vec (keep :entry outcomes))
-        previous-state (store/read-state! (:state-file settings))
-        state (reduce archive/record-document previous-state entries)
         challenges (vec (mapcat :challenges collected-files))
         errors (into (:errors collected)
                      (concat (mapcat :errors collected-files) (keep :error outcomes)))]
     (doseq [pdf-path (keep :delete-path outcomes)]
       (io/delete-file pdf-path true))
-    (store/save-state! (:state-file settings) (:tempfile settings) state)
-    (clean-superseded-files! entries state)
-    (write-plan! settings state challenges)
-    (let [summary {:pending (count (:pending state))
+    (let [state (store/with-state-lock!
+                  (:state-file settings)
+                  (fn []
+                    (let [next-state (reduce archive/record-document
+                                             (store/read-state! (:state-file settings))
+                                             entries)]
+                      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                      (clean-superseded-files! entries next-state)
+                      (write-plan! settings next-state challenges)
+                      next-state)))
+          summary {:pending (count (:pending state))
                    :challenges (count challenges)
                    :errors errors}]
       (println (pr-str summary))
@@ -166,27 +171,32 @@
   (when-not (valid-verification-time? (:verified-at options))
     (throw (ex-info "A valid verification timestamp is required"
                     {:reason :invalid-verification})))
-  (let [state (store/read-state! (:state-file settings))
-        fiscal-id (:fiscal-id options)
-        pending (get-in state [:pending fiscal-id])
-        handler (destination/destination-handler settings options)
-        evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
-                        :document pending)
-        verification-result (destination/verify! handler evidence)]
-    (when-not (:verified verification-result)
-      (throw (ex-info "The destination has not verified this fiscal document"
-                      {:reason :unverified-destination})))
-    (let [local-path (:local-path pending)
-          verification (cond-> {:verified-at (:verified-at options)}
-                         (:size options) (assoc :size (:size options)))
-          next-state (archive/acknowledge-document state fiscal-id verification)]
-      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-      (write-plan! settings next-state (plan-challenges! settings))
-      (when local-path (io/delete-file local-path true))
-      (let [summary {:pending (count (:pending next-state))
-                     :archived (count (:archived next-state))}]
-        (println (pr-str summary))
-        summary))))
+  (let [next-state
+        (store/with-state-lock!
+          (:state-file settings)
+          (fn []
+            (let [state (store/read-state! (:state-file settings))
+                  fiscal-id (:fiscal-id options)
+                  pending (get-in state [:pending fiscal-id])
+                  handler (destination/destination-handler settings options)
+                  evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
+                                  :document pending)
+                  verification-result (destination/verify! handler evidence)]
+              (when-not (:verified verification-result)
+                (throw (ex-info "The destination has not verified this fiscal document"
+                                {:reason :unverified-destination})))
+              (let [local-path (:local-path pending)
+                    verification (cond-> {:verified-at (:verified-at options)}
+                                   (:size options) (assoc :size (:size options)))
+                    next-state (archive/acknowledge-document state fiscal-id verification)]
+                (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                (write-plan! settings next-state (plan-challenges! settings))
+                (when local-path (io/delete-file local-path true))
+                next-state))))
+        summary {:pending (count (:pending next-state))
+                 :archived (count (:archived next-state))}]
+    (println (pr-str summary))
+    summary))
 
 (defn- deliver-pending!
   "Deliver pending entries through the configured destination handler."
@@ -209,7 +219,7 @@
                  :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
                  :pending (count (:pending final-state))
                  :archived (count (:archived final-state))}]
-    (write-plan! settings final-state (plan-challenges! settings))
+
     (println (pr-str summary))
     summary))
 

@@ -1,0 +1,44 @@
+# NFe Archiver command reference
+
+Run commands from the skill directory. The CLI prints counts and machine-safe errors only. The pending plan is private and is written to `plan-file`.
+
+## Collect and prepare uploads
+
+```bash
+clojure -X:run :command :archive
+```
+
+Use an explicit configuration:
+
+```bash
+clojure -X:run :command :archive :config '"/absolute/path/to/config.edn"'
+```
+
+This command is read-only for the mailbox. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
+
+## Acknowledge one verified upload
+
+Replace the synthetic fiscal ID, timestamp and byte count with values from the verified plan entry:
+
+```bash
+clojure -X:run :command :ack \
+  :fiscal-id '"00000000000000000000000000000000000000000000"' \
+  :verified-at '"2026-12-14T18:00:00-03:00"' \
+  :size 12345
+```
+
+Acknowledgement requires a pending fiscal ID. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
+
+## Development commands
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+clojure-lsp diagnostics --raw --filenames src,test
+for source in src/nfe_archiver/logic/*.clj src/nfe_archiver/plugin/*.clj; do
+  clojure -M:mutate "$source" --test-command "clojure -M:test" \
+    --test-roots test/unit,test/integration --no-coverage --max-workers 4 || exit 1
+done
+```
+
+Inspect every mutation survivor rather than weakening a test to hide it.

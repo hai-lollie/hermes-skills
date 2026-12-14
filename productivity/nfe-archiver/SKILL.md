@@ -1,0 +1,63 @@
+---
+name: nfe-archiver
+description: Use when archiving Brazilian NF-e/NFS-e email to Proton Drive.
+---
+
+# NFe Archiver
+
+Read Brazilian fiscal documents from email and archive their PDFs under a Proton Drive root. Pure Clojure domain code lives in `logic/`; mail, PDF, download, state and command side effects live in `plugin/`.
+
+## Scope and safety
+
+- Support PDF attachments, direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF.
+- Read mail only. Never mark seen, move, delete, flag or answer messages.
+- Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
+- Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.
+- Require HTTPS for downloads. Limit response bytes, reject non-PDF HTML, and never execute page scripts in the downloader.
+- Classify from PDF content: medical-care evidence selects `health`; purchase and other service documents select `shopping`.
+- Use the issue year and recipient tax ID from the PDF. Health filenames also use the NFS-e issue date in `MMMdd` form with Portuguese month abbreviations.
+- Keep mail bodies in memory. Persist only pending document metadata, challenge references and verified archive state. Do not print the plan, recipient IDs or health details in chat or cron reports.
+- Never acknowledge an upload until its exact Proton Drive destination is visible and verified.
+
+## Archive one sweep
+
+1. Read [command.md](command.md) and run the `archive` command from the skill directory.
+2. The command searches the configured mailbox, downloads candidates, reads PDF text, applies naming rules, and atomically writes the outbox and private pending plan.
+3. Read the configured plan file only when needed for upload. Its entries contain `local-path`, `remote-path`, `fiscal-id` and `sha256`.
+4. Follow [references/browser-upload.md](references/browser-upload.md) for every pending entry.
+5. Re-run `archive` after a failure. A pending fiscal ID has one outbox entry; an archived fiscal ID does not return to the outbox. A colliding destination receives a fiscal-ID suffix rather than overwriting another invoice.
+
+## Configuration
+
+`config.edn` contains the account, mailbox, date-free query terms, archive root, runtime paths and empty naming rules. `config.local.edn` is ignored by git and overrides those settings. Runtime paths expand `${HERMES_HOME}`.
+
+Naming rules are optional:
+
+```clojure
+{:naming {:issuer-names {"00000000000100" "psiquiatra"}
+          :subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}
+```
+
+Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the filename uses `NFe-` plus the first eight fiscal-ID characters. Different invoices never share a destination path.
+
+The default root is `Proton/NFe`, producing paths such as:
+
+```text
+Proton/NFe/2026/shopping/00000000000-MopShark-nfe.pdf
+Proton/NFe/2026/health/00000000000-Nov24-psiquiatra-nfe.pdf
+Proton/NFe/2026/health/00000000000-Dez11-therapy-nfe.pdf
+```
+
+All identifiers above are synthetic examples.
+
+## Cron boundary
+
+Create or edit the cron entry at the cron configuration level, using Lollie's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["nfe-archiver"]`, `catch_up: false`, and a prompt such as:
+
+> Run one NFe archiver sweep exactly as defined in the loaded skill. Use read-only mail access. Upload pending PDFs through Proton Drive's web app with the browser vault, verify every destination, then acknowledge each verified fiscal ID. Finish [SILENT] when there are no pending uploads, challenges or errors. Report only counts, never plan contents or recipient identifiers.
+
+Stop scheduled uploads and ask for a masked vault entry if Proton Drive has no saved login. Anti-bot challenge links remain pending review and must not block other documents.
+
+## Development
+
+Use test-first changes. Unit tests live in `test/unit`; filesystem, HTTP, architecture and complete workflow tests live in `test/integration`. See [command.md](command.md) for test, lint and mutation commands. Use synthetic identifiers and PDF text in every committed fixture.

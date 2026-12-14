@@ -40,3 +40,7 @@
                  :recipient-id "00000000000"
                  :category :health}
                 (fiscal-document/read-fiscal-document medical-nfse)))))
+
+(deftest unrelated-pdf-text-is-not-a-fiscal-document-test
+  (is (nil? (fiscal-document/read-fiscal-document
+             "Monthly statement with no Brazilian fiscal identifiers or issue date."))))

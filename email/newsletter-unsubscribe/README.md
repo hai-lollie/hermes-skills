@@ -5,7 +5,7 @@ A public-safe Hermes skill that finds frequent newsletter senders with Clojure a
 ## What it does
 
 - Searches mail through credential-free MCP or external command descriptors
-- Detects more than one newsletter from the same sender inside a rolling seven-day window
+- Detects newsletters from the same sender using the configured rolling frequency window
 - Extracts HTTPS unsubscribe links from standard headers, HTML anchors and nearby plain text
 - Injects English and Brazilian Portuguese patterns from `en_us.edn` and `pt_br.edn`
 - Deduplicates provider copies and skips invalid dates

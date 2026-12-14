@@ -26,7 +26,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 1. Read `providers.edn`, using a private override when configured.
 2. Fetch every `:command` provider with the documented `:fetch` command.
 3. For every `:mcp` provider, call its configured search and read tools.
-   - Search with `query: ["date:28d", "(unsubscribe or descadastrar or \"cancelar inscrição\" or \"cancelar assinatura\" or \"sair da lista\")"]`, `sort: "newest-first"`, `page-size: 50`.
+   - Build the date filter from configured `:lookback-days` and search with `query: ["date:<lookback-days>d", "(unsubscribe or descadastrar or \"cancelar inscrição\" or \"cancelar assinatura\" or \"sair da lista\")"]`, `sort: "newest-first"`, `page-size: 50`.
    - Follow `nextPage` until exhausted, up to 500 envelopes per provider. If the cap is reached or a provider fails, report the coverage gap rather than claiming a complete sweep.
    - Treat hits as candidates only. Read each selected message immediately without changing flags.
    - Never reuse numeric IMAP IDs across sweeps or separate searches. Persist the RFC `messageId` when available.

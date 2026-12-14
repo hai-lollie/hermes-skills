@@ -198,3 +198,39 @@
                       :archived {"00000000000000000000000000000000000000000000"
                                  {:remote-path "InjectedRoot/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
                      state)))
+
+(defflow malformed-pdf-does-not-poison-a-valid-sibling-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-poison" (make-array FileAttribute 0)))
+                 source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
+                 envelope {:id "1"}
+                 message {:messageId "rfc-1"
+                          :subject "Mop Shark foi faturado"
+                          :parts [{:id "good" :role "attachment" :mime "application/pdf"}
+                                  {:id "bad" :role "attachment" :mime "application/pdf"}]}
+                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
+                           :read! (fn [_envelope] message)
+                           :attachment-bytes! (fn [_message attachment]
+                                                (if (= "bad" (:id attachment))
+                                                  (.getBytes "not a pdf" java.nio.charset.StandardCharsets/UTF_8)
+                                                  (Files/readAllBytes (.toPath (io/file source-pdf)))))}
+                 settings {:mail {:queries ["nfe"]}
+                           :destination {:type :proton-drive :root "77_NFe"}
+                           :runtime-dir workspace
+                           :state-file (str workspace "/archive.edn")
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")
+                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+             {:provider provider :settings settings}))}
+  (flow/flow "one malformed attachment is isolated from the valid invoice"
+             [provider (flow/get-state :provider)
+              settings (flow/get-state :settings)
+              state-file (flow/return (:state-file settings))
+              summary (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              state (flow/invoke #(store/read-state! state-file))]
+             (match? {:pending 1 :challenges 0
+                      :errors [{:message-id "rfc-1" :reason :invalid-pdf}]}
+                     summary)
+             (match? {:pending {"00000000000000000000000000000000000000000000"
+                                {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
+                     state)))

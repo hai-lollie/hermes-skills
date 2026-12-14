@@ -81,6 +81,17 @@
              :remote-path (destination/remote-path handler named)
              :sha256 (store/file-sha256! pdf-path)))))
 
+(defn- archive-file-safely!
+  "Isolate one unreadable or non-fiscal PDF from the rest of the sweep."
+  [settings handler message pdf-path]
+  (try
+    (if-let [entry (archive-pdf! settings handler message pdf-path)]
+      {:entry entry}
+      {:delete-path pdf-path})
+    (catch Exception _
+      {:delete-path pdf-path
+       :error {:message-id (:message-id message) :reason :invalid-pdf}})))
+
 (defn- message-files!
   "Collect attached and direct-link PDFs for one message."
   [provider settings message]
@@ -119,13 +130,17 @@
         handler (destination/destination-handler settings options)
         collected (himalaya/collect-candidates! provider (get-in settings [:mail :queries]))
         collected-files (mapv #(message-files! provider settings %) (:messages collected))
-        entries (vec (mapcat (fn [{:keys [message paths]}]
-                               (keep #(archive-pdf! settings handler message %) paths))
-                             collected-files))
+        outcomes (vec (mapcat (fn [{:keys [message paths]}]
+                                (mapv #(archive-file-safely! settings handler message %) paths))
+                              collected-files))
+        entries (vec (keep :entry outcomes))
         previous-state (store/read-state! (:state-file settings))
         state (reduce archive/record-document previous-state entries)
         challenges (vec (mapcat :challenges collected-files))
-        errors (into (:errors collected) (mapcat :errors collected-files))]
+        errors (into (:errors collected)
+                     (concat (mapcat :errors collected-files) (keep :error outcomes)))]
+    (doseq [pdf-path (keep :delete-path outcomes)]
+      (io/delete-file pdf-path true))
     (store/save-state! (:state-file settings) (:tempfile settings) state)
     (clean-superseded-files! entries state)
     (write-plan! settings state challenges)

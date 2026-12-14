@@ -42,6 +42,20 @@
                  :category :health}
                 (fiscal-document/read-fiscal-document medical-nfse)))))
 
+(deftest medical-nfse-accepts-column-label-reading-order-test
+  (let [pdfbox-text (str "Data e Hora de Emissão 24/11/2026 12:14:13 "
+                         "Identificador Nacional: 00000000000000000000000000000000000000000000000000 "
+                         "PRESTADOR DE SERVIÇOS "
+                         "CPF/CNPJ: Inscrição Municipal: 00.000.000/0001-00 "
+                         "TOMADOR DE SERVIÇOS "
+                         "Nome/Razão Social: CPF/CNPJ: Inscrição Municipal: Endereço: "
+                         "CLIENTE EXEMPLO 000.000.000-00 "
+                         "CONSULTA MÉDICA")]
+    (is (match? {:issuer-id "00000000000100"
+                 :recipient-id "00000000000"
+                 :category :health}
+                (fiscal-document/read-fiscal-document pdfbox-text)))))
+
 (deftest unrelated-pdf-text-is-not-a-fiscal-document-test
   (is (nil? (fiscal-document/read-fiscal-document
              "Monthly statement with no Brazilian fiscal identifiers or issue date."))))

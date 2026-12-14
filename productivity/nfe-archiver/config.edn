@@ -1,0 +1,10 @@
+{:mail {:account "proton"
+        :mailbox "All Mail"
+        :queries ["subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]}
+ :archive-root "Proton/NFe"
+ :runtime-dir "${HERMES_HOME}/nfe-archiver"
+ :state-file "${HERMES_HOME}/nfe-archiver/archive.edn"
+ :tempfile "${HERMES_HOME}/nfe-archiver/archive.edn.tmp"
+ :plan-file "${HERMES_HOME}/nfe-archiver/pending.edn"
+ :naming {:issuer-names {}
+          :subject-names []}}

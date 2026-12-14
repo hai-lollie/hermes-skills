@@ -10,6 +10,14 @@
     (is (= ["https://www.nfe.fazenda.gov.br/portal/consultaRecaptcha.aspx?tipoConsulta=resumo&nfe=00000000000000000000000000000000000000000000"]
            (mail-message/fiscal-links message)))))
 
+(deftest fiscal-links-ignore-generic-portals-and-insecure-pages-test
+  (let [message {:text (str "Invoice https://nfe.sf.prefeitura.sp.gov.br/nfe.aspx?ccm=1&nf=2&cod=SECRET\n"
+                            "Verify https://nfe.prefeitura.sp.gov.br/publico/verificacao.aspx\n"
+                            "Home https://nfe.prefeitura.sp.gov.br/\n"
+                            "Prize http://notadomilhao.prefeitura.sp.gov.br/")}]
+    (is (= ["https://nfe.sf.prefeitura.sp.gov.br/nfe.aspx?ccm=1&nf=2&cod=SECRET"]
+           (mail-message/fiscal-links message)))))
+
 (deftest issuer-rule-names-a-recurring-medical-document-test
   (let [document {:fiscal-id "00000000000000000000000000000000000000000000000000"
                   :issuer-id "00000000000100"}

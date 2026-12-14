@@ -22,9 +22,11 @@
        (re-seq #"https?://[^\s<>\"']+" (or text ""))))
 
 (defn- fiscal-link?
-  "Keep links whose destination contains Brazilian fiscal-document evidence."
+  "Keep secure links with direct Brazilian fiscal-document evidence."
   [url]
-  (boolean (re-find #"(?i)nfe|nfse|danfe|doc\.view|nota" url)))
+  (and (str/starts-with? url "https://")
+       (not (re-find #"(?i)/publico/verificacao\.aspx|notadomilhao" url))
+       (boolean (re-find #"(?i)nfe\.aspx|consultarecaptcha|doc\.view|notaprintpdf|\.pdf(?:$|\?)|nfe=|danfe" url))))
 
 (defn fiscal-links
   "Return distinct fiscal-document links from one normalized email."

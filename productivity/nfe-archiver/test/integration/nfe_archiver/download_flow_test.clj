@@ -1,0 +1,69 @@
+(ns nfe-archiver.download-flow-test
+  (:require [clojure.java.io :as io]
+            [nfe-archiver.plugin.download :as download]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]])
+  (:import [com.sun.net.httpserver HttpServer]
+           [java.net InetSocketAddress]
+           [java.nio.charset StandardCharsets]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(defn- respond!
+  "Serve one complete test response."
+  [exchange content-type body]
+  (let [bytes (.getBytes body StandardCharsets/UTF_8)]
+    (.set (.getResponseHeaders exchange) "Content-Type" content-type)
+    (.sendResponseHeaders exchange 200 (count bytes))
+    (with-open [output (.getResponseBody exchange)]
+      (.write output bytes))))
+
+(defn- start-fixture-server!
+  "Start a local server with an HTML-to-PDF invoice and a challenge page."
+  []
+  (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+        port (.getPort (.getAddress server))
+        base-url (str "http://127.0.0.1:" port)]
+    (.createContext server "/contribuinte/notaprint.aspx"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (respond! exchange "text/html"
+                                  "<iframe src=\"notaprintpdf.aspx?ccm=1&amp;nf=2&amp;cod=SECRET#zoom=120\"></iframe>"))))
+    (.createContext server "/contribuinte/notaprintpdf.aspx"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (respond! exchange "application/pdf" "%PDF-1.7 fixture"))))
+    (.createContext server "/challenge"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (respond! exchange "text/html" "<p>Human verification required</p>"))))
+    (.start server)
+    {:server server :base-url base-url}))
+
+(defflow downloader-follows-direct-links-and-refuses-challenges-flow
+  {:init start-fixture-server!}
+  (flow/flow "a direct invoice link becomes a local PDF"
+             [base-url (flow/get-state :base-url)
+              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-download" (make-array FileAttribute 0))))
+              destination (flow/return (str workspace "/health.pdf"))
+              downloaded (flow/invoke #(download/download-pdf!
+                                        (str base-url "/contribuinte/notaprint.aspx")
+                                        destination
+                                        {:allow-http? true}))]
+             (match? {:kind :pdf :path destination} downloaded)
+             (match? "%PDF-1.7 fixture" (slurp destination))
+             (flow/invoke #(io/delete-file destination)))
+  (flow/flow "an unsupported page is reported without a downloaded file"
+             [base-url (flow/get-state :base-url)
+              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-challenge" (make-array FileAttribute 0))))
+              destination (flow/return (str workspace "/challenge.pdf"))
+              refusal (flow/invoke #(try
+                                      (download/download-pdf! (str base-url "/challenge") destination
+                                                              {:allow-http? true})
+                                      (catch clojure.lang.ExceptionInfo exception
+                                        (ex-data exception))))]
+             (match? {:reason :unsupported-download} refusal)
+             (match? false (.exists (io/file destination))))
+  (flow/flow "the fixture server stops"
+             [server (flow/get-state :server)]
+             (flow/invoke #(.stop server 0))))

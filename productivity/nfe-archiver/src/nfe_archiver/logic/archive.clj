@@ -26,4 +26,4 @@
                       {:reason :not-pending})))
     (-> state
         (update :pending dissoc fiscal-id)
-        (update :archived (fnil assoc {}) fiscal-id (merge document verification)))))
+        (update :archived (fnil assoc {}) fiscal-id (merge (dissoc document :local-path) verification)))))

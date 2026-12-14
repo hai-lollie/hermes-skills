@@ -20,7 +20,7 @@
         pending (archive/record-document {} document)
         verification {:verified-at "2026-12-14T18:00:00-03:00" :size 12345}]
     (is (match? {:pending {}
-                 :archived {(:fiscal-id document) (merge document verification)}}
+                 :archived {(:fiscal-id document) (merge (dissoc document :local-path) verification)}}
                 (archive/acknowledge-document pending (:fiscal-id document) verification)))))
 
 (deftest archived-document-does-not-return-to-the-outbox-test
@@ -41,3 +41,11 @@
     (is (= "Proton/NFe/2026/shopping/MopShark-00000001-nfe.pdf"
            (get-in (archive/record-document state second-document)
                    [:pending (:fiscal-id second-document) :remote-path])))))
+
+(deftest acknowledgement-drops-the-local-pdf-path-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :local-path "/runtime/health.pdf"
+                  :remote-path "Proton/NFe/2026/health/invoice.pdf"}
+        pending (archive/record-document {} document)
+        archived (archive/acknowledge-document pending (:fiscal-id document) {:verified-at "2026-12-14"})]
+    (is (nil? (get-in archived [:archived (:fiscal-id document) :local-path])))))

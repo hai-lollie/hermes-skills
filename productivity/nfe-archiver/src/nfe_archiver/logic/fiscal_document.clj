@@ -7,6 +7,8 @@
   (let [normalized (str/replace pdf-text #"\s+" " ")
         [_ access-key] (re-find #"(\d{4}(?: \d{4}){10})" normalized)
         [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
+        [_ danfe-issuer] (re-find #"Inscrição Estadual\s+CNPJ / CPF.*?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
+        [_ nfse-issuer] (re-find #"PRESTADOR DE SERVIÇOS\s+CPF/CNPJ:\s*(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
         [_ danfe-recipient] (re-find #"Destinatário/Remetente.*?(\d{3}\.\d{3}\.\d{3}-\d{2})" normalized)
         [_ nfse-recipient] (re-find #"TOMADOR DE SERVIÇOS.*?CPF/CNPJ:\s*(\d{3}\.\d{3}\.\d{3}-\d{2})" normalized)
         [_ day month year] (re-find #"(?:Data de emissão|Data e Hora de Emissão).*?(\d{2})/(\d{2})/(\d{4})" normalized)
@@ -16,6 +18,7 @@
                    :shopping)]
     (when (and (or access-key national-id) (or danfe-recipient nfse-recipient) issued-on)
       (cond-> {:fiscal-id (or national-id (str/replace access-key #"\D" ""))
+               :issuer-id (some-> (or nfse-issuer danfe-issuer) (str/replace #"\D" ""))
                :issued-on issued-on
                :recipient-id (str/replace (or nfse-recipient danfe-recipient) #"\D" "")
                :category category}

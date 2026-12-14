@@ -35,6 +35,7 @@
                           "CONSULTA MÉDICA HONORARIOS MÉDICOS - CONSULTA "
                           "Código do Serviço 04030 - Medicina e biomedicina.")]
     (is (match? {:fiscal-id "00000000000000000000000000000000000000000000000000"
+                 :issuer-id "00000000000100"
                  :issued-on "2026-11-24"
                  :service-on "2026-11-24"
                  :recipient-id "00000000000"

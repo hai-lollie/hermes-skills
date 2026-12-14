@@ -12,7 +12,7 @@
           unique-document (if collision?
                             (update document :remote-path
                                     #(str/replace % #"-nfe\.pdf$"
-                                                  (str "-" (subs fiscal-id (- (count fiscal-id) 8))
+                                                  (str "-" fiscal-id
                                                        "-nfe.pdf")))
                             document)]
       (update state :pending (fnil assoc {}) fiscal-id unique-document))))

@@ -38,9 +38,21 @@
         second-document {:fiscal-id "00000000000000000000000000000000000000000001"
                          :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
         state (archive/record-document {} first-document)]
-    (is (= "Proton/NFe/2026/shopping/MopShark-00000001-nfe.pdf"
+    (is (= "Proton/NFe/2026/shopping/MopShark-00000000000000000000000000000000000000000001-nfe.pdf"
            (get-in (archive/record-document state second-document)
                    [:pending (:fiscal-id second-document) :remote-path])))))
+
+(deftest colliding-invoices-with-the-same-id-suffix-still-diverge-test
+  (let [documents [{:fiscal-id "00000000000000000000000000000000000000000000"
+                    :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+                   {:fiscal-id "11111111111111111111111111111111111100000001"
+                    :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+                   {:fiscal-id "22222222222222222222222222222222222200000001"
+                    :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}]
+        state (reduce archive/record-document {} documents)
+        third-id (:fiscal-id (last documents))]
+    (is (= (str "Proton/NFe/2026/shopping/MopShark-" third-id "-nfe.pdf")
+           (get-in state [:pending third-id :remote-path])))))
 
 (deftest acknowledgement-drops-the-local-pdf-path-test
   (let [document {:fiscal-id "00000000000000000000000000000000000000000000"

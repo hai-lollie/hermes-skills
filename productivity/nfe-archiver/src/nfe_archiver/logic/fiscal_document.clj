@@ -6,12 +6,19 @@
   [pdf-text]
   (let [normalized (str/replace pdf-text #"\s+" " ")
         [_ access-key] (re-find #"(\d{4}(?: \d{4}){10})" normalized)
-        [_ recipient-id] (re-find #"Destinatário/Remetente.*?(\d{3}\.\d{3}\.\d{3}-\d{2})" normalized)
-        [_ day month year] (re-find #"Data de emissão.*?(\d{2})/(\d{2})/(\d{4})" normalized)]
-    {:fiscal-id (str/replace access-key #"\D" "")
-     :issued-on (str/join "-" [year month day])
-     :recipient-id (str/replace recipient-id #"\D" "")
-     :category :shopping}))
+        [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
+        [_ danfe-recipient] (re-find #"Destinatário/Remetente.*?(\d{3}\.\d{3}\.\d{3}-\d{2})" normalized)
+        [_ nfse-recipient] (re-find #"TOMADOR DE SERVIÇOS.*?CPF/CNPJ:\s*(\d{3}\.\d{3}\.\d{3}-\d{2})" normalized)
+        [_ day month year] (re-find #"(?:Data de emissão|Data e Hora de Emissão).*?(\d{2})/(\d{2})/(\d{4})" normalized)
+        issued-on (str/join "-" [year month day])
+        category (if (re-find #"(?i)consulta médica|serviços médicos|medicina e biomedicina|psiquiatr|psicoterap|terapia" normalized)
+                   :health
+                   :shopping)]
+    (cond-> {:fiscal-id (or national-id (str/replace access-key #"\D" ""))
+             :issued-on issued-on
+             :recipient-id (str/replace (or nfse-recipient danfe-recipient) #"\D" "")
+             :category category}
+      (= :health category) (assoc :service-on issued-on))))
 
 (defn archive-path
   "Build the Proton Drive path for one named fiscal document."

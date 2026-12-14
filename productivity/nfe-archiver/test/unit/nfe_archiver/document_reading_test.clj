@@ -20,3 +20,23 @@
                :recipient-id "00000000000"
                :category :shopping}
               (fiscal-document/read-fiscal-document shopping-danfe))))
+
+(deftest medical-nfse-supplies-health-metadata-and-service-date-test
+  (let [medical-nfse (str "PREFEITURA DO MUNICIPIO DE EXEMPLO "
+                          "Data e Hora de Emissão 24/11/2026 12:14:13 "
+                          "NOTA FISCAL ELETRÔNICA DE SERVIÇOS - NFS-e "
+                          "Identificador Nacional: 00000000000000000000000000000000000000000000000000 "
+                          "PRESTADOR DE SERVIÇOS "
+                          "CPF/CNPJ: 00.000.000/0001-00 "
+                          "TOMADOR DE SERVIÇOS "
+                          "Nome/Razão Social: CLIENTE EXEMPLO "
+                          "CPF/CNPJ: 000.000.000-00 "
+                          "DISCRIMINAÇÃO DE SERVIÇOS "
+                          "CONSULTA MÉDICA HONORARIOS MÉDICOS - CONSULTA "
+                          "Código do Serviço 04030 - Medicina e biomedicina.")]
+    (is (match? {:fiscal-id "00000000000000000000000000000000000000000000000000"
+                 :issued-on "2026-11-24"
+                 :service-on "2026-11-24"
+                 :recipient-id "00000000000"
+                 :category :health}
+                (fiscal-document/read-fiscal-document medical-nfse)))))

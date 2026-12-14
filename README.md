@@ -8,13 +8,24 @@ This repository mirrors Hermes's skills-directory layout. Each skill contains it
 
 | Skill | Path | Description |
 | --- | --- | --- |
-| [Package Tracker](shopping/package-tracker/README.md) | `shopping/package-tracker` | Reads shipping email through configured providers, extracts delivery updates with Clojure, deduplicates shipment state and delivers only new or changed notifications. |
+|| [Package Tracker](shopping/package-tracker/README.md) | `shopping/package-tracker` | Reads shipping email through configured providers, extracts delivery updates with Clojure, deduplicates shipment state and delivers only new or changed notifications. |
+|| [Newsletter Unsubscribe](email/newsletter-unsubscribe/README.md) | `email/newsletter-unsubscribe` | Finds newsletter senders with Clojure using configurable lookback and rolling frequency windows, extracts verified unsubscribe links, and prepares an approval report for unsubscribe or Trash actions. |
 
 ## Repository layout
 
 ```text
 .
 ├── README.md
+├── email/
+│   └── newsletter-unsubscribe/
+│       ├── SKILL.md
+│       ├── README.md
+│       ├── command.md
+│       ├── config.edn
+│       ├── providers.edn
+│       ├── references/
+│       ├── src/
+│       └── test/
 └── shopping/
     └── package-tracker/
         ├── SKILL.md
@@ -46,6 +57,6 @@ Ask Hermes to reload its skills. See the selected skill's `README.md` and `SKILL
 
 ## Development
 
-Skill-specific commands and contribution notes live in each skill directory. Package Tracker includes unit and integration tests, linting, architecture checks and privacy guidance for its sanitized mail fixtures.
+Skill-specific commands and contribution notes live in each skill directory. Each published skill includes unit and integration tests, linting, architecture checks and privacy guidance for its sanitized fixtures.
 
 Keep private configuration, credentials, runtime mail, tracking state and generated caches outside version control. Preserve each skill's documented safety and privacy guarantees when contributing.

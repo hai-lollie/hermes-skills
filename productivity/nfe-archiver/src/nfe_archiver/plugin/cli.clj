@@ -135,9 +135,22 @@
       (println (pr-str summary))
       summary)))
 
+(defn- valid-verification-time?
+  "Require an ISO-8601 timestamp with an explicit offset."
+  [verified-at]
+  (and (string? verified-at)
+       (try
+         (java.time.OffsetDateTime/parse verified-at)
+         true
+         (catch java.time.format.DateTimeParseException _
+           false))))
+
 (defn- acknowledge-upload!
   "Archive one verified upload and remove its local PDF."
   [options settings]
+  (when-not (valid-verification-time? (:verified-at options))
+    (throw (ex-info "A valid verification timestamp is required"
+                    {:reason :invalid-verification})))
   (let [state (store/read-state! (:state-file settings))
         fiscal-id (:fiscal-id options)
         pending (get-in state [:pending fiscal-id])

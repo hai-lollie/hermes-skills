@@ -78,6 +78,15 @@
               state-file (flow/return (:state-file settings))
               local-path (flow/invoke #(-> (store/read-state! state-file)
                                            (get-in [:pending "00000000000000000000000000000000000000000000" :local-path])))
+              missing-time (flow/invoke #(try
+                                           (cli/main! {:command :ack
+                                                       :provider provider
+                                                       :settings settings
+                                                       :fiscal-id "00000000000000000000000000000000000000000000"
+                                                       :destination-confirmed true
+                                                       :size 1234})
+                                           (catch clojure.lang.ExceptionInfo exception
+                                             (ex-data exception))))
               rejected (flow/invoke #(try
                                        (cli/main! {:command :ack
                                                    :provider provider
@@ -95,6 +104,7 @@
                                                      :verified-at "2026-12-14T18:00:00-03:00"
                                                      :size 1234}))
               state (flow/invoke #(store/read-state! state-file))]
+             (match? {:reason :invalid-verification} missing-time)
              (match? {:reason :unverified-destination} rejected)
              (match? {:pending 0 :archived 1} acknowledged)
              (match? {:pending {}

@@ -16,6 +16,14 @@ clojure -X:run :command :archive :config '"/absolute/path/to/config.edn"'
 
 This command is read-only for the mailbox. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
 
+## Deliver through an injected destination
+
+`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure.
+
+```bash
+clojure -X:run :command :deliver
+```
+
 ## Acknowledge one verified upload
 
 Replace the synthetic fiscal ID, timestamp and byte count with values from the verified plan entry:
@@ -23,11 +31,12 @@ Replace the synthetic fiscal ID, timestamp and byte count with values from the v
 ```bash
 clojure -X:run :command :ack \
   :fiscal-id '"00000000000000000000000000000000000000000000"' \
+  :destination-confirmed true \
   :verified-at '"2026-12-14T18:00:00-03:00"' \
   :size 12345
 ```
 
-Acknowledgement requires a pending fiscal ID. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
+Acknowledgement requires a pending fiscal ID and destination-handler verification. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
 
 ## Development commands
 

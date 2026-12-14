@@ -10,7 +10,7 @@ Prerequisites:
 - Himalaya 3.x with a read-only configured mail account
 - Hermes with a managed browser and, for unattended upload, a Proton Drive login in the browser vault
 
-Copy this skill into your Hermes skills directory. Review `config.edn`, then place private naming and account overrides in `config.local.edn`. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
+Copy this skill into your Hermes skills directory. Review `config.edn`, then place private naming and account overrides in `config.local.edn`. The default destination is `{:type :proton-drive :root "77_NFe"}`; change `root` for another Proton Drive folder. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
 
 No schedule or lookback is installed. Define timing only in your Hermes cron configuration.
 
@@ -19,6 +19,10 @@ No schedule or lookback is installed. Define timing only in your Hermes cron con
 Run `clojure -X:run :command :archive` from the skill directory. Follow `references/browser-upload.md` for the pending plan, then acknowledge each verified destination as documented in `command.md`.
 
 Supported sources are PDF attachments, direct PDF links, and São Paulo NFS-e pages with a PDF iframe. Anti-bot challenges and pages without a direct PDF are reported separately and are not bypassed.
+
+## Destination handlers
+
+The default handler is Proton Drive with root `77_NFe`. Change `root` in `config.local.edn` for another Proton folder. Library users can pass a custom `Destination` implementation as `:destination-handler`, or select `{:type :injected :root "InjectedRoot"}` and inject `:upload!` and `:verify!` functions into `main!`. The `:deliver` command uses those effects and archives only verified documents.
 
 ## Architecture
 

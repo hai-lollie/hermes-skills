@@ -27,9 +27,15 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 4. Follow [references/browser-upload.md](references/browser-upload.md) for every pending entry.
 5. Re-run `archive` after a failure. A pending fiscal ID has one outbox entry; an archived fiscal ID does not return to the outbox. A colliding destination receives a fiscal-ID suffix rather than overwriting another invoice.
 
+## Destination dependency injection
+
+`plugin.destination/Destination` defines `remote-path`, `upload!` and `verify!`. Proton Drive is the default implementation. Its browser workflow requires explicit destination confirmation before acknowledgement.
+
+Library callers can supply `:destination-handler` with their own implementation, or configure `{:type :injected :root "InjectedRoot"}` and pass `:upload!` and `:verify!` functions to `main!`. Run `main!` with `:command :deliver` after `archive`. A document is archived only when the injected verifier returns `{:verified true}`. A prebuilt custom implementation is preferred for reusable integrations; EDN holds only the descriptor, not executable code.
+
 ## Configuration
 
-`config.edn` contains the account, mailbox, date-free query terms, archive root, runtime paths and empty naming rules. `config.local.edn` is ignored by git and overrides those settings. Runtime paths expand `${HERMES_HOME}`.
+`config.edn` contains the account, mailbox, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe"}`. Change `root` to use another Proton Drive folder. `config.local.edn` is ignored by git and overrides these settings. Runtime paths expand `${HERMES_HOME}`.
 
 Naming rules are optional:
 

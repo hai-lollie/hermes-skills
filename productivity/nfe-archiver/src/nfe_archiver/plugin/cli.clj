@@ -6,6 +6,7 @@
             [nfe-archiver.logic.archive :as archive]
             [nfe-archiver.logic.fiscal-document :as fiscal-document]
             [nfe-archiver.logic.mail-message :as mail-message]
+            [nfe-archiver.plugin.destination :as destination]
             [nfe-archiver.plugin.download :as download]
             [nfe-archiver.plugin.himalaya :as himalaya]
             [nfe-archiver.plugin.pdf :as pdf]
@@ -71,13 +72,13 @@
 
 (defn- archive-pdf!
   "Turn one downloaded PDF into a named outbox entry when fiscal."
-  [settings message pdf-path]
+  [settings handler message pdf-path]
   (when-let [document (fiscal-document/read-fiscal-document (pdf/read-pdf-text! pdf-path))]
     (let [named (mail-message/name-fiscal-document document message (:naming settings))]
       (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id
                                  :category :friendly-name])
              :local-path pdf-path
-             :remote-path (fiscal-document/archive-path (:archive-root settings) named)
+             :remote-path (destination/remote-path handler named)
              :sha256 (store/file-sha256! pdf-path)))))
 
 (defn- message-files!
@@ -96,16 +97,30 @@
             :when (not (contains? active-paths pdf-path))]
       (io/delete-file pdf-path true))))
 
+(defn- plan-challenges!
+  "Read preserved challenge references from the current private plan."
+  [settings]
+  (if (.exists (io/file (:plan-file settings)))
+    (:challenges (edn/read-string (slurp (:plan-file settings))))
+    []))
+
+(defn- write-plan!
+  "Write the current pending entries and preserved challenges."
+  [settings state challenges]
+  (spit (:plan-file settings) (pr-str {:pending (vec (vals (:pending state)))
+                                       :challenges challenges})))
+
 (defn- archive-mail!
   "Collect fiscal PDFs and persist the pending browser-upload plan."
   [options settings]
   (let [provider (or (:provider options)
                      (himalaya/himalaya-provider! (get-in settings [:mail :account])
                                                   (get-in settings [:mail :mailbox])))
+        handler (destination/destination-handler settings options)
         collected (himalaya/collect-candidates! provider (get-in settings [:mail :queries]))
         collected-files (mapv #(message-files! provider settings %) (:messages collected))
         entries (vec (mapcat (fn [{:keys [message paths]}]
-                               (keep #(archive-pdf! settings message %) paths))
+                               (keep #(archive-pdf! settings handler message %) paths))
                              collected-files))
         previous-state (store/read-state! (:state-file settings))
         state (reduce archive/record-document previous-state entries)
@@ -113,8 +128,7 @@
         errors (into (:errors collected) (mapcat :errors collected-files))]
     (store/save-state! (:state-file settings) (:tempfile settings) state)
     (clean-superseded-files! entries state)
-    (spit (:plan-file settings) (pr-str {:pending (vec (vals (:pending state)))
-                                         :challenges challenges}))
+    (write-plan! settings state challenges)
     (let [summary {:pending (count (:pending state))
                    :challenges (count challenges)
                    :errors errors}]
@@ -126,22 +140,57 @@
   [options settings]
   (let [state (store/read-state! (:state-file settings))
         fiscal-id (:fiscal-id options)
-        local-path (get-in state [:pending fiscal-id :local-path])
-        verification (cond-> {:verified-at (:verified-at options)}
-                       (:size options) (assoc :size (:size options)))
-        next-state (archive/acknowledge-document state fiscal-id verification)]
-    (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-    (when local-path (io/delete-file local-path true))
-    (let [summary {:pending (count (:pending next-state))
-                   :archived (count (:archived next-state))}]
-      (println (pr-str summary))
-      summary)))
+        pending (get-in state [:pending fiscal-id])
+        handler (destination/destination-handler settings options)
+        evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
+                        :document pending)
+        verification-result (destination/verify! handler evidence)]
+    (when-not (:verified verification-result)
+      (throw (ex-info "The destination has not verified this fiscal document"
+                      {:reason :unverified-destination})))
+    (let [local-path (:local-path pending)
+          verification (cond-> {:verified-at (:verified-at options)}
+                         (:size options) (assoc :size (:size options)))
+          next-state (archive/acknowledge-document state fiscal-id verification)]
+      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+      (write-plan! settings next-state (plan-challenges! settings))
+      (when local-path (io/delete-file local-path true))
+      (let [summary {:pending (count (:pending next-state))
+                     :archived (count (:archived next-state))}]
+        (println (pr-str summary))
+        summary))))
+
+(defn- deliver-pending!
+  "Deliver pending entries through the configured destination handler."
+  [options settings]
+  (let [handler (destination/destination-handler settings options)
+        pending (vec (vals (:pending (store/read-state! (:state-file settings)))))
+        outcomes (mapv (fn [document]
+                         (let [delivery (destination/upload! handler document)]
+                           (if (= :browser-required (:status delivery))
+                             {:status :browser-required}
+                             (do
+                               (acknowledge-upload! (assoc options
+                                                           :fiscal-id (:fiscal-id document)
+                                                           :delivery delivery)
+                                                    settings)
+                               {:status :delivered}))))
+                       pending)
+        final-state (store/read-state! (:state-file settings))
+        summary {:delivered (count (filter #(= :delivered (:status %)) outcomes))
+                 :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
+                 :pending (count (:pending final-state))
+                 :archived (count (:archived final-state))}]
+    (write-plan! settings final-state (plan-challenges! settings))
+    (println (pr-str summary))
+    summary))
 
 (defn main!
-  "Run the archive or verified-acknowledgement command."
+  "Run archive, destination delivery or verified acknowledgement."
   [{:keys [command] :as options}]
   (let [settings (or (:settings options) (load-settings! (or (:config options) "config.edn")))]
     (case command
       :archive (archive-mail! options settings)
+      :deliver (deliver-pending! options settings)
       :ack (acknowledge-upload! options settings)
-      (throw (ex-info "Unknown command. Use archive or ack." {:command command})))))
+      (throw (ex-info "Unknown command. Use archive, deliver or ack." {:command command})))))

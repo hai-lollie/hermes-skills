@@ -51,7 +51,7 @@
                            :attachment-bytes! (fn [_message _attachment]
                                                 (Files/readAllBytes (.toPath (io/file source-pdf))))}
                  settings {:mail {:queries ["nfe"]}
-                           :archive-root "77_NFe"
+                           :destination {:type :proton-drive :root "77_NFe"}
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -78,18 +78,30 @@
               state-file (flow/return (:state-file settings))
               local-path (flow/invoke #(-> (store/read-state! state-file)
                                            (get-in [:pending "00000000000000000000000000000000000000000000" :local-path])))
+              rejected (flow/invoke #(try
+                                       (cli/main! {:command :ack
+                                                   :provider provider
+                                                   :settings settings
+                                                   :fiscal-id "00000000000000000000000000000000000000000000"
+                                                   :verified-at "2026-12-14T17:59:00-03:00"
+                                                   :size 1234})
+                                       (catch clojure.lang.ExceptionInfo exception
+                                         (ex-data exception))))
               acknowledged (flow/invoke #(cli/main! {:command :ack
                                                      :provider provider
                                                      :settings settings
                                                      :fiscal-id "00000000000000000000000000000000000000000000"
+                                                     :destination-confirmed true
                                                      :verified-at "2026-12-14T18:00:00-03:00"
                                                      :size 1234}))
               state (flow/invoke #(store/read-state! state-file))]
+             (match? {:reason :unverified-destination} rejected)
              (match? {:pending 0 :archived 1} acknowledged)
              (match? {:pending {}
                       :archived {"00000000000000000000000000000000000000000000"
                                  {:verified-at "2026-12-14T18:00:00-03:00" :size 1234}}}
                      state)
+             (match? {:pending []} (store/read-state! (:plan-file settings)))
              (match? false (.exists (io/file local-path)))))
 
 (defflow two-messages-keep-their-own-friendly-names-flow
@@ -111,7 +123,7 @@
                                                 (Files/readAllBytes
                                                  (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))}
                  settings {:mail {:queries ["nfe"]}
-                           :archive-root "77_NFe"
+                           :destination {:type :proton-drive :root "77_NFe"}
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -127,4 +139,52 @@
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "MopShark"}
                                 "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
+                     state)))
+
+(defflow injected-destination-delivers-and-verifies-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-injected" (make-array FileAttribute 0)))
+                 source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
+                 envelope {:id "1"}
+                 message {:messageId "rfc-1"
+                          :subject "Mop Shark foi faturado"
+                          :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
+                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
+                           :read! (fn [_envelope] message)
+                           :attachment-bytes! (fn [_message _attachment]
+                                                (Files/readAllBytes (.toPath (io/file source-pdf))))}
+                 settings {:mail {:queries ["nfe"]}
+                           :destination {:type :injected :root "InjectedRoot"}
+                           :runtime-dir workspace
+                           :state-file (str workspace "/archive.edn")
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")
+                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+             {:workspace workspace :provider provider :settings settings}))}
+  (flow/flow "injected effects deliver and verify the pending invoice"
+             [provider (flow/get-state :provider)
+              settings (flow/get-state :settings)
+              state-file (flow/return (:state-file settings))
+              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              upload-calls (flow/invoke #(atom 0))
+              verify-calls (flow/invoke #(atom 0))
+              delivered (flow/invoke #(cli/main!
+                                       {:command :deliver
+                                        :provider provider
+                                        :settings settings
+                                        :verified-at "2026-12-14T18:00:00-03:00"
+                                        :size 1234
+                                        :upload! (fn [_document]
+                                                   (swap! upload-calls inc)
+                                                   {:status :uploaded})
+                                        :verify! (fn [_evidence]
+                                                   (swap! verify-calls inc)
+                                                   {:verified true})}))
+              state (flow/invoke #(store/read-state! state-file))]
+             (match? {:delivered 1 :browser-required 0 :pending 0 :archived 1} delivered)
+             (match? 1 @upload-calls)
+             (match? 1 @verify-calls)
+             (match? {:pending {}
+                      :archived {"00000000000000000000000000000000000000000000"
+                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
                      state)))

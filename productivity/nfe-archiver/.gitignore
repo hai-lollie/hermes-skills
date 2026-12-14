@@ -1,0 +1,7 @@
+.cpcache/
+.clj-kondo/.cache/
+.lsp/.cache/
+.metrics/
+target/
+*.local.edn
+.nrepl-port

@@ -104,6 +104,46 @@
                                                      :body sentence})))
         (str "delivery milestone in " (pr-str sentence)))))
 
+(deftest correios-return-to-sender-is-an-exception-test
+  (let [sentence "Pacote: Objeto saiu para entrega ao remetente"]
+    (is (= :exception
+           (:status (shipment/shipment-from-message
+                     locales
+                     {:subject sentence :body sentence :message-id sentence}))))))
+
+(deftest correios-unanswered-delivery-is-a-delivery-attempt-test
+  (let [sentence "Pacote: Objeto não entregue - carteiro não atendido"]
+    (is (= :delivery-attempt
+           (:status (shipment/shipment-from-message
+                     locales
+                     {:subject sentence :body sentence :message-id sentence}))))))
+
+(deftest correios-recipient-out-for-delivery-test
+  (let [sentence "Pacote: Objeto saiu para entrega ao destinatário"]
+    (is (= :out-for-delivery
+           (:status (shipment/shipment-from-message
+                     locales
+                     {:subject sentence :body sentence :message-id sentence}))))))
+
+(deftest correios-recipient-delivery-is-delivered-test
+  (let [sentence "Pacote: Objeto entregue ao destinatário"]
+    (is (= :delivered
+           (:status (shipment/shipment-from-message
+                     locales
+                     {:subject sentence :body sentence :message-id sentence}))))))
+
+(deftest correios-pending-delivery-is-not-a-delivery-attempt-test
+  (let [sentence "Pacote: Objeto ainda não entregue"]
+    (is (nil? (:status (shipment/shipment-from-message
+                        locales
+                        {:subject sentence :body sentence :message-id sentence}))))))
+
+(deftest correios-conditional-delivery-is-not-a-delivery-attempt-test
+  (let [sentence "Pacote: Caso não entregue, aguarde"]
+    (is (nil? (:status (shipment/shipment-from-message
+                        locales
+                        {:subject sentence :body sentence :message-id sentence}))))))
+
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery
              (shipment/shipment-from-message locales

@@ -4,8 +4,10 @@
  :order-id-patterns ["(?i)(?:pedido\\s*(?:n[.º°o]*|número)\\s*[:#]?\\s*|pedido\\s+#\\s*)([A-Z0-9-]{4,})"
                      "(?i)\\bpedido\\s+([A-Z][A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
  :carrier-patterns ["(?i)Transportadora\\s*[:#]?\\s*([^\\r\\n]+)"]
- :status-rules [{:status :delivered :patterns ["(?i)\\bentregue\\b"]}
+ :status-rules [{:status :delivery-attempt :patterns ["(?i)(?:objeto\\s+não\\s+entregue|carteiro\\s+não\\s+atendido)\\b"]}
+                {:status :delivered :patterns ["(?i)(?<!não\\s)\\bentregue\\b"]}
                 {:status :delivery-attempt :patterns ["(?im)^\\s*tentativa de entrega\\b|não conseguimos entregar"]}
+                {:status :exception :patterns ["(?i)saiu para entrega\\s+ao\\s+remetente\\b"]}
                 {:status :out-for-delivery :patterns ["(?i)(?:saiu para entrega|em rota de entrega)"]}
                 {:status :exception :patterns ["(?i)(?:problema na entrega|atraso)"]}
                 {:status :label-created :patterns ["(?i)etiqueta criada"]}

@@ -16,3 +16,11 @@
         naming-rules {:issuer-names {"00000000000100" "psiquiatra"}}]
     (is (= "psiquiatra"
            (:friendly-name (mail-message/name-fiscal-document document {} naming-rules))))))
+
+(deftest subject-rule-names-a-purchase-from-mail-evidence-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :issuer-id "00000000000100"}
+        message {:subject "Seu pedido de Mop Shark Steam Vapor foi faturado!"}
+        naming-rules {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}]
+    (is (= "MopShark"
+           (:friendly-name (mail-message/name-fiscal-document document message naming-rules))))))

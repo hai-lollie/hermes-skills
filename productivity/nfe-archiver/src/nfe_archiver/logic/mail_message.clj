@@ -37,6 +37,11 @@
 
 (defn name-fiscal-document
   "Apply configured friendly names to one fiscal document."
-  [document _message naming-rules]
-  (assoc document :friendly-name
-         (get-in naming-rules [:issuer-names (:issuer-id document)])))
+  [document message naming-rules]
+  (let [subject (or (:subject message) "")
+        subject-name (some (fn [{:keys [pattern] :as rule}]
+                             (when (str/includes? subject pattern) (:name rule)))
+                           (:subject-names naming-rules))]
+    (assoc document :friendly-name
+           (or (get-in naming-rules [:issuer-names (:issuer-id document)])
+               subject-name))))

@@ -34,3 +34,9 @@
        (filter fiscal-link?)
        distinct
        vec))
+
+(defn name-fiscal-document
+  "Apply configured friendly names to one fiscal document."
+  [document _message naming-rules]
+  (assoc document :friendly-name
+         (get-in naming-rules [:issuer-names (:issuer-id document)])))

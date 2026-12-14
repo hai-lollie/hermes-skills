@@ -9,3 +9,10 @@
                             "<a href=\"https://shop.example.invalid/tracking\">Track</a>")}]
     (is (= ["https://www.nfe.fazenda.gov.br/portal/consultaRecaptcha.aspx?tipoConsulta=resumo&nfe=00000000000000000000000000000000000000000000"]
            (mail-message/fiscal-links message)))))
+
+(deftest issuer-rule-names-a-recurring-medical-document-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000000000"
+                  :issuer-id "00000000000100"}
+        naming-rules {:issuer-names {"00000000000100" "psiquiatra"}}]
+    (is (= "psiquiatra"
+           (:friendly-name (mail-message/name-fiscal-document document {} naming-rules))))))

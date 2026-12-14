@@ -78,6 +78,22 @@
               state-file (flow/return (:state-file settings))
               local-path (flow/invoke #(-> (store/read-state! state-file)
                                            (get-in [:pending "00000000000000000000000000000000000000000000" :local-path])))
+              truthy-ack (flow/invoke #(try
+                                         (cli/main! {:command :ack
+                                                     :provider provider
+                                                     :settings settings
+                                                     :fiscal-id "00000000000000000000000000000000000000000000"
+                                                     :destination-confirmed true
+                                                     :verified-at "2026-12-14T17:58:00-03:00"
+                                                     :verify! (fn [_evidence] {:verified :unknown})})
+                                         (catch clojure.lang.ExceptionInfo exception
+                                           (ex-data exception))))
+              preserved-after-truthy (flow/invoke
+                                      #(let [state (store/read-state! state-file)
+                                             plan (store/read-state! (:plan-file settings))]
+                                         {:pending (count (:pending state))
+                                          :plan-pending (count (:pending plan))
+                                          :local-exists (.exists (io/file local-path))}))
               missing-time (flow/invoke #(try
                                            (cli/main! {:command :ack
                                                        :provider provider
@@ -104,6 +120,8 @@
                                                      :verified-at "2026-12-14T18:00:00-03:00"
                                                      :size 1234}))
               state (flow/invoke #(store/read-state! state-file))]
+             (match? {:reason :unverified-destination} truthy-ack)
+             (match? {:pending 1 :plan-pending 1 :local-exists true} preserved-after-truthy)
              (match? {:reason :invalid-verification} missing-time)
              (match? {:reason :unverified-destination} rejected)
              (match? {:pending 0 :archived 1} acknowledged)
@@ -178,6 +196,29 @@
               _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
               upload-calls (flow/invoke #(atom 0))
               verify-calls (flow/invoke #(atom 0))
+              local-path (flow/invoke #(get-in (store/read-state! state-file)
+                                               [:pending "00000000000000000000000000000000000000000000" :local-path]))
+              rejected-delivery (flow/invoke
+                                 #(try
+                                    (cli/main! {:command :deliver
+                                                :provider provider
+                                                :settings settings
+                                                :verified-at "2026-12-14T17:58:00-03:00"
+                                                :size 1234
+                                                :upload! (fn [_document]
+                                                           (swap! upload-calls inc)
+                                                           {:status :uploaded})
+                                                :verify! (fn [_evidence]
+                                                           (swap! verify-calls inc)
+                                                           {:verified "false"})})
+                                    (catch clojure.lang.ExceptionInfo exception
+                                      (ex-data exception))))
+              preserved-delivery (flow/invoke
+                                  #(let [state (store/read-state! state-file)
+                                         plan (store/read-state! (:plan-file settings))]
+                                     {:pending (count (:pending state))
+                                      :plan-pending (count (:pending plan))
+                                      :local-exists (.exists (io/file local-path))}))
               delivered (flow/invoke #(cli/main!
                                        {:command :deliver
                                         :provider provider
@@ -191,9 +232,11 @@
                                                    (swap! verify-calls inc)
                                                    {:verified true})}))
               state (flow/invoke #(store/read-state! state-file))]
+             (match? {:reason :unverified-destination} rejected-delivery)
+             (match? {:pending 1 :plan-pending 1 :local-exists true} preserved-delivery)
              (match? {:delivered 1 :browser-required 0 :pending 0 :archived 1} delivered)
-             (match? 1 @upload-calls)
-             (match? 1 @verify-calls)
+             (match? 2 @upload-calls)
+             (match? 2 @verify-calls)
              (match? {:pending {}
                       :archived {"00000000000000000000000000000000000000000000"
                                  {:remote-path "InjectedRoot/2026/shopping/00000000000-MopShark-nfe.pdf"}}}

@@ -182,7 +182,7 @@
                   evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
                                   :document pending)
                   verification-result (destination/verify! handler evidence)]
-              (when-not (:verified verification-result)
+              (when-not (true? (:verified verification-result))
                 (throw (ex-info "The destination has not verified this fiscal document"
                                 {:reason :unverified-destination})))
               (let [local-path (:local-path pending)

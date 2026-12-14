@@ -1,0 +1,130 @@
+(ns nfe-archiver.archive-flow-test
+  (:require [clojure.java.io :as io]
+            [nfe-archiver.plugin.cli :as cli]
+            [nfe-archiver.plugin.state-store :as store]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]
+           [org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream]
+           [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]))
+
+(defn- write-shopping-pdf!
+  "Write a synthetic DANFE PDF for the complete archive flow."
+  ([pdf-path] (write-shopping-pdf! pdf-path "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"))
+  ([pdf-path access-key]
+   (let [lines ["RECEBEMOS DE LOJA EXEMPLO LTDA OS PRODUTOS"
+                "DANFE Documento Auxiliar da Nota Fiscal Eletrônica"
+                (str "Chave de acesso " access-key)
+                "Destinatário/Remetente"
+                "Nome / Razão Social CNPJ / CPF Data de emissão"
+                "Cliente Exemplo 000.000.000-00 07/12/2026"
+                "Itens da nota fiscal"
+                "Código Descrição do produto/serviço"
+                "PROD1 Produto Exemplo"]
+         document (PDDocument.)]
+     (try
+       (.addPage document (PDPage.))
+       (with-open [content (PDPageContentStream. document (.getPage document 0))]
+         (.beginText content)
+         (.setFont content (PDType1Font. Standard14Fonts$FontName/HELVETICA) 10)
+         (.setLeading content 14)
+         (.newLineAtOffset content 40 760)
+         (doseq [line lines]
+           (.showText content line)
+           (.newLine content))
+         (.endText content))
+       (.save document (io/file pdf-path))
+       (finally (.close document)))
+     pdf-path)))
+
+(defflow attachment-to-pending-upload-and-verified-archive-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-archive" (make-array FileAttribute 0)))
+                 source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
+                 envelope {:id "1"}
+                 message {:messageId "rfc-1"
+                          :subject "Seu pedido de Mop Shark Steam Vapor foi faturado"
+                          :parts [{:id "5" :role "attachment" :mime "application/pdf" :filename "invoice.pdf"}]}
+                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
+                           :read! (fn [_envelope] message)
+                           :attachment-bytes! (fn [_message _attachment]
+                                                (Files/readAllBytes (.toPath (io/file source-pdf))))}
+                 settings {:mail {:queries ["nfe"]}
+                           :archive-root "Proton/NFe"
+                           :runtime-dir workspace
+                           :state-file (str workspace "/archive.edn")
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")
+                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+             {:workspace workspace :provider provider :settings settings}))}
+  (flow/flow "an attached DANFE becomes one durable pending upload"
+             [provider (flow/get-state :provider)
+              settings (flow/get-state :settings)
+              state-file (flow/return (:state-file settings))
+              first-run (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              second-run (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              state (flow/invoke #(store/read-state! state-file))]
+             (match? {:pending 1 :challenges 0 :errors []} first-run)
+             (match? {:pending 1 :challenges 0 :errors []} second-run)
+             (match? {:pending {"00000000000000000000000000000000000000000000"
+                                {:remote-path "Proton/NFe/2026/shopping/00000000000-MopShark-nfe.pdf"
+                                 :sha256 string?}}
+                      :archived {}}
+                     state))
+  (flow/flow "only verified acknowledgement archives and removes the local PDF"
+             [provider (flow/get-state :provider)
+              settings (flow/get-state :settings)
+              state-file (flow/return (:state-file settings))
+              local-path (flow/invoke #(-> (store/read-state! state-file)
+                                           (get-in [:pending "00000000000000000000000000000000000000000000" :local-path])))
+              acknowledged (flow/invoke #(cli/main! {:command :ack
+                                                     :provider provider
+                                                     :settings settings
+                                                     :fiscal-id "00000000000000000000000000000000000000000000"
+                                                     :verified-at "2026-12-14T18:00:00-03:00"
+                                                     :size 1234}))
+              state (flow/invoke #(store/read-state! state-file))]
+             (match? {:pending 0 :archived 1} acknowledged)
+             (match? {:pending {}
+                      :archived {"00000000000000000000000000000000000000000000"
+                                 {:verified-at "2026-12-14T18:00:00-03:00" :size 1234}}}
+                     state)
+             (match? false (.exists (io/file local-path)))))
+
+(defflow two-messages-keep-their-own-friendly-names-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-multi-archive" (make-array FileAttribute 0)))
+                 first-pdf (write-shopping-pdf! (str workspace "/first.pdf"))
+                 second-pdf (write-shopping-pdf! (str workspace "/second.pdf")
+                                                 "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0001")
+                 envelopes [{:id "1"} {:id "2"}]
+                 messages {"1" {:messageId "rfc-1"
+                                :subject "Mop Shark foi faturado"
+                                :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
+                           "2" {:messageId "rfc-2"
+                                :subject "Other Shop foi faturado"
+                                :parts [{:id "6" :role "attachment" :mime "application/pdf"}]}}
+                 provider {:search! (fn [_query _page-token] {:envelopes envelopes :nextPage nil})
+                           :read! (fn [envelope] (get messages (:id envelope)))
+                           :attachment-bytes! (fn [message _attachment]
+                                                (Files/readAllBytes
+                                                 (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))}
+                 settings {:mail {:queries ["nfe"]}
+                           :archive-root "Proton/NFe"
+                           :runtime-dir workspace
+                           :state-file (str workspace "/archive.edn")
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")
+                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}
+                                                    {:pattern "Other Shop" :name "OtherShop"}]}}]
+             {:provider provider :settings settings}))}
+  (flow/flow "each attachment inherits only its own message's naming evidence"
+             [provider (flow/get-state :provider)
+              settings (flow/get-state :settings)
+              state-file (flow/return (:state-file settings))
+              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              state (flow/invoke #(store/read-state! state-file))]
+             (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "MopShark"}
+                                "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
+                     state)))

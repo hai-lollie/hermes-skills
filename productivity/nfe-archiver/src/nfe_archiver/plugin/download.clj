@@ -38,7 +38,7 @@
                    (String. bytes StandardCharsets/UTF_8)
                    bytes)})))))
 
-(defn- save-pdf!
+(defn save-pdf!
   "Write PDF bytes beside their destination and atomically publish them."
   [destination bytes]
   (let [target (.getAbsoluteFile (io/file destination))

@@ -1,11 +1,21 @@
-(ns nfe-archiver.logic.archive)
+(ns nfe-archiver.logic.archive
+  (:require [clojure.string :as str]))
 
 (defn record-document
   "Keep one pending outbox entry for a fiscal document."
   [state {:keys [fiscal-id] :as document}]
   (if (get-in state [:archived fiscal-id])
     state
-    (update state :pending (fnil assoc {}) fiscal-id document)))
+    (let [other-documents (remove #(= fiscal-id (:fiscal-id %))
+                                  (mapcat vals [(:pending state) (:archived state)]))
+          collision? (some #(= (:remote-path document) (:remote-path %)) other-documents)
+          unique-document (if collision?
+                            (update document :remote-path
+                                    #(str/replace % #"-nfe\.pdf$"
+                                                  (str "-" (subs fiscal-id (- (count fiscal-id) 8))
+                                                       "-nfe.pdf")))
+                            document)]
+      (update state :pending (fnil assoc {}) fiscal-id unique-document))))
 
 (defn acknowledge-document
   "Mark a pending document archived after destination verification."

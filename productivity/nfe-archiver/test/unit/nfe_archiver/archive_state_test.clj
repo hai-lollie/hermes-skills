@@ -31,3 +31,13 @@
         pending (archive/record-document {} document)
         archived (archive/acknowledge-document pending (:fiscal-id document) {:verified-at "2026-12-14"})]
     (is (= archived (archive/record-document archived document)))))
+
+(deftest different-invoices-never-share-a-destination-path-test
+  (let [first-document {:fiscal-id "00000000000000000000000000000000000000000000"
+                        :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+        second-document {:fiscal-id "00000000000000000000000000000000000000000001"
+                         :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+        state (archive/record-document {} first-document)]
+    (is (= "Proton/NFe/2026/shopping/MopShark-00000001-nfe.pdf"
+           (get-in (archive/record-document state second-document)
+                   [:pending (:fiscal-id second-document) :remote-path])))))

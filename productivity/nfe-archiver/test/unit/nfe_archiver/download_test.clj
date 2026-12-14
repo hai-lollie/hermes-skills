@@ -16,3 +16,10 @@
            (download/document-response {:url "https://nfe.example.invalid/document.pdf"
                                         :content-type "application/pdf"
                                         :body pdf-bytes})))))
+
+(deftest binary-response-with-pdf-signature-is-accepted-test
+  (let [pdf-bytes (.getBytes "%PDF-1.7 fixture" java.nio.charset.StandardCharsets/UTF_8)]
+    (is (= {:kind :pdf :bytes pdf-bytes}
+           (download/document-response {:url "https://nfe.example.invalid/download"
+                                        :content-type "application/octet-stream"
+                                        :body pdf-bytes})))))

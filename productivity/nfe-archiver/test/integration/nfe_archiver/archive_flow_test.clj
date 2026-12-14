@@ -51,7 +51,7 @@
                            :attachment-bytes! (fn [_message _attachment]
                                                 (Files/readAllBytes (.toPath (io/file source-pdf))))}
                  settings {:mail {:queries ["nfe"]}
-                           :archive-root "Proton/NFe"
+                           :archive-root "77_NFe"
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -68,7 +68,7 @@
              (match? {:pending 1 :challenges 0 :errors []} first-run)
              (match? {:pending 1 :challenges 0 :errors []} second-run)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "Proton/NFe/2026/shopping/00000000000-MopShark-nfe.pdf"
+                                {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"
                                  :sha256 string?}}
                       :archived {}}
                      state))
@@ -111,7 +111,7 @@
                                                 (Files/readAllBytes
                                                  (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))}
                  settings {:mail {:queries ["nfe"]}
-                           :archive-root "Proton/NFe"
+                           :archive-root "77_NFe"
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")

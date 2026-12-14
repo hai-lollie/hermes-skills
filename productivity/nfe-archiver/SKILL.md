@@ -40,12 +40,12 @@ Naming rules are optional:
 
 Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the filename uses `NFe-` plus the first eight fiscal-ID characters. Different invoices never share a destination path.
 
-The default root is `Proton/NFe`, producing paths such as:
+The default root is `77_NFe`, producing paths such as:
 
 ```text
-Proton/NFe/2026/shopping/00000000000-MopShark-nfe.pdf
-Proton/NFe/2026/health/00000000000-Nov24-psiquiatra-nfe.pdf
-Proton/NFe/2026/health/00000000000-Dez11-therapy-nfe.pdf
+77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf
+77_NFe/2026/health/00000000000-Nov24-psiquiatra-nfe.pdf
+77_NFe/2026/health/00000000000-Dez11-therapy-nfe.pdf
 ```
 
 All identifiers above are synthetic examples.

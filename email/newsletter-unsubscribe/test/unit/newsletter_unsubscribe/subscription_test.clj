@@ -1,0 +1,49 @@
+(ns newsletter-unsubscribe.subscription-test
+  (:require [clojure.test :refer [deftest is]]
+            [matcher-combinators.test :refer [match?]]
+            [newsletter-unsubscribe.logic.subscription :as subscription]))
+
+(def ^:private locales
+  [{:locale "en-US"
+    :unsubscribe-patterns ["(?i)\\bunsubscribe\\b"]}])
+
+(deftest standard-header-supplies-an-https-unsubscribe-link-test
+  (let [message {:headers {"list-unsubscribe" (str "<mailto:leave@example.com>, "
+                                                   "<https://example.com/leave?id=42&amp;source=email>")}
+                 :body "News updates"}]
+    (is (match? {:url "https://example.com/leave?id=42&source=email"
+                 :source :list-unsubscribe}
+                (subscription/from-message locales message)))))
+
+(deftest localized-anchor-text-supplies-the-body-unsubscribe-link-test
+  (let [message {:body (str "<a href=\"https://example.com/account\">Account</a>"
+                            "<a href=\"https://example.com/sair?id=7&amp;origem=email\">Descadastrar</a>")}
+        portuguese {:locale "pt-BR" :unsubscribe-patterns ["(?i)descadastrar"]}]
+    (is (match? {:url "https://example.com/sair?id=7&origem=email" :source :body}
+                (subscription/from-message [portuguese] message)))))
+
+(deftest unsafe-or-non-https-links-are-rejected-test
+  (doseq [candidate ["http://example.com/leave"
+                     "javascript:alert(1)"
+                     "data:text/html,unsubscribe"]]
+    (is (nil? (subscription/from-message
+               locales
+               {:headers {"list-unsubscribe" (str "<" candidate ">")}
+                :body "Unsubscribe"}))
+        candidate)))
+
+(deftest plain-text-unsubscribe-link-is-extracted-near-localized-phrase-test
+  (let [message {:body (str "Account: https://example.com/account\n"
+                            "Unsubscribe: https://example.com/leave?id=plain&amp;source=email.")}]
+    (is (match? {:url "https://example.com/leave?id=plain&source=email" :source :body}
+                (subscription/from-message locales message)))))
+
+(deftest html-attributes-never-become-plain-text-unsubscribe-links-test
+  (doseq [body ["Unsubscribe <a href=\"https://example.com/account\">Account</a>"
+                "Unsubscribe <a title=\"x > y\" href=\"https://example.com/account\">Account</a>"]]
+    (is (nil? (subscription/from-message locales {:body body})))))
+
+(deftest only-real-visible-anchor-href-attributes-are-actionable-test
+  (doseq [body ["<a data-href=\"https://example.com/account\">Unsubscribe</a>"
+                "<!-- <a href=\"https://example.com/account\">Unsubscribe</a> -->"]]
+    (is (nil? (subscription/from-message locales {:body body})))))

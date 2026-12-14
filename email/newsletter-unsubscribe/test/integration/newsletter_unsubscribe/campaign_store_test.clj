@@ -1,0 +1,66 @@
+(ns newsletter-unsubscribe.campaign-store-test
+  (:require [clojure.test :refer [deftest is]]
+            [newsletter-unsubscribe.plugin.campaign-store :as store])
+  (:import [java.nio.file AtomicMoveNotSupportedException Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(defn- temporary-directory!
+  "Create an isolated store test workspace."
+  []
+  (str (Files/createTempDirectory "newsletter-store-test" (make-array FileAttribute 0))))
+
+(deftest concurrent-state-updates-are-serialized-test
+  (let [state-file (str (temporary-directory!) "/campaigns.edn")
+        update-state! (fn []
+                        (store/with-state-lock!
+                          state-file
+                          (fn []
+                            (let [state (store/read-state! state-file)]
+                              (Thread/sleep 2)
+                              (store/save-state! state-file (update state :version inc))))))]
+    (store/save-state! state-file {:version 0})
+    (let [workers (mapv (fn [_]
+                          (future (dotimes [_ 5] (update-state!))))
+                        (range 4))]
+      (run! deref workers))
+    (is (= 20 (:version (store/read-state! state-file))))))
+
+(deftest unsupported-atomic-replacement-fails-without-corruption-test
+  (let [workspace (temporary-directory!)
+        state-file (str workspace "/campaigns.edn")]
+    (store/save-state! state-file {:version 1})
+    (with-redefs [store/atomic-move! (fn [_ _]
+                                       (throw (AtomicMoveNotSupportedException.
+                                               "source" "target" "unsupported")))]
+      (is (thrown? clojure.lang.ExceptionInfo
+                   (store/save-state! state-file {:version 2}))))
+    (is (= {:version 1} (store/read-state! state-file)))
+    (is (= ["campaigns.edn"] (vec (sort (.list (java.io.File. workspace))))))))
+
+(deftest transient-mail-files-are-deterministic-and-owner-only-test
+  (let [messages-directory (str (temporary-directory!) "/messages")
+        message {:message-id "synthetic-message" :body "synthetic body"}]
+    (store/write-messages! messages-directory [message])
+    (store/write-messages! messages-directory [message])
+    (let [message-file (java.io.File. messages-directory "000000.json")
+          directory-permissions (set (map str (Files/getPosixFilePermissions
+                                               (.toPath (java.io.File. messages-directory))
+                                               (make-array java.nio.file.LinkOption 0))))
+          file-permissions (set (map str (Files/getPosixFilePermissions
+                                          (.toPath message-file)
+                                          (make-array java.nio.file.LinkOption 0))))]
+      (is (= ["000000.json"] (vec (.list (java.io.File. messages-directory)))))
+      (is (= #{"OWNER_READ" "OWNER_WRITE" "OWNER_EXECUTE"} directory-permissions))
+      (is (= #{"OWNER_READ" "OWNER_WRITE"} file-permissions)))))
+
+(deftest short-channel-writes-loop-until-the-buffer-is-complete-test
+  (let [buffer (java.nio.ByteBuffer/wrap
+                (.getBytes "abcdef" java.nio.charset.StandardCharsets/UTF_8))
+        writes (atom 0)
+        short-write! (fn [_]
+                       (.position buffer (inc (.position buffer)))
+                       (swap! writes inc)
+                       1)]
+    (store/write-fully! short-write! buffer)
+    (is (= 6 @writes))
+    (is (zero? (.remaining buffer)))))

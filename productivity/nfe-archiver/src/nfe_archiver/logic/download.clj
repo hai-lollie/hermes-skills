@@ -10,10 +10,12 @@
 (defn document-response
   "Classify one HTTP response and discover any embedded PDF link."
   [{:keys [url content-type body]}]
-  (if-let [pdf-link (when (str/includes? (or content-type "") "text/html")
-                      (iframe-pdf-link body))]
-    (let [decoded-link (-> pdf-link
-                           (str/replace "&amp;" "&")
-                           (str/replace #"#.*$" ""))]
-      {:kind :pdf-link :url (str (.resolve (URI. url) decoded-link))})
-    {:kind :unsupported}))
+  (if (str/includes? (or content-type "") "application/pdf")
+    {:kind :pdf :bytes body}
+    (if-let [pdf-link (when (str/includes? (or content-type "") "text/html")
+                        (iframe-pdf-link body))]
+      (let [decoded-link (-> pdf-link
+                             (str/replace "&amp;" "&")
+                             (str/replace #"#.*$" ""))]
+        {:kind :pdf-link :url (str (.resolve (URI. url) decoded-link))})
+      {:kind :unsupported})))

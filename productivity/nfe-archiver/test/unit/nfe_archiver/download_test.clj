@@ -9,3 +9,10 @@
     (is (= {:kind :pdf-link
             :url "https://nfe.example.invalid/contribuinte/notaprintpdf.aspx?ccm=1&nf=2&cod=SECRET"}
            (download/document-response response)))))
+
+(deftest direct-pdf-response-preserves-the-downloaded-bytes-test
+  (let [pdf-bytes (.getBytes "%PDF-1.7 fixture" java.nio.charset.StandardCharsets/UTF_8)]
+    (is (= {:kind :pdf :bytes pdf-bytes}
+           (download/document-response {:url "https://nfe.example.invalid/document.pdf"
+                                        :content-type "application/pdf"
+                                        :body pdf-bytes})))))

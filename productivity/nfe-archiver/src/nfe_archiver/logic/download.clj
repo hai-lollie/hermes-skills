@@ -2,6 +2,19 @@
   (:require [clojure.string :as str])
   (:import [java.net URI]))
 
+(defn private-address?
+  "Recognize local, private and unique-local download destinations."
+  [address]
+  (let [octets (.getAddress address)
+        unique-local-v6? (and (= 16 (alength octets))
+                              (= 0xfc (bit-and 0xfe (bit-and 0xff (aget octets 0)))))]
+    (or unique-local-v6?
+        (.isAnyLocalAddress address)
+        (.isLoopbackAddress address)
+        (.isLinkLocalAddress address)
+        (.isSiteLocalAddress address)
+        (.isMulticastAddress address))))
+
 (defn- iframe-pdf-link
   "Find the fiscal PDF iframe in an HTML response."
   [body]

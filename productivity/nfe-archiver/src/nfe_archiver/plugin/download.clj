@@ -12,11 +12,7 @@
 (defn- private-address?
   "Recognize addresses that must not be reached from untrusted email."
   [address]
-  (or (.isAnyLocalAddress address)
-      (.isLoopbackAddress address)
-      (.isLinkLocalAddress address)
-      (.isSiteLocalAddress address)
-      (.isMulticastAddress address)))
+  (document/private-address? address))
 
 (defn- validate-download-url!
   "Validate scheme, host and resolved addresses before every request."

@@ -8,6 +8,20 @@
   (upload! [handler document] "Upload one pending document or request external delivery.")
   (verify! [handler evidence] "Verify one delivered document without assuming success."))
 
+(defn delivery-status
+  "Normalize a Proton action or status into a safe delivery status."
+  [outcome]
+  (let [status (or (:status outcome)
+                   (case (:action outcome)
+                     :browser-required :browser-required
+                     :ignore :ignored
+                     :needs-review :needs-review
+                     :store :uploaded
+                     :needs-review))]
+    (if (contains? #{:uploaded :browser-required :ignored :needs-review} status)
+      status
+      :needs-review)))
+
 (defn- proton-upload!
   "Use an injected Proton upload or request the browser workflow."
   [upload-fn handler override document]
@@ -15,14 +29,7 @@
                   (upload-fn document)
                   {:action :browser-required :handler handler
                    :remote-path (:remote-path document) :override override})]
-    (assoc outcome :status
-           (or (:status outcome)
-               (case (:action outcome)
-                 :browser-required :browser-required
-                 :ignore :ignored
-                 :needs-review :needs-review
-                 :store :uploaded
-                 :needs-review)))))
+    (assoc outcome :status (delivery-status outcome))))
 
 (defn- proton-verify!
   "Use an injected verifier or require explicit browser confirmation."

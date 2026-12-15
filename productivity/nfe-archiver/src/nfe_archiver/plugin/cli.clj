@@ -205,15 +205,18 @@
   (let [handler (destination/destination-handler settings options)
         pending (vec (vals (:pending (store/read-state! (:state-file settings)))))
         outcomes (mapv (fn [document]
-                         (let [{:keys [status] :as delivery} (destination/upload! handler document)]
-                           (if (contains? #{:browser-required :ignored :needs-review} status)
-                             {:status status}
-                             (do
-                               (acknowledge-upload! (assoc options
-                                                           :fiscal-id (:fiscal-id document)
-                                                           :delivery delivery)
-                                                    settings)
-                               {:status :delivered}))))
+                         (let [delivery (destination/upload! handler document)
+                               status (destination/delivery-status delivery)]
+                           (case status
+                             :uploaded (do
+                                         (acknowledge-upload! (assoc options
+                                                                     :fiscal-id (:fiscal-id document)
+                                                                     :delivery delivery)
+                                                              settings)
+                                         {:status :delivered})
+                             :browser-required {:status :browser-required}
+                             :ignored {:status :ignored}
+                             {:status :needs-review})))
                        pending)
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))

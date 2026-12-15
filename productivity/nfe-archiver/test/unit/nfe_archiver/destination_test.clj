@@ -18,3 +18,10 @@
     (is (= {:override true} (destination/upload-policy handler)))
     (is (= :browser-required
            (:status (destination/upload! handler {:remote-path "77_NFe/2026/health/invoice.pdf"}))))))
+
+(deftest proton-upload-normalizes-unexpected-statuses-to-needs-review-test
+  (let [handler (destination/destination-handler
+                 {:destination {:type :proton-drive :root "77_NFe"}}
+                 {:upload! (fn [_document] {:status :unexpected})})]
+    (is (= :needs-review
+           (:status (destination/upload! handler {:remote-path "77_NFe/2026/health/invoice.pdf"}))))))

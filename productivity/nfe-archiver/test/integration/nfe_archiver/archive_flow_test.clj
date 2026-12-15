@@ -288,8 +288,8 @@
                                      {:fiscal-id fiscal-id
                                       :local-path local-path
                                       :remote-path (str "77_NFe/2026/health/" fiscal-id ".pdf")}))
-                                 ["browser" "ignore" "review"])
-                 settings {:destination {:type :proton-drive :root "77_NFe" :override true}
+                                 ["browser" "ignore" "review" "unknown" "failed"])
+                 settings {:destination {:type :injected :root "77_NFe" :override true}
                            :state-file state-file
                            :tempfile (str workspace "/archive.edn.tmp")
                            :plan-file (str workspace "/pending.edn")}
@@ -310,14 +310,16 @@
                                      (case (:fiscal-id document)
                                        "browser" {:action :browser-required}
                                        "ignore" {:action :ignore}
-                                       "review" {:action :needs-review}))
+                                       "review" {:action :needs-review}
+                                       "unknown" {:status :unexpected}
+                                       "failed" {:status :failed}))
                           :verify! (fn [_evidence] {:verified true})}))
               state (flow/invoke #(store/read-state! (:state-file settings)))
               plan (flow/invoke #(store/read-state! (:plan-file settings)))]
-             (match? {:delivered 0 :browser-required 1 :ignored 1 :needs-review 1
-                      :pending 3 :archived 0}
+             (match? {:delivered 0 :browser-required 1 :ignored 1 :needs-review 3
+                      :pending 5 :archived 0}
                      outcome)
-             (match? 3 (count (:pending state)))
-             (match? 3 (count (:pending plan)))
-             (match? [true true true]
+             (match? 5 (count (:pending state)))
+             (match? 5 (count (:pending plan)))
+             (match? [true true true true true]
                      (mapv #(.exists (io/file (:local-path %))) documents))))

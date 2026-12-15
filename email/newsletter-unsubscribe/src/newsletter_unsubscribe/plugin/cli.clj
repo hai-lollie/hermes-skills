@@ -12,7 +12,7 @@
   [settings options]
   (merge {:providers "providers.edn"}
          (select-keys settings [:messages-dir :state-file :lookback-days :frequency-window-days
-                                :minimum-messages-per-window])
+                                :minimum-messages-per-window :excluded-senders :onboarding-window-days])
          (select-keys options [:messages-dir :providers :at :campaign-id :report-id :action :verification-method])))
 
 (defn- current-instant!
@@ -50,9 +50,11 @@
     (fn []
       (let [messages (store/read-messages! (:messages-dir options))
             previous-state (store/read-state! (:state-file options))
-            campaigns (newsletter/campaigns locales messages (current-instant! options)
-                                            (select-keys options [:lookback-days :frequency-window-days
-                                                                  :minimum-messages-per-window]))
+            campaigns (newsletter/campaigns
+                       locales messages (current-instant! options)
+                       (select-keys options [:lookback-days :frequency-window-days
+                                             :minimum-messages-per-window :excluded-senders
+                                             :onboarding-window-days]))
             state (report/record-campaigns previous-state campaigns (current-instant! options))]
         (store/save-state! (:state-file options) state)
         (store/delete-messages! (:messages-dir options))

@@ -86,6 +86,45 @@
                   :messages [{:message-id "one"} {:message-id "two"}]}]
                 (newsletter/campaigns locales [spaced uppercase] "2026-12-14T12:00:00Z")))))
 
+(deftest configured-notification-senders-are-excluded-test
+  (doseq [sender-email ["messaging-digest-noreply@linkedin.com"
+                        "noreply-accounts@google.com"]]
+    (let [messages [(assoc-in (newsletter-message "one" "2026-12-08T12:00:00Z" "First")
+                              [:from :email] sender-email)
+                    (assoc-in (newsletter-message "two" "2026-12-12T12:00:00Z" "Second")
+                              [:from :email] sender-email)]]
+      (is (empty? (newsletter/campaigns locales messages "2026-12-14T12:00:00Z"
+                                        {:excluded-senders #{sender-email}}))
+          sender-email))))
+
+(deftest configured-sender-exclusions-match-case-insensitively-test
+  (doseq [sender-email ["news@example.com" "NEWS@EXAMPLE.COM"]]
+    (let [messages [(assoc-in (newsletter-message "one" "2026-12-08T12:00:00Z" "First")
+                              [:from :email] sender-email)
+                    (assoc-in (newsletter-message "two" "2026-12-12T12:00:00Z" "Second")
+                              [:from :email] sender-email)]]
+      (is (empty? (newsletter/campaigns locales messages "2026-12-14T12:00:00Z"
+                                        {:excluded-senders #{"NEWS@EXAMPLE.COM"}}))
+          sender-email))))
+
+(deftest onboarding-sequence-started-by-welcome-is-excluded-test
+  (let [onboarding-locales (mapv #(assoc % :onboarding-subject-patterns ["(?i)^\\s*welcome\\b"])
+                                 locales)
+        messages [(newsletter-message "welcome" "2026-12-01T12:00:00Z" "Welcome to Example")
+                  (newsletter-message "setup" "2026-12-02T12:00:00Z" "Set up your first project")
+                  (newsletter-message "tips" "2026-12-05T12:00:00Z" "Tips for your new workspace")]]
+    (is (empty? (newsletter/campaigns onboarding-locales messages "2026-12-14T12:00:00Z")))))
+
+(deftest newsletters-after-the-onboarding-window-remain-candidates-test
+  (let [onboarding-locales (mapv #(assoc % :onboarding-subject-patterns ["(?i)^\\s*welcome\\b"])
+                                 locales)
+        messages [(newsletter-message "welcome" "2026-12-01T12:00:00Z" "Welcome to Example")
+                  (newsletter-message "setup" "2026-12-02T12:00:00Z" "Set up your first project")
+                  (newsletter-message "news-one" "2026-12-20T12:00:00Z" "December news")
+                  (newsletter-message "news-two" "2026-12-22T12:00:00Z" "More December news")]]
+    (is (match? [{:messages [{:message-id "news-one"} {:message-id "news-two"}]}]
+                (newsletter/campaigns onboarding-locales messages "2026-12-28T12:00:00Z")))))
+
 (deftest blank-rfc-ids-fall-back-to-scoped-envelope-identity-test
   (let [first-message (assoc (newsletter-message "unused" "2026-12-08T12:00:00Z" "First")
                              :message-id "" :provider :gmail :mailbox "All Mail" :envelope-id "one")
@@ -133,6 +172,7 @@
   (doseq [options [{:lookback-days 0}
                    {:frequency-window-days 0}
                    {:minimum-messages-per-window 0}
-                   {:minimum-messages-per-window -1}]]
+                   {:minimum-messages-per-window -1}
+                   {:onboarding-window-days 0}]]
     (is (thrown? clojure.lang.ExceptionInfo
                  (newsletter/campaigns locales [] "2026-12-14T12:00:00Z" options)))))

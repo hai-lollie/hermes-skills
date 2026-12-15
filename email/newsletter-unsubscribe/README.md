@@ -8,6 +8,7 @@ A public-safe Hermes skill that finds frequent newsletter senders with Clojure a
 - Detects newsletters from the same sender using the configured rolling frequency window
 - Extracts HTTPS unsubscribe links from standard headers, HTML anchors and nearby plain text
 - Injects English and Brazilian Portuguese patterns from `en_us.edn` and `pt_br.edn`
+- Skips configured notification senders and bounded onboarding sequences
 - Deduplicates provider copies and skips invalid dates
 - Lists every matched email with its sender and subject
 - Keeps durable campaign and outbox state outside the source tree
@@ -46,13 +47,16 @@ For another Hermes profile, install under that profile's `$HERMES_HOME` instead.
  :lookback-days 28
  :frequency-window-days 7
  :minimum-messages-per-window 2
+ :excluded-senders #{"messaging-digest-noreply@linkedin.com"
+                     "noreply-accounts@google.com"}
+ :onboarding-window-days 14
  :locale-files ["src/newsletter_unsubscribe/en_us.edn"
                 "src/newsletter_unsubscribe/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/newsletter-unsubscribe/messages"
  :state-file "${HERMES_HOME}/newsletter-unsubscribe/campaigns.edn"}
 ```
 
-The default scan looks back 28 days and requires two messages inside a rolling seven-day window. Set `:minimum-messages-per-window` to `1` to list every newsletter inside the lookback, or change either window through a private config override.
+The default scan looks back 28 days and requires two messages inside a rolling seven-day window. Set `:minimum-messages-per-window` to `1` to list every newsletter inside the lookback, or change either window through a private config override. `:excluded-senders` skips exact canonical sender addresses. `:onboarding-window-days` bounds the onboarding sequence suppressed after a localized Welcome or Get Started subject, without hiding later newsletters from that sender. HTTP-only unsubscribe links remain rejected; the scanner never upgrades a link's scheme.
 
 Use private `*.local.edn` overrides for personal settings. Runtime JSON mail is deleted after a successful state write. Runtime directories and files use owner-only POSIX permissions. Durable state stores no mail bodies, recipients or attachments.
 

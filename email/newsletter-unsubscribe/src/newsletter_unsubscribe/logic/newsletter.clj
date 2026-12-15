@@ -7,7 +7,9 @@
 (def ^:private default-options
   {:lookback-days 28
    :frequency-window-days 7
-   :minimum-messages-per-window 2})
+   :minimum-messages-per-window 2
+   :excluded-senders #{}
+   :onboarding-window-days 14})
 
 (defn- newsletter?
   "Return true when a message carries visible unsubscribe evidence."
@@ -90,33 +92,58 @@
       str/trim
       str/lower-case))
 
+(defn- onboarding-start?
+  "Return true when a subject begins a localized onboarding sequence."
+  [locales message]
+  (some (fn [{:keys [onboarding-subject-patterns]}]
+          (some #(re-find (re-pattern %) (or (:subject message) "")) onboarding-subject-patterns))
+        locales))
+
+(defn- onboarding-message?
+  "Return true when a message belongs to a bounded onboarding sequence."
+  [locales sender-messages message onboarding-window-days]
+  (let [onboarding-window (Duration/ofDays onboarding-window-days)]
+    (some (fn [start]
+            (when (onboarding-start? locales start)
+              (let [elapsed (Duration/between (sent-at start) (sent-at message))]
+                (and (not (.isNegative elapsed))
+                     (not (pos? (.compareTo elapsed onboarding-window)))))))
+          sender-messages)))
+
 (defn campaigns
   "Group newsletter senders using the configured lookback and frequency window."
   ([locales messages reference-instant]
    (campaigns locales messages reference-instant {}))
   ([locales messages reference-instant options]
-   (let [{:keys [lookback-days frequency-window-days minimum-messages-per-window]}
+   (let [{:keys [lookback-days frequency-window-days minimum-messages-per-window excluded-senders
+                 onboarding-window-days]}
          (merge default-options options)
-         cutoff (Instant/parse reference-instant)]
+         cutoff (Instant/parse reference-instant)
+         excluded-senders (into #{} (map #(canonical-email {:from {:email %}})) excluded-senders)]
      (when-not (and (pos-int? lookback-days)
                     (pos-int? frequency-window-days)
-                    (pos-int? minimum-messages-per-window))
+                    (pos-int? minimum-messages-per-window)
+                    (pos-int? onboarding-window-days))
        (throw (ex-info "Newsletter scan options must be positive integers" {:options options})))
      (->> messages
           (deduplicate-messages)
           (filter #(and (string? (get-in % [:from :email]))
                         (not (str/blank? (get-in % [:from :email])))))
+          (remove #(contains? excluded-senders (canonical-email %)))
           (filter #(inside-lookback? cutoff % lookback-days))
           (filter (partial newsletter? locales))
           (group-by canonical-email)
           (keep (fn [[_ sender-messages]]
-                  (when (frequent-sender? sender-messages frequency-window-days minimum-messages-per-window)
-                    {:sender (assoc (:from (first sender-messages))
-                                    :email (canonical-email (first sender-messages)))
-                     :messages (mapv (fn [message]
-                                       (if-let [unsubscribe (subscription/from-message locales message)]
-                                         (assoc message :unsubscribe unsubscribe)
-                                         message))
-                                     (sort-by sent-at sender-messages))})))
+                  (let [candidate-messages
+                        (remove #(onboarding-message? locales sender-messages % onboarding-window-days)
+                                sender-messages)]
+                    (when (frequent-sender? candidate-messages frequency-window-days minimum-messages-per-window)
+                      {:sender (assoc (:from (first sender-messages))
+                                      :email (canonical-email (first sender-messages)))
+                       :messages (mapv (fn [message]
+                                         (if-let [unsubscribe (subscription/from-message locales message)]
+                                           (assoc message :unsubscribe unsubscribe)
+                                           message))
+                                       (sort-by sent-at candidate-messages))}))))
           (sort-by (comp :email :sender))
           vec))))

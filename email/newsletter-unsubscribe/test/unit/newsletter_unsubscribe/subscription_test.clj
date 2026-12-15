@@ -1,5 +1,6 @@
 (ns newsletter-unsubscribe.subscription-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is]]
             [matcher-combinators.test :refer [match?]]
             [newsletter-unsubscribe.logic.subscription :as subscription]))
 
@@ -21,6 +22,16 @@
         portuguese {:locale "pt-BR" :unsubscribe-patterns ["(?i)descadastrar"]}]
     (is (match? {:url "https://example.com/sair?id=7&origem=email" :source :body}
                 (subscription/from-message [portuguese] message)))))
+
+(deftest portuguese-no-longer-receive-wording-only-accepts-https-test
+  (let [portuguese (edn/read-string (slurp "src/newsletter_unsubscribe/pt_br.edn"))
+        body (fn [url]
+               (str "<a href=\"" url "\">Não quer mais receber nossos emails?</a>"))]
+    (is (match? {:url "https://example.com/leave" :source :body}
+                (subscription/from-message [portuguese]
+                                           {:body (body "https://example.com/leave")})))
+    (is (nil? (subscription/from-message [portuguese]
+                                         {:body (body "http://example.com/leave")})))))
 
 (deftest unsafe-or-non-https-links-are-rejected-test
   (doseq [candidate ["http://example.com/leave"

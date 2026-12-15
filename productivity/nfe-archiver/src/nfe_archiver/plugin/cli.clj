@@ -226,11 +226,17 @@
                 (let [handler (destination/destination-handler settings options)
                       evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
                                       :document pending)
-                      verification-result (destination/verify! handler evidence)]
+                      verification-result (destination/verify! handler evidence)
+                      verified-at (if-let [verification-time! (:verification-time! options)]
+                                    (verification-time!)
+                                    (:verified-at options))]
                   (when-not (true? (:verified verification-result))
                     (throw (ex-info "The destination has not verified this fiscal document"
                                     {:reason :unverified-destination})))
-                  (let [verification (cond-> {:verified-at (:verified-at options)}
+                  (when-not (valid-verification-time? verified-at)
+                    (throw (ex-info "A valid verification timestamp is required"
+                                    {:reason :invalid-verification})))
+                  (let [verification (cond-> {:verified-at verified-at}
                                        (:size options) (assoc :size (:size options)))
                         next-state (archive/acknowledge-document state fiscal-id verification)]
                     (store/save-state! (:state-file settings) (:tempfile settings) next-state)
@@ -258,7 +264,10 @@
                                :uploaded (do
                                            (acknowledge-upload! (assoc options
                                                                        :fiscal-id (:fiscal-id document)
-                                                                       :delivery (assoc delivery :document document))
+                                                                       :delivery (assoc delivery :document document)
+                                                                       :verification-time!
+                                                                       (or (:verification-time! options)
+                                                                           #(str (java.time.OffsetDateTime/now))))
                                                                 settings)
                                            {:status :delivered})
                                :browser-required {:status :browser-required}

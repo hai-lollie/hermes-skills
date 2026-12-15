@@ -25,7 +25,7 @@ clojure -X:run :command :deliver \
   :verified-at '"2026-12-14T18:00:00-03:00"'
 ```
 
-Replace `verified-at` with the current ISO-8601 timestamp, including an explicit offset. Delivery validates it before any upload.
+Replace `verified-at` with the current ISO-8601 timestamp, including an explicit offset. Delivery validates it before any upload, then captures and stores a fresh timestamp after each successful verification. The manual `ack` command preserves the operator-supplied verification timestamp.
 
 ## Acknowledge one verified upload
 

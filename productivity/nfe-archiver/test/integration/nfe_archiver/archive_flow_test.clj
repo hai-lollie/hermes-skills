@@ -332,6 +332,7 @@
                                         :provider provider
                                         :settings settings
                                         :verified-at "2026-12-14T18:00:00-03:00"
+                                        :verification-time! (fn [] "2026-12-14T18:01:00-03:00")
                                         :size 1234
                                         :upload! (fn [_document]
                                                    (swap! upload-calls inc)
@@ -349,7 +350,8 @@
              (match? 2 @verify-calls)
              (match? {:pending {}
                       :archived {"00000000000000000000000000000000000000000000"
-                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
+                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-MopShark-nfe.pdf"
+                                  :verified-at "2026-12-14T18:01:00-03:00"}}}
                      state)))
 
 (defflow malformed-pdf-does-not-poison-a-valid-sibling-flow

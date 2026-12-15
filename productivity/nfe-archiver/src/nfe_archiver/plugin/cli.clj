@@ -58,10 +58,19 @@
 (defn- attachment-files!
   "Download attached PDFs into the message's private runtime directory."
   [provider settings message]
-  (mapv (fn [attachment]
-          (let [destination (download-path! settings message (str "attachment-" (:id attachment)))]
-            (:path (download/save-pdf! destination ((:attachment-bytes! provider) message attachment)))))
-        (pdf-attachments message)))
+  (let [attempts (mapv (fn [attachment]
+                         (try
+                           (let [destination (download-path! settings message
+                                                             (str "attachment-" (:id attachment)))]
+                             {:path (:path (download/save-pdf!
+                                            destination
+                                            ((:attachment-bytes! provider) message attachment)))})
+                           (catch Exception _
+                             {:error {:message-id (:message-id message)
+                                      :reason :attachment-failed}})))
+                       (pdf-attachments message))]
+    {:paths (vec (keep :path attempts))
+     :errors (vec (keep :error attempts))}))
 
 (defn- link-files!
   "Download direct-link PDFs and keep unsupported challenges separate."
@@ -110,10 +119,12 @@
 (defn- message-files!
   "Collect attached and direct-link PDFs for one message."
   [provider settings message]
-  (let [links (link-files! settings message)]
-    (assoc links
-           :message message
-           :paths (into (attachment-files! provider settings message) (:paths links)))))
+  (let [attachments (attachment-files! provider settings message)
+        links (link-files! settings message)]
+    {:message message
+     :paths (into (:paths attachments) (:paths links))
+     :challenges (:challenges links)
+     :errors (into (:errors attachments) (:errors links))}))
 
 (defn- clean-superseded-files!
   "Delete duplicate downloads that are no longer pending uploads."
@@ -133,8 +144,10 @@
 (defn- write-plan!
   "Write the current pending entries and preserved challenges."
   [settings state challenges]
-  (spit (:plan-file settings) (pr-str {:pending (vec (vals (:pending state)))
-                                       :challenges challenges})))
+  (store/save-state! (:plan-file settings)
+                     (str (:plan-file settings) ".tmp")
+                     {:pending (vec (vals (:pending state)))
+                      :challenges challenges}))
 
 (defn- archive-mail!
   "Collect fiscal PDFs and persist the pending browser-upload plan."

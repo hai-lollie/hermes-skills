@@ -1,5 +1,6 @@
 (ns nfe-archiver.archive-flow-test
   (:require [clojure.java.io :as io]
+            [matcher-combinators.matchers :as matchers]
             [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.plugin.state-store :as store]
             [state-flow.api :as flow :refer [defflow]]
@@ -71,7 +72,11 @@
                                 {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"
                                  :override false :sha256 string?}}
                       :archived {}}
-                     state))
+                     state)
+             (match? #{"OWNER_READ" "OWNER_WRITE"}
+                     (set (map str (Files/getPosixFilePermissions
+                                    (.toPath (io/file (:plan-file settings)))
+                                    (make-array java.nio.file.LinkOption 0))))))
   (flow/flow "only verified acknowledgement archives and removes the local PDF"
              [provider (flow/get-state :provider)
               settings (flow/get-state :settings)
@@ -349,12 +354,14 @@
                  message {:messageId "rfc-1"
                           :subject "Mop Shark foi faturado"
                           :parts [{:id "good" :role "attachment" :mime "application/pdf"}
-                                  {:id "bad" :role "attachment" :mime "application/pdf"}]}
+                                  {:id "bad" :role "attachment" :mime "application/pdf"}
+                                  {:id "failed" :role "attachment" :mime "application/pdf"}]}
                  provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
                            :read! (fn [_envelope] message)
                            :attachment-bytes! (fn [_message attachment]
-                                                (if (= "bad" (:id attachment))
-                                                  (.getBytes "not a pdf" java.nio.charset.StandardCharsets/UTF_8)
+                                                (case (:id attachment)
+                                                  "bad" (.getBytes "not a pdf" java.nio.charset.StandardCharsets/UTF_8)
+                                                  "failed" (throw (ex-info "provider unavailable" {:provider :test}))
                                                   (Files/readAllBytes (.toPath (io/file source-pdf)))))}
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "77_NFe"}
@@ -371,7 +378,9 @@
               summary (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending 1 :challenges 0
-                      :errors [{:message-id "rfc-1" :reason :invalid-pdf}]}
+                      :errors (matchers/in-any-order
+                               [{:message-id "rfc-1" :reason :invalid-pdf}
+                                {:message-id "rfc-1" :reason :attachment-failed}])}
                      summary)
              (match? {:pending {"00000000000000000000000000000000000000000000"
                                 {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"}}}

@@ -40,6 +40,9 @@
     (let [temporary (Files/createTempFile parent (.getName (io/file tempfile)) ".tmp"
                                           (make-array java.nio.file.attribute.FileAttribute 0))]
       (try
+        (Files/setPosixFilePermissions
+         temporary
+         (java.nio.file.attribute.PosixFilePermissions/fromString "rw-------"))
         (spit (.toFile temporary) (pr-str state))
         (try
           (Files/move temporary (.toPath target)

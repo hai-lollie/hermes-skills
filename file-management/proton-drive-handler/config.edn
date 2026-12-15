@@ -1,0 +1,3 @@
+{:root "77_NFe"
+ :override false
+ :runtime-dir "${HERMES_HOME}/proton-drive"}

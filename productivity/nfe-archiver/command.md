@@ -18,7 +18,7 @@ This command is read-only for the mailbox. It writes downloaded PDFs beneath `ru
 
 ## Deliver through an injected destination
 
-`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure.
+`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure. `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. Only an uploaded result can enter verified acknowledgement.
 
 ```bash
 clojure -X:run :command :deliver

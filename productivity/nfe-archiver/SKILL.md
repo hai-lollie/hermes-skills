@@ -31,7 +31,7 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 
 `plugin.destination/Destination` defines `remote-path`, `upload-policy`, `upload!` and `verify!`. Proton Drive is the default implementation. Its browser workflow requires explicit destination confirmation before acknowledgement. Use `file-management/proton-drive-handler` for shared navigation, metadata, checksum and download effects.
 
-Library callers can supply `:destination-handler` with their own implementation, or configure `{:type :injected :root "InjectedRoot"}` and pass `:upload!` and `:verify!` functions to `main!`. Run `main!` with `:command :deliver` after `archive`. A document is archived only when the injected verifier returns `{:verified true}`. A prebuilt custom implementation is preferred for reusable integrations; EDN holds only the descriptor, not executable code.
+Library callers can supply `:destination-handler` with their own implementation, or configure `{:type :injected :root "InjectedRoot"}` and pass `:upload!` and `:verify!` functions to `main!`. Run `main!` with `:command :deliver` after `archive`. A document is archived only when an uploaded result is followed by literal `{:verified true}`. Proton `:action` results are normalized to `:browser-required`, `:ignored`, `:needs-review`, or `:uploaded`; the first three remain pending and preserve local files. A prebuilt custom implementation is preferred for reusable integrations; EDN holds only the descriptor, not executable code.
 
 ## Configuration
 

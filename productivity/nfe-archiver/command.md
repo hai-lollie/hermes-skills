@@ -1,0 +1,58 @@
+# NFe Archiver command reference
+
+Run commands from the skill directory. The CLI is intended for private operator logs. Raw errors can contain message identifiers or provider diagnostics, so do not paste them into chat or public cron reports. The pending plan is private and is written to `plan-file`.
+
+## Collect and prepare uploads
+
+```bash
+clojure -X:run :command :archive
+```
+
+Use an explicit configuration:
+
+```bash
+clojure -X:run :command :archive :config '"/absolute/path/to/config.edn"'
+```
+
+This command is read-only for the mailbox. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
+
+## Deliver through an injected destination
+
+`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure. `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. A checksum-matched ignore is treated as already uploaded and can archive after verification. Only an uploaded or checksum-matched result can enter verified acknowledgement.
+
+```bash
+clojure -X:run :command :deliver \
+  :verified-at '"2026-12-14T18:00:00-03:00"'
+```
+
+Replace `verified-at` with the current ISO-8601 timestamp, including an explicit offset. Delivery validates it before any upload, then captures and stores a fresh timestamp after each successful verification. The manual `ack` command preserves the operator-supplied verification timestamp.
+
+## Acknowledge one verified upload
+
+Replace the synthetic fiscal ID, SHA-256 fingerprint, destination path, timestamp and byte count with values from the verified plan entry. Copy `remote-path` exactly from that entry:
+
+```bash
+clojure -X:run :command :ack \
+  :fiscal-id '"00000000000000000000000000000000000000000000"' \
+  :sha256 '"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"' \
+  :remote-path '"77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"' \
+  :destination-confirmed true \
+  :verified-at '"2026-12-14T18:00:00-03:00"' \
+  :size 12345
+```
+
+Acknowledgement requires a pending fiscal ID, its exact SHA-256 fingerprint and destination path, a valid ISO-8601 offset verification timestamp and destination-handler verification. The fingerprint and destination must still match pending state, and the fingerprint must match the local PDF. For Proton Drive, `:destination-confirmed true` is the operator's attestation that the remote checksum was actually checked by following [the browser upload procedure](references/browser-upload.md); it is not a substitute for that check. The command moves the document to archived state and deletes its local PDF. Do not use it to bypass destination verification.
+
+## Development commands
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+clojure-lsp diagnostics --raw --filenames src,test
+for source in src/nfe_archiver/logic/*.clj src/nfe_archiver/plugin/*.clj; do
+  clojure -M:mutate "$source" --test-command "clojure -M:test" \
+    --test-roots test/unit,test/integration --no-coverage --max-workers 4 || exit 1
+done
+```
+
+Inspect every mutation survivor rather than weakening a test to hide it.

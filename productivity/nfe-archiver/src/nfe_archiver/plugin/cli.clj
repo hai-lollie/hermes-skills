@@ -1,0 +1,331 @@
+(ns nfe-archiver.plugin.cli
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.walk :as walk]
+            [nfe-archiver.logic.archive :as archive]
+            [nfe-archiver.logic.fiscal-document :as fiscal-document]
+            [nfe-archiver.logic.mail-message :as mail-message]
+            [nfe-archiver.plugin.destination :as destination]
+            [nfe-archiver.plugin.download :as download]
+            [nfe-archiver.plugin.himalaya :as himalaya]
+            [nfe-archiver.plugin.pdf :as pdf]
+            [nfe-archiver.plugin.state-store :as store])
+  (:import [java.nio.charset StandardCharsets]
+           [java.util UUID]))
+
+(defn- expand-runtime-paths
+  "Expand HERMES_HOME inside configured runtime paths."
+  [settings]
+  (let [hermes-home (or (System/getenv "HERMES_HOME")
+                        (str (System/getProperty "user.home") "/.hermes"))]
+    (walk/postwalk #(if (string? %) (str/replace % "${HERMES_HOME}" hermes-home) %) settings)))
+
+(defn- merge-settings
+  "Merge local settings without discarding nested public siblings."
+  [public-settings local-settings]
+  (merge-with (fn [public-value local-value]
+                (if (and (map? public-value) (map? local-value))
+                  (merge-settings public-value local-value)
+                  local-value))
+              public-settings local-settings))
+
+(defn- load-settings!
+  "Load public settings and an optional config.local.edn override."
+  [config-path]
+  (let [config-file (io/file config-path)
+        local-file (io/file (.getParentFile config-file) "config.local.edn")
+        public-settings (edn/read-string (slurp config-file))
+        local-settings (when (.exists local-file) (edn/read-string (slurp local-file)))]
+    (expand-runtime-paths (merge-settings public-settings local-settings))))
+
+(defn- message-directory
+  "Return a stable private runtime directory for one message."
+  [settings message]
+  (let [seed (.getBytes (:message-id message) StandardCharsets/UTF_8)]
+    (str (:runtime-dir settings) "/downloads/" (UUID/nameUUIDFromBytes seed))))
+
+(defn- pdf-attachments
+  "Select only attached PDF parts from one message."
+  [message]
+  (filter #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message)))
+
+(defn- download-path!
+  "Reserve a unique immutable PDF path for one download version."
+  [settings message prefix]
+  (str (message-directory settings message) "/" prefix "-" (UUID/randomUUID) ".pdf"))
+
+(defn- attachment-files!
+  "Download attached PDFs into the message's private runtime directory."
+  [provider settings message]
+  (let [attempts (mapv (fn [attachment]
+                         (try
+                           (let [destination (download-path! settings message
+                                                             (str "attachment-" (:id attachment)))]
+                             {:path (:path (download/save-pdf!
+                                            destination
+                                            ((:attachment-bytes! provider) message attachment)))})
+                           (catch Exception _
+                             {:error {:message-id (:message-id message)
+                                      :reason :attachment-failed}})))
+                       (pdf-attachments message))]
+    {:paths (vec (keep :path attempts))
+     :errors (vec (keep :error attempts))}))
+
+(defn- link-files!
+  "Download direct-link PDFs and keep unsupported challenges separate."
+  [settings message]
+  (let [attempts (map-indexed
+                  (fn [index link]
+                    (try
+                      {:path (:path (download/download-pdf!
+                                     link
+                                     (download-path! settings message (str "link-" index))))}
+                      (catch clojure.lang.ExceptionInfo exception
+                        (if (= :unsupported-download (:reason (ex-data exception)))
+                          {:challenge {:message-id (:message-id message) :url link}}
+                          {:error {:message-id (:message-id message)
+                                   :reason (or (:reason (ex-data exception)) :download-failed)}}))
+                      (catch Exception _
+                        {:error {:message-id (:message-id message) :reason :download-failed}})))
+                  (mail-message/fiscal-links message))]
+    {:paths (vec (keep :path attempts))
+     :challenges (vec (keep :challenge attempts))
+     :errors (vec (keep :error attempts))}))
+
+(defn- archive-pdf!
+  "Turn one downloaded PDF into a named outbox entry when fiscal."
+  [settings handler message pdf-path]
+  (when-let [document (fiscal-document/read-fiscal-document (pdf/read-pdf-text! pdf-path))]
+    (let [named (mail-message/name-fiscal-document document message (:naming settings))]
+      (merge (destination/upload-policy handler)
+             (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id
+                                        :category :friendly-name])
+                    :local-path pdf-path
+                    :remote-path (destination/remote-path handler named)
+                    :sha256 (store/file-sha256! pdf-path))))))
+
+(defn- archive-file-safely!
+  "Isolate one unreadable or non-fiscal PDF from the rest of the sweep."
+  [settings handler message pdf-path]
+  (try
+    (if-let [entry (archive-pdf! settings handler message pdf-path)]
+      {:entry entry}
+      {:delete-path pdf-path})
+    (catch Exception _
+      {:delete-path pdf-path
+       :error {:message-id (:message-id message) :reason :invalid-pdf}})))
+
+(defn- message-files!
+  "Collect attached and direct-link PDFs for one message."
+  [provider settings message]
+  (let [attachments (attachment-files! provider settings message)
+        links (link-files! settings message)]
+    {:message message
+     :paths (into (:paths attachments) (:paths links))
+     :challenges (:challenges links)
+     :errors (into (:errors attachments) (:errors links))}))
+
+(defn- clean-superseded-files!
+  "Delete duplicate downloads that are no longer pending uploads."
+  [entries state]
+  (let [active-paths (into #{} (map :local-path) (vals (:pending state)))]
+    (doseq [pdf-path (set (map :local-path entries))
+            :when (not (contains? active-paths pdf-path))]
+      (io/delete-file pdf-path true))))
+
+(defn- plan-challenges!
+  "Read preserved challenge references from the current private plan."
+  [settings]
+  (if (.exists (io/file (:plan-file settings)))
+    (:challenges (edn/read-string (slurp (:plan-file settings))))
+    []))
+
+(defn- write-plan!
+  "Write the current pending entries and preserved challenges."
+  [settings state challenges]
+  (store/save-state! (:plan-file settings)
+                     (str (:plan-file settings) ".tmp")
+                     {:pending (vec (vals (:pending state)))
+                      :challenges challenges}))
+
+(defn- archive-mail!
+  "Collect fiscal PDFs and persist the pending browser-upload plan."
+  [options settings]
+  (let [provider (or (:provider options)
+                     (himalaya/himalaya-provider! (get-in settings [:mail :account])
+                                                  (get-in settings [:mail :mailbox])))
+        handler (destination/destination-handler settings options)
+        collected (himalaya/collect-candidates! provider (get-in settings [:mail :queries]))
+        collected-files (mapv #(message-files! provider settings %) (:messages collected))
+        outcomes (vec (mapcat (fn [{:keys [message paths]}]
+                                (mapv #(archive-file-safely! settings handler message %) paths))
+                              collected-files))
+        entries (vec (keep :entry outcomes))
+        challenges (vec (mapcat :challenges collected-files))
+        errors (into (:errors collected)
+                     (concat (mapcat :errors collected-files) (keep :error outcomes)))]
+    (doseq [pdf-path (keep :delete-path outcomes)]
+      (io/delete-file pdf-path true))
+    (let [state (store/with-state-lock!
+                  (:state-file settings)
+                  (fn []
+                    (let [next-state (reduce archive/record-document
+                                             (store/read-state! (:state-file settings))
+                                             entries)]
+                      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                      (clean-superseded-files! entries next-state)
+                      (write-plan! settings next-state challenges)
+                      next-state)))
+          summary {:pending (count (:pending state))
+                   :challenges (count challenges)
+                   :errors errors}]
+      (println (pr-str summary))
+      summary)))
+
+(defn- valid-verification-time?
+  "Require an ISO-8601 timestamp with an explicit offset."
+  [verified-at]
+  (and (string? verified-at)
+       (try
+         (java.time.OffsetDateTime/parse verified-at)
+         true
+         (catch java.time.format.DateTimeParseException _
+           false))))
+
+(defn- delete-archived-pdf!
+  "Delete a committed local PDF or report incomplete cleanup."
+  [local-path]
+  (when (and local-path (.exists (io/file local-path)))
+    (try
+      (io/delete-file local-path)
+      (catch Exception exception
+        (throw (ex-info "The archived local PDF could not be deleted"
+                        {:reason :cleanup-failed} exception))))))
+
+(defn- acknowledge-upload!
+  "Archive one verified upload and remove its local PDF."
+  [options settings]
+  (when-not (valid-verification-time? (:verified-at options))
+    (throw (ex-info "A valid verification timestamp is required"
+                    {:reason :invalid-verification})))
+  (let [expected-sha256 (or (:sha256 options) (get-in options [:delivery :document :sha256]))
+        expected-remote-path (or (:remote-path options)
+                                 (get-in options [:delivery :document :remote-path]))
+        plan-error (atom nil)]
+    (when-not expected-sha256
+      (throw (ex-info "A fiscal document fingerprint is required"
+                      {:reason :missing-verification-fingerprint})))
+    (when-not expected-remote-path
+      (throw (ex-info "A fiscal document destination is required"
+                      {:reason :missing-verification-destination})))
+    (let [next-state
+          (store/with-state-lock!
+            (:state-file settings)
+            (fn []
+              (let [state (store/read-state! (:state-file settings))
+                    fiscal-id (:fiscal-id options)
+                    pending (get-in state [:pending fiscal-id])
+                    local-path (:local-path pending)]
+                (when-not (and (= expected-sha256 (:sha256 pending))
+                               (= expected-remote-path (:remote-path pending)))
+                  (throw (ex-info "The pending fiscal document version has changed"
+                                  {:reason :changed-pending-document})))
+                (when (and local-path (not= expected-sha256 (store/file-sha256! local-path)))
+                  (throw (ex-info "The pending fiscal PDF content has changed"
+                                  {:reason :changed-pending-document})))
+                (let [handler (destination/destination-handler settings options)
+                      evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
+                                      :document pending)
+                      verification-result (destination/verify! handler evidence)]
+                  (when-not (true? (:verified verification-result))
+                    (throw (ex-info "The destination has not verified this fiscal document"
+                                    {:reason :unverified-destination})))
+                  (let [verified-at (if-let [verification-time! (:verification-time! options)]
+                                      (verification-time!)
+                                      (:verified-at options))]
+                    (when-not (valid-verification-time? verified-at)
+                      (throw (ex-info "A valid verification timestamp is required"
+                                      {:reason :invalid-verification})))
+                    (let [verification (cond-> {:verified-at verified-at}
+                                         (:size options) (assoc :size (:size options)))
+                          next-state (archive/acknowledge-document state fiscal-id verification)]
+                      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                      (try
+                        (write-plan! settings next-state (plan-challenges! settings))
+                        (catch Exception _
+                          (reset! plan-error :write-failed)))
+                      (delete-archived-pdf! local-path)
+                      next-state))))))
+          summary (cond-> {:pending (count (:pending next-state))
+                           :archived (count (:archived next-state))}
+                    @plan-error (assoc :plan-error @plan-error))]
+      (println (pr-str summary))
+      summary)))
+
+(defn- deliver-pending!
+  "Deliver pending entries through the configured destination handler."
+  [options settings]
+  (when-not (valid-verification-time? (:verified-at options))
+    (throw (ex-info "A valid verification timestamp is required"
+                    {:reason :invalid-verification})))
+  (let [handler (destination/destination-handler settings options)
+        pending (vec (vals (:pending (store/read-state! (:state-file settings)))))
+        outcomes (mapv (fn [document]
+                         (try
+                           (let [delivery (destination/upload! handler document)
+                                 status (destination/delivery-status delivery)]
+                             (case status
+                               :uploaded (do
+                                           (acknowledge-upload! (assoc options
+                                                                       :fiscal-id (:fiscal-id document)
+                                                                       :delivery (assoc delivery :document document)
+                                                                       :verification-time!
+                                                                       (or (:verification-time! options)
+                                                                           #(str (java.time.OffsetDateTime/now))))
+                                                                settings)
+                                           {:status :delivered})
+                               :browser-required {:status :browser-required}
+                               :ignored {:status :ignored}
+                               {:status :needs-review}))
+                           (catch Exception exception
+                             (let [archived-document (get-in (store/read-state! (:state-file settings))
+                                                             [:archived (:fiscal-id document)])]
+                               (if (and (= (:sha256 document) (:sha256 archived-document))
+                                        (= (:remote-path document) (:remote-path archived-document)))
+                                 (try
+                                   (when (:local-path document)
+                                     (delete-archived-pdf! (:local-path document)))
+                                   {:status :delivered}
+                                   (catch Exception cleanup-exception
+                                     {:status :delivered
+                                      :cleanup-error {:reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)
+                                                      :local-path (:local-path document)}}))
+                                 {:status :needs-review
+                                  :reason (or (:reason (ex-data exception)) :delivery-failed)})))))
+                       pending)
+        final-state (store/read-state! (:state-file settings))
+        summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))
+                         :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
+                         :pending (count (:pending final-state))
+                         :archived (count (:archived final-state))}
+                  (some #(= :ignored (:status %)) outcomes)
+                  (assoc :ignored (count (filter #(= :ignored (:status %)) outcomes)))
+                  (some #(= :needs-review (:status %)) outcomes)
+                  (assoc :needs-review (count (filter #(= :needs-review (:status %)) outcomes)))
+                  (some :cleanup-error outcomes)
+                  (assoc :cleanup-failed (count (filter :cleanup-error outcomes)))
+                  (some :cleanup-error outcomes)
+                  (assoc :cleanup-errors (vec (keep :cleanup-error outcomes))))]
+    (println (pr-str summary))
+    summary))
+
+(defn main!
+  "Run archive, destination delivery or verified acknowledgement."
+  [{:keys [command] :as options}]
+  (let [settings (or (:settings options) (load-settings! (or (:config options) "config.edn")))]
+    (case command
+      :archive (archive-mail! options settings)
+      :deliver (deliver-pending! options settings)
+      :ack (acknowledge-upload! options settings)
+      (throw (ex-info "Unknown command. Use archive, deliver or ack." {:command command})))))

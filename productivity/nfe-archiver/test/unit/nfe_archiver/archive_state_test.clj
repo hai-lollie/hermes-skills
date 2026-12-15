@@ -1,0 +1,79 @@
+(ns nfe-archiver.archive-state-test
+  (:require [clojure.test :refer [deftest is]]
+            [matcher-combinators.test :refer [match?]]
+            [nfe-archiver.logic.archive :as archive]))
+
+(deftest a-fiscal-document-has-one-pending-outbox-entry-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :local-path "/runtime/health.pdf"
+                  :remote-path "Proton/NFe/2026/health/00000000000-Nov24-psiquiatra-nfe.pdf"
+                  :sha256 "abc123"}
+        state (archive/record-document {} document)]
+    (is (match? {:pending {(:fiscal-id document) document}}
+                (archive/record-document state document)))))
+
+(deftest verified-upload-moves-the-document-to-archived-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :local-path "/runtime/health.pdf"
+                  :remote-path "Proton/NFe/2026/health/invoice.pdf"
+                  :sha256 "abc123"}
+        pending (archive/record-document {} document)
+        verification {:verified-at "2026-12-14T18:00:00-03:00" :size 12345}]
+    (is (match? {:pending {}
+                 :archived {(:fiscal-id document) (merge (dissoc document :local-path) verification)}}
+                (archive/acknowledge-document pending (:fiscal-id document) verification)))))
+
+(deftest archived-document-does-not-return-to-the-outbox-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :local-path "/runtime/health.pdf"
+                  :remote-path "Proton/NFe/2026/health/invoice.pdf"
+                  :sha256 "abc123"}
+        pending (archive/record-document {} document)
+        archived (archive/acknowledge-document pending (:fiscal-id document) {:verified-at "2026-12-14"})]
+    (is (= archived (archive/record-document archived document)))))
+
+(deftest different-invoices-never-share-a-destination-path-test
+  (let [first-document {:fiscal-id "00000000000000000000000000000000000000000000"
+                        :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+        second-document {:fiscal-id "00000000000000000000000000000000000000000001"
+                         :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+        state (archive/record-document {} first-document)]
+    (is (= "Proton/NFe/2026/shopping/MopShark-00000000000000000000000000000000000000000001-nfe.pdf"
+           (get-in (archive/record-document state second-document)
+                   [:pending (:fiscal-id second-document) :remote-path])))))
+
+(deftest colliding-invoices-with-the-same-id-suffix-still-diverge-test
+  (let [documents [{:fiscal-id "00000000000000000000000000000000000000000000"
+                    :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+                   {:fiscal-id "11111111111111111111111111111111111100000001"
+                    :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}
+                   {:fiscal-id "22222222222222222222222222222222222200000001"
+                    :remote-path "Proton/NFe/2026/shopping/MopShark-nfe.pdf"}]
+        state (reduce archive/record-document {} documents)
+        third-id (:fiscal-id (last documents))]
+    (is (= (str "Proton/NFe/2026/shopping/MopShark-" third-id "-nfe.pdf")
+           (get-in state [:pending third-id :remote-path])))))
+
+(deftest suffixed-destination-is-checked-for-another-collision-test
+  (let [documents [{:fiscal-id "A" :remote-path "MopShark-nfe.pdf"}
+                   {:fiscal-id "C" :remote-path "MopShark-B-nfe.pdf"}
+                   {:fiscal-id "B" :remote-path "MopShark-nfe.pdf"}]
+        state (reduce archive/record-document {} documents)]
+    (is (= "MopShark-B-B-nfe.pdf"
+           (get-in state [:pending "B" :remote-path])))))
+
+(deftest generic-pdf-destination-collisions-always-progress-test
+  (let [documents [{:fiscal-id "A" :remote-path "invoice.pdf"}
+                   {:fiscal-id "C" :remote-path "invoice-B.pdf"}
+                   {:fiscal-id "B" :remote-path "invoice.pdf"}]
+        state (reduce archive/record-document {} documents)]
+    (is (= "invoice-B-B.pdf"
+           (get-in state [:pending "B" :remote-path])))))
+
+(deftest acknowledgement-drops-the-local-pdf-path-test
+  (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
+                  :local-path "/runtime/health.pdf"
+                  :remote-path "Proton/NFe/2026/health/invoice.pdf"}
+        pending (archive/record-document {} document)
+        archived (archive/acknowledge-document pending (:fiscal-id document) {:verified-at "2026-12-14"})]
+    (is (nil? (get-in archived [:archived (:fiscal-id document) :local-path])))))

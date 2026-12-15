@@ -24,14 +24,11 @@ Personal overrides go in `config.local.edn` beside `config.edn`; it is git-ignor
 
 ## Discover items without secrets
 
-Bare `pass-cli` commands use the CLI's default session, not this skill's. Point them at the skill's session directory (the resolved `:session-dir`, including any local override):
+`discover` runs inside the skill's own resolved session (including a `:session-dir` override) and prints only names and types, never IDs or secret fields:
 
 ```bash
-export PROTON_PASS_SESSION_DIR="${HERMES_HOME:-$HOME/.hermes}/pass-cli-session"
-clojure -X:run :command :status
-pass-cli vault list --output json
-pass-cli share list --output json
-pass-cli item list --vault-name "<vault>" --output json
+clojure -X:run :command :discover
+clojure -X:run :command :discover :vault '"<vault>"'
 ```
 
 ## Development

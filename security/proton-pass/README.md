@@ -7,7 +7,8 @@ A Hermes skill that reads credentials from Proton Pass through `pass-cli` and an
 - Keeps an isolated pass-cli session and renews it from a token stored in the local password store
 - Requires a specific audit reason, at most 300 characters, for every item read
 - Reads one field, the login's current one-time code, or only a login's website URLs
-- Types an identifier, password or one-time code into an open browser page through Chrome DevTools, after an exact origin check
+- Inserts an identifier, password or one-time code into an open browser page through Chrome DevTools, checking the origin on the very document that receives it
+- Lists vault names or one vault's item titles and types (`discover`) inside its own session
 - Prints outcomes only, never secret values
 
 It does **not** create, edit or delete Proton Pass items.
@@ -71,6 +72,9 @@ clojure -X:run :command :status
 | Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |
+| Page replaced while filling | `:devtools-error` | reload the sign-in page and retry the step |
+| Command stalls past `:timeout-ms` | `:command-timed-out` | retry later or raise `:timeout-ms` |
+| Timed-out command's processes not confirmed stopped | `:cleanup-failed` | check for leftover `pass-cli` processes before retrying |
 
 When Proton Pass is unavailable, a calling skill may fall back to its own documented sign-in path, such as Hermes's `browser_vault`, and must say so.
 
@@ -81,4 +85,4 @@ clojure -M:test
 clj-kondo --lint src test
 ```
 
-Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts a throwaway headless Chromium.
+Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback.

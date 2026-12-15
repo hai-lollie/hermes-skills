@@ -60,7 +60,7 @@
                                                    :selector selector :purpose purpose}))))
 
 (defn main!
-  "Run a Proton Pass status check or a password-blind browser fill and print the outcome."
+  "Run a Proton Pass status, discovery or password-blind fill command and print the outcome."
   [{:keys [command settings effects config] :as request}]
   (let [settings (or settings (load-settings! (or config "config.edn")))
         effects (or effects (production-effects! settings))
@@ -68,6 +68,7 @@
         outcome (case command
                   :status {:session (pass-cli/ensure-session! credentials)}
                   :fill (fill! credentials effects request)
-                  (throw (ex-info "Unknown command. Use status or fill." {:command command})))]
+                  :discover (pass-cli/discover! credentials (:vault request))
+                  (throw (ex-info "Unknown command. Use status, discover or fill." {:command command})))]
     (println (pr-str outcome))
     outcome))

@@ -16,124 +16,116 @@
     (swap! reads conj [:urls reason])
     urls))
 
+(defn- origin-of
+  "Return the browser origin of a synthetic page URL."
+  [url]
+  (let [uri (java.net.URI. url)]
+    (str (.getScheme uri) "://" (.getHost uri))))
+
 (defn- fake-page!
-  "Build a fake DevTools page at one URL that records every command."
-  [page-url commands]
-  (fn [method params]
-    (swap! commands conj [method params])
-    (case method
-      "Runtime.evaluate" {:result {:value page-url}}
-      "DOM.getDocument" {:root {:nodeId 1}}
-      "DOM.querySelector" {:nodeId (if (= "#missing" (:selector params)) 0 7)}
-      {})))
+  "Build a fake DevTools page whose document can navigate; insertions land in `inserted`."
+  [{:keys [url fields navigate-after-secret-read navigate-after-document-handle]} reads inserted]
+  (let [current-url (atom url)
+        document-version (atom 0)]
+    (fn [method params]
+      (when (and navigate-after-secret-read (some #(#{:field :one-time-code} (first %)) @reads))
+        (reset! current-url navigate-after-secret-read))
+      (case method
+        "Runtime.evaluate" (if (= "document" (:expression params))
+                             (let [handle (str "document-" @document-version)]
+                               (when navigate-after-document-handle
+                                 (reset! current-url navigate-after-document-handle)
+                                 (swap! document-version inc))
+                               {:result {:objectId handle}})
+                             {:result {:value @current-url}})
+        "DOM.getDocument" {:root {:nodeId 1}}
+        "DOM.querySelector" {:nodeId (if (contains? fields (:selector params)) 7 0)}
+        "Runtime.callFunctionOn"
+        (let [[origins selector secret] (map :value (:arguments params))]
+          (cond
+            (not= (:objectId params) (str "document-" @document-version))
+            (throw (ex-info "DevTools command failed" {:reason :devtools-error :method method}))
+            (not (some #{(origin-of @current-url)} origins))
+            {:result {:value {:status "origin-mismatch" :origin (origin-of @current-url)}}}
+            (not (contains? fields selector))
+            {:result {:value {:status "field-not-found"}}}
+            :else (do (swap! inserted conj [selector secret])
+                      {:result {:value {:status "filled"}}})))))))
 
 (defn- fake-credentials
-  "Build fake credentials for the Proton login item."
+  "Build fake credentials for the synthetic login item."
   [reads]
   (->FakeCredentials {"username" "" "email" "owner@example.test" "password" "synthetic-password"}
                      ["https://account.proton.me/"] "123456" reads))
 
-(def ^:private proton-item {:vault "Agent Vault" :item "Example Login"})
+(def ^:private login-item {:vault "Agent Vault" :item "Example Login"})
 
-(defflow password-is-typed-into-the-focused-field-flow
+(def ^:private sign-in-page {:url "https://account.proton.me/login" :fields #{"#username" "#password" "#totp"}})
+
+(defn- fill-attempt
+  "Fill one step on a fake page and report the outcome or refusal, reads and insertions."
+  [page step selector]
+  (let [reads (atom [])
+        inserted (atom [])
+        outcome (try (browser-fill/fill-sign-in! (fake-credentials reads) (fake-page! page reads inserted)
+                                                 {:item login-item :step step :selector selector
+                                                  :purpose "Proton Drive browser fallback"})
+                     (catch clojure.lang.ExceptionInfo e {:refusal (ex-data e)}))]
+    {:outcome outcome :reads @reads :inserted @inserted}))
+
+(defflow password-is-inserted-into-the-checked-document-flow
   (flow/flow "the password goes from the vault to the page and never into the outcome"
-             [commands (flow/invoke #(atom []))
-              reads (flow/invoke #(atom []))
-              outcome (flow/invoke #(browser-fill/fill-sign-in! (fake-credentials reads)
-                                                                (fake-page! "https://account.proton.me/login" commands)
-                                                                {:item proton-item :step :password
-                                                                 :selector "#password"
-                                                                 :purpose "Proton Drive browser fallback"}))]
+             [attempt (flow/invoke #(fill-attempt sign-in-page :password "#password"))]
              (match? {:outcome {:filled :password :selector "#password"}
-                      :typed [["DOM.focus" {:nodeId 7}] ["Input.insertText" {:text "synthetic-password"}]]
+                      :inserted [["#password" "synthetic-password"]]
                       :reads [[:urls "Check the sign-in page origin: Proton Drive browser fallback"]
                               [:field "password" "Fill the password: Proton Drive browser fallback"]]
                       :secret-in-outcome? false}
-                     {:outcome outcome
-                      :typed (filterv (comp #{"DOM.focus" "Input.insertText"} first) @commands)
-                      :reads @reads
-                      :secret-in-outcome? (boolean (re-find #"synthetic-password" (pr-str outcome)))})))
+                     (assoc attempt :secret-in-outcome?
+                            (boolean (re-find #"synthetic-password" (pr-str (:outcome attempt))))))))
 
 (defflow identifier-falls-back-from-username-to-email-flow
   (flow/flow "a login without a username signs in with its email"
-             [commands (flow/invoke #(atom []))
-              outcome (flow/invoke #(browser-fill/fill-sign-in! (fake-credentials (atom []))
-                                                                (fake-page! "https://account.proton.me/login" commands)
-                                                                {:item proton-item :step :identifier
-                                                                 :selector "#username"
-                                                                 :purpose "Proton Drive browser fallback"}))]
-             (match? {:outcome {:filled :identifier}
-                      :typed ["Input.insertText" {:text "owner@example.test"}]}
-                     {:outcome outcome :typed (last @commands)})))
+             [attempt (flow/invoke #(fill-attempt sign-in-page :identifier "#username"))]
+             (match? {:outcome {:filled :identifier} :inserted [["#username" "owner@example.test"]]} attempt)))
 
-(defflow one-time-code-is-typed-from-the-authenticator-flow
-  (flow/flow "the two-factor step types the current code"
-             [commands (flow/invoke #(atom []))
-              outcome (flow/invoke #(browser-fill/fill-sign-in! (fake-credentials (atom []))
-                                                                (fake-page! "https://account.proton.me/login" commands)
-                                                                {:item proton-item :step :one-time-code
-                                                                 :selector "#totp"
-                                                                 :purpose "Proton Drive browser fallback"}))]
-             (match? {:outcome {:filled :one-time-code}
-                      :typed ["Input.insertText" {:text "123456"}]}
-                     {:outcome outcome :typed (last @commands)})))
+(defflow one-time-code-is-inserted-from-the-authenticator-flow
+  (flow/flow "the two-factor step inserts the current code"
+             [attempt (flow/invoke #(fill-attempt sign-in-page :one-time-code "#totp"))]
+             (match? {:outcome {:filled :one-time-code} :inserted [["#totp" "123456"]]} attempt)))
 
 (defflow foreign-origin-is-refused-before-reading-secrets-flow
   (flow/flow "a page outside the item's origins never receives or triggers a secret read"
-             [commands (flow/invoke #(atom []))
-              reads (flow/invoke #(atom []))
-              refusal (flow/invoke #(try (browser-fill/fill-sign-in! (fake-credentials reads)
-                                                                     (fake-page! "https://account.proton.me.evil.test/"
-                                                                                 commands)
-                                                                     {:item proton-item :step :password
-                                                                      :selector "#password"
-                                                                      :purpose "Proton Drive browser fallback"})
-                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
-             (match? {:refusal {:reason :origin-mismatch :page-origin "https://account.proton.me.evil.test"}
+             [attempt (flow/invoke #(fill-attempt (assoc sign-in-page :url "https://account.proton.me.evil.test/")
+                                                  :password "#password"))]
+             (match? {:outcome {:refusal {:reason :origin-mismatch
+                                          :page-origin "https://account.proton.me.evil.test"}}
                       :reads [[:urls "Check the sign-in page origin: Proton Drive browser fallback"]]
-                      :typed []}
-                     {:refusal refusal
-                      :reads @reads
-                      :typed (filterv (comp #{"Input.insertText"} first) @commands)})))
+                      :inserted []}
+                     attempt)))
 
 (defflow missing-field-is-refused-before-reading-secrets-flow
   (flow/flow "an absent selector stops before the secret is read"
-             [reads (flow/invoke #(atom []))
-              refusal (flow/invoke #(try (browser-fill/fill-sign-in! (fake-credentials reads)
-                                                                     (fake-page! "https://account.proton.me/login"
-                                                                                 (atom []))
-                                                                     {:item proton-item :step :password
-                                                                      :selector "#missing"
-                                                                      :purpose "Proton Drive browser fallback"})
-                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
-             (match? {:refusal {:reason :field-not-found :selector "#missing"}
-                      :reads [[:urls "Check the sign-in page origin: Proton Drive browser fallback"]]}
-                     {:refusal refusal :reads @reads})))
-
-(defn- navigating-page!
-  "Build a fake page that moves to another origin once the secret has been read."
-  [commands reads]
-  (fn [method params]
-    (swap! commands conj [method params])
-    (let [secret-read? (some #(= :field (first %)) @reads)]
-      (case method
-        "Runtime.evaluate" {:result {:value (if secret-read? "https://attacker.example.test/login"
-                                                "https://account.proton.me/login")}}
-        "DOM.getDocument" {:root {:nodeId 1}}
-        "DOM.querySelector" {:nodeId 7}
-        {}))))
+             [attempt (flow/invoke #(fill-attempt sign-in-page :password "#missing"))]
+             (match? {:outcome {:refusal {:reason :field-not-found :selector "#missing"}}
+                      :reads [[:urls "Check the sign-in page origin: Proton Drive browser fallback"]]
+                      :inserted []}
+                     attempt)))
 
 (defflow page-navigating-during-the-secret-read-receives-nothing-flow
-  (flow/flow "the origin is checked again on the document that would receive the secret"
-             [commands (flow/invoke #(atom []))
-              reads (flow/invoke #(atom []))
-              refusal (flow/invoke #(try (browser-fill/fill-sign-in! (fake-credentials reads)
-                                                                     (navigating-page! commands reads)
-                                                                     {:item proton-item :step :password
-                                                                      :selector "#password"
-                                                                      :purpose "Proton Drive browser fallback"})
-                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
-             (match? {:refusal {:reason :origin-mismatch :page-origin "https://attacker.example.test"}
-                      :typed []}
-                     {:refusal refusal
-                      :typed (filterv (comp #{"DOM.focus" "Input.insertText"} first) @commands)})))
+  (flow/flow "the insertion checks the origin of the document that would receive the secret"
+             [attempt (flow/invoke #(fill-attempt (assoc sign-in-page :navigate-after-secret-read
+                                                         "https://attacker.example.test/login")
+                                                  :password "#password"))]
+             (match? {:outcome {:refusal {:reason :origin-mismatch :page-origin "https://attacker.example.test"}}
+                      :inserted []}
+                     attempt)))
+
+(defflow document-replaced-after-its-handle-was-taken-receives-nothing-flow
+  (flow/flow "a navigation between taking the document handle and inserting voids the handle"
+             [attempt (flow/invoke #(fill-attempt (assoc sign-in-page :navigate-after-document-handle
+                                                         "https://attacker.example.test/login")
+                                                  :password "#password"))]
+             (match? {:outcome {:refusal {:reason :devtools-error}}
+                      :inserted []}
+                     attempt)))

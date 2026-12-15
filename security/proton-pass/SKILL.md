@@ -50,12 +50,12 @@ Steps are `:identifier` (username, falling back to email), `:password` and `:one
 2. refuses with `:origin-mismatch` unless that page shares an exact origin with one of the item's URLs (default ports are implicit);
 3. refuses with `:field-not-found` before reading any secret when the selector matches nothing;
 4. reads the secret with a specific `PROTON_PASS_AGENT_REASON`;
-5. checks the origin again on the current document, refusing if the page navigated during the read, then focuses the field and types the secret through DevTools.
+5. inserts the secret with one page function bound to the current document object: it re-checks that document's origin, finds the field, focuses it and inserts the text in a single task, so a navigation can neither interleave nor redirect the secret (a replaced document voids the handle and the call fails).
 
 Submit with a coordinate click and verify navigation yourself. A CAPTCHA or human verification is the user's to solve.
 
 ## Reading items for other tools
 
-Library callers build credentials with `proton-pass.plugin.pass-cli/pass-cli` and call `field!`, `one-time-code!` or `login-urls!` with a reason. `field!` returns nil for an empty field (pass-cli's `Field does not exist`), so callers can fall back, for example from username to email. Every reason must be specific and at most 300 characters. For manual discovery without secrets, use the skill's session: set `PROTON_PASS_SESSION_DIR` to the resolved `:session-dir` first, then run `pass-cli vault list --output json`, `pass-cli share list --output json` or `pass-cli item list --vault-name "<vault>" --output json` (see [command.md](command.md)).
+Library callers build credentials with `proton-pass.plugin.pass-cli/pass-cli` and call `field!`, `one-time-code!` or `login-urls!` with a reason. `field!` returns nil for an empty field (pass-cli's `Field does not exist`), so callers can fall back, for example from username to email. Every reason must be specific and at most 300 characters. For discovery without secrets, run `clojure -X:run :command :discover` (vault names) or add `:vault '"<vault>"'` (item titles and types). It uses the skill's resolved session, so it honours a `:session-dir` override, unlike bare `pass-cli` commands.
 
 See [README.md](README.md) for configuration and fallbacks and [command.md](command.md) for exact commands.

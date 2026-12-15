@@ -1,0 +1,24 @@
+{
+  "items": [
+    {
+      "id": "SYNTHETIC-ITEM-ID",
+      "share_id": "SYNTHETIC-SHARE-ID",
+      "vault_id": "SYNTHETIC-VAULT-ID",
+      "state": "Active",
+      "create_time": "2026-01-01T00:00:00",
+      "modify_time": "2026-01-01T00:00:00",
+      "title": "Example Login",
+      "item_type": "login"
+    },
+    {
+      "id": "SYNTHETIC-ITEM-ID-2",
+      "share_id": "SYNTHETIC-SHARE-ID",
+      "vault_id": "SYNTHETIC-VAULT-ID",
+      "state": "Active",
+      "create_time": "2026-01-01T00:00:00",
+      "modify_time": "2026-01-01T00:00:00",
+      "title": "Example Note",
+      "item_type": "note"
+    }
+  ]
+}

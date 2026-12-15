@@ -32,6 +32,16 @@
   [item-view]
   (vec (get-in item-view ["item" "content" "content" "Login" "urls"])))
 
+(defn vault-names
+  "Select only the vault names from pass-cli's JSON vault list."
+  [vault-list]
+  (mapv #(get % "name") (get vault-list "vaults")))
+
+(defn item-summaries
+  "Select only item titles and types from pass-cli's JSON item list."
+  [item-list]
+  (mapv (fn [item] {:title (get item "title") :type (get item "item_type")}) (get item-list "items")))
+
 (defn access-reason
   "Return a trimmed audit reason, refusing blank or over-long explanations."
   [reason max-length]

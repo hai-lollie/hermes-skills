@@ -48,7 +48,7 @@
   ([browser-command port-attempts]
    (let [profile-dir (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0)))
          browser (.start (ProcessBuilder. [browser-command "--headless=new" "--no-first-run" "--disable-breakpad"
-                                           "--disable-crash-reporter"
+                                           "--disable-crash-reporter" "--password-store=basic"
                                            "--remote-debugging-port=0" (str "--user-data-dir=" profile-dir)
                                            sign-in-page]))]
      (try

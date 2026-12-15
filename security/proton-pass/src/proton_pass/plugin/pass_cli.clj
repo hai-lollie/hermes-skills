@@ -85,3 +85,20 @@
   "Build pass-cli credentials from settings and injected command effects."
   [settings effects]
   (->PassCli settings effects))
+
+(defn- listing!
+  "Run one listing command in the active session and parse its JSON output."
+  [credentials arguments]
+  (ensure-session! credentials)
+  (let [{:keys [exit out]} (run-pass-cli! credentials arguments {})]
+    (when-not (zero? exit)
+      (throw (ex-info "Proton Pass could not list the requested entries" {:reason :listing-unavailable :exit exit})))
+    (json/read-str out)))
+
+(defn discover!
+  "List vault names, or one vault's item titles and types, without reading any secret."
+  [credentials vault]
+  (if vault
+    {:vault vault
+     :items (access/item-summaries (listing! credentials ["item" "list" "--vault-name" vault "--output" "json"]))}
+    {:vaults (access/vault-names (listing! credentials ["vault" "list" "--output" "json"]))}))

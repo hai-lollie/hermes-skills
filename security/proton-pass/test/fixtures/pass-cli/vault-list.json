@@ -1,0 +1,14 @@
+{
+  "vaults": [
+    {
+      "name": "Agent Vault",
+      "vault_id": "SYNTHETIC-VAULT-ID",
+      "share_id": "SYNTHETIC-SHARE-ID"
+    },
+    {
+      "name": "Shared",
+      "vault_id": "SYNTHETIC-VAULT-ID-2",
+      "share_id": "SYNTHETIC-SHARE-ID-2"
+    }
+  ]
+}

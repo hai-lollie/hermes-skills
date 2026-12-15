@@ -31,15 +31,17 @@
              (match? {:session :active} outcome)))
 
 (defn- fake-proton-page
-  "Build a fake DevTools page showing the Proton sign-in form that records commands."
+  "Build a fake DevTools page showing the sign-in form that records commands."
   [typed]
-  (fn [method _params]
+  (fn [method params]
     (swap! typed conj method)
     (case method
-      "Runtime.evaluate" {:result {:value "https://account.proton.me/login"}}
+      "Runtime.evaluate" (if (= "document" (:expression params))
+                           {:result {:objectId "document-0"}}
+                           {:result {:value "https://account.proton.me/login"}})
       "DOM.getDocument" {:root {:nodeId 1}}
       "DOM.querySelector" {:nodeId 7}
-      {})))
+      "Runtime.callFunctionOn" {:result {:value {:status "filled"}}})))
 
 (defflow fill-types-into-the-page-at-the-requested-origin-flow
   (flow/flow "fill opens the page at the requested origin and reports only the step"
@@ -59,7 +61,7 @@
                                                             (work (fake-proton-page typed)))}}))]
              (match? {:outcome {:filled :password :selector "#password"}
                       :chosen [true false]
-                      :last-command "Input.insertText"}
+                      :last-command "Runtime.callFunctionOn"}
                      {:outcome outcome :chosen @chosen :last-command (last @typed)})))
 
 (defflow local-config-deep-merges-and-expands-hermes-home-flow
@@ -78,3 +80,39 @@
                                             (str (System/getProperty "user.home") "/.hermes"))
                                         "/pass-cli-session")}
                      loaded)))
+
+(defn- discovery-answer
+  "Answer like an active pass-cli session listing synthetic vaults and items."
+  [calls]
+  (fn [{[command subcommand] :arguments :as request}]
+    (swap! calls conj request)
+    (case [command subcommand]
+      ["info" nil] {:exit 0 :out (fixture "info.json") :err ""}
+      ["vault" "list"] {:exit 0 :out (fixture "vault-list.json") :err ""}
+      ["item" "list"] {:exit 0 :out (fixture "item-list.json") :err ""})))
+
+(defflow discover-lists-vault-names-in-the-skill-session-flow
+  (flow/flow "discovery runs in the configured session and returns only vault names"
+             [calls (flow/invoke #(atom []))
+              outcome (flow/invoke #(cli/main! {:command :discover
+                                                :settings (assoc settings :session-dir "/tmp/override-session")
+                                                :effects {:run-command! (discovery-answer calls)}}))]
+             (match? {:outcome {:vaults ["Agent Vault" "Shared"]}
+                      :sessions #{"/tmp/override-session"}
+                      :ids-leaked? false}
+                     {:outcome outcome
+                      :sessions (set (map #(get-in % [:environment "PROTON_PASS_SESSION_DIR"]) @calls))
+                      :ids-leaked? (boolean (re-find #"SYNTHETIC" (pr-str outcome)))})))
+
+(defflow discover-lists-item-titles-and-types-of-one-vault-flow
+  (flow/flow "discovery of one vault returns item titles and types, never ids or secrets"
+             [calls (flow/invoke #(atom []))
+              outcome (flow/invoke #(cli/main! {:command :discover :vault "Agent Vault" :settings settings
+                                                :effects {:run-command! (discovery-answer calls)}}))]
+             (match? {:outcome {:vault "Agent Vault"
+                                :items [{:title "Example Login" :type "login"} {:title "Example Note" :type "note"}]}
+                      :request ["item" "list" "--vault-name" "Agent Vault" "--output" "json"]
+                      :ids-leaked? false}
+                     {:outcome outcome
+                      :request (:arguments (last @calls))
+                      :ids-leaked? (boolean (re-find #"SYNTHETIC" (pr-str outcome)))})))

@@ -66,7 +66,8 @@
               outcome (flow/invoke #(drive/upload-file! handler local-path "2026/shopping/invoice.pdf"))]
              (match? {:action :store :stored {:exists? true :size 3}} outcome)
              (match? [[:ensure "Invoices/2026/shopping"]
-                      [:store local-path "Invoices/2026/shopping/invoice.pdf"]]
+                      [:store #(and (not= local-path %) (.endsWith ^String % "/invoice.pdf"))
+                       "Invoices/2026/shopping/invoice.pdf"]]
                      @events)))
 
 (defflow list-files-uses-the-configured-root-flow
@@ -150,3 +151,31 @@
              [refusal (flow/invoke #(try (drive/handler {:override false} {})
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:reason :missing-root} refusal)))
+
+(defflow upload-stores-the-exact-bytes-that-were-fingerprinted-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive-store" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "a local file changed after hashing cannot reach Drive under the earlier checksum"
+             [local-path (flow/get-state :local-path)
+              stored (flow/invoke #(atom nil))
+              outcome (flow/invoke
+                       #(drive/upload-file!
+                         (drive/handler {:root "Invoices" :override false}
+                                        {:remote-metadata! (fn [_remote-path]
+                                                             (spit local-path "xyz")
+                                                             {:exists? false})
+                                         :store! (fn [stored-path _remote-path]
+                                                   (reset! stored {:path stored-path
+                                                                   :content (slurp stored-path)
+                                                                   :sha256 (drive/file-sha256! stored-path)})
+                                                   {:verified true})})
+                         local-path "2026/invoice.pdf"))]
+             (match? {:stored-content "abc"
+                      :fingerprints-match? true
+                      :snapshot-removed? true}
+                     {:stored-content (:content @stored)
+                      :fingerprints-match? (= (:sha256 @stored) (:local-sha256 outcome))
+                      :snapshot-removed? (not (.exists (java.io.File. ^String (:path @stored))))})))

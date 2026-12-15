@@ -69,16 +69,25 @@
       (handler/file-sha256! (download-into! settings run-command! cli-path (str workspace "/remote-copy")))
       (finally (remove-workspace! workspace)))))
 
+(defn- folder-present!
+  "Tell whether a Drive path holds a folder, refusing when a file occupies it."
+  [settings run-command! cli-path relative-path]
+  (when-let [node (node! settings run-command! cli-path)]
+    (when-not (= :folder (:type (drive-cli/node-metadata node)))
+      (throw (ex-info "A file occupies the Drive folder path" {:reason :folder-conflict :path relative-path})))
+    true))
+
 (defn- ensure-folders!
-  "Create each absent folder of a Drive path, parent first."
+  "Create each absent folder of a Drive path, parent first, refusing files in the way."
   [{:keys [remote-prefix] :as settings} run-command! folder-path]
   (doseq [segments (rest (reductions conj [] (str/split folder-path #"/")))
-          :let [cli-path (drive-cli/cli-path remote-prefix (str/join "/" segments))]
-          :when (nil? (node! settings run-command! cli-path))]
+          :let [relative-path (str/join "/" segments)
+                cli-path (drive-cli/cli-path remote-prefix relative-path)]
+          :when (not (folder-present! settings run-command! cli-path relative-path))]
     (run-drive! settings run-command!
                 ["filesystem" "create-folder" "--json"
                  (drive-cli/cli-path remote-prefix (str/join "/" (butlast segments))) (last segments)])
-    (when-not (node! settings run-command! cli-path)
+    (when-not (folder-present! settings run-command! cli-path relative-path)
       (throw (ex-info "Proton Drive folder was not created" {:reason :folder-unverified :path folder-path}))))
   {:action :created-or-present :path folder-path})
 
@@ -115,8 +124,10 @@
    :remote-metadata! (fn [remote-path]
                        (let [cli-path (drive-cli/cli-path remote-prefix remote-path)]
                          (if-let [node (node! settings run-command! cli-path)]
-                           (assoc (drive-cli/node-metadata node)
-                                  :sha256 (when override (remote-sha256! settings run-command! cli-path)))
+                           (let [metadata (drive-cli/node-metadata node)]
+                             (if (and override (= :file (:type metadata)))
+                               (assoc metadata :sha256 (remote-sha256! settings run-command! cli-path))
+                               metadata))
                            {:exists? false})))
    :store! (fn [local-path remote-path] (store! settings run-command! local-path remote-path))
    :download! (fn [remote-path local-path]

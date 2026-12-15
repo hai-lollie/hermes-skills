@@ -7,7 +7,7 @@ A Hermes skill that lists, uploads, downloads and verifies files in Proton Drive
 - Validates Drive paths under a configured root folder
 - Lists folders, creates missing folders, uploads, downloads and reads PDF text
 - Applies a duplicate policy before any write: skip existing files, or compare SHA-256 and replace only different content
-- Verifies every upload by its exact remote name and plaintext size before reporting success
+- Uploads an owner-only snapshot of the file it fingerprinted, then verifies the exact remote name and plaintext size before reporting success
 - Falls back to an explicit browser plan, never a silent success, when the Drive CLI is unavailable
 
 ## Requirements
@@ -97,6 +97,7 @@ From Clojure, inject your own dependencies:
 | Browser sign-in, Proton Pass ready | `proton-pass` `fill` for identifier, password and one-time code | nothing |
 | Browser sign-in, Proton Pass unavailable | Hermes `browser_vault` item for `https://account.proton.me` | say that the vault fallback was used |
 | Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
+| A file sits where a folder belongs | `:folder-conflict` refusal | rename or move the remote file; nothing is created over it |
 | CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |
 
 ## Develop

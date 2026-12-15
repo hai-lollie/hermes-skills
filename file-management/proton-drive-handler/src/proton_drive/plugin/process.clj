@@ -1,21 +1,29 @@
 (ns proton-drive.plugin.process
-  (:require [babashka.process :as process]))
+  (:require [babashka.process :as process])
+  (:import [java.util.concurrent TimeUnit]))
+
+(def ^:private group-exit-wait-ms 5000)
+
+(defn- stop-process-group!
+  "Forcibly kill a command's whole process group and wait for its leader to exit."
+  [running]
+  (let [^Process leader (:proc running)]
+    (process/shell {:continue true :out :string :err :string} "kill" "-KILL" "--" (str "-" (.pid leader)))
+    (.waitFor leader group-exit-wait-ms TimeUnit/MILLISECONDS)))
 
 (defn- run-with-deadline!
-  "Run one command with extra environment and stop it after the deadline."
+  "Run one command in its own session and stop its whole group after the deadline."
   [command-line environment timeout-ms]
-  (let [running (process/process {:cmd command-line :extra-env environment :in "" :out :string :err :string})
-        finished (deref running timeout-ms ::timed-out)]
+  (let [running (process/process {:cmd (into ["setsid"] command-line)
+                                  :extra-env environment :in "" :out :string :err :string})
+        finished (deref (future @running) timeout-ms ::timed-out)]
     (when (= ::timed-out finished)
-      (process/destroy-tree running)
+      (stop-process-group! running)
       (throw (ex-info "Command timed out" {:reason :command-timed-out :timeout-ms timeout-ms})))
     (select-keys finished [:exit :out :err])))
 
 (defn command-runner!
-  "Build a runner for one executable, reporting a missing binary as exit 127."
+  "Build a runner for one executable; a missing binary reports exit 127 like a shell."
   [command timeout-ms]
   (fn [{:keys [arguments environment]}]
-    (try
-      (run-with-deadline! (into [command] arguments) environment timeout-ms)
-      (catch java.io.IOException _
-        {:exit 127 :out "" :err (str command ": command not found")}))))
+    (run-with-deadline! (into [command] arguments) environment timeout-ms)))

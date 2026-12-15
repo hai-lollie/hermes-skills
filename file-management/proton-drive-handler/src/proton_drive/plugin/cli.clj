@@ -10,7 +10,8 @@
 (def ^:private default-settings
   {:override false
    :effects-provider :drive-cli
-   :drive-cli {:command "proton-drive" :credentials-store "pass" :remote-prefix "/my-files" :timeout-ms 600000}})
+   :drive-cli {:command "proton-drive" :credentials-store "pass" :remote-prefix "/my-files" :timeout-ms 600000}
+   :sign-in {:provider :proton-pass}})
 
 (defn- deep-merge
   "Merge nested maps so an override keeps the sibling keys it does not name."

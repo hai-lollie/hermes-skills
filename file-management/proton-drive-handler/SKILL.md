@@ -45,10 +45,10 @@ Order: injected `effects` map, then the Drive CLI, then an explicit `browser-req
 
 ## Upload procedure
 
-1. Compute the local SHA-256 fingerprint.
-2. Read remote existence, size and, under `override true`, the remote SHA-256.
+1. Copy the local file into an owner-only snapshot and compute that snapshot's SHA-256 fingerprint, so later edits to the source cannot reach Drive under the earlier checksum.
+2. Read remote existence, size and, under `override true` for files, the remote SHA-256.
 3. Call `upload-decision`.
-4. For `store`, ensure parent folders, stage the file under its planned name and upload it.
+4. For `store`, ensure parent folders (a file in a folder's place is refused as `:folder-conflict`), stage the snapshot under its planned name and upload it.
 5. Verify the exact remote name and plaintext size (`activeRevision.claimedSize`). A transfer summary alone is never success; a skipped or mismatched upload is refused as `:upload-unverified`.
 6. For `browser-required`, sign in with Proton Pass and follow [references/browser-effects.md](references/browser-effects.md).
 

@@ -4,6 +4,8 @@
             [proton-drive.logic.paths :as paths]
             [proton-drive.logic.upload-policy :as upload-policy])
   (:import [java.math BigInteger]
+           [java.nio.file Files StandardCopyOption]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.security MessageDigest]))
 
 (defprotocol DriveHandler
@@ -27,37 +29,65 @@
             (recur (.read input buffer))))))
     (format "%064x" (BigInteger. 1 (.digest digest)))))
 
+(defn- private-snapshot!
+  "Copy a local file under its own name into an owner-only directory."
+  [local-path]
+  (let [owner-only (PosixFilePermissions/fromString "rwx------")
+        snapshot-dir (Files/createTempDirectory "proton-drive-snapshot"
+                                                (into-array FileAttribute
+                                                            [(PosixFilePermissions/asFileAttribute owner-only)]))
+        snapshot (.resolve snapshot-dir (.getName (io/file local-path)))]
+    (Files/copy (.toPath (io/file local-path)) snapshot (make-array StandardCopyOption 0))
+    (str snapshot)))
+
+(defn- remove-snapshot!
+  "Delete a snapshot file and its private directory."
+  [snapshot-path]
+  (let [snapshot (io/file snapshot-path)]
+    (io/delete-file snapshot true)
+    (io/delete-file (.getParentFile snapshot) true)))
+
+(defn- policy-upload!
+  "Fingerprint a snapshot, apply the duplicate policy and store that same snapshot."
+  [override effects snapshot-path remote-path folder-path]
+  (let [local-sha256 (file-sha256! snapshot-path)
+        remote-metadata ((:remote-metadata! effects) remote-path)
+        decision (upload-policy/upload-decision
+                  (assoc remote-metadata
+                         :remote-exists? (:exists? remote-metadata)
+                         :override override
+                         :local-sha256 local-sha256
+                         :remote-sha256 (:sha256 remote-metadata)))]
+    (if (= :store (:action decision))
+      (if-let [store! (:store! effects)]
+        (do
+          (when-let [ensure-folders! (:ensure-folders! effects)]
+            (ensure-folders! folder-path))
+          (assoc decision :local-sha256 local-sha256 :stored (store! snapshot-path remote-path)))
+        {:action :browser-required
+         :remote-path remote-path
+         :local-sha256 local-sha256
+         :override override})
+      (assoc decision :local-sha256 local-sha256))))
+
 (defn- browser-upload!
-  "Apply the duplicate policy and invoke an injected storage effect."
+  "Apply the duplicate policy and invoke an injected storage effect on a private snapshot."
   [root override effects local-path relative-path]
   (let [remote-path (paths/join-path root relative-path)
-        folder-path (str/join "/" (remove str/blank? [root (.getParent (io/file relative-path))]))
-        local-sha256 (file-sha256! local-path)]
+        folder-path (str/join "/" (remove str/blank? [root (.getParent (io/file relative-path))]))]
     (if-not (:remote-metadata! effects)
       {:action :browser-required
        :local-path local-path
        :remote-path remote-path
-       :local-sha256 local-sha256
+       :local-sha256 (file-sha256! local-path)
        :override override}
-      (let [remote-metadata ((:remote-metadata! effects) remote-path)
-            decision (upload-policy/upload-decision
-                      (assoc remote-metadata
-                             :remote-exists? (:exists? remote-metadata)
-                             :override override
-                             :local-sha256 local-sha256
-                             :remote-sha256 (:sha256 remote-metadata)))]
-        (if (= :store (:action decision))
-          (if-let [store! (:store! effects)]
-            (do
-              (when-let [ensure-folders! (:ensure-folders! effects)]
-                (ensure-folders! folder-path))
-              (assoc decision :local-sha256 local-sha256 :stored (store! local-path remote-path)))
-            {:action :browser-required
-             :local-path local-path
-             :remote-path remote-path
-             :local-sha256 local-sha256
-             :override override})
-          (assoc decision :local-sha256 local-sha256))))))
+      (let [snapshot-path (private-snapshot! local-path)]
+        (try
+          (let [outcome (policy-upload! override effects snapshot-path remote-path folder-path)]
+            (if (= :browser-required (:action outcome))
+              (assoc outcome :local-path local-path)
+              outcome))
+          (finally (remove-snapshot! snapshot-path)))))))
 
 (defrecord ProtonDriveHandler [root override effects]
   DriveHandler

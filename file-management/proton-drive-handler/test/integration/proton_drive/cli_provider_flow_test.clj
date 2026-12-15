@@ -77,6 +77,15 @@
                       :calls []}
                      {:outcome outcome :calls @calls})))
 
+(defflow browser-plan-names-proton-pass-without-explicit-sign-in-settings-flow
+  {:init local-invoice!}
+  (flow/flow "settings without a :sign-in map still name the default Proton Pass sign-in"
+             [local-path (flow/get-state :local-path)
+              outcome (flow/invoke #(cli/main! {:command :upload
+                                                :settings {:root "Invoices" :effects-provider :browser}
+                                                :local-path local-path :remote-path "2026/invoice.pdf"}))]
+             (match? {:action :browser-required :sign-in {:provider :proton-pass}} outcome)))
+
 (defflow drive-cli-is-the-default-when-settings-name-no-provider-flow
   {:init local-invoice!}
   (flow/flow "settings without a provider still upload through the Drive CLI with its standard options"

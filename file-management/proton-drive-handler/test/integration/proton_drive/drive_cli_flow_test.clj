@@ -67,6 +67,34 @@
                                              (.toPath (java.io.File. staging-dir))
                                              (make-array java.nio.file.LinkOption 0))))})))
 
+(defflow file-in-place-of-a-folder-is-a-conflict-flow
+  (flow/flow "a file where a folder belongs is refused instead of reported as an existing folder"
+             [drive (flow/invoke #(fake-drive/drive-with {"/my-files/Invoices" {:type :folder}
+                                                          "/my-files/Invoices/2026" {:type :file :content "abc"}}))
+              calls (flow/invoke #(atom []))
+              effects (flow/return (drive-cli/drive-cli-effects! (assoc cli-settings :override false)
+                                                                 (fake-drive/fake-drive-runner! drive calls)))
+              refusal (flow/invoke #(try ((:ensure-folders! effects) "Invoices/2026")
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :folder-conflict :path "Invoices/2026"}
+                      :creations []}
+                     {:refusal refusal
+                      :creations (filterv #(= "create-folder" (second %)) @calls)})))
+
+(defflow folder-metadata-skips-the-checksum-download-flow
+  (flow/flow "override true reads a folder's metadata without downloading it to hash"
+             [drive (flow/invoke #(fake-drive/drive-with {"/my-files/Invoices" {:type :folder}}))
+              calls (flow/invoke #(atom []))
+              effects (flow/return (drive-cli/drive-cli-effects! (assoc cli-settings :override true)
+                                                                 (fake-drive/fake-drive-runner! drive calls)))
+              metadata (flow/invoke #((:remote-metadata! effects) "Invoices"))]
+             (match? {:metadata {:exists? true :type :folder :name "Invoices"}
+                      :has-sha256? false
+                      :downloads []}
+                     {:metadata metadata
+                      :has-sha256? (contains? metadata :sha256)
+                      :downloads (filterv #(= "download" (second %)) @calls)})))
+
 (defflow existing-file-is-ignored-without-uploading-flow
   {:init #(local-invoice! "abcd")}
   (flow/flow "override false leaves an existing remote file untouched"

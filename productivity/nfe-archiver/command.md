@@ -26,7 +26,7 @@ clojure -X:run :command :deliver
 
 ## Acknowledge one verified upload
 
-Replace the synthetic fiscal ID, SHA-256 fingerprint, timestamp and byte count with values from the verified plan entry:
+Replace the synthetic fiscal ID, SHA-256 fingerprint, destination path, timestamp and byte count with values from the verified plan entry. Copy `remote-path` exactly from that entry:
 
 ```bash
 clojure -X:run :command :ack \

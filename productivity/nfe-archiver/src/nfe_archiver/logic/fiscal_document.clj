@@ -1,17 +1,41 @@
 (ns nfe-archiver.logic.fiscal-document
   (:require [clojure.string :as str]))
 
+(defn- text-after-label
+  "Return text after the first exact field label."
+  [text label]
+  (when (and text label)
+    (when-let [label-index (str/index-of text label)]
+      (subs text (+ label-index (count label))))))
+
+(defn- match-after-label
+  "Return the full field match after one label."
+  [text label field-pattern]
+  (when-let [remaining (text-after-label text label)]
+    (re-find field-pattern remaining)))
+
+(defn- field-after-label
+  "Read the first captured field after one label."
+  [text label field-pattern]
+  (some-> (match-after-label text label field-pattern) second))
+
 (defn read-fiscal-document
   "Read archive metadata from one fiscal document's extracted text."
   [pdf-text]
   (let [normalized (str/replace pdf-text #"\s+" " ")
+        tax-id-pattern #"(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})"
+        cnpj-pattern #"(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})"
+        date-pattern #"(\d{2})/(\d{2})/(\d{4})"
         [_ access-key] (re-find #"(\d{44}|\d{4}(?: \d{4}){10})" normalized)
         [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
-        [_ danfe-issuer] (re-find #"Inscrição Estadual\s+CNPJ / CPF.{0,160}?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ nfse-issuer] (re-find #"PRESTADOR DE SERVIÇOS\s+CPF/CNPJ:.{0,160}?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ danfe-recipient] (re-find #"Destinatário/Remetente.{0,160}?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ nfse-recipient] (re-find #"TOMADOR DE SERVIÇOS.{0,160}?CPF/CNPJ:.{0,160}?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ day month year] (re-find #"(?:Data de emissão|Data e Hora de Emissão).{0,160}?(\d{2})/(\d{2})/(\d{4})" normalized)
+        danfe-issuer (field-after-label normalized "Inscrição Estadual" cnpj-pattern)
+        nfse-issuer (some-> (text-after-label normalized "PRESTADOR DE SERVIÇOS")
+                            (field-after-label "CPF/CNPJ:" cnpj-pattern))
+        danfe-recipient (field-after-label normalized "Destinatário/Remetente" tax-id-pattern)
+        nfse-recipient (some-> (text-after-label normalized "TOMADOR DE SERVIÇOS")
+                               (field-after-label "CPF/CNPJ:" tax-id-pattern))
+        [_ day month year] (or (match-after-label normalized "Data de emissão" date-pattern)
+                               (match-after-label normalized "Data e Hora de Emissão" date-pattern))
         issued-on (when year (str/join "-" [year month day]))
         category (if (re-find #"(?i)consulta médica|serviços médicos|medicina e biomedicina|psiquiatr|psicoterap"
                               (str/lower-case normalized))

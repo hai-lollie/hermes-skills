@@ -56,6 +56,16 @@
     (is (= "00000000000100" (:recipient-id (fiscal-document/read-fiscal-document cnpj-danfe))))
     (is (= "00000000000100" (:recipient-id (fiscal-document/read-fiscal-document cnpj-nfse))))))
 
+(deftest long-danfe-recipient-layout-gap-is-accepted-test
+  (let [text (str "DANFE Documento Auxiliar "
+                  "Chave de acesso 00000000000000000000000000000000000000000000 "
+                  "Destinatário/Remetente "
+                  (apply str (repeat 100 "layout "))
+                  "Cliente Exemplo 000.000.000-00 "
+                  "Data de emissão 07/12/2026 Itens da nota fiscal")]
+    (is (= "00000000000"
+           (:recipient-id (fiscal-document/read-fiscal-document text))))))
+
 (deftest medical-nfse-supplies-health-metadata-and-service-date-test
   (let [medical-nfse (str "PREFEITURA DO MUNICIPIO DE EXEMPLO "
                           "Data e Hora de Emissão 24/11/2026 12:14:13 "

@@ -1,3 +1,3 @@
-:destination {:type :proton-drive :root "77_NFe" :override false}
+{:destination {:type :proton-drive :root "77_NFe" :override false}
  :naming {:issuer-names {"00000000000100" "psiquiatra"}
           :subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}

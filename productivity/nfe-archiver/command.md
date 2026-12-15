@@ -1,6 +1,6 @@
 # NFe Archiver command reference
 
-Run commands from the skill directory. The CLI prints counts and machine-safe errors only. The pending plan is private and is written to `plan-file`.
+Run commands from the skill directory. The CLI is intended for private operator logs. Raw errors can contain message identifiers or provider diagnostics, so do not paste them into chat or public cron reports. The pending plan is private and is written to `plan-file`.
 
 ## Collect and prepare uploads
 
@@ -32,12 +32,13 @@ Replace the synthetic fiscal ID, SHA-256 fingerprint, timestamp and byte count w
 clojure -X:run :command :ack \
   :fiscal-id '"00000000000000000000000000000000000000000000"' \
   :sha256 '"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"' \
+  :remote-path '"77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"' \
   :destination-confirmed true \
   :verified-at '"2026-12-14T18:00:00-03:00"' \
   :size 12345
 ```
 
-Acknowledgement requires a pending fiscal ID, its exact SHA-256 fingerprint, a valid ISO-8601 offset verification timestamp and destination-handler verification. The fingerprint must still match both pending state and the local PDF. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
+Acknowledgement requires a pending fiscal ID, its exact SHA-256 fingerprint and destination path, a valid ISO-8601 offset verification timestamp and destination-handler verification. The fingerprint and destination must still match pending state, and the fingerprint must match the local PDF. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
 
 ## Development commands
 

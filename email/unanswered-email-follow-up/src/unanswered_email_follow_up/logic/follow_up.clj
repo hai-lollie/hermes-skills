@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.logic.follow-up
-  (:require [clojure.string :as str])
+  (:require [clojure.string :as str]
+            [unanswered-email-follow-up.logic.mail :as mail])
   (:import [java.time Duration Instant]
            [org.jsoup Jsoup]))
 
@@ -34,9 +35,10 @@
   "Exclude automated senders, newsletters, and transactional messages."
   [locales {:keys [from body headers subject]}]
   (let [sender (get-in from [:email])
-        visible-text (.text (Jsoup/parse (or body "")))]
+        visible-text (.text (Jsoup/parse (or body "")))
+        auto-submitted (some-> (get headers "auto-submitted") str str/trim str/lower-case)]
     (or (contains? headers "list-unsubscribe")
-        (contains? headers "auto-submitted")
+        (and auto-submitted (not= "no" auto-submitted))
         (some (fn [{:keys [automated-sender-patterns automated-content-patterns
                            transactional-subject-patterns]}]
                 (or (and (string? sender)
@@ -79,7 +81,8 @@
   "Select a direct request or the first visible sentence, up to 240 chars."
   [locales body]
   (let [lines (remove #(str/starts-with? (str/trim %) ">")
-                      (str/split-lines (.wholeText (Jsoup/parse (or body "")))))
+                      (str/split-lines (mail/redact-email-addresses
+                                        (.wholeText (Jsoup/parse (or body ""))))))
         sentences (->> lines
                        (mapcat #(re-seq #"[^.!?]+[.!?]?" %))
                        (map #(-> % (str/replace #"\s+" " ") str/trim))
@@ -208,11 +211,12 @@
      (when-not (pos-int? unanswered-after-days)
        (throw (ex-info "Unanswered cutoff must be a positive integer" {:options options})))
      (->> messages
-          (filter #(not (automated? locales %)))
+
           (thread-groups)
           (keep (fn [[_ thread-messages]]
                   (let [latest (last (sort-by sent-at thread-messages))]
-                    (when (and (= :incoming (:direction latest))
+                    (when (and (and (not (automated? locales latest))
+                                    (= :incoming (:direction latest)))
                                (older-than-cutoff? cutoff latest unanswered-after-days)
                                (or (direct-request? locales (:body latest))
                                    (some #(= :outgoing (:direction %)) thread-messages)))

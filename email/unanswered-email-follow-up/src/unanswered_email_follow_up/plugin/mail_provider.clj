@@ -47,19 +47,38 @@
                   substitutions))
         command))
 
+(defn- abort-command!
+  "Destroy a provider process and cancel output readers promptly."
+  [child stdout stderr]
+  (process/destroy-tree child {:force true})
+  (.close (:out child))
+  (.close (:err child))
+  (future-cancel stdout)
+  (future-cancel stderr)
+  (deref child 5000 ::reaped)
+  nil)
+
 (defn- command-output!
-  "Run one provider command with a bounded wait and process-tree cleanup."
+  "Bound provider process exit and output collection with one deadline."
   [command timeout-ms]
-  (let [child (apply process/process {:out :string :err :string} command)
-        completed (deref child timeout-ms ::timeout)]
+  (let [deadline (+ (System/nanoTime) (* timeout-ms 1000000))
+        child (apply process/process {:out :pipe :err :pipe} command)
+        stdout (future (slurp (:out child)))
+        stderr (future (slurp (:err child)))
+        remaining-ms (fn [] (max 1 (long (/ (- deadline (System/nanoTime)) 1000000))))
+        completed (deref child (remaining-ms) ::timeout)]
     (when (= ::timeout completed)
-      (process/destroy-tree child {:force true})
-      (deref child 5000 ::reaped)
+      (abort-command! child stdout stderr)
       (throw (ex-info "Mail provider command timed out" {:timeout-ms timeout-ms})))
-    (when-not (zero? (:exit completed))
-      (throw (ex-info "Mail provider command failed"
-                      {:exit (:exit completed) :stderr (:err completed)})))
-    (:out completed)))
+    (let [out (deref stdout (remaining-ms) ::timeout)
+          err (deref stderr (remaining-ms) ::timeout)]
+      (when (or (= ::timeout out) (= ::timeout err))
+        (abort-command! child stdout stderr)
+        (throw (ex-info "Mail provider output timed out" {:timeout-ms timeout-ms})))
+      (when-not (zero? (:exit completed))
+        (throw (ex-info "Mail provider command failed"
+                        {:exit (:exit completed) :stderr err})))
+      out)))
 
 (defn- command-json!
   "Run a provider command and decode its JSON standard output."

@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.logic.mail
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str])
+  (:import [java.time Instant]))
 
 (defn- normalized-headers
   "Keep only follow-up headers and normalize their names."
@@ -20,6 +21,16 @@
                   (when canonical [canonical header-value]))))
         headers))
 
+(defn- header-value
+  "Find a provider header by case-insensitive keyword or string name."
+  [headers wanted]
+  (some (fn [[header-name value]]
+          (when (= wanted (str/lower-case (if (keyword? header-name)
+                                            (name header-name)
+                                            (str header-name))))
+            value))
+        headers))
+
 (defn- message-body
   "Choose the first nonblank HTML, text, or fallback body in that order."
   [message]
@@ -34,13 +45,19 @@
           str/trim
           str/lower-case))
 
+(defn redact-email-addresses
+  "Replace complete email addresses before any public truncation."
+  [value]
+  (str/replace (str (or value ""))
+               #"(?i)\b[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}\b"
+               "[redacted-email]"))
+
 (defn redact-private-text
   "Redact email addresses and normalize one bounded public text field."
   [value]
   (let [text (-> (str (or value ""))
                  (str/replace #"[\p{Cc}\p{Cf}]" " ")
-                 (str/replace #"(?i)\b[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z]{2,}\b"
-                              "[redacted-email]")
+                 (redact-email-addresses)
                  (str/replace #"\s+" " ")
                  str/trim)]
     (if (> (count text) 240)
@@ -57,6 +74,17 @@
       (contains? owned sender-email) :outgoing
       :else :incoming)))
 
+(defn- first-valid-timestamp
+  "Return the first value that parses as an Instant, or nil."
+  [values]
+  (some (fn [value]
+          (try
+            (when value
+              (Instant/parse value)
+              value)
+            (catch Exception _ nil)))
+        values))
+
 (defn normalize-message
   "Shape provider mail into the follow-up detector's normalized contract."
   [provider envelope message own-addresses]
@@ -69,10 +97,11 @@
      :message-id (or (:messageId message) (:message-id message))
      :thread-id (or (:threadId message) (:thread-id message)
                     (:threadId envelope) (:thread-id envelope))
-     :references (or (:references message) (:references headers))
+     :references (or (:references message) (header-value headers "references"))
      :in-reply-to (or (:inReplyTo message) (:in-reply-to message)
-                      (:inReplyTo headers) (:in-reply-to headers))
-     :sent-at (or (:date message) (:sent-at message) (:date envelope) (:sent-at envelope))
+                      (header-value headers "in-reply-to"))
+     :sent-at (first-valid-timestamp [(:date message) (:sent-at message)
+                                      (:date envelope) (:sent-at envelope)])
      :direction (direction sender own-addresses)
      :from sender
      :to (or (:to message) [])

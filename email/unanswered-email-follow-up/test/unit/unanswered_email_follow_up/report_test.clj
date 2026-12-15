@@ -63,8 +63,16 @@
         incomplete (report/record-follow-ups (assoc reported :coverage coverage) []
                                              "2026-12-15T08:00:00Z")]
     (is (= original-candidates (get-in incomplete [:pending :follow-up :candidates])))
-    (is (= "2026-12-14T08:00:00Z" (get-in incomplete [:pending :follow-up :report-id])))
+    (is (= "2026-12-15T08:00:00Z" (get-in incomplete [:pending :follow-up :report-id])))
     (is (= coverage (get-in incomplete [:pending :follow-up :coverage])))))
+
+(deftest unchanged-public-coverage-keeps-the-current-report-id-test
+  (let [coverage {:complete? false :errors [{:provider :gmail :error "read failed"}]}
+        first-state (report/record-follow-ups {:coverage coverage} [] "2026-12-14T08:00:00Z")
+        second-state (report/record-follow-ups (assoc first-state :coverage coverage) []
+                                               "2026-12-15T08:00:00Z")]
+    (is (= "2026-12-14T08:00:00Z"
+           (get-in second-state [:pending :follow-up :report-id])))))
 
 (deftest failed-empty-sweep-still-creates-a-visible-coverage-report-test
   (let [coverage {:complete? false

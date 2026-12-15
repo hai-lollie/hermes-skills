@@ -123,6 +123,31 @@
     (is (= 2 (count (follow-up/candidates locales [first-incoming second-incoming]
                                           "2026-12-14T12:00:00Z"))))))
 
+(deftest auto-submitted-no-remains-eligible-but-automated-values-do-not-test
+  (let [base (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                      "Could you send the report?")]
+    (is (= 1 (count (follow-up/candidates locales
+                                          [(assoc-in base [:headers "auto-submitted"] "no")]
+                                          "2026-12-14T12:00:00Z"))))
+    (is (empty? (follow-up/candidates locales
+                                      [(assoc-in base [:headers "auto-submitted"] "auto-generated")]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest outgoing-automated-looking-reply-still-clears-the-thread-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "Could you send the report?")
+        outgoing (message "outgoing" "thread-1" :outgoing "2026-12-10T12:00:00Z"
+                          "Here is the report. Do not reply")
+        automation-locales (assoc-in locales [0 :automated-content-patterns] ["(?i)do not reply"])]
+    (is (empty? (follow-up/candidates automation-locales [incoming outgoing]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest address-redaction-precedes-summary-sentence-splitting-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "Could you reply to owner@example.com?")]
+    (is (match? [{:summary "Could you reply to [redacted-email]?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
 (deftest subject-and-participants-fallback-joins-only-the-same-conversation-test
   (let [outgoing (assoc (message nil nil :outgoing "2026-12-01T12:00:00Z"
                                  "Could you review this?")

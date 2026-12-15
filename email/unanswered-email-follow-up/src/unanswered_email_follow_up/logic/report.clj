@@ -62,7 +62,11 @@
         threads (into {} (map (fn [candidate] [(:thread-id candidate) candidate]) snapshots))
         next-report (cond
                       incomplete? (if existing-report
-                                    (assoc existing-report :candidates snapshots :coverage coverage)
+                                    (let [refreshed (assoc existing-report :candidates snapshots :coverage coverage)]
+                                      (if (= (public-report {:follow-up existing-report})
+                                             (public-report {:follow-up refreshed}))
+                                        refreshed
+                                        (assoc refreshed :report-id scanned-at :created-at scanned-at)))
                                     {:report-id scanned-at
                                      :candidates []
                                      :created-at scanned-at

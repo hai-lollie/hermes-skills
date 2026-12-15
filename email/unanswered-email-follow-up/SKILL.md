@@ -29,20 +29,19 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 1. Read `providers.edn`, using a private override with `own-addresses` configured.
 2. Run `:fetch` once to collect command-backed providers and initialize every MCP provider as pending coverage.
 3. For every `:mcp` provider, call its configured search and read tools.
-   - Search with `query: ["date:90d" "-in:trash -in:spam -in:drafts"]`, `sort: "newest-first"`, `page-size: 50`.
+   - Search with `query: ["date:<lookback-days>d" "-in:trash -in:spam -in:drafts"]`, `sort: "newest-first"`, `page-size: 50`, deriving the date filter from `config.edn` instead of hardcoding it.
    - Follow `nextPage` until exhausted, up to 500 envelopes per provider. If the cap is reached or a provider fails, report the coverage gap rather than claiming a complete sweep.
-   - After each MCP provider, resolve its pending coverage with `:record-coverage`. Use `:errors []` only after complete collection; otherwise supply sanitized errors, including pagination caps. Until this command runs, scan and deliver remain visibly incomplete.
+   - After each MCP provider, resolve its pending coverage with `:record-coverage`, passing the `:collection-id` returned by that fetch. Do not write directly into the message directory. Write an owner-only JSON array to a private file, then use `:stage` with the provider ID, current collection ID, and `:messages-file`; staging holds the state lock, rejects stale generations, normalizes messages, and appends them. Use `:errors []` only after complete collection; otherwise supply sanitized errors, including pagination caps. Until this command runs, scan and deliver remain visibly incomplete.
    - Treat hits as candidates only. Read each selected message immediately without changing flags. Search by subject again when needed to complete an older thread, including Sent mail.
    - Never reuse numeric IMAP IDs across sweeps or separate searches. Persist the RFC `messageId` when available and keep envelope IDs scoped by provider and mailbox.
-   - Secure staging before writing any body:
+   - Secure the private input file before writing any body:
 
      ```bash
      umask 077
-     install -d -m 0700 /path/to/messages-dir
-     install -m 0600 /dev/null /path/to/messages-dir/000000.json
+     install -m 0600 /dev/null /path/to/mcp-messages.local.json
      ```
 
-     Only then write normalized JSON. Subsequent files use the next deterministic name.
+     Write the provider's message array into that file, then call `:stage`. The command owns generation-directory writes and cleanup; never hand-write `000000.json` or other files into the generation directory.
    - Write one JSON object per message with this shape:
 
      ```json
@@ -68,7 +67,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 
    - Omit raw headers, attachments, and unrelated headers. Direction is computed from `own-addresses`, never from message content.
 4. Run `:scan`. It writes state under JVM and inter-process locks using owner-only files and complete fsynced atomic replacement, then deletes transient JSON only after success.
-5. Run `:deliver`. It prints the pending report as EDN without acknowledging transport delivery. If it is empty, finish `[SILENT]`. A coverage-only report with zero candidates is not empty: report the provider failures and do not claim a complete empty sweep.
+5. Run `:deliver`. It prints the pending report as EDN without acknowledging transport delivery. If it is empty, finish `[SILENT]`. A coverage-only report with zero candidates is not empty: report the provider failures and do not claim a complete empty sweep. Whenever coverage is incomplete, label every preserved candidate as not revalidated, even when candidates exist; an owner reply may have made it stale.
 6. Read the owner-only durable state directly when drafting from private `:reply-context`; never print that field. The delivered report intentionally contains only opaque thread IDs, subject, summary, language, and public coverage summaries. Compose each reply from the private context and matching locale, without canned commitments.
    - The subject and a one-line summary in the email language.
    - A concise reply suggestion in the email language, tailored to the thread and free of invented commitments.
@@ -77,7 +76,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 
 ## Install or update the cron schedules
 
-1. Run `:schedules`. The default returns Monday and Thursday at 08:00 in `America/Sao_Paulo`.
+1. Run `:schedules`. Read weekdays, times, and timezone from `config.edn`; the default is Monday and Thursday at 08:00 in `America/Sao_Paulo`, not a fixed requirement in the operator text.
 2. List existing follow-up jobs with `cronjob_manage(action="list")`. Edit matching jobs rather than duplicating them.
 3. Create one enabled job per returned schedule with `skills: ["unanswered-email-follow-up"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
 4. Use this prompt:

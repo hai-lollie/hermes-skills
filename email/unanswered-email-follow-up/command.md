@@ -15,29 +15,35 @@ The default `:command` is `:scan`.
 ## Fetch command-backed providers
 
 ```bash
-clojure -X:run :command :fetch
+clojure -X:run :command :fetch :config '"/path/to/config.local.edn"'
 ```
 
 Use private provider and configuration overrides with EDN string values:
 
 ```bash
-clojure -X:run :command :fetch :providers '"/path/to/providers.local.edn"'
+clojure -X:run :command :fetch :config '"/path/to/config.local.edn"' :providers '"/path/to/providers.local.edn"'
 clojure -X:run :command :scan :config '"/path/to/config.local.edn"'
 ```
 
-MCP providers are read by the Hermes agent with the configured search and read tools. They are not subprocesses. `:fetch` marks each MCP provider pending. After complete collection, acknowledge that provider:
+MCP providers are read by the Hermes agent with the configured search and read tools. They are not subprocesses. `:fetch` marks each MCP provider pending. Write each provider's messages as an owner-only JSON array outside the skill, then append them through the locked, generation-checked command:
 
 ```bash
-clojure -X:run :command :record-coverage :provider-id :gmail :errors []
+clojure -X:run :command :stage :config '"/path/to/config.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :messages-file '"/path/to/mcp-messages.local.json"'
+```
+
+After complete collection, acknowledge that provider:
+
+```bash
+clojure -X:run :command :record-coverage :config '"/path/to/config.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :errors []
 ```
 
 On a provider failure or pagination cap, pass a sanitized error vector instead:
 
 ```bash
-clojure -X:run :command :record-coverage :provider-id :gmail :errors '[{:error "pagination cap reached"}]'
+clojure -X:run :command :record-coverage :config '"/path/to/config.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :errors '[{:error "pagination cap reached"}]'
 ```
 
-Only currently pending providers are accepted. Errors are address-redacted before persistence. A pending or failed MCP provider keeps the following scan visibly incomplete.
+Only currently pending providers and the exact current `:collection-id` are accepted. Fetch returns that ID and writes an incomplete staging marker before replacing the message cache. Scan saves a consumed marker before deleting input, so a second scan without fresh fetch preserves the report and exposes a coverage warning. Errors are address-redacted before persistence. A pending, failed, stale, or consumed collection remains visibly incomplete.
 
 ## Scan normalized mail
 
@@ -50,8 +56,8 @@ The scan reads `messages-dir`, updates `state-file` under locks using unique sam
 ## Inspect and deliver the report
 
 ```bash
-clojure -X:run :command :pending
-clojure -X:run :command :deliver
+clojure -X:run :command :pending :config '"/path/to/config.local.edn"'
+clojure -X:run :command :deliver :config '"/path/to/config.local.edn"'
 ```
 
 Both print the current report as EDN when present, after removing private reply context, participant addresses, legacy source-message fields, and individual coverage envelope IDs. `:deliver` does not acknowledge transport delivery. With no report it prints nothing; the cron response is then `[SILENT]`. A pending coverage failure prints even when it has no candidates.
@@ -59,7 +65,7 @@ Both print the current report as EDN when present, after removing private reply 
 After delivery is explicitly confirmed, acknowledge the exact report ID:
 
 ```bash
-clojure -X:run :command :ack :report-id '"2026-12-14T08:00:00Z"'
+clojure -X:run :command :ack :config '"/path/to/config.local.edn"' :report-id '"2026-12-14T08:00:00Z"'
 ```
 
 A stale or missing report ID fails without clearing a newer report. A later scheduled scan refreshes the pending candidates.

@@ -36,7 +36,7 @@ For another Hermes profile, install under that profile's `$HERMES_HOME` instead.
 
 ## Configure
 
-`providers.edn` contains credential-free Gmail and Proton MCP descriptors. Authentication belongs to the connectors, never to this repository. Set personal `own-addresses` values only in a private `*.local.edn` override. Fetch fails closed when the list is empty.
+`providers.edn` contains credential-free Gmail and Proton MCP descriptors. Authentication belongs to the connectors, never to this repository. A private `*.local.edn` provider file **replaces**, rather than merges with, `providers.edn`. Copy the complete public file, then edit only its `own-addresses` values so both provider descriptors remain available. Fetch fails closed when the list is empty or contains only whitespace.
 
 `providers.command.example.edn` documents argv templates for custom providers. Commands run directly without a shell and have bounded execution with process-tree cleanup.
 

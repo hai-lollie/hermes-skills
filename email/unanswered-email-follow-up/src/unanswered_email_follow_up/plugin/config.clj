@@ -2,14 +2,23 @@
   (:require [clojure.edn :as edn]
             [clojure.string :as str]))
 
+(defn expand-runtime-path
+  "Expand configured Hermes and HOME placeholders when present."
+  [path environment]
+  (let [home (get environment "HOME")
+        hermes-home (or (get environment "HERMES_HOME")
+                        (when home (str home "/.hermes")))]
+    (when (and (str/includes? path "${HOME}") (nil? home))
+      (throw (ex-info "HOME is required by a configured runtime path" {:path path})))
+    (cond-> path
+      hermes-home (str/replace "${HERMES_HOME}" hermes-home)
+      home (str/replace "${HOME}" home))))
+
 (defn- expand-runtime-path!
   "Expand Hermes and home placeholders using the current environment."
   [path]
-  (let [hermes-home (or (System/getenv "HERMES_HOME")
-                        (str (System/getenv "HOME") "/.hermes"))]
-    (-> path
-        (str/replace "${HERMES_HOME}" hermes-home)
-        (str/replace "${HOME}" (System/getenv "HOME")))))
+  (expand-runtime-path path {"HERMES_HOME" (System/getenv "HERMES_HOME")
+                             "HOME" (System/getenv "HOME")}))
 
 (defn load-config!
   "Read config.edn and resolve its runtime paths."

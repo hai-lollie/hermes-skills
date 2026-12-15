@@ -55,3 +55,19 @@
                                            {:from {:name "Unknown" :email "  "}}
                                            own-addresses)]
     (is (= :unknown (:direction normalized)))))
+
+(deftest rfc-header-names-are-matched-case-insensitively-test
+  (let [normalized (mail/normalize-message provider {:id "one"}
+                                           {:from {:email "friend@example.com"}
+                                            :headers {"In-Reply-To" ["root"]
+                                                      "References" ["root"]}}
+                                           own-addresses)]
+    (is (= ["root"] (:in-reply-to normalized)))
+    (is (= ["root"] (:references normalized)))))
+
+(deftest invalid-payload-date-falls-back-to-envelope-date-test
+  (let [normalized (mail/normalize-message provider
+                                           {:id "one" :date "2026-12-01T12:00:00Z"}
+                                           {:date "not-a-date" :from {:email "friend@example.com"}}
+                                           own-addresses)]
+    (is (= "2026-12-01T12:00:00Z" (:sent-at normalized)))))

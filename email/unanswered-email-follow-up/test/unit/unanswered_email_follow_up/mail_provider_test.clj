@@ -77,3 +77,20 @@
         collected (mail/collect-mail! [provider] {})]
     (is (not (str/includes? (pr-str (:errors collected)) "recipient@example.com")))
     (is (str/includes? (pr-str (:errors collected)) "redacted-email"))))
+
+(deftest output-inheriting-descendant-cannot-extend-the-command-deadline-test
+  (let [provider (mail/command-provider!
+                  {:id :inherited-output-test
+                   :type :command
+                   :mailbox "All Mail"
+                   :timeout-ms 200
+                   :search-command ["python3" "-c"
+                                    (str "import subprocess,time; "
+                                         "subprocess.Popen([\"sleep\",\"2\"]); "
+                                         "print(\"[]\",flush=True); time.sleep(0.1)")]
+                   :read-command ["bb" "-e" "(println \"null\")"]})
+        started (System/nanoTime)
+        collected (mail/collect-mail! [provider] {})
+        elapsed-ms (/ (- (System/nanoTime) started) 1000000)]
+    (is (str/includes? (get-in collected [:errors 0 :error]) "timed out"))
+    (is (< elapsed-ms 1500))))

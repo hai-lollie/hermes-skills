@@ -56,7 +56,11 @@
                                          :report-id "2026-12-14T08:00:00Z"
                                          :at "2026-12-14T08:05:00Z"}))
                (match? 0 (count (:pending (store/read-state! state-file))))
-               (flow/invoke #(store/write-messages! messages-directory []))
+               (flow/invoke
+                #(spit providers-file
+                       (pr-str (assoc-in provider-config [:providers 0 :search-command]
+                                         ["bb" "-e" "(println \"[]\")"]))))
+               (flow/invoke #(cli/main! {:command :fetch :config config-file :providers providers-file}))
                (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-15T08:00:00Z"}))
                (match? 0 (count (:pending (store/read-state! state-file))))
                [empty-output (flow/invoke #(with-out-str

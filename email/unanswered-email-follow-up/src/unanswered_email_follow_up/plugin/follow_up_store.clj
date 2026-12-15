@@ -144,3 +144,10 @@
   (doseq [message-file (.listFiles (io/file messages-directory))
           :when (and (.isFile message-file) (.endsWith (.getName message-file) ".json"))]
     (io/delete-file message-file)))
+
+(defn delete-collection!
+  "Delete only one consumed generation's JSON files and directory."
+  [messages-directory collection-id]
+  (let [directory (io/file messages-directory collection-id)]
+    (delete-messages! directory)
+    (Files/deleteIfExists (.toPath directory))))

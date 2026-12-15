@@ -1,0 +1,1 @@
+{"id":"outgoing-root","messageId":"<root@example.com>","threadId":"thread-1","subject":"Report question","date":"2026-12-01T12:00:00Z","from":[{"name":"Owner","email":"owner@example.com"}],"to":[{"name":"Friend","email":"friend@example.com"}],"headers":{},"text":"Could you send the report?"}

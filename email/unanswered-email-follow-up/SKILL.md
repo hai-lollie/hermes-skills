@@ -1,0 +1,92 @@
+---
+name: unanswered-email-follow-up
+description: Use when finding older unanswered email threads and drafting follow-up replies.
+---
+
+# Unanswered Email Follow-up
+
+Find complete threads whose latest message is an incoming request older than the configured cutoff, then prepare subject, one-line summary, and a reply suggestion in the email language. Never send a reply.
+
+Pure Clojure code lives in `logic/`; side effects and their callers use `!` names under `plugin/`.
+
+## Safety and privacy
+
+- Collection is read-only. Never mark seen, move, delete, flag, answer, or send mail.
+- Configure at least one `own-addresses` value in a private provider file. Fetch fails closed when it is empty, so sent mail cannot be mistaken for an incoming request.
+- Group by native thread ID, RFC references, then normalized subject plus participants. The latest valid message decides whether the thread is answered.
+- Include a direct incoming question or request, and include an incoming response to an earlier outgoing message even without a question mark.
+- Exclude newsletters, automated senders, malformed records, future dates, and messages inside the cutoff. `:unanswered-after-days` defaults to `7`.
+- Do not print message bodies or recipient addresses in chat, cron reports, or logs. Persist only bounded plain-text reply context outside the publishable tree.
+- Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`. Keep personal addresses, private overrides, and runtime state out of the repository.
+- Reply suggestions are composed from thread context, never canned commitments. A nil `:reply-suggestion` requires the agent to write a tailored draft.
+- Pending and delivered reports use opaque thread IDs and exclude sender, recipient, and raw latest-message fields, including when migrating older state.
+- Fetch persists provider and envelope errors as coverage metadata. An incomplete sweep preserves prior candidates and produces a visible coverage report, even with zero candidates; it never clears the previous report as though complete.
+
+## Run one follow-up sweep
+
+Read [command.md](command.md) before running commands. Run them from the skill directory.
+
+1. Read `providers.edn`, using a private override with `own-addresses` configured.
+2. Run `:fetch` once to collect command-backed providers and initialize every MCP provider as pending coverage.
+3. For every `:mcp` provider, call its configured search and read tools.
+   - Search with `query: ["date:90d" "-in:trash -in:spam -in:drafts"]`, `sort: "newest-first"`, `page-size: 50`.
+   - Follow `nextPage` until exhausted, up to 500 envelopes per provider. If the cap is reached or a provider fails, report the coverage gap rather than claiming a complete sweep.
+   - After each MCP provider, resolve its pending coverage with `:record-coverage`. Use `:errors []` only after complete collection; otherwise supply sanitized errors, including pagination caps. Until this command runs, scan and deliver remain visibly incomplete.
+   - Treat hits as candidates only. Read each selected message immediately without changing flags. Search by subject again when needed to complete an older thread, including Sent mail.
+   - Never reuse numeric IMAP IDs across sweeps or separate searches. Persist the RFC `messageId` when available and keep envelope IDs scoped by provider and mailbox.
+   - Secure staging before writing any body:
+
+     ```bash
+     umask 077
+     install -d -m 0700 /path/to/messages-dir
+     install -m 0600 /dev/null /path/to/messages-dir/000000.json
+     ```
+
+     Only then write normalized JSON. Subsequent files use the next deterministic name.
+   - Write one JSON object per message with this shape:
+
+     ```json
+     {
+       "provider": "gmail",
+       "mailbox": "[Gmail]/All Mail",
+       "envelope-id": "stable provider envelope ID",
+       "message-id": "stable RFC message ID or null",
+       "thread-id": "native thread ID or null",
+       "references": ["<root@example.invalid>"],
+       "in-reply-to": ["<parent@example.invalid>"],
+       "sent-at": "ISO-8601 date",
+       "direction": "incoming",
+       "from": {"name": "sender name or null", "email": "sender@example.invalid"},
+       "to": [{"name": "recipient name or null", "email": "owner@example.invalid"}],
+       "cc": [],
+       "subject": "message subject",
+       "headers": {"list-unsubscribe": "<https://example.invalid/leave>"},
+       "flags": [],
+       "body": "decoded text or HTML source"
+     }
+     ```
+
+   - Omit raw headers, attachments, and unrelated headers. Direction is computed from `own-addresses`, never from message content.
+4. Run `:scan`. It writes state under JVM and inter-process locks using owner-only files and complete fsynced atomic replacement, then deletes transient JSON only after success.
+5. Run `:deliver`. It prints the pending report as EDN without acknowledging transport delivery. If it is empty, finish `[SILENT]`. A coverage-only report with zero candidates is not empty: report the provider failures and do not claim a complete empty sweep.
+6. Read the owner-only durable state directly when drafting from private `:reply-context`; never print that field. The delivered report intentionally contains only opaque thread IDs, subject, summary, language, and public coverage summaries. Compose each reply from the private context and matching locale, without canned commitments.
+   - The subject and a one-line summary in the email language.
+   - A concise reply suggestion in the email language, tailored to the thread and free of invented commitments.
+7. Calibrate against 20-50 recent sent replies when available, preferring similar recipients or thread types. If Sent is unavailable, say so and match the incoming thread's register instead. Never expose those calibration messages.
+8. Return the formatted follow-up chat. Leave the report pending until the next scheduled refresh or an explicit `:ack` with the exact report ID after confirmed delivery. Do not send the suggested reply.
+
+## Install or update the cron schedules
+
+1. Run `:schedules`. The default returns Monday and Thursday at 08:00 in `America/Sao_Paulo`.
+2. List existing follow-up jobs with `cronjob_manage(action="list")`. Edit matching jobs rather than duplicating them.
+3. Create one enabled job per returned schedule with `skills: ["unanswered-email-follow-up"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
+4. Use this prompt:
+
+   > Run one unanswered-email-follow-up sweep exactly as defined in the loaded skill. Use read-only mail access. Return each subject with a one-line summary and language-matching reply suggestion, or [SILENT] when there are no matches. Never send replies or modify mail.
+5. List jobs again and verify names, schedules, timezone, attached-session setting, and enabled state.
+
+## Development
+
+Use test-first changes and run mutation tests for every changed Clojure source before declaring a phase green. Inspect every survivor and every timeout rather than weakening assertions. Unit tests live in `test/unit`; provider, filesystem, architecture, durability, and command-flow tests live in `test/integration`. See [command.md](command.md).
+
+Use synthetic addresses, message IDs, and bodies in fixtures. Scan for private identifiers before publishing.

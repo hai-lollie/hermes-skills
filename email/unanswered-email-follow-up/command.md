@@ -1,0 +1,77 @@
+# Unanswered Email Follow-up command reference
+
+Exact shell invocations for operators. This file is documentation, not an auto-registered command.
+
+## Prerequisites
+
+Run from the skill directory. Configure `own-addresses` in a private provider file before fetching. Fetch fails closed when it is empty.
+
+```bash
+clojure -X:run :command :schedules
+```
+
+The default `:command` is `:scan`.
+
+## Fetch command-backed providers
+
+```bash
+clojure -X:run :command :fetch
+```
+
+Use private provider and configuration overrides with EDN string values:
+
+```bash
+clojure -X:run :command :fetch :providers '"/path/to/providers.local.edn"'
+clojure -X:run :command :scan :config '"/path/to/config.local.edn"'
+```
+
+MCP providers are read by the Hermes agent with the configured search and read tools. They are not subprocesses. `:fetch` marks each MCP provider pending. After complete collection, acknowledge that provider:
+
+```bash
+clojure -X:run :command :record-coverage :provider-id :gmail :errors []
+```
+
+On a provider failure or pagination cap, pass a sanitized error vector instead:
+
+```bash
+clojure -X:run :command :record-coverage :provider-id :gmail :errors '[{:error "pagination cap reached"}]'
+```
+
+Only currently pending providers are accepted. Errors are address-redacted before persistence. A pending or failed MCP provider keeps the following scan visibly incomplete.
+
+## Scan normalized mail
+
+```bash
+clojure -X:run :command :scan
+```
+
+The scan reads `messages-dir`, updates `state-file` under locks using unique same-directory tempfiles, prints only counts, then removes temporary JSON messages. State writes are fsynced and must support atomic replacement; the skill fails instead of downgrading atomicity.
+
+## Inspect and deliver the report
+
+```bash
+clojure -X:run :command :pending
+clojure -X:run :command :deliver
+```
+
+Both print the current report as EDN when present, after removing private reply context, participant addresses, legacy source-message fields, and individual coverage envelope IDs. `:deliver` does not acknowledge transport delivery. With no report it prints nothing; the cron response is then `[SILENT]`. A pending coverage failure prints even when it has no candidates.
+
+After delivery is explicitly confirmed, acknowledge the exact report ID:
+
+```bash
+clojure -X:run :command :ack :report-id '"2026-12-14T08:00:00Z"'
+```
+
+A stale or missing report ID fails without clearing a newer report. A later scheduled scan refreshes the pending candidates.
+
+## Development commands
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+clojure-lsp diagnostics --raw --project-root "$PWD" --filenames "$PWD/src,$PWD/test"
+for source in $(find src -name '*.clj'); do
+  clojure -M:mutate "$source" --mutate-all --test-command "clojure -M:test" \
+    --test-roots test/unit,test/integration --no-coverage --max-workers 4 || exit 1
+done
+```

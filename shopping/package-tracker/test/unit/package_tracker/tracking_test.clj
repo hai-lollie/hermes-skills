@@ -78,6 +78,20 @@
     (is (= 1 (count (:shipments state))))
     (is (empty? (:pending state)))))
 
+(deftest marketplace-progress-creates-shipped-pulse-text-test
+  (let [message {:provider :proton
+                 :message-id "synthetic-marketplace-progress"
+                 :subject "Enviado: Produto Exemplo"
+                 :sent-at "2026-12-15T09:00:00Z"
+                 :from {:name "Amazon.com.br" :email "shipment-tracking@amazon.com.br"}
+                 :body (str "Seu pacote foi enviado! "
+                            "Pedido feito Enviado Saiu para entrega Entregue Chega em 23 dezembro "
+                            "Pedido nº 701-0000000-0000001")}
+        shipment-id "order:amazon.com.br:701-0000000-0000001"
+        state (tracking/record-messages locales {} [message] "2026-12-15T12:00:00Z")]
+    (is (match? {:pending {shipment-id {:what "Amazon.com.br order 701-0000000-0000001: Shipped."}}}
+                state))))
+
 (deftest portuguese-order-confirmation-creates-expected-pulse-text-test
   (let [message {:provider :proton
                  :message-id "synthetic-store-confirmation"

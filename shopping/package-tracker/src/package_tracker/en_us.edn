@@ -14,7 +14,7 @@
                 {:status :exception :patterns ["(?i)(?:delivery exception|\\bdelayed\\b)"]}
                 {:status :label-created :patterns ["(?i)shipping label created"]}
                 {:status :in-transit :patterns ["(?i)(?:\\bin transit\\b|on its way|on the way)"]}
-                {:status :shipped :patterns ["(?i)(?:\\bshipped\\b|being shipped)"]}
+                {:status :shipped :patterns ["(?i)(?:(?<!will be )\\bshipped\\b|being shipped)"]}
                 {:status :order-confirmed :patterns ["(?im)^\\s*Order\\b[^\\r\\n]*\\bconfirmed\\b"]}]
  :delivery-dates [{:pattern "(?i)(?:estimated delivery|expected delivery|delivery date|arriving)\\D{0,30}?([A-Za-z]+ \\d{1,2}, \\d{4})"
                    :date-format "MMMM d, uuuu" :locale "en-US"}

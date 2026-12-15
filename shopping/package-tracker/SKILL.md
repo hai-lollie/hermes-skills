@@ -13,7 +13,7 @@ Read shipping email from injected providers, keep durable shipment state, and se
 - Do not print message bodies or recipient addresses in chat, cron reports or logs.
 - Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`.
 - Only extract fields supported by message text. Omit unknown dates, codes and carriers.
-- Treat future expectations as non-events: "await the delivery attempt" is not a failed delivery.
+- Treat future expectations and marketplace progress labels as non-events: "await the delivery attempt" is not a failed delivery, "will be shipped" is not a shipment, and an upcoming "Saiu para entrega Entregue" timeline is not out for delivery or delivered. Require a separate actual status sentence for the event.
 - Do not turn an estimated-delivery phrase in a marketing newsletter into a shipment unless the same message also contains a shipping status or tracking code.
 - Require order or parcel context in the same sentence as a delivery-status phrase. Status words alone also describe software releases and automated receipts, so they are not shipment evidence.
 - Allow a labeled tracking code to establish parcel context across line breaks, then accept terse status lines elsewhere in that message. Pin software-announcement and payment-receipt negatives plus a legitimate multiline status with regression tests.

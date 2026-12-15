@@ -1,0 +1,67 @@
+(ns proton-pass.plugin.devtools
+  (:require [clojure.data.json :as json])
+  (:import [java.net URI]
+           [java.net.http HttpClient HttpRequest HttpResponse$BodyHandlers WebSocket WebSocket$Listener]
+           [java.time Duration]
+           [java.util.concurrent TimeUnit]))
+
+(def ^:private command-timeout-ms 10000)
+
+(defn- page-targets!
+  "List the page targets a DevTools endpoint exposes."
+  [client endpoint]
+  (let [request (.build (.timeout (HttpRequest/newBuilder (URI. (str endpoint "/json/list")))
+                                  (Duration/ofSeconds 5)))
+        body (.body (.send client request (HttpResponse$BodyHandlers/ofString)))]
+    (filter #(= "page" (:type %)) (json/read-str body :key-fn keyword))))
+
+(defn- reply-listener!
+  "Build a WebSocket listener that delivers each complete reply to its pending promise."
+  [pending]
+  (let [buffer (StringBuilder.)]
+    (reify WebSocket$Listener
+      (onText [_ socket text last?]
+        (.append buffer text)
+        (when last?
+          (let [reply (json/read-str (str buffer) :key-fn keyword)]
+            (.setLength buffer 0)
+            (when-let [waiting (some->> (:id reply) (get @pending))]
+              (deliver waiting reply))))
+        (.request socket 1)
+        nil))))
+
+(defn- command-sender!
+  "Build a DevTools command function over one open page socket."
+  [^WebSocket socket pending]
+  (let [next-id (atom 0)]
+    (fn [method params]
+      (let [id (swap! next-id inc)
+            reply (promise)]
+        (swap! pending assoc id reply)
+        (.join (.sendText socket (json/write-str {:id id :method method :params params}) true))
+        (let [answer (deref reply command-timeout-ms ::timed-out)]
+          (swap! pending dissoc id)
+          (cond
+            (= ::timed-out answer) (throw (ex-info "DevTools command timed out"
+                                                   {:reason :devtools-timeout :method method}))
+            (:error answer) (throw (ex-info "DevTools command failed"
+                                            {:reason :devtools-error :method method
+                                             :message (get-in answer [:error :message])}))
+            :else (:result answer)))))))
+
+(defn with-page!
+  "Open the first page whose URL matches and pass its command function to work."
+  [endpoint page-url-matches? work]
+  (let [client (HttpClient/newHttpClient)
+        target (first (filter (comp page-url-matches? :url) (page-targets! client endpoint)))]
+    (when-not target
+      (throw (ex-info "No browser page matches" {:reason :page-not-found})))
+    (let [pending (atom {})
+          socket (.get (.buildAsync (.newWebSocketBuilder client)
+                                    (URI. (:webSocketDebuggerUrl target))
+                                    (reply-listener! pending))
+                       5 TimeUnit/SECONDS)]
+      (try
+        (work (command-sender! socket pending))
+        (finally
+          (.abort socket))))))

@@ -1,0 +1,31 @@
+{
+  "item": {
+    "id": "SYNTHETIC-ITEM-ID",
+    "share_id": "SYNTHETIC-SHARE-ID",
+    "vault_id": "SYNTHETIC-VAULT-ID",
+    "content": {
+      "title": "Example Login",
+      "note": "",
+      "item_uuid": "00000000",
+      "content": {
+        "Login": {
+          "email": "owner@example.test",
+          "username": "",
+          "password": "synthetic-password",
+          "urls": [
+            "https://account.proton.me",
+            "https://proton.com"
+          ],
+          "totp_uri": "otpauth://totp/Example?secret=AAAA",
+          "passkeys": [],
+          "autofill_urls": []
+        }
+      },
+      "extra_fields": []
+    },
+    "state": "Active",
+    "create_time": "2026-01-01T00:00:00",
+    "modify_time": "2026-01-01T00:00:00",
+    "last_use_time": "2026-01-01T00:00:00"
+  }
+}

@@ -1,0 +1,83 @@
+# Proton Pass for Hermes Agent
+
+A Hermes skill that reads credentials from Proton Pass through `pass-cli` and an AI agent token, keeps the agent session alive, and fills browser sign-in forms without secrets entering the agent transcript. Other skills inject it as their credential dependency.
+
+## What it does
+
+- Keeps an isolated pass-cli session and renews it from a token stored in the local password store
+- Requires a specific audit reason, at most 300 characters, for every item read
+- Reads one field, the login's current one-time code, or only a login's website URLs
+- Types an identifier, password or one-time code into an open browser page through Chrome DevTools, after an exact origin check
+- Prints outcomes only, never secret values
+
+It does **not** create, edit or delete Proton Pass items.
+
+## Requirements
+
+- Hermes Agent
+- Clojure CLI
+- [Proton Pass CLI](https://protonpass.github.io/pass-cli/get-started/installation/) 2.8 or later on `PATH`
+- A Proton Pass plan with AI access tokens, and an agent token with viewer access to the needed vaults or items
+- [`pass`](https://www.passwordstore.org/) holding the token at `hermes/proton-pass-pat`
+- Chromium for browser fills and the browser test suite
+
+## Install
+
+```bash
+cd ~/.hermes/skills/security/proton-pass
+pass insert -f hermes/proton-pass-pat
+clojure -X:run :command :status
+```
+
+## Configure
+
+`config.edn`:
+
+```clojure
+{:command "pass-cli"
+ :session-dir "${HERMES_HOME}/pass-cli-session"
+ :pat-entry "hermes/proton-pass-pat"
+ :timeout-ms 30000
+ :reason-max-length 300}
+```
+
+`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; otherwise the most recent Hermes-managed Chromium is used.
+
+## Use from another skill
+
+```clojure
+(require '[proton-pass.plugin.pass-cli :as pass-cli]
+         '[proton-pass.plugin.process :as process])
+
+(def credentials
+  (pass-cli/pass-cli settings
+                     {:run-command! (process/command-runner! "pass-cli" 30000)
+                      :read-secret! (process/secret-reader! ["pass" "show"] 30000)}))
+
+(pass-cli/field! credentials {:vault "<vault>" :item "<login item>" :field "password"}
+                 "Authenticate the nightly backup")
+```
+
+`proton-pass.plugin.pass-cli/Credentials` is the injection contract: `field!`, `one-time-code!` and `login-urls!`. Tests and other password managers can supply their own record.
+
+## Fallbacks
+
+| Situation | Outcome | What to do |
+| --- | --- | --- |
+| Session expired | renewed automatically | nothing |
+| Token missing, revoked or expired | `:session-unavailable` | create or renew the agent token, store it with `pass insert` |
+| Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
+| Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere |
+| Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
+| No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |
+
+When Proton Pass is unavailable, a calling skill may fall back to its own documented sign-in path, such as Hermes's `browser_vault`, and must say so.
+
+## Develop
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+```
+
+Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts a throwaway headless Chromium.

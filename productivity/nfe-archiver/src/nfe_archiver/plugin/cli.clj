@@ -193,6 +193,16 @@
          (catch java.time.format.DateTimeParseException _
            false))))
 
+(defn- delete-archived-pdf!
+  "Delete a committed local PDF or report incomplete cleanup."
+  [local-path]
+  (when (and local-path (.exists (io/file local-path)))
+    (try
+      (io/delete-file local-path)
+      (catch Exception exception
+        (throw (ex-info "The archived local PDF could not be deleted"
+                        {:reason :cleanup-failed} exception))))))
+
 (defn- acknowledge-upload!
   "Archive one verified upload and remove its local PDF."
   [options settings]
@@ -201,7 +211,8 @@
                     {:reason :invalid-verification})))
   (let [expected-sha256 (or (:sha256 options) (get-in options [:delivery :document :sha256]))
         expected-remote-path (or (:remote-path options)
-                                 (get-in options [:delivery :document :remote-path]))]
+                                 (get-in options [:delivery :document :remote-path]))
+        plan-error (atom nil)]
     (when-not expected-sha256
       (throw (ex-info "A fiscal document fingerprint is required"
                       {:reason :missing-verification-fingerprint})))
@@ -240,11 +251,15 @@
                                          (:size options) (assoc :size (:size options)))
                           next-state (archive/acknowledge-document state fiscal-id verification)]
                       (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-                      (write-plan! settings next-state (plan-challenges! settings))
-                      (when local-path (io/delete-file local-path true))
+                      (try
+                        (write-plan! settings next-state (plan-challenges! settings))
+                        (catch Exception _
+                          (reset! plan-error :write-failed)))
+                      (delete-archived-pdf! local-path)
                       next-state))))))
-          summary {:pending (count (:pending next-state))
-                   :archived (count (:archived next-state))}]
+          summary (cond-> {:pending (count (:pending next-state))
+                           :archived (count (:archived next-state))}
+                    @plan-error (assoc :plan-error @plan-error))]
       (println (pr-str summary))
       summary)))
 
@@ -280,7 +295,7 @@
                                         (= (:remote-path document) (:remote-path archived-document)))
                                  (do
                                    (when (:local-path document)
-                                     (io/delete-file (:local-path document) true))
+                                     (delete-archived-pdf! (:local-path document)))
                                    {:status :delivered})
                                  {:status :needs-review
                                   :reason (or (:reason (ex-data exception)) :delivery-failed)})))))

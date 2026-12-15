@@ -15,10 +15,36 @@
         (.isSiteLocalAddress address)
         (.isMulticastAddress address))))
 
+(defn- skip-html-space
+  "Advance past HTML attribute whitespace without backtracking."
+  [body index]
+  (loop [current index]
+    (if (and (< current (count body))
+             (Character/isWhitespace (nth body current)))
+      (recur (inc current))
+      current)))
+
 (defn- iframe-pdf-link
   "Find the fiscal PDF iframe in an HTML response."
   [body]
-  (second (re-find #"(?i)src=[\"']([^\"']*notaprintpdf[^\"']*)[\"']" body)))
+  (let [lower-body (str/lower-case body)
+        body-length (count body)]
+    (loop [from-index 0]
+      (when-let [source-index (str/index-of lower-body "src" from-index)]
+        (let [equals-index (skip-html-space body (+ source-index 3))]
+          (if (and (< equals-index body-length) (= \= (nth body equals-index)))
+            (let [quote-index (skip-html-space body (inc equals-index))
+                  quote-char (when (< quote-index body-length) (nth body quote-index))]
+              (if (contains? #{\" \'} quote-char)
+                (let [value-start (inc quote-index)
+                      value-end (str/index-of body (str quote-char) value-start)]
+                  (when value-end
+                    (let [value (subs body value-start value-end)]
+                      (if (str/includes? (str/lower-case value) "notaprintpdf")
+                        value
+                        (recur (inc value-end))))))
+                (recur (+ source-index 3))))
+            (recur (+ source-index 3))))))))
 
 (defn document-response
   "Classify one HTTP response and discover any embedded PDF link."

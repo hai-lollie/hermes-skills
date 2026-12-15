@@ -5,13 +5,13 @@
   "Read archive metadata from one fiscal document's extracted text."
   [pdf-text]
   (let [normalized (str/replace pdf-text #"\s+" " ")
-        [_ access-key] (re-find #"(\d{4}(?: \d{4}){10})" normalized)
+        [_ access-key] (re-find #"(\d{44}|\d{4}(?: \d{4}){10})" normalized)
         [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
-        [_ danfe-issuer] (re-find #"Inscrição Estadual\s+CNPJ / CPF.*?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ nfse-issuer] (re-find #"PRESTADOR DE SERVIÇOS\s+CPF/CNPJ:.*?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ danfe-recipient] (re-find #"Destinatário/Remetente.*?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ nfse-recipient] (re-find #"TOMADOR DE SERVIÇOS.*?CPF/CNPJ:.*?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ day month year] (re-find #"(?:Data de emissão|Data e Hora de Emissão).*?(\d{2})/(\d{2})/(\d{4})" normalized)
+        [_ danfe-issuer] (re-find #"Inscrição Estadual\s+CNPJ / CPF.{0,160}?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
+        [_ nfse-issuer] (re-find #"PRESTADOR DE SERVIÇOS\s+CPF/CNPJ:.{0,160}?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
+        [_ danfe-recipient] (re-find #"Destinatário/Remetente.{0,160}?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
+        [_ nfse-recipient] (re-find #"TOMADOR DE SERVIÇOS.{0,160}?CPF/CNPJ:.{0,160}?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
+        [_ day month year] (re-find #"(?:Data de emissão|Data e Hora de Emissão).{0,160}?(\d{2})/(\d{2})/(\d{4})" normalized)
         issued-on (when year (str/join "-" [year month day]))
         category (if (re-find #"(?i)consulta médica|serviços médicos|medicina e biomedicina|psiquiatr|psicoterap"
                               (str/lower-case normalized))

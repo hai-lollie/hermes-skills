@@ -21,6 +21,26 @@
                :category :shopping}
               (fiscal-document/read-fiscal-document shopping-danfe))))
 
+(deftest contiguous-nfe-access-key-is-accepted-test
+  (let [access-key "00000000000000000000000000000000000000000000"
+        text (str "DANFE Documento Auxiliar "
+                  "Chave de acesso " access-key " "
+                  "Destinatário/Remetente "
+                  "Nome / Razão Social CNPJ / CPF Data de emissão "
+                  "Cliente Exemplo 000.000.000-00 07/12/2026 "
+                  "Itens da nota fiscal")]
+    (is (= access-key
+           (:fiscal-id (fiscal-document/read-fiscal-document text))))))
+
+(deftest repeated-date-labels-use-bounded-field-searches-test
+  (let [text (str "DANFE Documento Auxiliar "
+                  "Chave de acesso 00000000000000000000000000000000000000000000 "
+                  "Destinatário/Remetente Cliente Exemplo 000.000.000-00 "
+                  (apply str (repeat 10000 "Data de emissão "))
+                  "07/12/2026 Itens da nota fiscal")]
+    (is (= "2026-12-07"
+           (:issued-on (fiscal-document/read-fiscal-document text))))))
+
 (deftest cnpj-recipient-is-accepted-in-both-document-formats-test
   (let [cnpj-danfe (str "DANFE Documento Auxiliar "
                         "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 "

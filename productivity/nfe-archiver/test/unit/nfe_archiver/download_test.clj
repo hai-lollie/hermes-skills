@@ -38,6 +38,13 @@
                                         :content-type "text/html"
                                         :body body})))))
 
+(deftest unclosed-iframe-source-does-not-backtrack-test
+  (let [body (str "src=\"" (apply str (repeat 32000 "notaprintpdf")))]
+    (is (= {:kind :unsupported}
+           (download/document-response {:url "https://nfe.example.invalid/"
+                                        :content-type "text/html"
+                                        :body body})))))
+
 (deftest ipv6-unique-local-addresses-are-private-test
   (is (true? (download/private-address? (java.net.InetAddress/getByName "fd00::1"))))
   (is (false? (download/private-address? (java.net.InetAddress/getByName "2001:4860:4860::8888")))))

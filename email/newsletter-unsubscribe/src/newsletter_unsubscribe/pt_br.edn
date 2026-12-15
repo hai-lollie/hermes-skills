@@ -1,5 +1,8 @@
 {:locale "pt-BR"
+ :onboarding-subject-patterns ["(?i)^\\s*bem[- ]vind[oa](?:s)?\\b"
+                               "(?i)^\\s*boas[- ]vindas\\b"]
  :unsubscribe-patterns ["(?i)\\bdescadastrar(?:-se)?\\b"
                         "(?i)\\bcancelar (?:sua )?(?:inscrição|assinatura)\\b"
                         "(?i)\\bsair da lista\\b"
-                        "(?i)\\bdeixar de receber (?:estes |esses )?e-?mails?\\b"]}
+                        "(?i)\\bdeixar de receber (?:estes |esses )?e-?mails?\\b"
+                        "(?i)\\bnão quer mais receber (?:nossos |seus )?e-?mails?\\b"]}

@@ -9,6 +9,8 @@ Find senders using the configured lookback and rolling frequency window, then pr
 
 `config.edn` sets `:lookback-days 28`, `:frequency-window-days 7`, and `:minimum-messages-per-window 2`. Set the minimum to `1` to list every newsletter inside the lookback, or raise it to require more messages inside the rolling window.
 
+`:excluded-senders` skips exact canonical sender addresses, including notification streams that carry unsubscribe wording but are not newsletters. `:onboarding-window-days 14` suppresses the bounded sequence started by a localized Welcome or Get Started subject while leaving later newsletters eligible. Locale maps define the onboarding subject patterns; extend personal exclusions through private configuration overrides.
+
 ## Safety and privacy
 
 - Collection is read-only. Never mark seen, move, delete, flag or answer mail during a scan.

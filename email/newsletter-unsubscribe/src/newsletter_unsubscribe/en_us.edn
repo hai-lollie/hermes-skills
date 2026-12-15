@@ -1,4 +1,7 @@
 {:locale "en-US"
+ :onboarding-subject-patterns ["(?i)^\\s*welcome\\b"
+                               "(?i)^\\s*get\\b.*\\bstarted\\b"
+                               "(?i)^\\s*getting started\\b"]
  :unsubscribe-patterns ["(?i)\\bunsubscribe\\b"
                         "(?i)\\bstop receiving (?:these )?emails?\\b"
                         "(?i)\\bmanage (?:your )?email subscriptions?\\b"]}

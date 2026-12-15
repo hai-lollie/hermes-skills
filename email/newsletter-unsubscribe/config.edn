@@ -4,6 +4,9 @@
  :lookback-days 28
  :frequency-window-days 7
  :minimum-messages-per-window 2
+ :excluded-senders #{"messaging-digest-noreply@linkedin.com"
+                     "noreply-accounts@google.com"}
+ :onboarding-window-days 14
  :locale-files ["src/newsletter_unsubscribe/en_us.edn"
                 "src/newsletter_unsubscribe/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/newsletter-unsubscribe/messages"

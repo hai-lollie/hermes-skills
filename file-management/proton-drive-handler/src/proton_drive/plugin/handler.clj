@@ -11,7 +11,8 @@
   (list-files! [handler relative-path] "List metadata for files in one folder.")
   (ensure-folder! [handler relative-path] "Create a folder path when it is absent.")
   (file-metadata! [handler relative-path] "Read existence, size and checksum metadata.")
-  (upload-file! [handler local-path relative-path] "Store or ignore one local file by policy."))
+  (upload-file! [handler local-path relative-path] "Store or ignore one local file by policy.")
+  (download-file! [handler relative-path local-path] "Download and fingerprint one remote file."))
 
 (defn- file-sha256!
   "Return the lowercase SHA-256 fingerprint of one local file."
@@ -63,7 +64,15 @@
       {:action :browser-required :operation :metadata
        :path (str/join "/" [root relative-path])}))
   (upload-file! [_ local-path relative-path]
-    (browser-upload! root override effects local-path relative-path)))
+    (browser-upload! root override effects local-path relative-path))
+  (download-file! [_ relative-path local-path]
+    (if-let [download-effect! (:download! effects)]
+      (do
+        (download-effect! (str/join "/" [root relative-path]) local-path)
+        {:local-path local-path :sha256 (file-sha256! local-path)})
+      {:action :browser-required :operation :download
+       :remote-path (str/join "/" [root relative-path])
+       :local-path local-path})))
 
 (defn handler
   "Build a Proton Drive handler with injected browser effects."

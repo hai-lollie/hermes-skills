@@ -85,3 +85,23 @@
               metadata (flow/invoke #(drive/file-metadata! handler "2026/health/invoice.pdf"))]
              (match? {:exists? true :size 3 :sha256 "hash"} metadata)
              (match? "77_NFe/2026/health/invoice.pdf" @path-argument)))
+
+(defflow download-verifies-the-downloaded-checksum-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-download" (make-array FileAttribute 0)))
+                 source-path (str workspace "/source.pdf")]
+             (spit source-path "abc")
+             {:workspace workspace :source-path source-path}))}
+  (flow/flow "a downloaded file receives a local SHA-256 fingerprint"
+             [workspace (flow/get-state :workspace)
+              source-path (flow/get-state :source-path)
+              destination (flow/return (str workspace "/downloaded.pdf"))
+              effects (flow/return
+                       {:download! (fn [_remote-path local-path]
+                                     (spit local-path (slurp source-path))
+                                     local-path)})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              outcome (flow/invoke #(drive/download-file! handler "2026/health/invoice.pdf" destination))]
+             (match? {:local-path destination
+                      :sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+                     outcome)))

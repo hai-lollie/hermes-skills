@@ -9,6 +9,7 @@
 (defprotocol DriveHandler
   "Manage files at one Proton Drive destination."
   (list-files! [handler relative-path] "List metadata for files in one folder.")
+  (ensure-folder! [handler relative-path] "Create a folder path when it is absent.")
   (upload-file! [handler local-path relative-path] "Store or ignore one local file by policy."))
 
 (defn- file-sha256!
@@ -49,6 +50,11 @@
     (if-let [list-files-effect! (:list-files! effects)]
       (list-files-effect! (str/join "/" [root relative-path]))
       {:action :browser-required :operation :list
+       :path (str/join "/" [root relative-path])}))
+  (ensure-folder! [_ relative-path]
+    (if-let [ensure-folders-effect! (:ensure-folders! effects)]
+      (ensure-folders-effect! (str/join "/" [root relative-path]))
+      {:action :browser-required :operation :ensure-folder
        :path (str/join "/" [root relative-path])}))
   (upload-file! [_ local-path relative-path]
     (browser-upload! root override effects local-path relative-path)))

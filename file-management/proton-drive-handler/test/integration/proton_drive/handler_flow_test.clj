@@ -61,3 +61,15 @@
               files (flow/invoke #(drive/list-files! handler "2026/shopping"))]
              (match? [{:name "invoice.pdf" :size 3 :sha256 "hash"}] files)
              (match? "77_NFe/2026/shopping" @folder-argument)))
+
+(defflow ensure-folder-creates-or-reuses-a-folder-flow
+  (flow/flow "folder creation uses the configured root"
+             [folder-argument (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:ensure-folders! (fn [folder-path]
+                                           (reset! folder-argument folder-path)
+                                           {:action :created-or-present})})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              outcome (flow/invoke #(drive/ensure-folder! handler "2026/health"))]
+             (match? {:action :created-or-present} outcome)
+             (match? "77_NFe/2026/health" @folder-argument)))

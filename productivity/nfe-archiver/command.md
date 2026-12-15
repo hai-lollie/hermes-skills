@@ -21,8 +21,11 @@ This command is read-only for the mailbox. It writes downloaded PDFs beneath `ru
 `deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure. `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. A checksum-matched ignore is treated as already uploaded and can archive after verification. Only an uploaded or checksum-matched result can enter verified acknowledgement.
 
 ```bash
-clojure -X:run :command :deliver
+clojure -X:run :command :deliver \
+  :verified-at '"2026-12-14T18:00:00-03:00"'
 ```
+
+Replace `verified-at` with the current ISO-8601 timestamp, including an explicit offset. Delivery validates it before any upload.
 
 ## Acknowledge one verified upload
 

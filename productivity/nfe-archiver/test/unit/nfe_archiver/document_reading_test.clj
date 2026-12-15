@@ -84,6 +84,14 @@
                   "Data de emissão 07/12/2026")]
     (is (nil? (fiscal-document/read-fiscal-document text)))))
 
+(deftest recipient-name-containing-transportadora-is-not-a-heading-test
+  (let [text (str "DANFE Documento Auxiliar "
+                  "Chave de acesso 00000000000000000000000000000000000000000000 "
+                  "Destinatário/Remetente TRANSPORTADORA EXEMPLO LTDA 12.345.678/0001-90 "
+                  "Data de emissão 07/12/2026")]
+    (is (= "12345678000190"
+           (:recipient-id (fiscal-document/read-fiscal-document text))))))
+
 (deftest medical-nfse-supplies-health-metadata-and-service-date-test
   (let [medical-nfse (str "PREFEITURA DO MUNICIPIO DE EXEMPLO "
                           "Data e Hora de Emissão 24/11/2026 12:14:13 "
@@ -114,6 +122,13 @@
                         "Itens da nota fiscal "
                         "Livro de terapia cognitiva")]
     (is (= :shopping (:category (fiscal-document/read-fiscal-document book-danfe))))))
+
+(deftest missing-tomador-tax-label-does-not-read-service-description-test
+  (let [text (str "Data e Hora de Emissão 24/11/2026 "
+                  "Identificador Nacional: 00000000000000000000000000000000000000000000000000 "
+                  "TOMADOR DE SERVIÇOS Nome/Razão Social: CLIENTE EXEMPLO "
+                  "DISCRIMINAÇÃO DE SERVIÇOS CPF/CNPJ: 00.000.000/0001-00 CONSULTA MÉDICA")]
+    (is (nil? (fiscal-document/read-fiscal-document text)))))
 
 (deftest medical-nfse-accepts-column-label-reading-order-test
   (let [pdfbox-text (str "Data e Hora de Emissão 24/11/2026 12:14:13 "

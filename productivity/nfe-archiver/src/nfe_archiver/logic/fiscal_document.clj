@@ -2,24 +2,26 @@
   (:require [clojure.string :as str]))
 
 (defn- text-after-label
-  "Return text after the first exact field label."
-  [text label]
-  (when (and text label)
-    (when-let [label-index (str/index-of text label)]
-      (subs text (+ label-index (count label))))))
+  "Return text after a label, optionally ending at known section labels."
+  ([text label]
+   (text-after-label text label []))
+  ([text label stop-labels]
+   (when (and text label)
+     (when-let [label-index (str/index-of text label)]
+       (let [remaining (subs text (+ label-index (count label)))
+             stop-index (some->> stop-labels
+                                 (keep #(when-let [index (str/index-of remaining %)] index))
+                                 seq
+                                 (apply min))]
+         (if stop-index (subs remaining 0 stop-index) remaining))))))
 
 (defn- match-after-label
   "Return the full field match after one label, before section boundaries."
   ([text label field-pattern]
    (match-after-label text label field-pattern []))
   ([text label field-pattern stop-labels]
-   (when-let [remaining (text-after-label text label)]
-     (let [stop-index (some->> stop-labels
-                               (keep #(when-let [index (str/index-of remaining %)] index))
-                               seq
-                               (apply min))
-           section (if stop-index (subs remaining 0 stop-index) remaining)]
-       (re-find field-pattern section)))))
+   (when-let [remaining (text-after-label text label stop-labels)]
+     (re-find field-pattern remaining))))
 
 (defn- field-after-label
   "Read the first captured field after one label."
@@ -52,10 +54,10 @@
         nfse-issuer (some-> (text-after-label normalized "PRESTADOR DE SERVIÇOS")
                             (field-after-label "CPF/CNPJ:" cnpj-pattern))
         danfe-recipient (field-after-label normalized "Destinatário/Remetente" tax-id-pattern
-                                           ["TRANSPORTADOR" "Itens da nota fiscal"])
-        nfse-recipient (some-> (text-after-label normalized "TOMADOR DE SERVIÇOS")
-                               (field-after-label "CPF/CNPJ:" tax-id-pattern
-                                                  ["DISCRIMINAÇÃO" "Código do Serviço"]))
+                                           ["TRANSPORTADOR/" "Itens da nota fiscal"])
+        nfse-recipient (some-> (text-after-label normalized "TOMADOR DE SERVIÇOS"
+                                                 ["DISCRIMINAÇÃO" "Código do Serviço"])
+                               (field-after-label "CPF/CNPJ:" tax-id-pattern))
         [_ day month year] (when-let [date-label (earliest-label normalized ["Data de emissão" "Data e Hora de Emissão"])]
                              (match-after-label normalized date-label date-pattern))
         issued-on (when year (str/join "-" [year month day]))

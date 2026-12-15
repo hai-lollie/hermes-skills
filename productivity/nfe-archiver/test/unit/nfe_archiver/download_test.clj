@@ -81,6 +81,13 @@
     (is (= "https://nfe.example.invalid/notaprintpdf.aspx?x=1&y=2"
            (:url (download/document-response response))))))
 
+(deftest html-entities-are-decoded-in-one-pass-test
+  (let [response {:url "https://nfe.example.invalid/"
+                  :content-type "text/html"
+                  :body "<iframe src=\"notaprintpdf.aspx?x=1&amp;#38;y=2\">"}]
+    (is (= "https://nfe.example.invalid/notaprintpdf.aspx?x=1&"
+           (:url (download/document-response response))))))
+
 (deftest ipv6-unique-local-addresses-are-private-test
   (is (true? (download/private-address? (java.net.InetAddress/getByName "fd00::1"))))
   (is (false? (download/private-address? (java.net.InetAddress/getByName "2001:4860:4860::8888")))))

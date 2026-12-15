@@ -44,6 +44,9 @@
          temporary
          (java.nio.file.attribute.PosixFilePermissions/fromString "rw-------"))
         (spit (.toFile temporary) (pr-str state))
+        (with-open [channel (FileChannel/open temporary
+                                              (into-array OpenOption [StandardOpenOption/WRITE]))]
+          (.force channel true))
         (try
           (Files/move temporary (.toPath target)
                       (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING
@@ -51,6 +54,9 @@
           (catch java.nio.file.AtomicMoveNotSupportedException _
             (Files/move temporary (.toPath target)
                         (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))
+        (with-open [directory (FileChannel/open parent
+                                                (into-array OpenOption [StandardOpenOption/READ]))]
+          (.force directory true))
         (finally (Files/deleteIfExists temporary))))
     state))
 

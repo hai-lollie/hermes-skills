@@ -105,3 +105,20 @@
              (match? {:local-path destination
                       :sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
                      outcome)))
+
+(defflow configuration-only-handler-returns-a-browser-plan-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-plan" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "configuration alone produces an explicit browser upload plan"
+             [local-path (flow/get-state :local-path)
+              handler (flow/return (drive/handler {:root "77_NFe" :override true} {}))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/health/invoice.pdf"))]
+             (match? {:action :browser-required
+                      :local-path local-path
+                      :remote-path "77_NFe/2026/health/invoice.pdf"
+                      :local-sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                      :override true}
+                     outcome)))

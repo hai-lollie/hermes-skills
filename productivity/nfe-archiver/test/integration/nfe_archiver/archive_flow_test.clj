@@ -472,12 +472,17 @@
 (defflow delivery-continues-after-one-verification-failure-flow
   {:init (fn []
            (let [workspace (str (Files/createTempDirectory "nfe-delivery-recovery" (make-array FileAttribute 0)))
+                 io-path (str workspace "/io.pdf")
                  bad-path (str workspace "/bad.pdf")
                  good-path (str workspace "/good.pdf")
                  state-file (str workspace "/archive.edn")]
+             (spit io-path "io")
              (spit bad-path "bad")
              (spit good-path "good")
              (let [state {:pending (array-map
+                                    "io" {:fiscal-id "io" :local-path io-path
+                                          :sha256 (store/file-sha256! io-path)
+                                          :remote-path "77_NFe/io.pdf"}
                                     "bad" {:fiscal-id "bad" :local-path bad-path
                                            :sha256 (store/file-sha256! bad-path)
                                            :remote-path "77_NFe/bad.pdf"}
@@ -491,23 +496,29 @@
                              :tempfile (str workspace "/archive.edn.tmp")
                              :plan-file (str workspace "/pending.edn")}]
                (store/save-state! state-file (:tempfile settings) state)
-               {:settings settings :state-file state-file :bad-path bad-path :good-path good-path})))}
-  (flow/flow "one failed verification leaves its PDF pending while the next document archives"
+               {:settings settings :state-file state-file :io-path io-path
+                :bad-path bad-path :good-path good-path})))}
+  (flow/flow "ordinary and verification failures stay pending while the next document archives"
              [settings (flow/get-state :settings)
               state-file (flow/get-state :state-file)
+              io-path (flow/get-state :io-path)
               bad-path (flow/get-state :bad-path)
               good-path (flow/get-state :good-path)
               summary (flow/invoke #(cli/main!
                                      {:command :deliver :settings settings
                                       :verified-at "2026-12-14T18:00:00-03:00"
-                                      :upload! (fn [_document] {:status :uploaded})
+                                      :upload! (fn [document]
+                                                 (if (= "io" (:fiscal-id document))
+                                                   (throw (java.io.IOException. "offline"))
+                                                   {:status :uploaded}))
                                       :verify! (fn [evidence]
                                                  {:verified (= "good" (get-in evidence [:document :fiscal-id]))})}))]
-             (match? {:delivered 1 :browser-required 0 :needs-review 1 :pending 1 :archived 1}
+             (match? {:delivered 1 :browser-required 0 :needs-review 2 :pending 2 :archived 1}
                      summary)
-             (match? {:pending {"bad" {:fiscal-id "bad"}}
+             (match? {:pending {"io" {:fiscal-id "io"} "bad" {:fiscal-id "bad"}}
                       :archived {"good" {:fiscal-id "good"}}}
                      (store/read-state! state-file))
+             (match? true (.exists (io/file io-path)))
              (match? true (.exists (io/file bad-path)))
              (match? false (.exists (io/file good-path)))))
 

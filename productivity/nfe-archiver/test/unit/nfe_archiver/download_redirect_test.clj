@@ -25,7 +25,11 @@
                    (version [_] nil))
         refusal (try
                   (download/download-pdf! "https://example.com/start" (str workspace "/private.pdf")
-                                          {:request! (fn [_client request]
+                                          {:resolve-addresses! (fn [host]
+                                                                 (if (= "example.com" host)
+                                                                   [(java.net.InetAddress/getByName "93.184.216.34")]
+                                                                   [(java.net.InetAddress/getByName host)]))
+                                           :request! (fn [_client request]
                                                        (swap! requests conj (str (.uri request)))
                                                        redirect)})
                   (catch clojure.lang.ExceptionInfo exception

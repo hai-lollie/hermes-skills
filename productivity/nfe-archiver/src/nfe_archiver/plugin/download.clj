@@ -14,16 +14,17 @@
 
 (defn- validate-download-url!
   "Validate scheme, host and resolved addresses before every request."
-  [url {:keys [allow-http? allow-private?]}]
+  [url {:keys [allow-http? allow-private? resolve-addresses!]}]
   (let [uri (URI. url)
         scheme (.getScheme uri)
-        host (.getHost uri)]
+        host (.getHost uri)
+        resolver (or resolve-addresses! #(java.net.InetAddress/getAllByName %))]
     (when-not (or (= "https" scheme) (and allow-http? (= "http" scheme)))
       (throw (ex-info "Fiscal downloads require HTTPS" {:reason :invalid-download-url})))
     (when-not host
       (throw (ex-info "Fiscal download URL has no host" {:reason :invalid-download-url})))
     (when-not allow-private?
-      (doseq [address (java.net.InetAddress/getAllByName host)]
+      (doseq [address (resolver host)]
         (when (private-address? address)
           (throw (ex-info "Fiscal download targets a private address" {:reason :private-address})))))
     uri))

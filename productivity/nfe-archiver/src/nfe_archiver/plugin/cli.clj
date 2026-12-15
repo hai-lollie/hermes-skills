@@ -264,7 +264,7 @@
                                :browser-required {:status :browser-required}
                                :ignored {:status :ignored}
                                {:status :needs-review}))
-                           (catch clojure.lang.ExceptionInfo exception
+                           (catch Exception exception
                              {:status :needs-review
                               :reason (or (:reason (ex-data exception)) :delivery-failed)})))
                        pending)

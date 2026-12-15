@@ -5,7 +5,7 @@
             [clojure.walk :as walk]
             [proton-drive.plugin.handler :as drive]))
 
-(defn- load-settings!
+(defn load-settings!
   "Load configuration and an optional config.local.edn override."
   [config-path]
   (let [config-file (.getAbsoluteFile (io/file config-path))
@@ -21,7 +21,7 @@
   "Run a Proton Drive plan, upload, listing or download command."
   [{:keys [command settings effects local-path remote-path config]}]
   (let [settings (or settings (load-settings! (or config "config.edn")))
-        handler (drive/handler settings (or effects {}))
+        handler (drive/handler settings effects)
         outcome (case command
                   :plan (drive/upload-file! handler local-path remote-path)
                   :upload (drive/upload-file! handler local-path remote-path)

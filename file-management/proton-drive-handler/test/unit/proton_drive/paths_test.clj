@@ -12,3 +12,10 @@
              (paths/join-path "77_NFe" unsafe-path)
              (catch clojure.lang.ExceptionInfo exception
                (:reason (ex-data exception))))))))
+
+(deftest unsafe-root-segments-are-rejected-test
+  (is (= :invalid-path
+         (try
+           (paths/join-path "safe/../evil" "2026")
+           (catch clojure.lang.ExceptionInfo exception
+             (:reason (ex-data exception)))))))

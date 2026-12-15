@@ -26,6 +26,25 @@
                      outcome)
              (match? 0 @store-calls)))
 
+(defflow default-override-is-false-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-default" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "the handler defaults to ignoring an existing remote file"
+             [local-path (flow/get-state :local-path)
+              store-calls (flow/invoke #(atom 0))
+              effects (flow/return
+                       {:remote-metadata! (fn [_remote-path]
+                                            {:exists? true :sha256 "different-hash"})
+                        :store! (fn [_local-path _remote-path]
+                                  (swap! store-calls inc))})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/health/invoice.pdf"))]
+             (match? {:action :ignore :reason :override-disabled} outcome)
+             (match? 0 @store-calls)))
+
 (defflow override-true-stores-different-content-after-folder-creation-flow
   {:init (fn []
            (let [workspace (str (Files/createTempDirectory "proton-drive-store" (make-array FileAttribute 0)))

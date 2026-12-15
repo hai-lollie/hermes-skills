@@ -62,6 +62,18 @@
     (is (= "https://nfe.example.invalid/notaprintpdf.aspx"
            (:url (download/document-response mixed-case-response))))))
 
+(deftest iframe-tag-boundaries-and-malformed-runs-are-linear-test
+  (let [quoted-response {:url "https://nfe.example.invalid/"
+                         :content-type "text/html"
+                         :body "<iframe title=\"a>b\" src=\"notaprintpdf.aspx\">"}
+        malformed-response {:url "https://nfe.example.invalid/"
+                            :content-type "text/html"
+                            :body (str (apply str (repeat 16000 "<iframe ")) ">")}]
+    (is (= "https://nfe.example.invalid/notaprintpdf.aspx"
+           (:url (download/document-response quoted-response))))
+    (is (= {:kind :unsupported}
+           (download/document-response malformed-response)))))
+
 (deftest ipv6-unique-local-addresses-are-private-test
   (is (true? (download/private-address? (java.net.InetAddress/getByName "fd00::1"))))
   (is (false? (download/private-address? (java.net.InetAddress/getByName "2001:4860:4860::8888")))))

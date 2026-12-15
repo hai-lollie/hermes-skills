@@ -298,8 +298,9 @@
                                      (delete-archived-pdf! (:local-path document)))
                                    {:status :delivered}
                                    (catch Exception cleanup-exception
-                                     {:status :needs-review
-                                      :reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)}))
+                                     {:status :delivered
+                                      :cleanup-error {:reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)
+                                                      :local-path (:local-path document)}}))
                                  {:status :needs-review
                                   :reason (or (:reason (ex-data exception)) :delivery-failed)})))))
                        pending)
@@ -311,7 +312,11 @@
                   (some #(= :ignored (:status %)) outcomes)
                   (assoc :ignored (count (filter #(= :ignored (:status %)) outcomes)))
                   (some #(= :needs-review (:status %)) outcomes)
-                  (assoc :needs-review (count (filter #(= :needs-review (:status %)) outcomes))))]
+                  (assoc :needs-review (count (filter #(= :needs-review (:status %)) outcomes)))
+                  (some :cleanup-error outcomes)
+                  (assoc :cleanup-failed (count (filter :cleanup-error outcomes)))
+                  (some :cleanup-error outcomes)
+                  (assoc :cleanup-errors (vec (keep :cleanup-error outcomes))))]
     (println (pr-str summary))
     summary))
 

@@ -116,7 +116,9 @@
               _ (flow/invoke #(Files/setPosixFilePermissions
                                (.toPath (io/file workspace "blocked"))
                                (PosixFilePermissions/fromString "rwx------")))]
-             (match? {:delivered 1 :browser-required 0 :needs-review 1 :pending 0 :archived 2}
+             (match? {:delivered 2 :browser-required 0 :cleanup-failed 1
+                      :cleanup-errors [{:reason :cleanup-failed :local-path blocked-path}]
+                      :pending 0 :archived 2}
                      summary)
              (match? true (.exists (io/file blocked-path)))
              (match? false (.exists (io/file good-path)))

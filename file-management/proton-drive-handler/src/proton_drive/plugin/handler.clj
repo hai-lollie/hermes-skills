@@ -1,6 +1,7 @@
 (ns proton-drive.plugin.handler
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
+            [proton-drive.logic.paths :as paths]
             [proton-drive.logic.upload-policy :as upload-policy])
   (:import [java.math BigInteger]
            [java.nio.file Files]
@@ -24,7 +25,7 @@
 (defn- browser-upload!
   "Apply the duplicate policy and invoke an injected storage effect."
   [root override effects local-path relative-path]
-  (let [remote-path (str/join "/" [root relative-path])
+  (let [remote-path (paths/join-path root relative-path)
         folder-path (str/join "/" (remove str/blank? [root (.getParent (io/file relative-path))]))
         local-sha256 (file-sha256! local-path)
         remote-metadata ((:remote-metadata! effects) remote-path)
@@ -51,28 +52,28 @@
   DriveHandler
   (list-files! [_ relative-path]
     (if-let [list-files-effect! (:list-files! effects)]
-      (list-files-effect! (str/join "/" [root relative-path]))
+      (list-files-effect! (paths/join-path root relative-path))
       {:action :browser-required :operation :list
-       :path (str/join "/" [root relative-path])}))
+       :path (paths/join-path root relative-path)}))
   (ensure-folder! [_ relative-path]
     (if-let [ensure-folders-effect! (:ensure-folders! effects)]
-      (ensure-folders-effect! (str/join "/" [root relative-path]))
+      (ensure-folders-effect! (paths/join-path root relative-path))
       {:action :browser-required :operation :ensure-folder
-       :path (str/join "/" [root relative-path])}))
+       :path (paths/join-path root relative-path)}))
   (file-metadata! [_ relative-path]
     (if-let [metadata-effect! (:remote-metadata! effects)]
-      (metadata-effect! (str/join "/" [root relative-path]))
+      (metadata-effect! (paths/join-path root relative-path))
       {:action :browser-required :operation :metadata
-       :path (str/join "/" [root relative-path])}))
+       :path (paths/join-path root relative-path)}))
   (upload-file! [_ local-path relative-path]
     (browser-upload! root override effects local-path relative-path))
   (download-file! [_ relative-path local-path]
     (if-let [download-effect! (:download! effects)]
       (do
-        (download-effect! (str/join "/" [root relative-path]) local-path)
+        (download-effect! (paths/join-path root relative-path) local-path)
         {:local-path local-path :sha256 (file-sha256! local-path)})
       {:action :browser-required :operation :download
-       :remote-path (str/join "/" [root relative-path])
+       :remote-path (paths/join-path root relative-path)
        :local-path local-path}))
   (read-pdf-text! [_ local-path]
     (with-open [document (org.apache.pdfbox.Loader/loadPDF (io/file local-path))]

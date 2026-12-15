@@ -1,0 +1,14 @@
+(ns proton-drive.paths-test
+  (:require [clojure.test :refer [deftest is]]
+            [proton-drive.logic.paths :as paths]))
+
+(deftest configured-root-and-relative-folder-are-joined-test
+  (is (= "77_NFe/2026/health" (paths/join-path "77_NFe" "2026/health"))))
+
+(deftest unsafe-remote-paths-are-rejected-test
+  (doseq [unsafe-path ["/etc/passwd" "../secret" "2026//health" "2026/../secret" "2026\\health"]]
+    (is (= :invalid-path
+           (try
+             (paths/join-path "77_NFe" unsafe-path)
+             (catch clojure.lang.ExceptionInfo exception
+               (:reason (ex-data exception))))))))

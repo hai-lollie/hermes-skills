@@ -122,7 +122,7 @@
   (let [workspace (temporary-directory!)
         state-file (str workspace "/one/two/campaigns.edn")
         original-write-fully! store/write-fully!
-        original-pending-journal! @#'store/pending-journal!
+        original-pending-journals! @#'store/pending-journals!
         writer-started (promise)
         finish-writer (promise)
         second-read (promise)
@@ -138,10 +138,10 @@
            @finish-writer
            (.limit buffer (.capacity buffer)))
          (original-write-fully! write! buffer))
-       #'store/pending-journal!
-       (fn [directory]
+       #'store/pending-journals!
+       (fn [directory existing-root]
          (try
-           (original-pending-journal! directory)
+           (original-pending-journals! directory existing-root)
            (finally
              (when (= 2 (swap! pending-reads inc))
                (deliver second-read true)))))}
@@ -168,4 +168,47 @@
                     (when (= target journal)
                       (Files/deleteIfExists (.toPath journal)))
                     (original-slurp target))]
-      (is (nil? (@#'store/pending-journal! directory))))))
+      (is (empty? (@#'store/pending-journals! directory (java.io.File. workspace)))))))
+
+(deftest sibling-save-recovers-an-unfinished-shared-ancestor-sync-test
+  (let [workspace (temporary-directory!)
+        first-state-file (str workspace "/shared/a/campaigns.edn")
+        sibling-state-file (str workspace "/shared/b/campaigns.edn")
+        workspace-syncs (atom 0)
+        sibling-synced (atom [])]
+    (with-redefs [store/sync-directory!
+                  (fn [path]
+                    (when (and (= (str path) workspace)
+                               (= 2 (swap! workspace-syncs inc)))
+                      (throw (java.io.IOException. "simulated shared ancestor failure"))))]
+      (is (thrown? java.io.IOException
+                   (store/save-state! first-state-file {:version 1}))))
+    (with-redefs [store/sync-directory!
+                  (fn [path] (swap! sibling-synced conj (str path)))]
+      (store/save-state! sibling-state-file {:version 1}))
+    (is (some #{workspace} @sibling-synced))
+    (is (= 1 (:version (store/read-state! sibling-state-file))))))
+
+(deftest journal-recovery-cannot-change-unrelated-path-permissions-test
+  (let [workspace (temporary-directory!)
+        directory (java.io.File. workspace "shared/a")
+        state-file (str directory "/campaigns.edn")
+        victim (java.io.File. workspace "victim")
+        journal (java.io.File. workspace (@#'store/journal-name directory))
+        public-permissions (java.nio.file.attribute.PosixFilePermissions/fromString "rwxr-xr-x")]
+    (Files/createDirectory (.toPath victim) (make-array FileAttribute 0))
+    (Files/setPosixFilePermissions (.toPath victim) public-permissions)
+    (spit journal (pr-str {:directory (.getAbsolutePath directory)
+                           :directories [(.getAbsolutePath victim)]}))
+    (store/save-state! state-file {:version 1})
+    (is (= (set (map str public-permissions))
+           (set (map str (Files/getPosixFilePermissions
+                          (.toPath victim) (make-array java.nio.file.LinkOption 0))))))))
+
+(deftest initialization-refuses-an-untrusted-journal-directory-test
+  (let [workspace (temporary-directory!)
+        state-file (str workspace "/one/campaigns.edn")]
+    (Files/setPosixFilePermissions (.toPath (java.io.File. workspace))
+                                   (java.nio.file.attribute.PosixFilePermissions/fromString "rwxrwxrwx"))
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (store/save-state! state-file {:version 1})))))

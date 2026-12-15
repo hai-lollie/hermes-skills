@@ -52,7 +52,7 @@ clojure -X:run :command :ack :report-id '"2026-12-14T12:00:00Z"'
 
 A user reply in the attached report chat confirms that the report reached them. Do not acknowledge merely because printing succeeded. A stale or missing report ID fails without clearing a newer report. Unacknowledged reports and their campaign snapshots remain unchanged across rescans.
 
-If an action fails or a Trash batch is partial, keep the report pending while verification or retries continue. When the user explicitly confirms abandoning the selection or retrying later, state that no unverified action will be recorded, then use the same guarded `:ack` command to release that exact report. Do not use this path while selected actions are still being verified.
+If an action fails or a Trash batch is partial, keep the report pending while verification or retries continue. When the user chooses retry later, keep the report and its action snapshot pending so the same campaign IDs remain resolvable. Only when the user explicitly confirms abandoning the selection, state that no unverified action will be recorded and use the guarded `:ack` command to release that exact report. Never acknowledge a retry-later selection.
 
 ## Record a verified action
 

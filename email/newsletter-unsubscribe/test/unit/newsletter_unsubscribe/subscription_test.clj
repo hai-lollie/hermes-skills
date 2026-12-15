@@ -78,3 +78,15 @@
               (subscription/from-message
                locales
                {:body "Unsubscribe: https://example.com/u?t=a,b"}))))
+
+(deftest removed-anchor-text-cannot-label-an-unrelated-url-test
+  (is (nil? (subscription/from-message
+             locales
+             {:body (str "Unsubscribe <a href=\"https://example.com/account\">Account details:</a> "
+                         "https://example.com/shop")}))))
+
+(deftest comma-cannot-discard-an-anchor-boundary-test
+  (is (nil? (subscription/from-message
+             locales
+             {:body (str "Unsubscribe <a href=\"https://example.com/account\">Account details:</a>, "
+                         "https://example.com/shop")}))))

@@ -30,7 +30,9 @@
                                     (nil? (https-url (.attr anchor "href")))))
                              anchors)]
     (when-not unsafe-anchor?
-      (.remove anchors)
+      (doseq [anchor anchors]
+        (.after anchor " | ")
+        (.remove anchor))
       (let [plain-body (.text document)]
         (->> locales
              (mapcat :unsubscribe-patterns)
@@ -41,12 +43,14 @@
                            matcher (re-matcher label-pattern plain-body)]
                        (when (.find matcher)
                          (let [candidates (subs plain-body (.end matcher))]
-                           (some (fn [segment]
-                                   (when-let [[_ candidate]
-                                              (re-find #"^\s*(https://[^\s<>\"']+)" segment)]
-                                     (when-let [url (https-url (str/replace candidate #"[).,;]+$" ""))]
-                                       {:url url :source :body})))
-                                 (str/split candidates #",\s+")))))))
+                           (loop [segments (str/split candidates #",\s+")]
+                             (when-let [segment (first segments)]
+                               (when-not (str/includes? segment "|")
+                                 (or (when-let [[_ candidate]
+                                                (re-find #"^\s*(https://[^\s<>\"']+)" segment)]
+                                       (when-let [url (https-url (str/replace candidate #"[).,;]+$" ""))]
+                                         {:url url :source :body}))
+                                     (recur (next segments)))))))))))
              first)))))
 
 (defn- anchor-body-link

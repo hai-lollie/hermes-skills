@@ -11,3 +11,10 @@
                   :friendly-name "MopShark"}]
     (is (= "CustomRoot/2026/shopping/00000000000-MopShark-nfe.pdf"
            (destination/remote-path handler document)))))
+
+(deftest proton-drive-exposes-its-duplicate-policy-test
+  (let [handler (destination/destination-handler
+                 {:destination {:type :proton-drive :root "77_NFe" :override true}} {})]
+    (is (= {:override true} (destination/upload-policy handler)))
+    (is (= :browser-required
+           (:status (destination/upload! handler {:remote-path "77_NFe/2026/health/invoice.pdf"}))))))

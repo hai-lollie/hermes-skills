@@ -4,15 +4,17 @@
 (defprotocol Destination
   "Deliver and verify fiscal documents at one configured destination."
   (remote-path [handler document] "Return the destination-relative PDF path.")
+  (upload-policy [handler] "Return duplicate-handling options for pending uploads.")
   (upload! [handler document] "Upload one pending document or request external delivery.")
   (verify! [handler evidence] "Verify one delivered document without assuming success."))
 
 (defn- proton-upload!
   "Use an injected Proton upload or request the browser workflow."
-  [upload-fn handler document]
+  [upload-fn handler override document]
   (if upload-fn
     (upload-fn document)
-    {:status :browser-required :handler handler :remote-path (:remote-path document)}))
+    {:status :browser-required :handler handler :remote-path (:remote-path document)
+     :override override}))
 
 (defn- proton-verify!
   "Use an injected verifier or require explicit browser confirmation."
@@ -22,12 +24,14 @@
     {:verified (true? (:destination-confirmed evidence))
      :size (:size evidence)}))
 
-(defrecord ProtonDriveDestination [root upload-fn verify-fn]
+(defrecord ProtonDriveDestination [root upload-fn verify-fn override]
   Destination
   (remote-path [_ document]
     (fiscal-document/archive-path root document))
+  (upload-policy [_]
+    {:override override})
   (upload! [_ document]
-    (proton-upload! upload-fn :proton-drive document))
+    (proton-upload! upload-fn :proton-drive override document))
   (verify! [_ evidence]
     (proton-verify! verify-fn evidence)))
 
@@ -35,6 +39,8 @@
   Destination
   (remote-path [_ document]
     (fiscal-document/archive-path root document))
+  (upload-policy [_]
+    {:override false})
   (upload! [_ document]
     (when-not upload-fn
       (throw (ex-info "An injected destination requires upload-fn" {:reason :missing-upload})))
@@ -48,9 +54,9 @@
   "Choose Proton Drive by default or return an injected destination."
   [settings options]
   (or (:destination-handler options)
-      (let [{:keys [type root]
-             :or {type :proton-drive root "77_NFe"}} (:destination settings)]
+      (let [{:keys [type root override]
+             :or {type :proton-drive root "77_NFe" override false}} (:destination settings)]
         (case type
-          :proton-drive (->ProtonDriveDestination root (:upload! options) (:verify! options))
+          :proton-drive (->ProtonDriveDestination root (:upload! options) (:verify! options) override)
           :injected (->InjectedDestination root (:upload! options) (:verify! options))
           (throw (ex-info "Unknown fiscal destination" {:reason :unknown-destination}))))))

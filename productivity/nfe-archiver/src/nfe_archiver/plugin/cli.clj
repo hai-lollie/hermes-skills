@@ -75,11 +75,12 @@
   [settings handler message pdf-path]
   (when-let [document (fiscal-document/read-fiscal-document (pdf/read-pdf-text! pdf-path))]
     (let [named (mail-message/name-fiscal-document document message (:naming settings))]
-      (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id
-                                 :category :friendly-name])
-             :local-path pdf-path
-             :remote-path (destination/remote-path handler named)
-             :sha256 (store/file-sha256! pdf-path)))))
+      (merge (destination/upload-policy handler)
+             (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id
+                                        :category :friendly-name])
+                    :local-path pdf-path
+                    :remote-path (destination/remote-path handler named)
+                    :sha256 (store/file-sha256! pdf-path))))))
 
 (defn- archive-file-safely!
   "Isolate one unreadable or non-fiscal PDF from the rest of the sweep."

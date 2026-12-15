@@ -69,7 +69,7 @@
              (match? {:pending 1 :challenges 0 :errors []} second-run)
              (match? {:pending {"00000000000000000000000000000000000000000000"
                                 {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"
-                                 :sha256 string?}}
+                                 :override false :sha256 string?}}
                       :archived {}}
                      state))
   (flow/flow "only verified acknowledgement archives and removes the local PDF"

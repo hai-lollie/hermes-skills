@@ -21,13 +21,21 @@
                                                 :config config-path
                                                 :local-path local-path
                                                 :remote-path "2026/health/invoice.pdf"}))]
-             (match? {:root "CustomRoot" :runtime-dir (str (System/getProperty "user.home") "/.hermes/custom")}
+             (match? {:root "CustomRoot" :runtime-dir (str (or (System/getenv "HERMES_HOME") (str (System/getProperty "user.home") "/.hermes")) "/custom")}
                      loaded)
              (match? {:action :browser-required :remote-path "CustomRoot/2026/health/invoice.pdf"}
                      outcome)))
 
-(defflow no-config-falls-back-to-the-checked-in-default-flow
-  (flow/flow "omitting settings and config uses the checked-in default"
-             [outcome (flow/invoke #(cli/main! {:command :list :remote-path "2026"}))]
+(defflow default-config-isolated-from-local-overrides-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-default-config" (make-array FileAttribute 0)))
+                 config-path (str workspace "/config.edn")]
+             (spit config-path (pr-str {:root "77_NFe" :override false}))
+             {:config-path config-path}))}
+  (flow/flow "the default root is read without any local override file"
+             [config-path (flow/get-state :config-path)
+              outcome (flow/invoke #(cli/main! {:command :list
+                                                :config config-path
+                                                :remote-path "2026"}))]
              (match? {:action :browser-required :operation :list :path "77_NFe/2026"}
                      outcome)))

@@ -53,21 +53,21 @@
              {:local-path local-path}))}
   (flow/flow "different content is stored after its parent folders are ensured"
              [local-path (flow/get-state :local-path)
-              ensured-path (flow/invoke #(atom nil))
-              stored-path (flow/invoke #(atom nil))
+              events (flow/invoke #(atom []))
               effects (flow/return
                        {:remote-metadata! (fn [_remote-path]
                                             {:exists? true :sha256 "different-hash"})
                         :ensure-folders! (fn [folder-path]
-                                           (reset! ensured-path folder-path))
-                        :store! (fn [_local-path remote-path]
-                                  (reset! stored-path remote-path)
+                                           (swap! events conj [:ensure folder-path]))
+                        :store! (fn [source-path remote-path]
+                                  (swap! events conj [:store source-path remote-path])
                                   {:exists? true :size 3})})
               handler (flow/return (drive/handler {:root "77_NFe" :override true} effects))
               outcome (flow/invoke #(drive/upload-file! handler local-path "2026/shopping/invoice.pdf"))]
              (match? {:action :store :stored {:exists? true :size 3}} outcome)
-             (match? "77_NFe/2026/shopping" @ensured-path)
-             (match? "77_NFe/2026/shopping/invoice.pdf" @stored-path)))
+             (match? [[:ensure "77_NFe/2026/shopping"]
+                      [:store local-path "77_NFe/2026/shopping/invoice.pdf"]]
+                     @events)))
 
 (defflow list-files-uses-the-configured-root-flow
   (flow/flow "folder listing returns the injected browser's file metadata"
@@ -115,15 +115,18 @@
              [workspace (flow/get-state :workspace)
               source-path (flow/get-state :source-path)
               destination (flow/return (str workspace "/downloaded.pdf"))
+              remote-argument (flow/invoke #(atom nil))
               effects (flow/return
-                       {:download! (fn [_remote-path local-path]
+                       {:download! (fn [remote-path local-path]
+                                     (reset! remote-argument remote-path)
                                      (spit local-path (slurp source-path))
                                      local-path)})
               handler (flow/return (drive/handler {:root "77_NFe"} effects))
               outcome (flow/invoke #(drive/download-file! handler "2026/health/invoice.pdf" destination))]
              (match? {:local-path destination
                       :sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
-                     outcome)))
+                     outcome)
+             (match? "77_NFe/2026/health/invoice.pdf" @remote-argument)))
 
 (defflow configuration-only-handler-returns-a-browser-plan-flow
   {:init (fn []

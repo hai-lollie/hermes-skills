@@ -4,7 +4,6 @@
             [proton-drive.logic.paths :as paths]
             [proton-drive.logic.upload-policy :as upload-policy])
   (:import [java.math BigInteger]
-           [java.nio.file Files]
            [java.security MessageDigest]))
 
 (defprotocol DriveHandler
@@ -20,7 +19,13 @@
   "Return the lowercase SHA-256 fingerprint of one local file."
   [file-path]
   (let [digest (MessageDigest/getInstance "SHA-256")]
-    (format "%064x" (BigInteger. 1 (.digest digest (Files/readAllBytes (.toPath (io/file file-path))))))))
+    (with-open [input (io/input-stream file-path)]
+      (let [buffer (byte-array 8192)]
+        (loop [read-count (.read input buffer)]
+          (when (pos? read-count)
+            (.update digest buffer 0 read-count)
+            (recur (.read input buffer))))))
+    (format "%064x" (BigInteger. 1 (.digest digest)))))
 
 (defn- browser-upload!
   "Apply the duplicate policy and invoke an injected storage effect."

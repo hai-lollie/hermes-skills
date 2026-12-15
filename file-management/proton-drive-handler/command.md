@@ -1,0 +1,42 @@
+# Proton Drive Handler command reference
+
+Exact shell invocations for operators. Run from the skill directory. Use EDN strings for paths.
+
+## Upload, list and download
+
+Set `:root` in `config.local.edn` first (see `config.local.example.edn`).
+
+
+```bash
+clojure -X:run :command :upload :local-path '"/path/to/invoice.pdf"' :remote-path '"2026/receipts/invoice.pdf"'
+clojure -X:run :command :list :remote-path '"2026/receipts"'
+clojure -X:run :command :download :remote-path '"2026/receipts/invoice.pdf"' :local-path '"/tmp/copy.pdf"'
+```
+
+`:plan` is a dry run: it computes the local fingerprint and the destination and never touches Drive.
+
+```bash
+clojure -X:run :command :plan :local-path '"/path/to/invoice.pdf"' :remote-path '"2026/receipts/invoice.pdf"'
+```
+
+Use a private configuration with `:config '"/path/to/config.local.edn"'`.
+
+## Drive CLI session
+
+```bash
+PROTON_DRIVE_CREDENTIALS_STORE=pass proton-drive auth login
+PROTON_DRIVE_CREDENTIALS_STORE=pass proton-drive filesystem list /my-files
+```
+
+`auth login` prints a URL to finish in any browser. Without the variable the CLI tries the desktop keyring, which is locked on a headless server, and the session is lost.
+
+## Development
+
+```bash
+clojure -M:test
+clojure -M:test unit
+clojure -M:test integration
+clj-kondo --lint src test
+clojure -M:mutate src/proton_drive/plugin/drive_cli.clj --mutate-all \
+  --test-command "clojure -M:test" --test-roots "test" --no-coverage
+```

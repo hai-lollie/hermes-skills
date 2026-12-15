@@ -1,0 +1,109 @@
+# Proton Drive Handler for Hermes Agent
+
+A Hermes skill that lists, uploads, downloads and verifies files in Proton Drive for other skills, with SHA-256 duplicate handling. The official Proton Drive CLI does the remote work by default; Proton Pass signs in to the web app when the browser fallback is needed.
+
+## What it does
+
+- Validates Drive paths under a configured root folder
+- Lists folders, creates missing folders, uploads, downloads and reads PDF text
+- Applies a duplicate policy before any write: skip existing files, or compare SHA-256 and replace only different content
+- Verifies every upload by its exact remote name and plaintext size before reporting success
+- Falls back to an explicit browser plan, never a silent success, when the Drive CLI is unavailable
+
+## Requirements
+
+- Hermes Agent and the Clojure CLI
+- [Proton Drive CLI](https://proton.me/support/drive-cli) 0.9 or later on `PATH` as `proton-drive`
+- [`pass`](https://www.passwordstore.org/) for the Drive CLI session on a headless host
+- For the browser fallback: the [`proton-pass`](../../security/proton-pass/README.md) skill and Hermes's managed browser
+
+## Install
+
+```bash
+cd ~/.hermes/skills/file-management/proton-drive-handler
+PROTON_DRIVE_CREDENTIALS_STORE=pass proton-drive auth login
+PROTON_DRIVE_CREDENTIALS_STORE=pass proton-drive filesystem list /my-files
+clojure -M:test
+```
+
+`auth login` prints a URL you can open on any device. Without `PROTON_DRIVE_CREDENTIALS_STORE=pass` the CLI saves its session to the desktop keyring, which is locked on a headless server, so the login is lost.
+
+## Configure
+
+The published `config.edn` holds only generic defaults:
+
+```clojure
+{:override false
+ :runtime-dir "${HERMES_HOME}/proton-drive"
+ :effects-provider :drive-cli
+ :drive-cli {:command "proton-drive"
+             :credentials-store "pass"
+             :remote-prefix "/my-files"
+             :timeout-ms 600000}
+ :sign-in {:provider :proton-pass}}
+```
+
+Your own values live in `config.local.edn`, which git ignores and the skill deep-merges over `config.edn`. Copy the example and fill it in:
+
+```bash
+cp config.local.example.edn config.local.edn
+```
+
+```clojure
+{:root "<Drive folder>"
+ :sign-in {:vault "<Proton Pass vault>"
+           :item "<Proton login item>"}}
+```
+
+`:root` is required: without it every command refuses with `:missing-root` instead of guessing a folder. Upload staging copies live in `<runtime-dir>/staging` with owner-only permissions and are removed after each transfer. Any other key can be overridden the same way, for example `{:drive-cli {:timeout-ms 60000}}`.
+
+## Usage
+
+```bash
+clojure -X:run :command :upload :local-path '"/path/invoice.pdf"' :remote-path '"2026/receipts/invoice.pdf"'
+clojure -X:run :command :list :remote-path '"2026/receipts"'
+clojure -X:run :command :download :remote-path '"2026/receipts/invoice.pdf"' :local-path '"/tmp/invoice.pdf"'
+clojure -X:run :command :plan :local-path '"/path/invoice.pdf"' :remote-path '"2026/receipts/invoice.pdf"'
+```
+
+From Clojure, inject your own dependencies:
+
+```clojure
+(require '[proton-drive.plugin.cli :as cli])
+
+(cli/main! {:command :upload :settings settings :local-path local-path :remote-path remote-path
+            :run-command! my-runner})   ; replaces the proton-drive process runner
+(cli/main! {:command :upload :settings settings :local-path local-path :remote-path remote-path
+            :effects my-effects})       ; replaces every remote effect
+```
+
+## Duplicate policy
+
+| Remote file | `override` | Content | Outcome |
+| --- | --- | --- | --- |
+| absent | any | any | `:store`, verified |
+| present | `false` | any | `:ignore :override-disabled`, nothing uploaded |
+| present | `true` | identical SHA-256 | `:ignore :checksum-match` |
+| present | `true` | different | `:store` with `replace`; the old file goes to Drive's trash |
+| present | `true` | remote checksum unavailable | `:needs-review` |
+
+## Fallbacks
+
+| Situation | Outcome | What to do |
+| --- | --- | --- |
+| Drive CLI signed in | remote work through the CLI | nothing |
+| Drive CLI missing or signed out | `:browser-required` with `:fallback {:from :drive-cli :reason :drive-cli-unavailable}` | log in again (above), or follow the browser plan |
+| `:effects-provider :browser` | `:browser-required` with `:sign-in` | follow [references/browser-effects.md](references/browser-effects.md) |
+| Browser sign-in, Proton Pass ready | `proton-pass` `fill` for identifier, password and one-time code | nothing |
+| Browser sign-in, Proton Pass unavailable | Hermes `browser_vault` item for `https://account.proton.me` | say that the vault fallback was used |
+| Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
+| CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |
+
+## Develop
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+```
+
+Pure rules live under `logic/`; side effects live under `plugin/` and end in `!`. The fake Drive CLI in `test/integration/proton_drive/fake_drive.clj` answers with output shapes captured from the real CLI (`test/fixtures/drive-cli`, synthetic values). Live rehearsals use a throwaway Drive folder that is deleted afterwards.

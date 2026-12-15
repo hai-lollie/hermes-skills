@@ -1,0 +1,123 @@
+(ns proton-drive.plugin.drive-cli
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [proton-drive.logic.drive-cli :as drive-cli]
+            [proton-drive.plugin.handler :as handler])
+  (:import [java.nio.file Files StandardCopyOption]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
+
+(def ^:private owner-only (PosixFilePermissions/fromString "rwx------"))
+
+(defn- private-workspace!
+  "Create an owner-only transfer directory inside the staging folder, or the system temp."
+  [{:keys [staging-dir]}]
+  (let [owner-only-attribute (into-array FileAttribute [(PosixFilePermissions/asFileAttribute owner-only)])]
+    (if staging-dir
+      (let [staging-path (.toPath (io/file staging-dir))]
+        (Files/createDirectories staging-path owner-only-attribute)
+        (Files/setPosixFilePermissions staging-path owner-only)
+        (str (Files/createTempDirectory staging-path "transfer" owner-only-attribute)))
+      (str (Files/createTempDirectory "proton-drive-cli" owner-only-attribute)))))
+
+(defn- remove-workspace!
+  "Delete a staging directory and everything inside it."
+  [workspace]
+  (doseq [entry (reverse (file-seq (io/file workspace)))]
+    (io/delete-file entry true)))
+
+(defn- run-drive!
+  "Run one Drive CLI command, refusing when the CLI is missing or signed out."
+  [{:keys [credentials-store]} run-command! arguments]
+  (let [outcome (run-command! {:arguments arguments
+                               :environment {"PROTON_DRIVE_CREDENTIALS_STORE" credentials-store}})]
+    (when (and (not (zero? (:exit outcome))) (not (drive-cli/missing-node? outcome))
+               (or (= 127 (:exit outcome)) (re-find #"(?i)log ?in" (str (:err outcome) (:out outcome)))))
+      (throw (ex-info "Proton Drive CLI is unavailable" {:reason :drive-cli-unavailable :exit (:exit outcome)})))
+    outcome))
+
+(defn- node!
+  "Read one Drive node's JSON, or nil when the node is absent."
+  [settings run-command! cli-path]
+  (let [outcome (run-drive! settings run-command! ["filesystem" "info" "--json" cli-path])]
+    (cond
+      (zero? (:exit outcome)) (json/read-str (:out outcome))
+      (drive-cli/missing-node? outcome) nil
+      :else (throw (ex-info "Proton Drive CLI could not read the node"
+                            {:reason :drive-cli-failed :exit (:exit outcome)})))))
+
+(defn- download-into!
+  "Download one remote file into a local path through a private staging folder."
+  [settings run-command! cli-path local-path]
+  (let [workspace (private-workspace! settings)]
+    (try
+      (let [outcome (run-drive! settings run-command!
+                                ["filesystem" "download" "--json" "-f" "remove" cli-path workspace])
+            staged (io/file workspace (last (str/split cli-path #"/")))]
+        (when-not (and (zero? (:exit outcome)) (.exists staged))
+          (throw (ex-info "Proton Drive CLI download failed" {:reason :download-failed :exit (:exit outcome)})))
+        (Files/move (.toPath staged) (.toPath (io/file local-path))
+                    (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
+        local-path)
+      (finally (remove-workspace! workspace)))))
+
+(defn- remote-sha256!
+  "Fingerprint a remote file by downloading it into a private workspace."
+  [settings run-command! cli-path]
+  (let [workspace (private-workspace! settings)]
+    (try
+      (handler/file-sha256! (download-into! settings run-command! cli-path (str workspace "/remote-copy")))
+      (finally (remove-workspace! workspace)))))
+
+(defn- ensure-folders!
+  "Create each absent folder of a Drive path, parent first."
+  [{:keys [remote-prefix] :as settings} run-command! folder-path]
+  (doseq [segments (rest (reductions conj [] (str/split folder-path #"/")))
+          :let [cli-path (drive-cli/cli-path remote-prefix (str/join "/" segments))]
+          :when (nil? (node! settings run-command! cli-path))]
+    (run-drive! settings run-command!
+                ["filesystem" "create-folder" "--json"
+                 (drive-cli/cli-path remote-prefix (str/join "/" (butlast segments))) (last segments)])
+    (when-not (node! settings run-command! cli-path)
+      (throw (ex-info "Proton Drive folder was not created" {:reason :folder-unverified :path folder-path}))))
+  {:action :created-or-present :path folder-path})
+
+(defn- store!
+  "Upload a local file under its planned remote name and verify the stored size."
+  [{:keys [remote-prefix override] :as settings} run-command! local-path remote-path]
+  (let [workspace (private-workspace! settings)
+        planned-name (last (str/split remote-path #"/"))
+        cli-path (drive-cli/cli-path remote-prefix remote-path)
+        local-size (.length (io/file local-path))]
+    (try
+      (let [staged (io/file workspace planned-name)]
+        (Files/copy (.toPath (io/file local-path)) (.toPath staged) (make-array StandardCopyOption 0))
+        (let [summary (json/read-str (:out (run-drive! settings run-command!
+                                                       (drive-cli/upload-request
+                                                        (str staged)
+                                                        (subs cli-path 0 (str/last-index-of cli-path "/"))
+                                                        override))))
+              metadata (some-> (node! settings run-command! cli-path) drive-cli/node-metadata)]
+          (if (and (drive-cli/upload-transferred? summary) (= local-size (:size metadata)))
+            (assoc metadata :verified true)
+            (throw (ex-info "Proton Drive upload could not be verified"
+                            {:reason :upload-unverified :remote-path remote-path})))))
+      (finally (remove-workspace! workspace)))))
+
+(defn drive-cli-effects!
+  "Build the handler's Drive effects over the Proton Drive CLI and an injected runner."
+  [{:keys [remote-prefix override] :as settings} run-command!]
+  {:list-files! (fn [folder-path]
+                  (drive-cli/listing (json/read-str (:out (run-drive! settings run-command!
+                                                                      ["filesystem" "list" "--json"
+                                                                       (drive-cli/cli-path remote-prefix folder-path)])))))
+   :ensure-folders! (fn [folder-path] (ensure-folders! settings run-command! folder-path))
+   :remote-metadata! (fn [remote-path]
+                       (let [cli-path (drive-cli/cli-path remote-prefix remote-path)]
+                         (if-let [node (node! settings run-command! cli-path)]
+                           (assoc (drive-cli/node-metadata node)
+                                  :sha256 (when override (remote-sha256! settings run-command! cli-path)))
+                           {:exists? false})))
+   :store! (fn [local-path remote-path] (store! settings run-command! local-path remote-path))
+   :download! (fn [remote-path local-path]
+                (download-into! settings run-command! (drive-cli/cli-path remote-prefix remote-path) local-path))})

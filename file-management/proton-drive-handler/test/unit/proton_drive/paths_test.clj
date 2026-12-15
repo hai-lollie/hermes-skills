@@ -3,13 +3,13 @@
             [proton-drive.logic.paths :as paths]))
 
 (deftest configured-root-and-relative-folder-are-joined-test
-  (is (= "77_NFe/2026/health" (paths/join-path "77_NFe" "2026/health"))))
+  (is (= "Invoices/2026/health" (paths/join-path "Invoices" "2026/health"))))
 
 (deftest unsafe-remote-paths-are-rejected-test
   (doseq [unsafe-path ["/etc/passwd" "../secret" "2026//health" "2026/../secret" "2026\\health"]]
     (is (= :invalid-path
            (try
-             (paths/join-path "77_NFe" unsafe-path)
+             (paths/join-path "Invoices" unsafe-path)
              (catch clojure.lang.ExceptionInfo exception
                (:reason (ex-data exception))))))))
 
@@ -24,6 +24,6 @@
   (doseq [unsafe-path ["/" "2026/" "safe/"]]
     (is (= :invalid-path
            (try
-             (paths/join-path "77_NFe" unsafe-path)
+             (paths/join-path "Invoices" unsafe-path)
              (catch clojure.lang.ExceptionInfo exception
                (:reason (ex-data exception))))))))

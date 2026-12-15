@@ -15,7 +15,7 @@
   (download-file! [handler relative-path local-path] "Download and fingerprint one remote file.")
   (read-pdf-text! [handler local-path] "Extract text from one local PDF."))
 
-(defn- file-sha256!
+(defn file-sha256!
   "Return the lowercase SHA-256 fingerprint of one local file."
   [file-path]
   (let [digest (MessageDigest/getInstance "SHA-256")]
@@ -91,6 +91,8 @@
       (str/trim (.getText (org.apache.pdfbox.text.PDFTextStripper.) document)))))
 
 (defn handler
-  "Build a Proton Drive handler with injected browser effects."
-  [{:keys [root override] :or {root "77_NFe" override false}} effects]
+  "Build a Proton Drive handler for a configured root folder with injected effects."
+  [{:keys [root override] :or {override false}} effects]
+  (when (str/blank? root)
+    (throw (ex-info "Set :root in config.local.edn to the Proton Drive folder to use" {:reason :missing-root})))
   (->ProtonDriveHandler root override (or effects {})))

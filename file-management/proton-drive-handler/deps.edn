@@ -4,7 +4,7 @@
         babashka/process {:mvn/version "0.6.26"}
         org.apache.pdfbox/pdfbox {:mvn/version "3.0.5"}}
  :aliases
- {:test {:extra-paths ["test/unit" "test/integration"]
+ {:test {:extra-paths ["test/unit" "test/integration" "test/fixtures"]
          :extra-deps {lambdaisland/kaocha {:mvn/version "1.91.1392"}
                       nubank/matcher-combinators {:mvn/version "3.11.0"}
                       nubank/state-flow {:mvn/version "5.20.1"}}

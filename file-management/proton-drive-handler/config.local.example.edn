@@ -1,0 +1,3 @@
+{:root "<Drive folder>"
+ :sign-in {:vault "<Proton Pass vault>"
+           :item "<Proton login item>"}}

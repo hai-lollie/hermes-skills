@@ -21,6 +21,21 @@
                :category :shopping}
               (fiscal-document/read-fiscal-document shopping-danfe))))
 
+(deftest cnpj-recipient-is-accepted-in-both-document-formats-test
+  (let [cnpj-danfe (str "DANFE Documento Auxiliar "
+                        "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 "
+                        "Destinatário/Remetente "
+                        "Nome / Razão Social CNPJ / CPF Data de emissão "
+                        "Empresa Exemplo 00.000.000/0001-00 07/12/2026 "
+                        "Itens da nota fiscal Descrição do produto/serviço")
+        cnpj-nfse (str "Data e Hora de Emissão 24/11/2026 12:14:13 "
+                       "Identificador Nacional: 00000000000000000000000000000000000000000000000000 "
+                       "PRESTADOR DE SERVIÇOS CPF/CNPJ: 00.000.000/0001-00 "
+                       "TOMADOR DE SERVIÇOS Nome/Razão Social: EMPRESA EXEMPLO "
+                       "CPF/CNPJ: 00.000.000/0001-00 CONSULTA MÉDICA")]
+    (is (= "00000000000100" (:recipient-id (fiscal-document/read-fiscal-document cnpj-danfe))))
+    (is (= "00000000000100" (:recipient-id (fiscal-document/read-fiscal-document cnpj-nfse))))))
+
 (deftest medical-nfse-supplies-health-metadata-and-service-date-test
   (let [medical-nfse (str "PREFEITURA DO MUNICIPIO DE EXEMPLO "
                           "Data e Hora de Emissão 24/11/2026 12:14:13 "
@@ -41,6 +56,16 @@
                  :recipient-id "00000000000"
                  :category :health}
                 (fiscal-document/read-fiscal-document medical-nfse)))))
+
+(deftest therapy-book-description-does-not-make-a-medical-service-test
+  (let [book-danfe (str "DANFE Documento Auxiliar "
+                        "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 "
+                        "Destinatário/Remetente "
+                        "Nome / Razão Social CNPJ / CPF Data de emissão "
+                        "Cliente Exemplo 000.000.000-00 07/12/2026 "
+                        "Itens da nota fiscal "
+                        "Livro de terapia cognitiva")]
+    (is (= :shopping (:category (fiscal-document/read-fiscal-document book-danfe))))))
 
 (deftest medical-nfse-accepts-column-label-reading-order-test
   (let [pdfbox-text (str "Data e Hora de Emissão 24/11/2026 12:14:13 "

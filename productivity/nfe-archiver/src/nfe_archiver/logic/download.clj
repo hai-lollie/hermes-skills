@@ -18,7 +18,7 @@
 (defn- iframe-pdf-link
   "Find the fiscal PDF iframe in an HTML response."
   [body]
-  (second (re-find #"(?i)<iframe[^>]+src=[\"']([^\"']*notaprintpdf[^\"']*)[\"']" body)))
+  (second (re-find #"(?i)src=[\"']([^\"']*notaprintpdf[^\"']*)[\"']" body)))
 
 (defn document-response
   "Classify one HTTP response and discover any embedded PDF link."

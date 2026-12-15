@@ -13,12 +13,20 @@
 (defn- html-links
   "Read hyperlink destinations from an HTML email body."
   [html]
-  (map second (re-seq #"(?i)href=[\"']([^\"']+)[\"']" (or html ""))))
+  (map second (re-seq #"(?i)href\s*=\s*[\"']([^\"']+)[\"']" (or html ""))))
+
+(defn- trim-trailing-punctuation
+  "Trim consecutive closing punctuation with a backward linear scan."
+  [url]
+  (loop [index (dec (count url))]
+    (if (and (>= index 0) (contains? #{\) \. \, \;} (nth url index)))
+      (recur (dec index))
+      (subs url 0 (inc index)))))
 
 (defn- plain-links
   "Read absolute links from a plain-text email body."
   [text]
-  (map #(str/replace % #"[).,;]+$" "")
+  (map trim-trailing-punctuation
        (re-seq #"https?://[^\s<>\"']+" (or text ""))))
 
 (defn- fiscal-link?

@@ -8,14 +8,13 @@
     state
     (let [other-documents (remove #(= fiscal-id (:fiscal-id %))
                                   (mapcat vals [(:pending state) (:archived state)]))
-          collision? (some #(= (:remote-path document) (:remote-path %)) other-documents)
-          unique-document (if collision?
-                            (update document :remote-path
-                                    #(str/replace % #"-nfe\.pdf$"
-                                                  (str "-" fiscal-id
-                                                       "-nfe.pdf")))
-                            document)]
-      (update state :pending (fnil assoc {}) fiscal-id unique-document))))
+          unique-path (loop [candidate (:remote-path document)]
+                        (if (some #(= candidate (:remote-path %)) other-documents)
+                          (recur (str/replace candidate #"-nfe\.pdf$"
+                                              (str "-" fiscal-id "-nfe.pdf")))
+                          candidate))]
+      (update state :pending (fnil assoc {}) fiscal-id
+              (assoc document :remote-path unique-path)))))
 
 (defn acknowledge-document
   "Mark a pending document archived after destination verification."

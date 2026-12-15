@@ -10,6 +10,16 @@
     (is (= ["https://www.nfe.fazenda.gov.br/portal/consultaRecaptcha.aspx?tipoConsulta=resumo&nfe=00000000000000000000000000000000000000000000"]
            (mail-message/fiscal-links message)))))
 
+(deftest fiscal-links-allow-whitespace-around-href-equals-test
+  (let [message {:html "<a href = \"https://example.invalid/invoice.pdf\">Invoice</a>"}]
+    (is (= ["https://example.invalid/invoice.pdf"]
+           (mail-message/fiscal-links message)))))
+
+(deftest trailing-punctuation-is-trimmed-without-regex-backtracking-test
+  (let [message {:text (str "https://example.invalid/x.pdf" (apply str (repeat 50000 ";")))}]
+    (is (= ["https://example.invalid/x.pdf"]
+           (mail-message/fiscal-links message)))))
+
 (deftest fiscal-links-ignore-generic-portals-and-insecure-pages-test
   (let [message {:text (str "Invoice https://nfe.sf.prefeitura.sp.gov.br/nfe.aspx?ccm=1&nf=2&cod=SECRET\n"
                             "Verify https://nfe.prefeitura.sp.gov.br/publico/verificacao.aspx\n"

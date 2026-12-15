@@ -9,11 +9,11 @@
         [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
         [_ danfe-issuer] (re-find #"Inscrição Estadual\s+CNPJ / CPF.*?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
         [_ nfse-issuer] (re-find #"PRESTADOR DE SERVIÇOS\s+CPF/CNPJ:.*?(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
-        [_ danfe-recipient] (re-find #"Destinatário/Remetente.*?(\d{3}\.\d{3}\.\d{3}-\d{2})" normalized)
-        [_ nfse-recipient] (re-find #"TOMADOR DE SERVIÇOS.*?CPF/CNPJ:.*?(\d{3}\.\d{3}\.\d{3}-\d{2})" normalized)
+        [_ danfe-recipient] (re-find #"Destinatário/Remetente.*?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
+        [_ nfse-recipient] (re-find #"TOMADOR DE SERVIÇOS.*?CPF/CNPJ:.*?(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})" normalized)
         [_ day month year] (re-find #"(?:Data de emissão|Data e Hora de Emissão).*?(\d{2})/(\d{2})/(\d{4})" normalized)
         issued-on (when year (str/join "-" [year month day]))
-        category (if (re-find #"(?i)consulta médica|serviços médicos|medicina e biomedicina|psiquiatr|psicoterap|terapia"
+        category (if (re-find #"(?i)consulta médica|serviços médicos|medicina e biomedicina|psiquiatr|psicoterap"
                               (str/lower-case normalized))
                    :health
                    :shopping)]

@@ -54,6 +54,14 @@
     (is (= (str "Proton/NFe/2026/shopping/MopShark-" third-id "-nfe.pdf")
            (get-in state [:pending third-id :remote-path])))))
 
+(deftest suffixed-destination-is-checked-for-another-collision-test
+  (let [documents [{:fiscal-id "A" :remote-path "MopShark-nfe.pdf"}
+                   {:fiscal-id "C" :remote-path "MopShark-B-nfe.pdf"}
+                   {:fiscal-id "B" :remote-path "MopShark-nfe.pdf"}]
+        state (reduce archive/record-document {} documents)]
+    (is (= "MopShark-B-B-nfe.pdf"
+           (get-in state [:pending "B" :remote-path])))))
+
 (deftest acknowledgement-drops-the-local-pdf-path-test
   (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
                   :local-path "/runtime/health.pdf"

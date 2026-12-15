@@ -1,0 +1,146 @@
+(ns proton-drive.handler-flow-test
+  (:require [proton-drive.plugin.handler :as drive]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(defflow override-false-never-invokes-storage-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:workspace workspace :local-path local-path}))}
+  (flow/flow "an existing remote file is ignored without invoking storage"
+             [local-path (flow/get-state :local-path)
+              store-calls (flow/invoke #(atom 0))
+              effects (flow/return
+                       {:remote-metadata! (fn [_remote-path]
+                                            {:exists? true :sha256 "remote-hash"})
+                        :store! (fn [_local-path _remote-path]
+                                  (swap! store-calls inc))})
+              handler (flow/return (drive/handler {:root "77_NFe" :override false} effects))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/shopping/invoice.pdf"))]
+             (match? {:action :ignore :reason :override-disabled
+                      :local-sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+                     outcome)
+             (match? 0 @store-calls)))
+
+(defflow default-override-is-false-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-default" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "the handler defaults to ignoring an existing remote file"
+             [local-path (flow/get-state :local-path)
+              store-calls (flow/invoke #(atom 0))
+              effects (flow/return
+                       {:remote-metadata! (fn [_remote-path]
+                                            {:exists? true :sha256 "different-hash"})
+                        :store! (fn [_local-path _remote-path]
+                                  (swap! store-calls inc))})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/health/invoice.pdf"))]
+             (match? {:action :ignore :reason :override-disabled} outcome)
+             (match? 0 @store-calls)))
+
+(defflow override-true-stores-different-content-after-folder-creation-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive-store" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "different content is stored after its parent folders are ensured"
+             [local-path (flow/get-state :local-path)
+              events (flow/invoke #(atom []))
+              effects (flow/return
+                       {:remote-metadata! (fn [_remote-path]
+                                            {:exists? true :sha256 "different-hash"})
+                        :ensure-folders! (fn [folder-path]
+                                           (swap! events conj [:ensure folder-path]))
+                        :store! (fn [source-path remote-path]
+                                  (swap! events conj [:store source-path remote-path])
+                                  {:exists? true :size 3})})
+              handler (flow/return (drive/handler {:root "77_NFe" :override true} effects))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/shopping/invoice.pdf"))]
+             (match? {:action :store :stored {:exists? true :size 3}} outcome)
+             (match? [[:ensure "77_NFe/2026/shopping"]
+                      [:store local-path "77_NFe/2026/shopping/invoice.pdf"]]
+                     @events)))
+
+(defflow list-files-uses-the-configured-root-flow
+  (flow/flow "folder listing returns the injected browser's file metadata"
+             [folder-argument (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:list-files! (fn [folder-path]
+                                       (reset! folder-argument folder-path)
+                                       [{:name "invoice.pdf" :size 3 :sha256 "hash"}])})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              files (flow/invoke #(drive/list-files! handler "2026/shopping"))]
+             (match? [{:name "invoice.pdf" :size 3 :sha256 "hash"}] files)
+             (match? "77_NFe/2026/shopping" @folder-argument)))
+
+(defflow ensure-folder-creates-or-reuses-a-folder-flow
+  (flow/flow "folder creation uses the configured root"
+             [folder-argument (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:ensure-folders! (fn [folder-path]
+                                           (reset! folder-argument folder-path)
+                                           {:action :created-or-present})})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              outcome (flow/invoke #(drive/ensure-folder! handler "2026/health"))]
+             (match? {:action :created-or-present} outcome)
+             (match? "77_NFe/2026/health" @folder-argument)))
+
+(defflow file-metadata-uses-the-full-remote-path-flow
+  (flow/flow "remote metadata includes existence and checksum evidence"
+             [path-argument (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:remote-metadata! (fn [remote-path]
+                                            (reset! path-argument remote-path)
+                                            {:exists? true :size 3 :sha256 "hash"})})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              metadata (flow/invoke #(drive/file-metadata! handler "2026/health/invoice.pdf"))]
+             (match? {:exists? true :size 3 :sha256 "hash"} metadata)
+             (match? "77_NFe/2026/health/invoice.pdf" @path-argument)))
+
+(defflow download-verifies-the-downloaded-checksum-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-download" (make-array FileAttribute 0)))
+                 source-path (str workspace "/source.pdf")]
+             (spit source-path "abc")
+             {:workspace workspace :source-path source-path}))}
+  (flow/flow "a downloaded file receives a local SHA-256 fingerprint"
+             [workspace (flow/get-state :workspace)
+              source-path (flow/get-state :source-path)
+              destination (flow/return (str workspace "/downloaded.pdf"))
+              remote-argument (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:download! (fn [remote-path local-path]
+                                     (reset! remote-argument remote-path)
+                                     (spit local-path (slurp source-path))
+                                     local-path)})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              outcome (flow/invoke #(drive/download-file! handler "2026/health/invoice.pdf" destination))]
+             (match? {:local-path destination
+                      :sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+                     outcome)
+             (match? "77_NFe/2026/health/invoice.pdf" @remote-argument)))
+
+(defflow configuration-only-handler-returns-a-browser-plan-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-plan" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "configuration alone produces an explicit browser upload plan"
+             [local-path (flow/get-state :local-path)
+              handler (flow/return (drive/handler {:root "77_NFe" :override true} {}))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/health/invoice.pdf"))]
+             (match? {:action :browser-required
+                      :local-path local-path
+                      :remote-path "77_NFe/2026/health/invoice.pdf"
+                      :local-sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+                      :override true}
+                     outcome)))

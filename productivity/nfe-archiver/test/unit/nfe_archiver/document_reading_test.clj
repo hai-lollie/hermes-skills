@@ -65,6 +65,15 @@
     (is (= "00000000000100" (:recipient-id (fiscal-document/read-fiscal-document cnpj-danfe))))
     (is (= "00000000000100" (:recipient-id (fiscal-document/read-fiscal-document cnpj-nfse))))))
 
+(deftest issuer-cpf-is-not-replaced-by-recipient-cnpj-test
+  (let [text (str "Data e Hora de Emissão 24/11/2026 "
+                  "Identificador Nacional: 00000000000000000000000000000000000000000000000000 "
+                  "PRESTADOR DE SERVIÇOS CPF/CNPJ: 123.456.789-00 "
+                  "TOMADOR DE SERVIÇOS CPF/CNPJ: 12.345.678/0001-90 "
+                  "CONSULTA MÉDICA")]
+    (is (match? {:issuer-id "12345678900" :recipient-id "12345678000190"}
+                (fiscal-document/read-fiscal-document text)))))
+
 (deftest long-danfe-recipient-layout-gap-is-accepted-test
   (let [text (str "DANFE Documento Auxiliar "
                   "Chave de acesso 00000000000000000000000000000000000000000000 "
@@ -91,6 +100,14 @@
                   "Data de emissão 07/12/2026")]
     (is (= "12345678000190"
            (:recipient-id (fiscal-document/read-fiscal-document text))))))
+
+(deftest transporter-heading-allows-space-before-slash-test
+  (let [text (str "DANFE Documento Auxiliar "
+                  "Chave de acesso 00000000000000000000000000000000000000000000 "
+                  "Destinatário/Remetente CONSUMIDOR NÃO IDENTIFICADO "
+                  "TRANSPORTADOR / VOLUMES CNPJ 12.345.678/0001-90 "
+                  "Data de emissão 07/12/2026")]
+    (is (nil? (fiscal-document/read-fiscal-document text)))))
 
 (deftest medical-nfse-supplies-health-metadata-and-service-date-test
   (let [medical-nfse (str "PREFEITURA DO MUNICIPIO DE EXEMPLO "

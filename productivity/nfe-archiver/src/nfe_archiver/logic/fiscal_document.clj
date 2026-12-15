@@ -46,15 +46,15 @@
   [pdf-text]
   (let [normalized (str/replace pdf-text #"\s+" " ")
         tax-id-pattern #"(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})"
-        cnpj-pattern #"(\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})"
         date-pattern #"(\d{2})/(\d{2})/(\d{4})"
         [_ access-key] (re-find #"(\d{44}|\d{4}(?: \d{4}){10})" normalized)
         [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
-        danfe-issuer (field-after-label normalized "Inscrição Estadual" cnpj-pattern)
-        nfse-issuer (some-> (text-after-label normalized "PRESTADOR DE SERVIÇOS")
-                            (field-after-label "CPF/CNPJ:" cnpj-pattern))
+        danfe-issuer (field-after-label normalized "Inscrição Estadual" tax-id-pattern
+                                        ["Destinatário/Remetente"])
+        nfse-issuer (some-> (text-after-label normalized "PRESTADOR DE SERVIÇOS" ["TOMADOR DE SERVIÇOS"])
+                            (field-after-label "CPF/CNPJ:" tax-id-pattern))
         danfe-recipient (field-after-label normalized "Destinatário/Remetente" tax-id-pattern
-                                           ["TRANSPORTADOR/" "Itens da nota fiscal"])
+                                           ["TRANSPORTADOR/" "TRANSPORTADOR /" "Itens da nota fiscal"])
         nfse-recipient (some-> (text-after-label normalized "TOMADOR DE SERVIÇOS"
                                                  ["DISCRIMINAÇÃO" "Código do Serviço"])
                                (field-after-label "CPF/CNPJ:" tax-id-pattern))

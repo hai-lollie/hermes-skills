@@ -46,7 +46,7 @@
 (defn- response-header
   "Read one case-insensitive header from curl's response header file."
   [headers header-name]
-  (some-> (last (re-seq (re-pattern (str "(?im)^" header-name ":\\s*([^\\r\\n]+)")) headers))
+  (some-> (last (re-seq (re-pattern (str "(?im)^" header-name ":[ \t]*([^\\r\\n]*)")) headers))
           second
           str/trim))
 

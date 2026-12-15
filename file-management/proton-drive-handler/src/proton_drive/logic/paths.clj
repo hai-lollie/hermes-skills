@@ -12,8 +12,8 @@
 (defn join-path
   "Join safe relative path segments beneath a configured Drive root."
   [root relative-path]
-  (let [root-segments (str/split root #"/")
-        relative-segments (if (str/blank? relative-path) [] (str/split relative-path #"/"))]
+  (let [root-segments (str/split root #"/" -1)
+        relative-segments (if (str/blank? relative-path) [] (str/split relative-path #"/" -1))]
     (when-not (and (every? safe-segment? root-segments)
                    (every? safe-segment? relative-segments))
       (throw (ex-info "Unsafe Proton Drive path" {:reason :invalid-path})))

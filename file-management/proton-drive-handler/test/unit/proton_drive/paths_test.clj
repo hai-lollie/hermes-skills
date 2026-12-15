@@ -19,3 +19,11 @@
            (paths/join-path "safe/../evil" "2026")
            (catch clojure.lang.ExceptionInfo exception
              (:reason (ex-data exception)))))))
+
+(deftest absolute-and-trailing-empty-path-segments-are-rejected-test
+  (doseq [unsafe-path ["/" "2026/" "safe/"]]
+    (is (= :invalid-path
+           (try
+             (paths/join-path "77_NFe" unsafe-path)
+             (catch clojure.lang.ExceptionInfo exception
+               (:reason (ex-data exception))))))))

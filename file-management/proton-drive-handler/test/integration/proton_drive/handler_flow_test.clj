@@ -49,3 +49,15 @@
              (match? {:action :store :stored {:exists? true :size 3}} outcome)
              (match? "77_NFe/2026/shopping" @ensured-path)
              (match? "77_NFe/2026/shopping/invoice.pdf" @stored-path)))
+
+(defflow list-files-uses-the-configured-root-flow
+  (flow/flow "folder listing returns the injected browser's file metadata"
+             [folder-argument (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:list-files! (fn [folder-path]
+                                       (reset! folder-argument folder-path)
+                                       [{:name "invoice.pdf" :size 3 :sha256 "hash"}])})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              files (flow/invoke #(drive/list-files! handler "2026/shopping"))]
+             (match? [{:name "invoice.pdf" :size 3 :sha256 "hash"}] files)
+             (match? "77_NFe/2026/shopping" @folder-argument)))

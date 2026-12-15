@@ -38,7 +38,7 @@ clojure -X:run :command :ack \
   :size 12345
 ```
 
-Acknowledgement requires a pending fiscal ID, its exact SHA-256 fingerprint and destination path, a valid ISO-8601 offset verification timestamp and destination-handler verification. The fingerprint and destination must still match pending state, and the fingerprint must match the local PDF. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
+Acknowledgement requires a pending fiscal ID, its exact SHA-256 fingerprint and destination path, a valid ISO-8601 offset verification timestamp and destination-handler verification. The fingerprint and destination must still match pending state, and the fingerprint must match the local PDF. For Proton Drive, `:destination-confirmed true` is the operator's attestation that the remote checksum was actually checked by following [the browser upload procedure](references/browser-upload.md); it is not a substitute for that check. The command moves the document to archived state and deletes its local PDF. Do not use it to bypass destination verification.
 
 ## Development commands
 

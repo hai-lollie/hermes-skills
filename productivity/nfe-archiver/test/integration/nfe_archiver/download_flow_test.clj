@@ -33,6 +33,20 @@
                     (reify com.sun.net.httpserver.HttpHandler
                       (handle [_ exchange]
                         (respond! exchange "application/pdf" "%PDF-1.7 fixture"))))
+    (.createContext server "/plain-pdf"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (respond! exchange "text/plain" "%PDF-1.7 plain"))))
+    (.createContext server "/slow-body"
+                    (reify com.sun.net.httpserver.HttpHandler
+                      (handle [_ exchange]
+                        (.set (.getResponseHeaders exchange) "Content-Type" "application/pdf")
+                        (.sendResponseHeaders exchange 200 0)
+                        (let [output (.getResponseBody exchange)]
+                          (.write output (.getBytes "%PDF-1.7 slow"))
+                          (.flush output)
+                          (Thread/sleep 3000)
+                          (.close output)))))
     (.createContext server "/challenge"
                     (reify com.sun.net.httpserver.HttpHandler
                       (handle [_ exchange]
@@ -73,6 +87,16 @@
                                         (ex-data exception))))]
              (match? {:reason :unsupported-download} refusal)
              (match? false (.exists (io/file destination))))
+  (flow/flow "a direct PDF served as text/plain remains valid bytes"
+             [base-url (flow/get-state :base-url)
+              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-plain" (make-array FileAttribute 0))))
+              destination (flow/return (str workspace "/plain.pdf"))
+              downloaded (flow/invoke #(download/download-pdf!
+                                        (str base-url "/plain-pdf")
+                                        destination
+                                        {:allow-http? true :allow-private? true}))]
+             (match? {:kind :pdf :path destination} downloaded)
+             (match? "%PDF-1.7 plain" (slurp destination)))
   (flow/flow "a redirect into a private address is refused"
              [base-url (flow/get-state :base-url)
               workspace (flow/invoke #(str (Files/createTempDirectory "nfe-private" (make-array FileAttribute 0))))
@@ -83,6 +107,18 @@
                                       (catch clojure.lang.ExceptionInfo exception
                                         (ex-data exception))))]
              (match? {:reason :private-address} refusal)
+             (match? false (.exists (io/file destination))))
+  (flow/flow "a stalled response body is cancelled at its read deadline"
+             [base-url (flow/get-state :base-url)
+              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-timeout" (make-array FileAttribute 0))))
+              destination (flow/return (str workspace "/slow.pdf"))
+              refusal (flow/invoke #(try
+                                      (download/download-pdf! (str base-url "/slow-body") destination
+                                                              {:allow-http? true :allow-private? true
+                                                               :read-timeout-ms 100})
+                                      (catch clojure.lang.ExceptionInfo exception
+                                        (ex-data exception))))]
+             (match? {:reason :download-timeout} refusal)
              (match? false (.exists (io/file destination))))
   (flow/flow "the fixture server stops"
              [server (flow/get-state :server)]

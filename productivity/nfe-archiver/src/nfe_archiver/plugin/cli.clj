@@ -41,11 +41,16 @@
   [message]
   (filter #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message)))
 
+(defn- download-path!
+  "Reserve a unique immutable PDF path for one download version."
+  [settings message prefix]
+  (str (message-directory settings message) "/" prefix "-" (UUID/randomUUID) ".pdf"))
+
 (defn- attachment-files!
   "Download attached PDFs into the message's private runtime directory."
   [provider settings message]
   (mapv (fn [attachment]
-          (let [destination (str (message-directory settings message) "/attachment-" (:id attachment) ".pdf")]
+          (let [destination (download-path! settings message (str "attachment-" (:id attachment)))]
             (:path (download/save-pdf! destination ((:attachment-bytes! provider) message attachment)))))
         (pdf-attachments message)))
 
@@ -57,7 +62,7 @@
                     (try
                       {:path (:path (download/download-pdf!
                                      link
-                                     (str (message-directory settings message) "/link-" index ".pdf")))}
+                                     (download-path! settings message (str "link-" index))))}
                       (catch clojure.lang.ExceptionInfo exception
                         (if (= :unsupported-download (:reason (ex-data exception)))
                           {:challenge {:message-id (:message-id message) :url link}}

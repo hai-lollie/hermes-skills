@@ -169,6 +169,50 @@
                                 "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
                      state)))
 
+(defflow revised-attachment-never-overwrites-a-pending-download-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-versioned" (make-array FileAttribute 0)))
+                 source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
+                 first-bytes (Files/readAllBytes (.toPath (io/file source-pdf)))
+                 second-bytes (byte-array (concat (seq first-bytes) [10]))
+                 attachment-bytes (atom first-bytes)
+                 envelope {:id "1"}
+                 message {:messageId "rfc-versioned"
+                          :subject "Mop Shark foi faturado"
+                          :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
+                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
+                           :read! (fn [_envelope] message)
+                           :attachment-bytes! (fn [_message _attachment] @attachment-bytes)}
+                 settings {:mail {:queries ["nfe"]}
+                           :destination {:type :proton-drive :root "77_NFe"}
+                           :runtime-dir workspace
+                           :state-file (str workspace "/archive.edn")
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")
+                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+             {:first-bytes first-bytes :second-bytes second-bytes
+              :attachment-bytes attachment-bytes :provider provider :settings settings}))}
+  (flow/flow "the second download version receives a distinct immutable path"
+             [first-bytes (flow/get-state :first-bytes)
+              second-bytes (flow/get-state :second-bytes)
+              attachment-bytes (flow/get-state :attachment-bytes)
+              provider (flow/get-state :provider)
+              settings (flow/get-state :settings)
+              state-file (flow/return (:state-file settings))
+              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              first-path (flow/invoke #(get-in (store/read-state! state-file)
+                                               [:pending "00000000000000000000000000000000000000000000" :local-path]))
+              _ (flow/invoke #(reset! attachment-bytes second-bytes))
+              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              second-path (flow/invoke #(get-in (store/read-state! state-file)
+                                                [:pending "00000000000000000000000000000000000000000000" :local-path]))]
+             (match? {:distinct-paths true
+                      :first-version (vec first-bytes)
+                      :second-version (vec second-bytes)}
+                     {:distinct-paths (not= first-path second-path)
+                      :first-version (vec (Files/readAllBytes (.toPath (io/file first-path))))
+                      :second-version (vec (Files/readAllBytes (.toPath (io/file second-path))))})))
+
 (defflow injected-destination-delivers-and-verifies-flow
   {:init (fn []
            (let [workspace (str (Files/createTempDirectory "nfe-injected" (make-array FileAttribute 0)))

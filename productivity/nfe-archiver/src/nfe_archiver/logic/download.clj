@@ -23,14 +23,17 @@
 (defn document-response
   "Classify one HTTP response and discover any embedded PDF link."
   [{:keys [url content-type body]}]
-  (if (and (bytes? body)
-           (<= 5 (count body))
-           (= "%PDF-" (String. body 0 5 java.nio.charset.StandardCharsets/UTF_8)))
-    {:kind :pdf :bytes body}
-    (if-let [pdf-link (when (str/includes? (or content-type "") "text/html")
-                        (iframe-pdf-link body))]
-      (let [decoded-link (-> pdf-link
-                             (str/replace "&amp;" "&")
-                             (str/replace #"#.*$" ""))]
-        {:kind :pdf-link :url (str (.resolve (URI. url) decoded-link))})
-      {:kind :unsupported})))
+  (let [html-body (if (and (bytes? body) (str/includes? (or content-type "") "text/html"))
+                    (String. body java.nio.charset.StandardCharsets/UTF_8)
+                    body)]
+    (if (and (bytes? body)
+             (<= 5 (count body))
+             (= "%PDF-" (String. body 0 5 java.nio.charset.StandardCharsets/UTF_8)))
+      {:kind :pdf :bytes body}
+      (if-let [pdf-link (when (str/includes? (or content-type "") "text/html")
+                          (iframe-pdf-link html-body))]
+        (let [decoded-link (-> pdf-link
+                               (str/replace "&amp;" "&")
+                               (str/replace #"#.*$" ""))]
+          {:kind :pdf-link :url (str (.resolve (URI. url) decoded-link))})
+        {:kind :unsupported}))))

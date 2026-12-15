@@ -1,10 +1,8 @@
 (ns nfe-archiver.plugin.download
   (:require [clojure.java.io :as io]
-            [clojure.string :as str]
             [nfe-archiver.logic.download :as document])
   (:import [java.net URI]
            [java.net.http HttpClient HttpClient$Redirect HttpRequest HttpResponse$BodyHandlers]
-           [java.nio.charset StandardCharsets]
            [java.nio.file CopyOption Files StandardCopyOption]
            [java.nio.file.attribute FileAttribute]
            [java.time Duration]))
@@ -44,7 +42,9 @@
                       (.header "User-Agent" "NFeArchiver/1.0")
                       .GET
                       .build)
-          response (.send client request (HttpResponse$BodyHandlers/ofInputStream))
+          response (if-let [request! (:request! options)]
+                     (request! client request)
+                     (.send client request (HttpResponse$BodyHandlers/ofInputStream)))
           status (.statusCode response)]
       (if (contains? #{301 302 303 307 308} status)
         (do
@@ -57,16 +57,25 @@
           (when-not (= 200 status)
             (.close (.body response))
             (throw (ex-info "Fiscal download failed" {:reason :download-failed :status status})))
-          (with-open [input (.body response)]
-            (let [bytes (.readNBytes input (int (inc max-bytes)))
-                  content-type (-> response .headers (.firstValue "content-type") (.orElse ""))]
-              (when (> (count bytes) max-bytes)
-                (throw (ex-info "Fiscal download exceeds the byte limit" {:reason :download-too-large})))
-              {:url (str (.uri response))
-               :content-type content-type
-               :body (if (str/includes? content-type "text/")
-                       (String. bytes StandardCharsets/UTF_8)
-                       bytes)})))))))
+          (let [read-timeout-ms (:read-timeout-ms options 30000)
+                executor (java.util.concurrent.Executors/newSingleThreadExecutor)
+                read-task (.submit executor ^java.util.concurrent.Callable
+                                   (fn []
+                                     (with-open [input (.body response)]
+                                       (.readNBytes input (int (inc max-bytes))))))]
+            (try
+              (let [bytes (.get read-task read-timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)
+                    content-type (-> response .headers (.firstValue "content-type") (.orElse ""))]
+                (when (> (count bytes) max-bytes)
+                  (throw (ex-info "Fiscal download exceeds the byte limit" {:reason :download-too-large})))
+                {:url (str (.uri response))
+                 :content-type content-type
+                 :body bytes})
+              (catch java.util.concurrent.TimeoutException exception
+                (.cancel read-task true)
+                (.close (.body response))
+                (throw (ex-info "Fiscal download timed out" {:reason :download-timeout} exception)))
+              (finally (.shutdownNow executor)))))))))
 
 (defn save-pdf!
   "Write PDF bytes beside their destination and atomically publish them."

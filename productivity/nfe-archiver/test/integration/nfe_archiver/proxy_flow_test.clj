@@ -1,5 +1,6 @@
 (ns nfe-archiver.proxy-flow-test
   (:require [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is]])
   (:import [com.sun.net.httpserver HttpServer]
            [java.net InetSocketAddress]
@@ -27,16 +28,21 @@
                             "(try (download/download-pdf! "
                             "\"http://example.com/start\" \"" workspace "/proxy.pdf\" "
                             "{:allow-http? true :read-timeout-ms 100}) "
-                            "(catch Exception _ (System/exit 2)))")
+                            "(catch Exception exception "
+                            "(println (pr-str (ex-data exception))) (System/exit 2)))")
             builder (ProcessBuilder. ["clojure" "-M" "-e" expression])]
         (.directory builder (io/file "."))
         (.put (.environment builder) "http_proxy" proxy-url)
         (.put (.environment builder) "https_proxy" proxy-url)
         (.put (.environment builder) "no_proxy" "")
-        (.redirectOutput builder java.lang.ProcessBuilder$Redirect/DISCARD)
-        (.redirectError builder java.lang.ProcessBuilder$Redirect/DISCARD)
-        (let [process (.start builder)]
-          (is (true? (.waitFor process 30 TimeUnit/SECONDS)))
-          (is (not= 0 (.exitValue process)))
-          (is (= 0 @proxy-requests))))
+        (.redirectErrorStream builder true)
+        (let [process (.start builder)
+              completed (.waitFor process 30 TimeUnit/SECONDS)]
+          (when-not completed (.destroyForcibly process))
+          (let [output (slurp (.getInputStream process))]
+            (is (true? completed))
+            (is (not= 0 (.exitValue process)))
+            (is (not= "nil" (str/trim output)))
+            (is (not (str/includes? output "invalid-download-url")))
+            (is (= 0 @proxy-requests)))))
       (finally (.stop proxy 0)))))

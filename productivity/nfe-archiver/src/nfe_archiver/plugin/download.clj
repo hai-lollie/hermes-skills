@@ -46,7 +46,7 @@
 (defn- response-header
   "Read one case-insensitive header from curl's response header file."
   [headers header-name]
-  (some-> (re-find (re-pattern (str "(?im)^" header-name ":\\s*([^\\r\\n]+)")) headers)
+  (some-> (last (re-seq (re-pattern (str "(?im)^" header-name ":\\s*([^\\r\\n]+)")) headers))
           second
           str/trim))
 
@@ -56,44 +56,46 @@
   (let [max-bytes (:max-bytes options 20971520)
         read-timeout-ms (:read-timeout-ms options 30000)
         header-file (Files/createTempFile "nfe-headers" ".txt" (make-array FileAttribute 0))
-        command ["curl" "--silent" "--show-error" "--noproxy" "*"
+        command ["curl" "--disable" "--silent" "--show-error" "--noproxy" "*"
                  "--connect-timeout" "15"
                  "--max-time" (str (/ (double read-timeout-ms) 1000.0))
                  "--max-filesize" (str max-bytes)
                  "--dump-header" (str header-file)
                  "--resolve" (curl-resolve-rule uri addresses)
-                 (str uri)]
-        process (-> (ProcessBuilder. ^java.util.List command)
-                    (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)
-                    .start)
-        executor (java.util.concurrent.Executors/newSingleThreadExecutor)
-        read-task (.submit executor ^java.util.concurrent.Callable
-                           (fn []
-                             (with-open [input (.getInputStream process)]
-                               (.readNBytes input (int (inc max-bytes))))))]
+                 (str uri)]]
     (try
-      (let [bytes (.get read-task read-timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)]
-        (when (> (count bytes) max-bytes)
-          (throw (ex-info "Fiscal download exceeds the byte limit" {:reason :download-too-large})))
-        (when-not (zero? (.waitFor process))
-          (throw (ex-info "Fiscal download failed" {:reason :download-failed})))
-        (let [headers (slurp (.toFile header-file))
-              status (some-> (re-find #"(?m)^HTTP/\S+\s+(\d{3})" headers) second parse-long)]
-          (when-not status
-            (throw (ex-info "Fiscal response has no HTTP status" {:reason :download-failed})))
-          {:status status
-           :url (str uri)
-           :content-type (or (response-header headers "content-type") "")
-           :location (response-header headers "location")
-           :body bytes}))
-      (catch java.util.concurrent.TimeoutException exception
-        (.cancel read-task true)
-        (.destroyForcibly process)
-        (throw (ex-info "Fiscal download timed out" {:reason :download-timeout} exception)))
-      (finally
-        (.shutdownNow executor)
-        (when (.isAlive process) (.destroyForcibly process))
-        (Files/deleteIfExists header-file)))))
+      (let [process (-> (ProcessBuilder. ^java.util.List command)
+                        (.redirectError java.lang.ProcessBuilder$Redirect/DISCARD)
+                        .start)]
+        (try
+          (let [executor (java.util.concurrent.Executors/newSingleThreadExecutor)
+                read-task (.submit executor ^java.util.concurrent.Callable
+                                   (fn []
+                                     (with-open [input (.getInputStream process)]
+                                       (.readNBytes input (int (inc max-bytes))))))]
+            (try
+              (let [bytes (.get read-task read-timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)]
+                (when (> (count bytes) max-bytes)
+                  (throw (ex-info "Fiscal download exceeds the byte limit" {:reason :download-too-large})))
+                (when-not (zero? (.waitFor process))
+                  (throw (ex-info "Fiscal download failed" {:reason :download-failed})))
+                (let [headers (slurp (.toFile header-file))
+                      status (some-> (last (re-seq #"(?m)^HTTP/\S+\s+(\d{3})" headers)) second parse-long)]
+                  (when-not status
+                    (throw (ex-info "Fiscal response has no HTTP status" {:reason :download-failed})))
+                  {:status status
+                   :url (str uri)
+                   :content-type (or (response-header headers "content-type") "")
+                   :location (response-header headers "location")
+                   :body bytes}))
+              (catch java.util.concurrent.TimeoutException exception
+                (.cancel read-task true)
+                (.destroyForcibly process)
+                (throw (ex-info "Fiscal download timed out" {:reason :download-timeout} exception)))
+              (finally (.shutdownNow executor))))
+          (finally
+            (when (.isAlive process) (.destroyForcibly process)))))
+      (finally (Files/deleteIfExists header-file)))))
 
 (defn- fetch-response!
   "Fetch one bounded response without executing page scripts."

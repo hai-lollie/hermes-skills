@@ -29,23 +29,27 @@
             (recur (.read input buffer))))))
     (format "%064x" (BigInteger. 1 (.digest digest)))))
 
-(defn- private-snapshot!
-  "Copy a local file under its own name into an owner-only directory."
-  [local-path]
-  (let [owner-only (PosixFilePermissions/fromString "rwx------")
-        snapshot-dir (Files/createTempDirectory "proton-drive-snapshot"
-                                                (into-array FileAttribute
-                                                            [(PosixFilePermissions/asFileAttribute owner-only)]))
-        snapshot (.resolve snapshot-dir (.getName (io/file local-path)))]
-    (Files/copy (.toPath (io/file local-path)) snapshot (make-array StandardCopyOption 0))
-    (str snapshot)))
-
 (defn- remove-snapshot!
   "Delete a snapshot file and its private directory."
   [snapshot-path]
   (let [snapshot (io/file snapshot-path)]
     (io/delete-file snapshot true)
     (io/delete-file (.getParentFile snapshot) true)))
+
+(defn- private-snapshot!
+  "Copy a local file under its own name into an owner-only directory; clean up on failure."
+  [local-path]
+  (let [owner-only (PosixFilePermissions/fromString "rwx------")
+        snapshot-dir (Files/createTempDirectory "proton-drive-snapshot"
+                                                (into-array FileAttribute
+                                                            [(PosixFilePermissions/asFileAttribute owner-only)]))
+        snapshot (.resolve snapshot-dir (.getName (io/file local-path)))]
+    (try
+      (Files/copy (.toPath (io/file local-path)) snapshot (make-array StandardCopyOption 0))
+      (str snapshot)
+      (catch Exception failure
+        (remove-snapshot! (str snapshot))
+        (throw failure)))))
 
 (defn- policy-upload!
   "Fingerprint a snapshot, apply the duplicate policy and store that same snapshot."

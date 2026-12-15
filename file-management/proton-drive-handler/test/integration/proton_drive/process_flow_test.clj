@@ -72,7 +72,7 @@
     (merge (executable-script! (str/replace body "PIDFILE" pid-file)) {:pid-file pid-file})))
 
 (defn- timed-out-run
-  "Run a fixture past a 300 ms deadline and report refusal, elapsed time and child exit."
+  "Run a fixture with a 300 ms deadline; report the result, elapsed time and child exit at return."
   [script pid-file]
   (let [started (System/nanoTime)
         refusal (try ((process/command-runner! script 300) {:arguments [] :environment {}})
@@ -82,18 +82,19 @@
     {:refusal refusal
      :within-deadline? (< elapsed-ms 2500)
      :child-recorded? (some? pid)
-     :child-exited? (boolean (and pid (exited-within? pid 3000)))}))
+     :child-exited? (boolean (and pid (exited-within? pid 0)))}))
 
 (defflow detached-child-holding-output-is-stopped-at-the-deadline-flow
   {:init #(child-recording-script! "sleep 30 & echo $! > PIDFILE; echo parent-done")
    :cleanup stop-recorded-child}
-  (flow/flow "a child that keeps the output pipe open after its parent exits cannot outlive the deadline"
+  (flow/flow "a detached child never outlives the run, whether it times out or the parent's output closes"
              [script (flow/get-state :script)
               pid-file (flow/get-state :pid-file)
               outcome (flow/invoke #(timed-out-run script pid-file))]
-             (match? {:refusal {:reason :command-timed-out}
-                      :within-deadline? true :child-recorded? true :child-exited? true}
-                     outcome)))
+             (match? {:settled? true :within-deadline? true :child-recorded? true :child-exited? true}
+                     (assoc outcome :settled? (let [{:keys [reason exit out]} (:refusal outcome)]
+                                                (or (= :command-timed-out reason)
+                                                    (and (zero? exit) (= "parent-done\n" out))))))))
 
 (defflow command-ignoring-termination-is-killed-flow
   {:init #(child-recording-script! "trap '' TERM; sleep 30 & echo $! > PIDFILE; wait")
@@ -105,3 +106,26 @@
              (match? {:refusal {:reason :command-timed-out}
                       :within-deadline? true :child-recorded? true :child-exited? true}
                      outcome)))
+
+(defflow unconfirmed-group-stop-is-reported-as-cleanup-failure-flow
+  {:init #(executable-script! "sleep 30")}
+  (flow/flow "a timeout whose process group cannot be confirmed stopped is not reported as a clean timeout"
+             [script (flow/get-state :script)
+              outcome (flow/invoke #(let [started (System/nanoTime)
+                                          refusal (try ((process/command-runner! script 300 {:group-alive?! (constantly true)})
+                                                        {:arguments [] :environment {}})
+                                                       (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+                                      {:refusal refusal
+                                       :bounded? (< (/ (- (System/nanoTime) started) 1e6) 5000)}))]
+             (match? {:refusal {:reason :cleanup-failed} :bounded? true} outcome)))
+
+(defflow completed-command-leaves-no-process-behind-flow
+  {:init #(child-recording-script! "sleep 30 >/dev/null 2>&1 & echo $! > PIDFILE; echo done")
+   :cleanup stop-recorded-child}
+  (flow/flow "a command that finishes normally cannot leave a background child running"
+             [script (flow/get-state :script)
+              pid-file (flow/get-state :pid-file)
+              outcome (flow/invoke #(let [result ((process/command-runner! script 5000) {:arguments [] :environment {}})
+                                          pid (recorded-pid pid-file)]
+                                      {:result result :child-exited? (boolean (and pid (exited-within? pid 0)))}))]
+             (match? {:result {:exit 0 :out "done\n"} :child-exited? true} outcome)))

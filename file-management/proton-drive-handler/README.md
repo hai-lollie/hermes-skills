@@ -99,6 +99,7 @@ From Clojure, inject your own dependencies:
 | Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
 | A file sits where a folder belongs | `:folder-conflict` refusal | rename or move the remote file; nothing is created over it |
 | CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |
+| Timed-out command's processes not confirmed stopped | `:cleanup-failed` refusal | check for leftover `proton-drive` processes before retrying |
 
 ## Develop
 

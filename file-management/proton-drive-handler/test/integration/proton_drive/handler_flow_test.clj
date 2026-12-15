@@ -1,5 +1,6 @@
 (ns proton-drive.handler-flow-test
-  (:require [proton-drive.plugin.handler :as drive]
+  (:require [clojure.set :as set]
+            [proton-drive.plugin.handler :as drive]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files]
@@ -179,3 +180,17 @@
                      {:stored-content (:content @stored)
                       :fingerprints-match? (= (:sha256 @stored) (:local-sha256 outcome))
                       :snapshot-removed? (not (.exists (java.io.File. ^String (:path @stored))))})))
+
+(defflow failed-snapshot-copy-leaves-no-private-directory-flow
+  (flow/flow "a source that cannot be copied leaves no snapshot directory behind"
+             [snapshot-dirs (flow/return (fn [] (set (filter #(.startsWith ^String % "proton-drive-snapshot")
+                                                             (.list (java.io.File. (System/getProperty "java.io.tmpdir")))))))
+              before (flow/invoke snapshot-dirs)
+              refusal (flow/invoke #(try (drive/upload-file! (drive/handler {:root "Invoices" :override false}
+                                                                            {:remote-metadata! (constantly {:exists? false})
+                                                                             :store! (constantly {:verified true})})
+                                                             "/nonexistent/invoice.pdf" "2026/invoice.pdf")
+                                         (catch java.io.IOException e (class e))))
+              after (flow/invoke snapshot-dirs)]
+             (match? {:refusal java.nio.file.NoSuchFileException :leftovers #{}}
+                     {:refusal refusal :leftovers (set/difference after before)})))

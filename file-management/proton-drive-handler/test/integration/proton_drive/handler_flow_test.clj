@@ -25,3 +25,27 @@
                       :local-sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
                      outcome)
              (match? 0 @store-calls)))
+
+(defflow override-true-stores-different-content-after-folder-creation-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive-store" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "different content is stored after its parent folders are ensured"
+             [local-path (flow/get-state :local-path)
+              ensured-path (flow/invoke #(atom nil))
+              stored-path (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:remote-metadata! (fn [_remote-path]
+                                            {:exists? true :sha256 "different-hash"})
+                        :ensure-folders! (fn [folder-path]
+                                           (reset! ensured-path folder-path))
+                        :store! (fn [_local-path remote-path]
+                                  (reset! stored-path remote-path)
+                                  {:exists? true :size 3})})
+              handler (flow/return (drive/handler {:root "77_NFe" :override true} effects))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/shopping/invoice.pdf"))]
+             (match? {:action :store :stored {:exists? true :size 3}} outcome)
+             (match? "77_NFe/2026/shopping" @ensured-path)
+             (match? "77_NFe/2026/shopping/invoice.pdf" @stored-path)))

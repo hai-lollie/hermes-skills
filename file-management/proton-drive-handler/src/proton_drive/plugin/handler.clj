@@ -20,6 +20,7 @@
   "Apply the duplicate policy and invoke an injected storage effect."
   [root override effects local-path relative-path]
   (let [remote-path (str/join "/" [root relative-path])
+        folder-path (str/join "/" (remove str/blank? [root (.getParent (io/file relative-path))]))
         local-sha256 (file-sha256! local-path)
         remote-metadata ((:remote-metadata! effects) remote-path)
         decision (upload-policy/upload-decision
@@ -30,7 +31,10 @@
                          :remote-sha256 (:sha256 remote-metadata)))]
     (if (= :store (:action decision))
       (if-let [store! (:store! effects)]
-        (assoc decision :local-sha256 local-sha256 :stored (store! local-path remote-path))
+        (do
+          (when-let [ensure-folders! (:ensure-folders! effects)]
+            (ensure-folders! folder-path))
+          (assoc decision :local-sha256 local-sha256 :stored (store! local-path remote-path)))
         {:action :browser-required
          :local-path local-path
          :remote-path remote-path

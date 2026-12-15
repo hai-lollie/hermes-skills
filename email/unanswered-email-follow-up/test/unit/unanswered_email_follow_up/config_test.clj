@@ -8,4 +8,6 @@
   (is (= "/custom/state.edn"
          (config/expand-runtime-path "${HERMES_HOME}/state.edn" {"HERMES_HOME" "/custom"})))
   (is (thrown? clojure.lang.ExceptionInfo
-               (config/expand-runtime-path "${HOME}/state.edn" {}))))
+               (config/expand-runtime-path "${HOME}/state.edn" {})))
+  (is (thrown? clojure.lang.ExceptionInfo
+               (config/expand-runtime-path "${HERMES_HOME}/state.edn" {}))))

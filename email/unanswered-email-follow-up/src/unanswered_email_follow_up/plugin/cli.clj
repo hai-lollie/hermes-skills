@@ -65,6 +65,7 @@
                                                :collection-id collection-id :consumed? false
                                                :fetched-at fetched-at}))
           (store/write-messages! (collection-directory options collection-id) (:messages collected))
+          (store/reclaim-collections! (:messages-dir options) collection-id false)
           (store/save-state! (:state-file options)
                              (assoc (store/read-state! (:state-file options))
                                     :coverage {:complete? (empty? coverage-errors)
@@ -102,8 +103,8 @@
             state (report/record-follow-ups effective-state candidates (current-instant! options))
             consumed-state (assoc-in state [:coverage :consumed?] true)]
         (store/save-state! (:state-file options) consumed-state)
-        (when fresh?
-          (store/delete-collection! (:messages-dir options) collection-id))
+        (store/reclaim-collections! (:messages-dir options) collection-id
+                                    (true? (get-in consumed-state [:coverage :consumed?])))
         (print-edn! {:messages-read (count messages)
                      :candidates (count candidates)
                      :pending (count (:pending consumed-state))
@@ -140,33 +141,43 @@
         (print-edn! {:acknowledged (boolean pending-report)})))))
 
 (defn- stage-mail!
-  "Normalize and append MCP messages to the current generation under lock."
+  "Normalize, append, and clean private MCP input under the state lock."
   [options]
   (store/with-state-lock!
     (:state-file options)
     (fn []
-      (let [state (store/read-state! (:state-file options))
-            coverage (:coverage state)
-            provider-config (store/read-edn! (:providers options))
-            provider-id (:provider-id options)
-            provider (some #(when (= provider-id (:id %)) %) (:providers provider-config))]
-        (when (or (not= (:collection-id options) (:collection-id coverage))
-                  (:consumed? coverage))
-          (throw (ex-info "Collection generation is stale or already consumed"
-                          {:collection-id (:collection-id options)})))
-        (when-not provider
-          (throw (ex-info "Unknown MCP provider" {:provider-id provider-id})))
-        (let [messages (json/read-str (slurp (:messages-file options)) :key-fn keyword)]
-          (when-not (and (vector? messages) (every? map? messages))
-            (throw (ex-info "MCP staging requires a JSON array of message objects" {})))
-          (let [directory (collection-directory options (:collection-id coverage))
-                normalized (mapv #(mail-content/normalize-message provider {} %
-                                                                  (:own-addresses provider-config))
-                                 messages)
-                combined (into (store/read-messages! directory) normalized)]
-            (store/write-messages! directory combined)
-            (print-edn! {:messages-staged (count messages)
-                         :collection-id (:collection-id coverage)})))))))
+      (try
+        (let [state (store/read-state! (:state-file options))
+              coverage (:coverage state)
+              provider-config (store/read-edn! (:providers options))
+              provider-id (:provider-id options)
+              provider (some #(when (= provider-id (:id %)) %) (:providers provider-config))]
+          (when (or (not= (:collection-id options) (:collection-id coverage))
+                    (:consumed? coverage))
+            (throw (ex-info "Collection generation is stale or already consumed"
+                            {:collection-id (:collection-id options)})))
+          (when-not provider
+            (throw (ex-info "Unknown MCP provider" {:provider-id provider-id})))
+          (let [messages (json/read-str (slurp (:messages-file options)) :key-fn keyword)]
+            (when-not (and (vector? messages) (every? map? messages))
+              (throw (ex-info "MCP staging requires a JSON array of message objects" {})))
+            (let [directory (collection-directory options (:collection-id coverage))
+                  normalized (mapv #(mail-content/normalize-message provider {} %
+                                                                    (:own-addresses provider-config))
+                                   messages)
+                  identity-of (fn [message]
+                                [(name (:provider message)) (:mailbox message)
+                                 (:envelope-id message) (:message-id message)
+                                 (:thread-id message) (:sent-at message) (:subject message)])
+                  existing-identities (set (map identity-of (store/read-messages! directory)))
+                  new-messages (vec (remove #(contains? existing-identities (identity-of %))
+                                            normalized))]
+              (store/append-messages! directory new-messages)
+              (print-edn! {:messages-staged (count new-messages)
+                           :collection-id (:collection-id coverage)}))))
+        (finally
+          (java.nio.file.Files/deleteIfExists
+           (.toPath (java.io.File. (:messages-file options)))))))))
 
 (defn- record-coverage!
   "Resolve current-generation MCP coverage with sanitized errors."

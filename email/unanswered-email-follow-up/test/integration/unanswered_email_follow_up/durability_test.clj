@@ -53,6 +53,20 @@
       (is (= #{"OWNER_READ" "OWNER_WRITE" "OWNER_EXECUTE"} directory-permissions))
       (is (= #{"OWNER_READ" "OWNER_WRITE"} file-permissions)))))
 
+(deftest append-failure-preserves-existing-message-and-retry-keeps-both-test
+  (let [messages-directory (str (temporary-directory!) "/messages")
+        gmail {:message-id "gmail" :direction :incoming}
+        proton {:message-id "proton" :direction :incoming}]
+    (store/write-messages! messages-directory [gmail])
+    (with-redefs [store/atomic-move! (fn [_ _]
+                                       (throw (java.io.IOException. "append failed")))]
+      (is (thrown? java.io.IOException
+                   (store/append-messages! messages-directory [proton]))))
+    (is (= ["gmail"] (mapv :message-id (store/read-messages! messages-directory))))
+    (store/append-messages! messages-directory [proton])
+    (is (= ["gmail" "proton"]
+           (mapv :message-id (store/read-messages! messages-directory))))))
+
 (deftest short-channel-writes-loop-until-the-buffer-is-complete-test
   (let [buffer (java.nio.ByteBuffer/wrap
                 (.getBytes "abcdef" java.nio.charset.StandardCharsets/UTF_8))

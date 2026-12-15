@@ -142,6 +142,28 @@
     (is (empty? (follow-up/candidates automation-locales [incoming outgoing]
                                       "2026-12-14T12:00:00Z")))))
 
+(deftest automated-incoming-notice-does-not-hide-a-human-question-test
+  (let [human (message "human" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                       "Could you send the report?")
+        automated (assoc (message "auto" "thread-1" :incoming "2026-12-02T12:00:00Z"
+                                  "Automatic acknowledgement")
+                         :headers {"auto-submitted" "auto-replied"})]
+    (is (match? [{:summary "Could you send the report?" :latest-message {:message-id "human"}}]
+                (follow-up/candidates locales [human automated]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest scalar-multi-id-reply-header-joins-the-existing-thread-test
+  (let [root (message "root" nil :outgoing "2026-12-01T12:00:00Z"
+                      "Could you review this?")
+        incoming (assoc (message "reply" nil :incoming "2026-12-02T12:00:00Z"
+                                 "I see your point, thank you.")
+                        :references ["root"])
+        outgoing (assoc (message "answer" nil :outgoing "2026-12-03T12:00:00Z"
+                                 "Here is the report.")
+                        :in-reply-to "reply root")]
+    (is (empty? (follow-up/candidates locales [root incoming outgoing]
+                                      "2026-12-14T12:00:00Z")))))
+
 (deftest address-redaction-precedes-summary-sentence-splitting-test
   (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
                           "Could you reply to owner@example.com?")]

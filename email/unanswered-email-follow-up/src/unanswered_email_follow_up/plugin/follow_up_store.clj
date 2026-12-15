@@ -117,13 +117,55 @@
       (mapv (fn [message-file]
               (let [message (json/read-str (slurp message-file) :key-fn keyword)]
                 (cond-> message
-                  (string? (:direction message)) (update :direction keyword))))
+                  (string? (:direction message)) (update :direction keyword)
+                  (map? (:headers message))
+                  (update :headers
+                          (fn [headers]
+                            (into {}
+                                  (map (fn [[key value]]
+                                         [(if (keyword? key) (name key) (str key)) value]))
+                                  headers))))))
             (sort-by #(.getName %)
                      (filter #(and (.isFile %) (.endsWith (.getName %) ".json"))
                              (.listFiles directory))))
       [])))
 
 (declare delete-messages!)
+
+(defn- write-json-atomically!
+  "Write, fsync, and atomically install one owner-only JSON message."
+  [target message]
+  (let [target (.getAbsoluteFile (io/file target))
+        parent (.toPath (.getParentFile target))]
+    (ensure-directory! (.toFile parent))
+    (let [temporary (Files/createTempFile parent ".message-" ".tmp" (make-array FileAttribute 0))]
+      (try
+        (with-open [channel (FileChannel/open temporary (into-array OpenOption [StandardOpenOption/WRITE]))]
+          (let [buffer (ByteBuffer/wrap (.getBytes (json/write-str message) StandardCharsets/UTF_8))]
+            (write-fully! (fn [_] (.write channel buffer)) buffer))
+          (.force channel true))
+        (owner-only! (.toFile temporary) false)
+        (atomic-move! temporary (.toPath target))
+        (sync-directory! parent)
+        target
+        (finally
+          (Files/deleteIfExists temporary))))))
+
+(defn append-messages!
+  "Atomically append messages at unused indices without deleting old files."
+  [messages-directory messages]
+  (ensure-directory! messages-directory)
+  (loop [remaining messages
+         index 0
+         written []]
+    (if-let [message (first remaining)]
+      (let [target (io/file messages-directory (format "%06d.json" index))]
+        (if (.exists target)
+          (recur remaining (inc index) written)
+          (do
+            (write-json-atomically! target message)
+            (recur (rest remaining) (inc index) (conj written target)))))
+      written)))
 
 (defn write-messages!
   "Replace transient mail with deterministic owner-only JSON files."
@@ -151,3 +193,13 @@
   (let [directory (io/file messages-directory collection-id)]
     (delete-messages! directory)
     (Files/deleteIfExists (.toPath directory))))
+
+(defn reclaim-collections!
+  "Delete inactive generations and a consumed current generation."
+  [messages-directory current-id consumed?]
+  (when current-id
+    (doseq [directory (.listFiles (io/file messages-directory))
+            :when (and (.isDirectory directory)
+                       (re-matches #"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}" (.getName directory))
+                       (or consumed? (not= current-id (.getName directory))))]
+      (delete-collection! messages-directory (.getName directory)))))

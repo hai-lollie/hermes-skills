@@ -47,9 +47,21 @@
                   substitutions))
         command))
 
+(defn- process-group-launch
+  "Wrap Linux commands in a private session when setsid is available."
+  [command]
+  (if (and (str/starts-with? (str/lower-case (System/getProperty "os.name")) "linux")
+           (.isFile (java.io.File. "/usr/bin/setsid")))
+    {:command (into ["setsid"] command) :process-group? true}
+    {:command command :process-group? false}))
+
 (defn- abort-command!
-  "Destroy a provider process and cancel output readers promptly."
-  [child stdout stderr]
+  "Kill the retained process group and cancel output readers promptly."
+  [child stdout stderr group-id]
+  (when group-id
+    (deref (process/process {:out :string :err :string}
+                            "kill" "-TERM" (str "-" group-id))
+           1000 ::reaped))
   (process/destroy-tree child {:force true})
   (.close (:out child))
   (.close (:err child))
@@ -62,18 +74,20 @@
   "Bound provider process exit and output collection with one deadline."
   [command timeout-ms]
   (let [deadline (+ (System/nanoTime) (* timeout-ms 1000000))
-        child (apply process/process {:out :pipe :err :pipe} command)
+        launch (process-group-launch command)
+        child (apply process/process {:out :pipe :err :pipe} (:command launch))
+        group-id (when (:process-group? launch) (.pid (.toHandle (:proc child))))
         stdout (future (slurp (:out child)))
         stderr (future (slurp (:err child)))
         remaining-ms (fn [] (max 1 (long (/ (- deadline (System/nanoTime)) 1000000))))
         completed (deref child (remaining-ms) ::timeout)]
     (when (= ::timeout completed)
-      (abort-command! child stdout stderr)
+      (abort-command! child stdout stderr group-id)
       (throw (ex-info "Mail provider command timed out" {:timeout-ms timeout-ms})))
     (let [out (deref stdout (remaining-ms) ::timeout)
           err (deref stderr (remaining-ms) ::timeout)]
       (when (or (= ::timeout out) (= ::timeout err))
-        (abort-command! child stdout stderr)
+        (abort-command! child stdout stderr group-id)
         (throw (ex-info "Mail provider output timed out" {:timeout-ms timeout-ms})))
       (when-not (zero? (:exit completed))
         (throw (ex-info "Mail provider command failed"

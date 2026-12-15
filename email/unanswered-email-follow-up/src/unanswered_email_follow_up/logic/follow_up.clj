@@ -101,11 +101,23 @@
     [:conversation provider mailbox (normalized-subject subject) (participants message)]
     [:subject (normalized-subject subject) (participants message)]))
 
+(defn- rfc-identities
+  "Return individual RFC message IDs from arrays or scalar header values."
+  [value]
+  (cond
+    (nil? value) []
+    (sequential? value) (vec (mapcat rfc-identities value))
+    (string? value) (let [bracketed (seq (re-seq #"<[^<>]+>" value))]
+                      (if bracketed
+                        (vec bracketed)
+                        (vec (remove str/blank? (str/split value #"\s+")))))
+    :else []))
+
 (defn- thread-identity
   "Identify a scoped native thread, RFC reference, or conversation fallback."
   [{:keys [thread-id references in-reply-to message-id provider mailbox] :as message}]
-  (let [reference (if (sequential? references) (first references) references)
-        reply-reference (if (sequential? in-reply-to) (first in-reply-to) in-reply-to)]
+  (let [reference (first (rfc-identities references))
+        reply-reference (first (rfc-identities in-reply-to))]
     (or (when thread-id
           (if (or provider mailbox)
             [:native provider mailbox thread-id]
@@ -120,7 +132,7 @@
   [{:keys [thread-id message-id references in-reply-to provider mailbox] :as message}]
   (let [native (when thread-id [:native provider mailbox thread-id])
         linked-references (->> [references in-reply-to]
-                               (mapcat #(if (sequential? %) % [%]))
+                               (mapcat rfc-identities)
                                (filter #(and (string? %) (not (str/blank? %))))
                                vec)
         rfc-identities (->> (concat [message-id] linked-references)
@@ -202,7 +214,7 @@
         (first locales))))
 
 (defn candidates
-  "Find threads whose latest message is an unanswered incoming request."
+  "Find threads whose latest decisive message is an unanswered incoming request."
   ([locales messages reference-instant]
    (candidates locales messages reference-instant {}))
   ([locales messages reference-instant options]
@@ -211,12 +223,13 @@
      (when-not (pos-int? unanswered-after-days)
        (throw (ex-info "Unanswered cutoff must be a positive integer" {:options options})))
      (->> messages
-
           (thread-groups)
           (keep (fn [[_ thread-messages]]
-                  (let [latest (last (sort-by sent-at thread-messages))]
-                    (when (and (and (not (automated? locales latest))
-                                    (= :incoming (:direction latest)))
+                  (let [decisive-messages (remove #(and (= :incoming (:direction %))
+                                                        (automated? locales %))
+                                                  thread-messages)
+                        latest (last (sort-by sent-at decisive-messages))]
+                    (when (and (= :incoming (:direction latest))
                                (older-than-cutoff? cutoff latest unanswered-after-days)
                                (or (direct-request? locales (:body latest))
                                    (some #(= :outgoing (:direction %)) thread-messages)))

@@ -10,6 +10,8 @@
                         (when home (str home "/.hermes")))]
     (when (and (str/includes? path "${HOME}") (nil? home))
       (throw (ex-info "HOME is required by a configured runtime path" {:path path})))
+    (when (and (str/includes? path "${HERMES_HOME}") (nil? hermes-home))
+      (throw (ex-info "HERMES_HOME or HOME is required by a configured runtime path" {:path path})))
     (cond-> path
       hermes-home (str/replace "${HERMES_HOME}" hermes-home)
       home (str/replace "${HOME}" home))))

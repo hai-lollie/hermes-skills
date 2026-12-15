@@ -28,7 +28,7 @@ clojure -X:run :command :scan :config '"/path/to/config.local.edn"'
 MCP providers are read by the Hermes agent with the configured search and read tools. They are not subprocesses. `:fetch` marks each MCP provider pending. Write each provider's messages as an owner-only JSON array outside the skill, then append them through the locked, generation-checked command:
 
 ```bash
-clojure -X:run :command :stage :config '"/path/to/config.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :messages-file '"/path/to/mcp-messages.local.json"'
+clojure -X:run :command :stage :config '"/path/to/config.local.edn"' :providers '"/path/to/providers.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :messages-file '"/path/to/mcp-messages.local.json"'
 ```
 
 After complete collection, acknowledge that provider:

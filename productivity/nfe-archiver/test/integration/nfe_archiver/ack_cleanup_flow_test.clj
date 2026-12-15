@@ -74,3 +74,52 @@
              (match? true (.exists (io/file local-path)))
              (match? {:pending {} :archived {"fiscal-id" {:sha256 fingerprint}}}
                      (store/read-state! state-file))))
+
+(defflow cleanup-failure-does-not-stop-the-delivery-batch-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-cleanup-batch" (make-array FileAttribute 0)))
+                 blocked-path (str workspace "/blocked/invoice.pdf")
+                 good-path (str workspace "/good.pdf")
+                 state-file (str workspace "/archive.edn")
+                 settings {:destination {:type :injected :root "77_NFe"}
+                           :runtime-dir workspace
+                           :state-file state-file
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file workspace}]
+             (.mkdirs (.getParentFile (io/file blocked-path)))
+             (spit blocked-path "blocked")
+             (spit good-path "good")
+             (let [state {:pending (array-map
+                                    "blocked" {:fiscal-id "blocked" :local-path blocked-path
+                                               :sha256 (store/file-sha256! blocked-path)
+                                               :remote-path "77_NFe/blocked.pdf"}
+                                    "good" {:fiscal-id "good" :local-path good-path
+                                            :sha256 (store/file-sha256! good-path)
+                                            :remote-path "77_NFe/good.pdf"})
+                          :archived {}}]
+               (store/save-state! state-file (:tempfile settings) state)
+               (Files/setPosixFilePermissions (.toPath (io/file workspace "blocked"))
+                                              (PosixFilePermissions/fromString "r-x------"))
+               {:workspace workspace :settings settings :state-file state-file
+                :blocked-path blocked-path :good-path good-path})))}
+  (flow/flow "one failed cleanup remains needs-review while the next document archives"
+             [workspace (flow/get-state :workspace)
+              settings (flow/get-state :settings)
+              state-file (flow/get-state :state-file)
+              blocked-path (flow/get-state :blocked-path)
+              good-path (flow/get-state :good-path)
+              summary (flow/invoke #(cli/main!
+                                     {:command :deliver :settings settings
+                                      :verified-at "2026-12-14T18:00:00-03:00"
+                                      :upload! (fn [_document] {:status :uploaded})
+                                      :verify! (fn [_evidence] {:verified true})}))
+              _ (flow/invoke #(Files/setPosixFilePermissions
+                               (.toPath (io/file workspace "blocked"))
+                               (PosixFilePermissions/fromString "rwx------")))]
+             (match? {:delivered 1 :browser-required 0 :needs-review 1 :pending 0 :archived 2}
+                     summary)
+             (match? true (.exists (io/file blocked-path)))
+             (match? false (.exists (io/file good-path)))
+             (match? {:pending {} :archived {"blocked" {:fiscal-id "blocked"}
+                                             "good" {:fiscal-id "good"}}}
+                     (store/read-state! state-file))))

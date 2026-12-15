@@ -293,10 +293,13 @@
                                                              [:archived (:fiscal-id document)])]
                                (if (and (= (:sha256 document) (:sha256 archived-document))
                                         (= (:remote-path document) (:remote-path archived-document)))
-                                 (do
+                                 (try
                                    (when (:local-path document)
                                      (delete-archived-pdf! (:local-path document)))
-                                   {:status :delivered})
+                                   {:status :delivered}
+                                   (catch Exception cleanup-exception
+                                     {:status :needs-review
+                                      :reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)}))
                                  {:status :needs-review
                                   :reason (or (:reason (ex-data exception)) :delivery-failed)})))))
                        pending)

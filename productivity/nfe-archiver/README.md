@@ -10,7 +10,7 @@ Prerequisites:
 - Himalaya 3.x with a read-only configured mail account
 - Hermes with a managed browser and, for unattended upload, a Proton Drive login in the browser vault
 
-Copy this skill into your Hermes skills directory. Review `config.edn`, then place private naming and account overrides in `config.local.edn`. The default destination is `{:type :proton-drive :root "77_NFe"}`; change `root` for another Proton Drive folder. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
+Copy this skill into your Hermes skills directory. Review `config.edn`, then place private naming and account overrides in `config.local.edn`. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`; change `root` for another Proton Drive folder. `override false` ignores an existing file, while `override true` compares SHA-256 checksums before storing different content. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
 
 No schedule or lookback is installed. Define timing only in your Hermes cron configuration.
 

@@ -29,13 +29,13 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 
 ## Destination dependency injection
 
-`plugin.destination/Destination` defines `remote-path`, `upload!` and `verify!`. Proton Drive is the default implementation. Its browser workflow requires explicit destination confirmation before acknowledgement.
+`plugin.destination/Destination` defines `remote-path`, `upload-policy`, `upload!` and `verify!`. Proton Drive is the default implementation. Its browser workflow requires explicit destination confirmation before acknowledgement. Use `file-management/proton-drive-handler` for shared navigation, metadata, checksum and download effects.
 
 Library callers can supply `:destination-handler` with their own implementation, or configure `{:type :injected :root "InjectedRoot"}` and pass `:upload!` and `:verify!` functions to `main!`. Run `main!` with `:command :deliver` after `archive`. A document is archived only when the injected verifier returns `{:verified true}`. A prebuilt custom implementation is preferred for reusable integrations; EDN holds only the descriptor, not executable code.
 
 ## Configuration
 
-`config.edn` contains the account, mailbox, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe"}`. Change `root` to use another Proton Drive folder. `config.local.edn` is ignored by git and overrides these settings. Runtime paths expand `${HERMES_HOME}`.
+`config.edn` contains the account, mailbox, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`. Change `root` to use another Proton Drive folder. `override false` ignores an existing file; `override true` requires matching SHA-256 verification before storing different content. `config.local.edn` is ignored by git and overrides these settings. Runtime paths expand `${HERMES_HOME}`.
 
 Naming rules are optional:
 

@@ -17,7 +17,7 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 - Classify from PDF content: medical-care evidence selects `health`; purchase and other service documents select `shopping`.
 - Use the issue year and recipient tax ID from the PDF. Health filenames also use the NFS-e issue date in `MMMdd` form with Portuguese month abbreviations.
 - Keep mail bodies in memory. Persist only pending document metadata, challenge references and verified archive state. Do not print the plan, recipient IDs or health details in chat or cron reports.
-- Never acknowledge an upload until its exact Proton Drive destination is visible and verified, with an ISO-8601 offset timestamp. Archive and acknowledgement share a JVM and interprocess state lock, and every state write uses a unique atomic tempfile.
+- Never acknowledge an upload until its exact Proton Drive destination is visible and verified, with an ISO-8601 offset timestamp. Require the expected SHA-256 fingerprint to match both pending state and local bytes. Archive and acknowledgement share a JVM and interprocess state lock, and every state write uses a unique atomic tempfile.
 
 ## Archive one sweep
 
@@ -31,11 +31,11 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 
 `plugin.destination/Destination` defines `remote-path`, `upload-policy`, `upload!` and `verify!`. Proton Drive is the default implementation. Its browser workflow requires explicit destination confirmation before acknowledgement. Use `file-management/proton-drive-handler` for shared navigation, metadata, checksum and download effects.
 
-Library callers can supply `:destination-handler` with their own implementation, or configure `{:type :injected :root "InjectedRoot"}` and pass `:upload!` and `:verify!` functions to `main!`. Run `main!` with `:command :deliver` after `archive`. A document is archived only when an uploaded result is followed by literal `{:verified true}`. Proton `:action` results are normalized to `:browser-required`, `:ignored`, `:needs-review`, or `:uploaded`; the first three remain pending and preserve local files. A prebuilt custom implementation is preferred for reusable integrations; EDN holds only the descriptor, not executable code.
+Library callers can supply `:destination-handler` with their own implementation, or configure `{:type :injected :root "InjectedRoot"}` and pass `:upload!` and `:verify!` functions to `main!`. Run `main!` with `:command :deliver` after `archive`. A document is archived only when an uploaded result is followed by literal `{:verified true}`. Proton `:action` results are normalized to `:browser-required`, `:ignored`, `:needs-review`, or `:uploaded`; browser-required, ignored and needs-review outcomes remain pending and preserve local files. A checksum-matched ignore is treated as already uploaded, then follows the same verified acknowledgement path. A prebuilt custom implementation is preferred for reusable integrations; EDN holds only the descriptor, not executable code.
 
 ## Configuration
 
-`config.edn` contains the account, mailbox, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`. Change `root` to use another Proton Drive folder. `override false` ignores an existing file; `override true` requires matching SHA-256 verification before storing different content. `config.local.edn` is ignored by git and overrides these settings. Runtime paths expand `${HERMES_HOME}`.
+`config.edn` contains the account, mailbox, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`. Change `root` to use another Proton Drive folder. `override false` never uploads over an existing file; a checksum match can archive after verification, while different or unverified content remains pending. `override true` requires matching SHA-256 verification before storing different content. `config.local.edn` is ignored by git and recursively overrides nested settings without discarding their public siblings. Runtime paths expand `${HERMES_HOME}`.
 
 Naming rules are optional:
 

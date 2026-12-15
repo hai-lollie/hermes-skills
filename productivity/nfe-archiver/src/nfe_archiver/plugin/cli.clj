@@ -21,6 +21,15 @@
                         (str (System/getProperty "user.home") "/.hermes"))]
     (walk/postwalk #(if (string? %) (str/replace % "${HERMES_HOME}" hermes-home) %) settings)))
 
+(defn- merge-settings
+  "Merge local settings without discarding nested public siblings."
+  [public-settings local-settings]
+  (merge-with (fn [public-value local-value]
+                (if (and (map? public-value) (map? local-value))
+                  (merge-settings public-value local-value)
+                  local-value))
+              public-settings local-settings))
+
 (defn- load-settings!
   "Load public settings and an optional config.local.edn override."
   [config-path]
@@ -28,7 +37,7 @@
         local-file (io/file (.getParentFile config-file) "config.local.edn")
         public-settings (edn/read-string (slurp config-file))
         local-settings (when (.exists local-file) (edn/read-string (slurp local-file)))]
-    (expand-runtime-paths (merge public-settings local-settings))))
+    (expand-runtime-paths (merge-settings public-settings local-settings))))
 
 (defn- message-directory
   "Return a stable private runtime directory for one message."
@@ -177,36 +186,49 @@
   (when-not (valid-verification-time? (:verified-at options))
     (throw (ex-info "A valid verification timestamp is required"
                     {:reason :invalid-verification})))
-  (let [next-state
-        (store/with-state-lock!
-          (:state-file settings)
-          (fn []
-            (let [state (store/read-state! (:state-file settings))
-                  fiscal-id (:fiscal-id options)
-                  pending (get-in state [:pending fiscal-id])
-                  handler (destination/destination-handler settings options)
-                  evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
-                                  :document pending)
-                  verification-result (destination/verify! handler evidence)]
-              (when-not (true? (:verified verification-result))
-                (throw (ex-info "The destination has not verified this fiscal document"
-                                {:reason :unverified-destination})))
-              (let [local-path (:local-path pending)
-                    verification (cond-> {:verified-at (:verified-at options)}
-                                   (:size options) (assoc :size (:size options)))
-                    next-state (archive/acknowledge-document state fiscal-id verification)]
-                (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-                (write-plan! settings next-state (plan-challenges! settings))
-                (when local-path (io/delete-file local-path true))
-                next-state))))
-        summary {:pending (count (:pending next-state))
-                 :archived (count (:archived next-state))}]
-    (println (pr-str summary))
-    summary))
+  (let [expected-sha256 (or (:sha256 options) (get-in options [:delivery :document :sha256]))]
+    (when-not expected-sha256
+      (throw (ex-info "A fiscal document fingerprint is required"
+                      {:reason :missing-verification-fingerprint})))
+    (let [next-state
+          (store/with-state-lock!
+            (:state-file settings)
+            (fn []
+              (let [state (store/read-state! (:state-file settings))
+                    fiscal-id (:fiscal-id options)
+                    pending (get-in state [:pending fiscal-id])
+                    local-path (:local-path pending)]
+                (when-not (= expected-sha256 (:sha256 pending))
+                  (throw (ex-info "The pending fiscal document version has changed"
+                                  {:reason :changed-pending-document})))
+                (when (and local-path (not= expected-sha256 (store/file-sha256! local-path)))
+                  (throw (ex-info "The pending fiscal PDF content has changed"
+                                  {:reason :changed-pending-document})))
+                (let [handler (destination/destination-handler settings options)
+                      evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
+                                      :document pending)
+                      verification-result (destination/verify! handler evidence)]
+                  (when-not (true? (:verified verification-result))
+                    (throw (ex-info "The destination has not verified this fiscal document"
+                                    {:reason :unverified-destination})))
+                  (let [verification (cond-> {:verified-at (:verified-at options)}
+                                       (:size options) (assoc :size (:size options)))
+                        next-state (archive/acknowledge-document state fiscal-id verification)]
+                    (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                    (write-plan! settings next-state (plan-challenges! settings))
+                    (when local-path (io/delete-file local-path true))
+                    next-state)))))
+          summary {:pending (count (:pending next-state))
+                   :archived (count (:archived next-state))}]
+      (println (pr-str summary))
+      summary)))
 
 (defn- deliver-pending!
   "Deliver pending entries through the configured destination handler."
   [options settings]
+  (when-not (valid-verification-time? (:verified-at options))
+    (throw (ex-info "A valid verification timestamp is required"
+                    {:reason :invalid-verification})))
   (let [handler (destination/destination-handler settings options)
         pending (vec (vals (:pending (store/read-state! (:state-file settings)))))
         outcomes (mapv (fn [document]
@@ -216,7 +238,7 @@
                              :uploaded (do
                                          (acknowledge-upload! (assoc options
                                                                      :fiscal-id (:fiscal-id document)
-                                                                     :delivery delivery)
+                                                                     :delivery (assoc delivery :document document))
                                                               settings)
                                          {:status :delivered})
                              :browser-required {:status :browser-required}

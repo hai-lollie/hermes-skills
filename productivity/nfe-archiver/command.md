@@ -18,7 +18,7 @@ This command is read-only for the mailbox. It writes downloaded PDFs beneath `ru
 
 ## Deliver through an injected destination
 
-`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure. `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. Only an uploaded result can enter verified acknowledgement.
+`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure. `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. A checksum-matched ignore is treated as already uploaded and can archive after verification. Only an uploaded or checksum-matched result can enter verified acknowledgement.
 
 ```bash
 clojure -X:run :command :deliver
@@ -26,17 +26,18 @@ clojure -X:run :command :deliver
 
 ## Acknowledge one verified upload
 
-Replace the synthetic fiscal ID, timestamp and byte count with values from the verified plan entry:
+Replace the synthetic fiscal ID, SHA-256 fingerprint, timestamp and byte count with values from the verified plan entry:
 
 ```bash
 clojure -X:run :command :ack \
   :fiscal-id '"00000000000000000000000000000000000000000000"' \
+  :sha256 '"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"' \
   :destination-confirmed true \
   :verified-at '"2026-12-14T18:00:00-03:00"' \
   :size 12345
 ```
 
-Acknowledgement requires a pending fiscal ID, a valid ISO-8601 offset verification timestamp and destination-handler verification. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
+Acknowledgement requires a pending fiscal ID, its exact SHA-256 fingerprint, a valid ISO-8601 offset verification timestamp and destination-handler verification. The fingerprint must still match both pending state and the local PDF. Proton Drive also requires `:destination-confirmed true`. It moves the document to archived state and deletes its local PDF. Do not use this command to bypass destination verification.
 
 ## Development commands
 

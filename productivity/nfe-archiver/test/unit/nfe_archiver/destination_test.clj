@@ -25,3 +25,9 @@
                  {:upload! (fn [_document] {:status :unexpected})})]
     (is (= :needs-review
            (:status (destination/upload! handler {:remote-path "77_NFe/2026/health/invoice.pdf"}))))))
+
+(deftest checksum-matched-duplicate-is-an-uploaded-equivalent-test
+  (is (= :uploaded
+         (destination/delivery-status {:action :ignore :reason :checksum-match})))
+  (is (= :ignored
+         (destination/delivery-status {:action :ignore :reason :override-disabled}))))

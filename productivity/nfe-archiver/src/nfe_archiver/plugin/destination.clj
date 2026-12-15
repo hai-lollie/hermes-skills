@@ -14,7 +14,7 @@
   (let [status (or (:status outcome)
                    (case (:action outcome)
                      :browser-required :browser-required
-                     :ignore :ignored
+                     :ignore (if (= :checksum-match (:reason outcome)) :uploaded :ignored)
                      :needs-review :needs-review
                      :store :uploaded
                      :needs-review))]

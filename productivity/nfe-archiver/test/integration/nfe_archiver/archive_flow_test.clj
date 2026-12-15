@@ -78,12 +78,15 @@
               state-file (flow/return (:state-file settings))
               local-path (flow/invoke #(-> (store/read-state! state-file)
                                            (get-in [:pending "00000000000000000000000000000000000000000000" :local-path])))
+              fingerprint (flow/invoke #(get-in (store/read-state! state-file)
+                                                [:pending "00000000000000000000000000000000000000000000" :sha256]))
               truthy-ack (flow/invoke #(try
                                          (cli/main! {:command :ack
                                                      :provider provider
                                                      :settings settings
                                                      :fiscal-id "00000000000000000000000000000000000000000000"
                                                      :destination-confirmed true
+                                                     :sha256 fingerprint
                                                      :verified-at "2026-12-14T17:58:00-03:00"
                                                      :verify! (fn [_evidence] {:verified :unknown})})
                                          (catch clojure.lang.ExceptionInfo exception
@@ -108,6 +111,7 @@
                                                    :provider provider
                                                    :settings settings
                                                    :fiscal-id "00000000000000000000000000000000000000000000"
+                                                   :sha256 fingerprint
                                                    :verified-at "2026-12-14T17:59:00-03:00"
                                                    :size 1234})
                                        (catch clojure.lang.ExceptionInfo exception
@@ -116,6 +120,7 @@
                                                      :provider provider
                                                      :settings settings
                                                      :fiscal-id "00000000000000000000000000000000000000000000"
+                                                     :sha256 fingerprint
                                                      :destination-confirmed true
                                                      :verified-at "2026-12-14T18:00:00-03:00"
                                                      :size 1234}))
@@ -167,6 +172,43 @@
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "MopShark"}
                                 "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
+                     state)))
+
+(defflow local-config-preserves-nested-public-settings-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-config-merge" (make-array FileAttribute 0)))
+                 source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
+                 config-path (str workspace "/config.edn")
+                 public-config {:mail {:queries ["nfe"]}
+                                :destination {:type :proton-drive :root "CustomRoot" :override false}
+                                :runtime-dir workspace
+                                :state-file (str workspace "/archive.edn")
+                                :tempfile (str workspace "/archive.edn.tmp")
+                                :plan-file (str workspace "/pending.edn")
+                                :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}
+                 envelope {:id "1"}
+                 message {:messageId "rfc-config"
+                          :subject "Mop Shark foi faturado"
+                          :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
+                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
+                           :read! (fn [_envelope] message)
+                           :attachment-bytes! (fn [_message _attachment]
+                                                (Files/readAllBytes (.toPath (io/file source-pdf))))}]
+             (spit config-path (pr-str public-config))
+             (spit (str workspace "/config.local.edn")
+                   (pr-str {:destination {:override true}
+                            :naming {:issuer-names [{:pattern "Other Issuer" :name "OtherIssuer"}]}}))
+             {:workspace workspace :config-path config-path :provider provider}))}
+  (flow/flow "a local override preserves destination type, root and naming rules"
+             [workspace (flow/get-state :workspace)
+              config-path (flow/get-state :config-path)
+              provider (flow/get-state :provider)
+              _ (flow/invoke #(cli/main! {:command :archive :provider provider :config config-path}))
+              state (flow/invoke #(store/read-state! (str workspace "/archive.edn")))]
+             (match? {:pending {"00000000000000000000000000000000000000000000"
+                                {:friendly-name "MopShark"
+                                 :override true
+                                 :remote-path "CustomRoot/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
                      state)))
 
 (defflow revised-attachment-never-overwrites-a-pending-download-flow
@@ -242,6 +284,18 @@
               verify-calls (flow/invoke #(atom 0))
               local-path (flow/invoke #(get-in (store/read-state! state-file)
                                                [:pending "00000000000000000000000000000000000000000000" :local-path]))
+              invalid-time-delivery (flow/invoke
+                                     #(try
+                                        (cli/main! {:command :deliver
+                                                    :provider provider
+                                                    :settings settings
+                                                    :verified-at "not-a-time"
+                                                    :upload! (fn [_document]
+                                                               (swap! upload-calls inc)
+                                                               {:action :store})
+                                                    :verify! (fn [_evidence] {:verified true})})
+                                        (catch clojure.lang.ExceptionInfo exception
+                                          (ex-data exception))))
               rejected-delivery (flow/invoke
                                  #(try
                                     (cli/main! {:command :deliver
@@ -276,6 +330,7 @@
                                                    (swap! verify-calls inc)
                                                    {:verified true})}))
               state (flow/invoke #(store/read-state! state-file))]
+             (match? {:reason :invalid-verification} invalid-time-delivery)
              (match? {:reason :unverified-destination} rejected-delivery)
              (match? {:pending 1 :plan-pending 1 :local-exists true} preserved-delivery)
              (match? {:delivered 1 :browser-required 0 :pending 0 :archived 1} delivered)
@@ -321,6 +376,42 @@
              (match? {:pending {"00000000000000000000000000000000000000000000"
                                 {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
                      state)))
+
+(defflow acknowledgement-rejects-a-different-pending-fingerprint-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-ack-version" (make-array FileAttribute 0)))
+                 old-path (str workspace "/old.pdf")
+                 new-path (str workspace "/new.pdf")
+                 state-file (str workspace "/archive.edn")
+                 settings {:destination {:type :proton-drive :root "77_NFe"}
+                           :runtime-dir workspace
+                           :state-file state-file
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")}
+                 state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
+                                               :local-path new-path
+                                               :sha256 "new-fingerprint"}}
+                        :archived {}}]
+             (spit old-path "old")
+             (spit new-path "new")
+             (store/save-state! state-file (:tempfile settings) state)
+             {:settings settings :state-file state-file :new-path new-path}))}
+  (flow/flow "old verification cannot acknowledge a replacement pending version"
+             [settings (flow/get-state :settings)
+              state-file (flow/get-state :state-file)
+              new-path (flow/get-state :new-path)
+              refusal (flow/invoke #(try
+                                      (cli/main! {:command :ack :fiscal-id "fiscal-id"
+                                                  :sha256 "old-fingerprint"
+                                                  :verified-at "2026-12-14T18:00:00-03:00"
+                                                  :destination-confirmed true
+                                                  :settings settings})
+                                      (catch clojure.lang.ExceptionInfo exception
+                                        (ex-data exception))))]
+             (match? {:reason :changed-pending-document} refusal)
+             (match? {:pending {"fiscal-id" {:sha256 "new-fingerprint"}} :archived {}}
+                     (store/read-state! state-file))
+             (match? true (.exists (io/file new-path)))))
 
 (defflow proton-actions-never-acknowledge-pending-outcomes-flow
   {:init (fn []

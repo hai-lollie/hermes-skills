@@ -73,3 +73,15 @@
               outcome (flow/invoke #(drive/ensure-folder! handler "2026/health"))]
              (match? {:action :created-or-present} outcome)
              (match? "77_NFe/2026/health" @folder-argument)))
+
+(defflow file-metadata-uses-the-full-remote-path-flow
+  (flow/flow "remote metadata includes existence and checksum evidence"
+             [path-argument (flow/invoke #(atom nil))
+              effects (flow/return
+                       {:remote-metadata! (fn [remote-path]
+                                            (reset! path-argument remote-path)
+                                            {:exists? true :size 3 :sha256 "hash"})})
+              handler (flow/return (drive/handler {:root "77_NFe"} effects))
+              metadata (flow/invoke #(drive/file-metadata! handler "2026/health/invoice.pdf"))]
+             (match? {:exists? true :size 3 :sha256 "hash"} metadata)
+             (match? "77_NFe/2026/health/invoice.pdf" @path-argument)))

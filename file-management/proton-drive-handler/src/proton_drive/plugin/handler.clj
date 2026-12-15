@@ -10,6 +10,7 @@
   "Manage files at one Proton Drive destination."
   (list-files! [handler relative-path] "List metadata for files in one folder.")
   (ensure-folder! [handler relative-path] "Create a folder path when it is absent.")
+  (file-metadata! [handler relative-path] "Read existence, size and checksum metadata.")
   (upload-file! [handler local-path relative-path] "Store or ignore one local file by policy."))
 
 (defn- file-sha256!
@@ -55,6 +56,11 @@
     (if-let [ensure-folders-effect! (:ensure-folders! effects)]
       (ensure-folders-effect! (str/join "/" [root relative-path]))
       {:action :browser-required :operation :ensure-folder
+       :path (str/join "/" [root relative-path])}))
+  (file-metadata! [_ relative-path]
+    (if-let [metadata-effect! (:remote-metadata! effects)]
+      (metadata-effect! (str/join "/" [root relative-path]))
+      {:action :browser-required :operation :metadata
        :path (str/join "/" [root relative-path])}))
   (upload-file! [_ local-path relative-path]
     (browser-upload! root override effects local-path relative-path)))

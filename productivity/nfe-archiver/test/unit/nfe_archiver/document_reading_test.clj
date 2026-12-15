@@ -41,6 +41,15 @@
     (is (= "2026-12-07"
            (:issued-on (fiscal-document/read-fiscal-document text))))))
 
+(deftest earliest-issue-date-header-wins-over-later-guia-label-test
+  (let [text (str "Data e Hora de Emissão 24/11/2026 12:14:13 "
+                  "Identificador Nacional: 00000000000000000000000000000000000000000000000000 "
+                  "PRESTADOR DE SERVIÇOS CPF/CNPJ: 00.000.000/0001-00 "
+                  "TOMADOR DE SERVIÇOS CPF/CNPJ: 000.000.000-00 "
+                  "CONSULTA MÉDICA Data de emissão da guia 07/12/2026")]
+    (is (= "2026-11-24"
+           (:issued-on (fiscal-document/read-fiscal-document text))))))
+
 (deftest cnpj-recipient-is-accepted-in-both-document-formats-test
   (let [cnpj-danfe (str "DANFE Documento Auxiliar "
                         "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 "
@@ -65,6 +74,15 @@
                   "Data de emissão 07/12/2026 Itens da nota fiscal")]
     (is (= "00000000000"
            (:recipient-id (fiscal-document/read-fiscal-document text))))))
+
+(deftest recipient-search-stops-before-transporter-section-test
+  (let [text (str "DANFE Documento Auxiliar "
+                  "Chave de acesso 00000000000000000000000000000000000000000000 "
+                  "Destinatário/Remetente CONSUMIDOR NÃO IDENTIFICADO "
+                  (apply str (repeat 100 "layout "))
+                  "TRANSPORTADOR/VOLUMES CNPJ 12.345.678/0001-90 "
+                  "Data de emissão 07/12/2026")]
+    (is (nil? (fiscal-document/read-fiscal-document text)))))
 
 (deftest medical-nfse-supplies-health-metadata-and-service-date-test
   (let [medical-nfse (str "PREFEITURA DO MUNICIPIO DE EXEMPLO "

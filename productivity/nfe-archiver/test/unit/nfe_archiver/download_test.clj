@@ -74,6 +74,13 @@
     (is (= {:kind :unsupported}
            (download/document-response malformed-response)))))
 
+(deftest numeric-html-references-are-decoded-before-fragment-trimming-test
+  (let [response {:url "https://nfe.example.invalid/"
+                  :content-type "text/html"
+                  :body "<iframe src=\"notaprintpdf.aspx?x=1&#38;y=2#zoom=120\">"}]
+    (is (= "https://nfe.example.invalid/notaprintpdf.aspx?x=1&y=2"
+           (:url (download/document-response response))))))
+
 (deftest ipv6-unique-local-addresses-are-private-test
   (is (true? (download/private-address? (java.net.InetAddress/getByName "fd00::1"))))
   (is (false? (download/private-address? (java.net.InetAddress/getByName "2001:4860:4860::8888")))))

@@ -86,6 +86,8 @@
                           (iframe-pdf-link html-body))]
         (let [decoded-link (-> pdf-link
                                (str/replace "&amp;" "&")
+                               (str/replace #"&#0*38;" "&")
+                               (str/replace #"(?i)&#x0*26;" "&")
                                (str/replace #"#.*$" ""))]
           {:kind :pdf-link :url (str (.resolve (URI. url) decoded-link))})
         {:kind :unsupported}))))

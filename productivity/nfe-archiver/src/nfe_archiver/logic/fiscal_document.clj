@@ -9,15 +9,35 @@
       (subs text (+ label-index (count label))))))
 
 (defn- match-after-label
-  "Return the full field match after one label."
-  [text label field-pattern]
-  (when-let [remaining (text-after-label text label)]
-    (re-find field-pattern remaining)))
+  "Return the full field match after one label, before section boundaries."
+  ([text label field-pattern]
+   (match-after-label text label field-pattern []))
+  ([text label field-pattern stop-labels]
+   (when-let [remaining (text-after-label text label)]
+     (let [stop-index (some->> stop-labels
+                               (keep #(when-let [index (str/index-of remaining %)] index))
+                               seq
+                               (apply min))
+           section (if stop-index (subs remaining 0 stop-index) remaining)]
+       (re-find field-pattern section)))))
 
 (defn- field-after-label
   "Read the first captured field after one label."
-  [text label field-pattern]
-  (some-> (match-after-label text label field-pattern) second))
+  ([text label field-pattern]
+   (field-after-label text label field-pattern []))
+  ([text label field-pattern stop-labels]
+   (some-> (match-after-label text label field-pattern stop-labels) second)))
+
+(defn- earliest-label
+  "Select whichever known field label appears first in the text."
+  [text labels]
+  (some->> labels
+           (keep (fn [label]
+                   (when-let [index (str/index-of text label)]
+                     [index label])))
+           (sort-by first)
+           first
+           second))
 
 (defn read-fiscal-document
   "Read archive metadata from one fiscal document's extracted text."
@@ -31,11 +51,13 @@
         danfe-issuer (field-after-label normalized "Inscrição Estadual" cnpj-pattern)
         nfse-issuer (some-> (text-after-label normalized "PRESTADOR DE SERVIÇOS")
                             (field-after-label "CPF/CNPJ:" cnpj-pattern))
-        danfe-recipient (field-after-label normalized "Destinatário/Remetente" tax-id-pattern)
+        danfe-recipient (field-after-label normalized "Destinatário/Remetente" tax-id-pattern
+                                           ["TRANSPORTADOR" "Itens da nota fiscal"])
         nfse-recipient (some-> (text-after-label normalized "TOMADOR DE SERVIÇOS")
-                               (field-after-label "CPF/CNPJ:" tax-id-pattern))
-        [_ day month year] (or (match-after-label normalized "Data de emissão" date-pattern)
-                               (match-after-label normalized "Data e Hora de Emissão" date-pattern))
+                               (field-after-label "CPF/CNPJ:" tax-id-pattern
+                                                  ["DISCRIMINAÇÃO" "Código do Serviço"]))
+        [_ day month year] (when-let [date-label (earliest-label normalized ["Data de emissão" "Data e Hora de Emissão"])]
+                             (match-after-label normalized date-label date-pattern))
         issued-on (when year (str/join "-" [year month day]))
         category (if (re-find #"(?i)consulta médica|serviços médicos|medicina e biomedicina|psiquiatr|psicoterap"
                               (str/lower-case normalized))

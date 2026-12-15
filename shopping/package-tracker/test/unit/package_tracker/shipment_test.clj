@@ -78,6 +78,14 @@
                                              :subject "AmiAmi: Payment Acknowledgment (100000001)"
                                              :body "We have confirmed your payment. Order Number: 100000001"}))))
 
+(deftest future-shipping-payment-request-is-not-a-shipment-test
+  (is (nil? (shipment/shipment-from-message locales
+                                            {:provider :gmail
+                                             :message-id "synthetic-payment-request"
+                                             :subject "AmiAmi: Payment Request (100000001)"
+                                             :body (str "Your order will be shipped upon payment confirmation. "
+                                                        "Order Number: 100000001. Shipping method: EMS")}))))
+
 (deftest paypal-payment-receipt-is-not-a-shipment-test
   (is (nil? (shipment/shipment-from-message locales
                                             {:provider :proton
@@ -162,6 +170,19 @@
                                                      :body sentence})))
         (str "delivery milestone in " (pr-str sentence)))))
 
+(deftest marketplace-progress-labels-are-not-delivery-events-test
+  (is (match? {:order-id "701-0000000-0000001"
+               :status :shipped}
+              (shipment/shipment-from-message
+               locales
+               {:provider :proton
+                :message-id "synthetic-marketplace-progress"
+                :subject "Enviado: Produto Exemplo"
+                :from {:name "Amazon.com.br" :email "shipment-tracking@amazon.com.br"}
+                :body (str "Seu pacote foi enviado! "
+                           "Pedido feito Enviado Saiu para entrega Entregue Chega em 23 dezembro "
+                           "Pedido nº 701-0000000-0000001")}))))
+
 (deftest correios-return-to-sender-is-an-exception-test
   (let [sentence "Pacote: Objeto saiu para entrega ao remetente"]
     (is (= :exception
@@ -211,3 +232,20 @@
                                               :subject "AWB 1234567890 - Status da remessa"
                                               :from {:email "faleconosco.br@dhl.com"}
                                               :body "Aguarde a tentativa de entrega nesta mesma data em horário comercial."})))))
+
+(deftest portuguese-shipping-update-extracts-carrier-and-delivery-deadline-test
+  (is (match? {:order-id "s1000000shk-01"
+               :carrier "EXCARGO SP"
+               :status :shipped
+               :estimated-delivery "2026-12-18"}
+              (shipment/shipment-from-message
+               locales
+               {:provider :proton
+                :message-id "synthetic-shipping-update"
+                :subject "Envio atualizado: PEDIDO ENVIADO."
+                :from {:name "Loja Exemplo" :email "orders@example.test"}
+                :body (str "Referente ao pedido #s1000000shk-01\n"
+                           "PEDIDO ENVIADO\n"
+                           "Transporte via EXCARGO SP\n"
+                           "Pacote\nNormal\nAté 18/12/2026\n"
+                           "Aviso: em breve a transportadora começará a informar o andamento da entrega.")}))))

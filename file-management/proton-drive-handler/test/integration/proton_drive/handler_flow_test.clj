@@ -1,0 +1,27 @@
+(ns proton-drive.handler-flow-test
+  (:require [proton-drive.plugin.handler :as drive]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(defflow override-false-never-invokes-storage-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:workspace workspace :local-path local-path}))}
+  (flow/flow "an existing remote file is ignored without invoking storage"
+             [local-path (flow/get-state :local-path)
+              store-calls (flow/invoke #(atom 0))
+              effects (flow/return
+                       {:remote-metadata! (fn [_remote-path]
+                                            {:exists? true :sha256 "remote-hash"})
+                        :store! (fn [_local-path _remote-path]
+                                  (swap! store-calls inc))})
+              handler (flow/return (drive/handler {:root "77_NFe" :override false} effects))
+              outcome (flow/invoke #(drive/upload-file! handler local-path "2026/shopping/invoice.pdf"))]
+             (match? {:action :ignore :reason :override-disabled
+                      :local-sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}
+                     outcome)
+             (match? 0 @store-calls)))

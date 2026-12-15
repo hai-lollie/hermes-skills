@@ -1,0 +1,49 @@
+(ns proton-drive.plugin.handler
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [proton-drive.logic.upload-policy :as upload-policy])
+  (:import [java.math BigInteger]
+           [java.nio.file Files]
+           [java.security MessageDigest]))
+
+(defprotocol DriveHandler
+  "Manage files at one Proton Drive destination."
+  (upload-file! [handler local-path relative-path] "Store or ignore one local file by policy."))
+
+(defn- file-sha256!
+  "Return the lowercase SHA-256 fingerprint of one local file."
+  [file-path]
+  (let [digest (MessageDigest/getInstance "SHA-256")]
+    (format "%064x" (BigInteger. 1 (.digest digest (Files/readAllBytes (.toPath (io/file file-path))))))))
+
+(defn- browser-upload!
+  "Apply the duplicate policy and invoke an injected storage effect."
+  [root override effects local-path relative-path]
+  (let [remote-path (str/join "/" [root relative-path])
+        local-sha256 (file-sha256! local-path)
+        remote-metadata ((:remote-metadata! effects) remote-path)
+        decision (upload-policy/upload-decision
+                  (assoc remote-metadata
+                         :remote-exists? (:exists? remote-metadata)
+                         :override override
+                         :local-sha256 local-sha256
+                         :remote-sha256 (:sha256 remote-metadata)))]
+    (if (= :store (:action decision))
+      (if-let [store! (:store! effects)]
+        (assoc decision :local-sha256 local-sha256 :stored (store! local-path remote-path))
+        {:action :browser-required
+         :local-path local-path
+         :remote-path remote-path
+         :local-sha256 local-sha256
+         :override override})
+      (assoc decision :local-sha256 local-sha256))))
+
+(defrecord ProtonDriveHandler [root override effects]
+  DriveHandler
+  (upload-file! [_ local-path relative-path]
+    (browser-upload! root override effects local-path relative-path)))
+
+(defn handler
+  "Build a Proton Drive handler with injected browser effects."
+  [{:keys [root override] :or {root "77_NFe" override false}} effects]
+  (->ProtonDriveHandler root override (or effects {})))

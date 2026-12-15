@@ -27,36 +27,48 @@
 (defn- iframe-pdf-link
   "Find the fiscal PDF iframe in an HTML response."
   [body]
-  (let [lower-body (str/lower-case body)
-        body-length (count body)]
-    (loop [from-index 0]
-      (when-let [source-index (str/index-of lower-body "src" from-index)]
-        (let [equals-index (skip-html-space body (+ source-index 3))]
-          (if (and (< equals-index body-length) (= \= (nth body equals-index)))
-            (let [quote-index (skip-html-space body (inc equals-index))
-                  quote-char (when (< quote-index body-length) (nth body quote-index))]
-              (if (contains? #{\" \'} quote-char)
-                (let [value-start (inc quote-index)
-                      value-end (str/index-of body (str quote-char) value-start)]
-                  (when value-end
-                    (let [value (subs body value-start value-end)]
-                      (if (str/includes? (str/lower-case value) "notaprintpdf")
-                        value
-                        (recur (inc value-end))))))
-                (recur (+ source-index 3))))
-            (recur (+ source-index 3))))))))
+  (let [flags (bit-or java.util.regex.Pattern/CASE_INSENSITIVE
+                      java.util.regex.Pattern/UNICODE_CASE)
+        iframe-pattern (java.util.regex.Pattern/compile "<iframe\\b" flags)
+        source-pattern (java.util.regex.Pattern/compile "(?<=\\s)src" flags)
+        iframe-matcher (.matcher iframe-pattern body)]
+    (letfn [(quoted-source [tag]
+              (let [source-matcher (.matcher source-pattern tag)
+                    tag-length (count tag)]
+                (loop []
+                  (when (.find source-matcher)
+                    (let [source-index (.start source-matcher)
+                          equals-index (skip-html-space tag (+ source-index 3))]
+                      (if (and (< equals-index tag-length) (= \= (nth tag equals-index)))
+                        (let [quote-index (skip-html-space tag (inc equals-index))
+                              quote-char (when (< quote-index tag-length) (nth tag quote-index))]
+                          (if (contains? #{\" \'} quote-char)
+                            (let [value-start (inc quote-index)
+                                  value-end (str/index-of tag (str quote-char) value-start)]
+                              (when value-end
+                                (subs tag value-start value-end)))
+                            (recur)))
+                        (recur)))))))]
+      (loop []
+        (when (.find iframe-matcher)
+          (let [tag-start (.start iframe-matcher)]
+            (when-let [tag-end (str/index-of body ">" tag-start)]
+              (let [value (quoted-source (subs body tag-start tag-end))]
+                (if (and value (str/includes? (str/lower-case value) "notaprintpdf"))
+                  value
+                  (recur))))))))))
 
 (defn document-response
   "Classify one HTTP response and discover any embedded PDF link."
   [{:keys [url content-type body]}]
-  (let [html-body (if (and (bytes? body) (str/includes? (or content-type "") "text/html"))
+  (let [html-body (if (and (bytes? body) (str/includes? (str/lower-case (or content-type "")) "text/html"))
                     (String. body java.nio.charset.StandardCharsets/UTF_8)
                     body)]
     (if (and (bytes? body)
              (<= 5 (count body))
              (= "%PDF-" (String. body 0 5 java.nio.charset.StandardCharsets/UTF_8)))
       {:kind :pdf :bytes body}
-      (if-let [pdf-link (when (str/includes? (or content-type "") "text/html")
+      (if-let [pdf-link (when (str/includes? (str/lower-case (or content-type "")) "text/html")
                           (iframe-pdf-link html-body))]
         (let [decoded-link (-> pdf-link
                                (str/replace "&amp;" "&")

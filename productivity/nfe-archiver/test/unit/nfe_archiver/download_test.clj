@@ -45,6 +45,23 @@
                                         :content-type "text/html"
                                         :body body})))))
 
+(deftest iframe-discovery-is-unicode-safe-and-tag-specific-test
+  (let [unicode-response {:url "https://nfe.example.invalid/"
+                          :content-type "text/html"
+                          :body "İ<iframe src=\"notaprintpdf.aspx?ccm=1\">"}
+        image-first-response {:url "https://nfe.example.invalid/"
+                              :content-type "text/html"
+                              :body "<img src=\"notaprintpdf-logo.png\"><iframe src=\"notaprintpdf.aspx\">"}
+        mixed-case-response {:url "https://nfe.example.invalid/"
+                             :content-type "Text/HTML"
+                             :body "<iframe src=\"notaprintpdf.aspx\">"}]
+    (is (= "https://nfe.example.invalid/notaprintpdf.aspx?ccm=1"
+           (:url (download/document-response unicode-response))))
+    (is (= "https://nfe.example.invalid/notaprintpdf.aspx"
+           (:url (download/document-response image-first-response))))
+    (is (= "https://nfe.example.invalid/notaprintpdf.aspx"
+           (:url (download/document-response mixed-case-response))))))
+
 (deftest ipv6-unique-local-addresses-are-private-test
   (is (true? (download/private-address? (java.net.InetAddress/getByName "fd00::1"))))
   (is (false? (download/private-address? (java.net.InetAddress/getByName "2001:4860:4860::8888")))))

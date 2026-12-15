@@ -1,18 +1,25 @@
 (ns proton-pass.plugin.process
   (:require [babashka.process :as process]
-            [clojure.string :as str]))
+            [clojure.string :as str])
+  (:import [java.util.concurrent TimeUnit]))
+
+(def ^:private group-exit-wait-ms 5000)
+
+(defn- stop-process-group!
+  "Forcibly kill a command's whole process group and wait for its leader to exit."
+  [running]
+  (let [^Process leader (:proc running)]
+    (process/shell {:continue true :out :string :err :string} "kill" "-KILL" "--" (str "-" (.pid leader)))
+    (.waitFor leader group-exit-wait-ms TimeUnit/MILLISECONDS)))
 
 (defn- run-with-deadline!
-  "Run one command with extra environment variables and stop it after the deadline."
+  "Run one command in its own session and stop its whole group after the deadline."
   [command-line environment timeout-ms]
-  (let [running (process/process {:cmd command-line
-                                  :extra-env environment
-                                  :in ""
-                                  :out :string
-                                  :err :string})
-        finished (deref running timeout-ms ::timed-out)]
+  (let [running (process/process {:cmd (into ["setsid"] command-line)
+                                  :extra-env environment :in "" :out :string :err :string})
+        finished (deref (future @running) timeout-ms ::timed-out)]
     (when (= ::timed-out finished)
-      (process/destroy-tree running)
+      (stop-process-group! running)
       (throw (ex-info "Command timed out" {:reason :command-timed-out :timeout-ms timeout-ms})))
     (select-keys finished [:exit :out :err])))
 

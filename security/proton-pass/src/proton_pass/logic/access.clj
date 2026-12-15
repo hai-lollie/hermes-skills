@@ -44,13 +44,17 @@
                                                        :max-length max-length}))
       :else trimmed)))
 
+(def ^:private default-ports {"http" 80 "https" 443})
+
 (defn- origin
-  "Return the scheme, host and port triple of an absolute URL, or nil."
+  "Return the scheme, host and port triple of an absolute URL with default ports implicit."
   [url]
   (try
-    (let [uri (URI. url)]
-      (when (and (.getScheme uri) (.getHost uri))
-        [(str/lower-case (.getScheme uri)) (str/lower-case (.getHost uri)) (.getPort uri)]))
+    (let [uri (URI. url)
+          scheme (some-> (.getScheme uri) str/lower-case)
+          port (.getPort uri)]
+      (when (and scheme (.getHost uri))
+        [scheme (str/lower-case (.getHost uri)) (if (= port (default-ports scheme)) -1 port)]))
     (catch java.net.URISyntaxException _ nil)))
 
 (defn origin-allowed?

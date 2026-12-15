@@ -32,27 +32,33 @@
   (let [token ((:read-secret! effects) (:pat-entry settings))]
     (run-pass-cli! credentials ["login"] {"PROTON_PASS_PERSONAL_ACCESS_TOKEN" token})))
 
+(defn- confirm-renewed-session!
+  "Refuse when a renewal did not restore an active pass-cli session."
+  [credentials]
+  (when-not (session-active?! credentials)
+    (throw (ex-info "Proton Pass session is unavailable" {:reason :session-unavailable}))))
+
 (defn ensure-session!
-  "Keep an active pass-cli session, renewing it from the stored token when it expired."
+  "Keep an active pass-cli session, renewing it once from the stored token when it expired."
   [credentials]
   (if (session-active?! credentials)
     :active
     (do (renew-session! credentials)
-        (when-not (session-active?! credentials)
-          (throw (ex-info "Proton Pass session is unavailable" {:reason :session-unavailable})))
+        (confirm-renewed-session! credentials)
         :renewed)))
 
 (defn- read-with-renewal!
-  "Run one item command, renewing the session and retrying once after a failure."
+  "Run one item command, renewing the session once and retrying once after a failure."
   [credentials arguments reason]
   (let [environment {"PROTON_PASS_AGENT_REASON" reason}
+        answered? #(or (zero? (:exit %)) (access/field-missing? %))
         first-attempt (run-pass-cli! credentials arguments environment)]
-    (if (or (zero? (:exit first-attempt)) (access/field-missing? first-attempt))
+    (if (answered? first-attempt)
       first-attempt
       (do (renew-session! credentials)
-          (ensure-session! credentials)
+          (confirm-renewed-session! credentials)
           (let [second-attempt (run-pass-cli! credentials arguments environment)]
-            (when-not (zero? (:exit second-attempt))
+            (when-not (answered? second-attempt)
               (throw (ex-info "Proton Pass could not read the item field"
                               {:reason :credential-unavailable :exit (:exit second-attempt)})))
             second-attempt)))))

@@ -64,8 +64,9 @@ clojure -X:run :command :status
 
 | Situation | Outcome | What to do |
 | --- | --- | --- |
-| Session expired | renewed automatically | nothing |
-| Token missing, revoked or expired | `:session-unavailable` | create or renew the agent token, store it with `pass insert` |
+| Session expired | renewed once automatically | nothing |
+| Token entry missing from the password store | `:secret-unavailable` | store the token with `pass insert -f hermes/proton-pass-pat` |
+| Token revoked or expired, so the renewed session stays signed out | `:session-unavailable` | create or renew the agent token, then store it with `pass insert` |
 | Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
 | Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |

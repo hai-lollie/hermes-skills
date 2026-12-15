@@ -33,16 +33,22 @@
                     (pass-cli/field! credentials (assoc item :field "email") reason)
                     username))))
 
-(defn fill-sign-in!
-  "Type one sign-in secret into a page field after checking the page origin."
-  [credentials cdp! {:keys [item step selector purpose]}]
-  (let [page-url (page-url! cdp!)
-        urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))]
+(defn- refuse-foreign-page!
+  "Refuse unless the current page shares an exact origin with one of the item's URLs."
+  [cdp! urls]
+  (let [page-url (page-url! cdp!)]
     (when-not (access/origin-allowed? urls page-url)
       (throw (ex-info "The page origin does not match the login item"
-                      {:reason :origin-mismatch :page-origin (access/origin-label page-url)})))
-    (let [node (field-node! cdp! selector)
-          secret (step-secret! credentials item step (str (step-labels step) ": " purpose))]
-      (cdp! "DOM.focus" {:nodeId node})
+                      {:reason :origin-mismatch :page-origin (access/origin-label page-url)})))))
+
+(defn fill-sign-in!
+  "Type one sign-in secret into a page field, checking the origin before and after the read."
+  [credentials cdp! {:keys [item step selector purpose]}]
+  (let [urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))]
+    (refuse-foreign-page! cdp! urls)
+    (field-node! cdp! selector)
+    (let [secret (step-secret! credentials item step (str (step-labels step) ": " purpose))]
+      (refuse-foreign-page! cdp! urls)
+      (cdp! "DOM.focus" {:nodeId (field-node! cdp! selector)})
       (cdp! "Input.insertText" {:text secret})
       {:filled step :selector selector})))

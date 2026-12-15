@@ -147,6 +147,48 @@
                                            "--field" "username"]]}
                      {:value value :commands (mapv :arguments @calls)})))
 
+(defflow failed-renewal-is-refused-after-one-login-flow
+  (flow/flow "a read failure renews once; a renewal that does not restore the session is refused"
+             [calls (flow/invoke #(atom []))
+              credentials (flow/return
+                           (pass-cli/pass-cli settings
+                                              {:run-command! (scripted-runner!
+                                                              calls
+                                                              (fn [{[command] :arguments}]
+                                                                (case command
+                                                                  "info" (if (some #{["login"]} (map :arguments @calls))
+                                                                           {:exit 1 :out "" :err "Error: not logged in"}
+                                                                           {:exit 0 :out (fixture "info.json") :err ""})
+                                                                  ("logout" "login") {:exit 0 :out "" :err ""}
+                                                                  "item" {:exit 1 :out "" :err "Error: session expired"})))
+                                               :read-secret! (constantly "pst_synthetic::key")}))
+              refusal (flow/invoke #(try (pass-cli/field! credentials
+                                                          {:vault "Agent Vault" :item "Example Login" :field "password"}
+                                                          "Sign in to Proton Drive")
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :session-unavailable}
+                      :logins 1}
+                     {:refusal refusal
+                      :logins (count (filter #{["login"]} (map :arguments @calls)))})))
+
+(defflow absent-field-after-renewal-reads-as-nil-flow
+  (flow/flow "an empty field reported by the retried read keeps the username-to-email fallback"
+             [calls (flow/invoke #(atom []))
+              credentials (flow/return
+                           (pass-cli/pass-cli settings
+                                              {:run-command! (active-runner!
+                                                              calls
+                                                              (fn [_request]
+                                                                (if (some #{["login"]} (map :arguments @calls))
+                                                                  {:exit 1 :out "" :err (fixture "field-missing.txt")}
+                                                                  {:exit 1 :out "" :err "Error: session expired"})))
+                                               :read-secret! (constantly "pst_synthetic::key")}))
+              value (flow/invoke #(pass-cli/field! credentials
+                                                   {:vault "Agent Vault" :item "Example Login" :field "username"}
+                                                   "Fill the sign-in identifier: Proton Drive browser fallback"))]
+             (match? {:value nil :logins 1}
+                     {:value value :logins (count (filter #{["login"]} (map :arguments @calls)))})))
+
 (defflow one-time-code-comes-from-the-login-totp-flow
   (flow/flow "the current login one-time code is generated with the audit reason"
              [calls (flow/invoke #(atom []))

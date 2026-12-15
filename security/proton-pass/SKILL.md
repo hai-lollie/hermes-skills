@@ -25,7 +25,7 @@ Use whenever a tool or website needs a password, app password, API key or one-ti
 
 ## Session
 
-The skill keeps an isolated session in `${HERMES_HOME}/pass-cli-session` (mode 0700). Before every read it runs `pass-cli info`; when the session expired (sessions last about 2 hours), it runs `logout --force` and logs in again with the PAT passed only through `PROTON_PASS_PERSONAL_ACCESS_TOKEN`. A failed read renews once and retries once, then refuses without echoing pass-cli's output.
+The skill keeps an isolated session in `${HERMES_HOME}/pass-cli-session` (mode 0700). Before every read it runs `pass-cli info`; when the session expired (sessions last about 2 hours), it runs `logout --force` and logs in again with the PAT passed only through `PROTON_PASS_PERSONAL_ACCESS_TOKEN`. A failed read renews the session once and retries once, then refuses without echoing pass-cli's output. An empty field reads as absent (nil) on either attempt.
 
 Check it:
 
@@ -33,7 +33,7 @@ Check it:
 clojure -X:run :command :status
 ```
 
-`{:session :active}` or `{:session :renewed}` means ready. A `:session-unavailable` refusal means the PAT entry is missing, revoked or expired: ask the user to create or renew the token and store it with `pass insert`.
+`{:session :active}` or `{:session :renewed}` means ready. `:secret-unavailable` means the PAT entry is missing from the password store; `:session-unavailable` means the stored token is revoked or expired. In both cases ask the user to create or renew the token and store it with `pass insert -f hermes/proton-pass-pat`.
 
 ## Password-blind browser sign-in
 
@@ -47,14 +47,15 @@ clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :i
 Steps are `:identifier` (username, falling back to email), `:password` and `:one-time-code` (the login's current TOTP code). The command:
 
 1. chooses the open tab whose origin equals `:page-origin`;
-2. refuses with `:origin-mismatch` unless that page shares an exact origin with one of the item's URLs;
+2. refuses with `:origin-mismatch` unless that page shares an exact origin with one of the item's URLs (default ports are implicit);
 3. refuses with `:field-not-found` before reading any secret when the selector matches nothing;
-4. reads the secret with a specific `PROTON_PASS_AGENT_REASON`, focuses the field and types it through DevTools.
+4. reads the secret with a specific `PROTON_PASS_AGENT_REASON`;
+5. checks the origin again on the current document, refusing if the page navigated during the read, then focuses the field and types the secret through DevTools.
 
 Submit with a coordinate click and verify navigation yourself. A CAPTCHA or human verification is the user's to solve.
 
 ## Reading items for other tools
 
-Library callers build credentials with `proton-pass.plugin.pass-cli/pass-cli` and call `field!`, `one-time-code!` or `login-urls!` with a reason. `field!` returns nil for an empty field (pass-cli's `Field does not exist`), so callers can fall back, for example from username to email. Every reason must be specific and at most 300 characters. For manual discovery without secrets: `pass-cli vault list --output json`, `pass-cli share list --output json`, `pass-cli item list --vault-name "Name" --output json`.
+Library callers build credentials with `proton-pass.plugin.pass-cli/pass-cli` and call `field!`, `one-time-code!` or `login-urls!` with a reason. `field!` returns nil for an empty field (pass-cli's `Field does not exist`), so callers can fall back, for example from username to email. Every reason must be specific and at most 300 characters. For manual discovery without secrets, use the skill's session: set `PROTON_PASS_SESSION_DIR` to the resolved `:session-dir` first, then run `pass-cli vault list --output json`, `pass-cli share list --output json` or `pass-cli item list --vault-name "<vault>" --output json` (see [command.md](command.md)).
 
 See [README.md](README.md) for configuration and fallbacks and [command.md](command.md) for exact commands.

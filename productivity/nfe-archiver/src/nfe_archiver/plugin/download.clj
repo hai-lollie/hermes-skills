@@ -56,7 +56,7 @@
   (let [max-bytes (:max-bytes options 20971520)
         read-timeout-ms (:read-timeout-ms options 30000)
         header-file (Files/createTempFile "nfe-headers" ".txt" (make-array FileAttribute 0))
-        command ["curl" "--silent" "--show-error"
+        command ["curl" "--silent" "--show-error" "--noproxy" "*"
                  "--connect-timeout" "15"
                  "--max-time" (str (/ (double read-timeout-ms) 1000.0))
                  "--max-filesize" (str max-bytes)

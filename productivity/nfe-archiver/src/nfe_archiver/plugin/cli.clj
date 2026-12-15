@@ -205,9 +205,9 @@
   (let [handler (destination/destination-handler settings options)
         pending (vec (vals (:pending (store/read-state! (:state-file settings)))))
         outcomes (mapv (fn [document]
-                         (let [delivery (destination/upload! handler document)]
-                           (if (= :browser-required (:status delivery))
-                             {:status :browser-required}
+                         (let [{:keys [status] :as delivery} (destination/upload! handler document)]
+                           (if (contains? #{:browser-required :ignored :needs-review} status)
+                             {:status status}
                              (do
                                (acknowledge-upload! (assoc options
                                                            :fiscal-id (:fiscal-id document)
@@ -216,11 +216,14 @@
                                {:status :delivered}))))
                        pending)
         final-state (store/read-state! (:state-file settings))
-        summary {:delivered (count (filter #(= :delivered (:status %)) outcomes))
-                 :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
-                 :pending (count (:pending final-state))
-                 :archived (count (:archived final-state))}]
-
+        summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))
+                         :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
+                         :pending (count (:pending final-state))
+                         :archived (count (:archived final-state))}
+                  (some #(= :ignored (:status %)) outcomes)
+                  (assoc :ignored (count (filter #(= :ignored (:status %)) outcomes)))
+                  (some #(= :needs-review (:status %)) outcomes)
+                  (assoc :needs-review (count (filter #(= :needs-review (:status %)) outcomes))))]
     (println (pr-str summary))
     summary))
 

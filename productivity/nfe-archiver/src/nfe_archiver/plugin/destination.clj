@@ -11,10 +11,18 @@
 (defn- proton-upload!
   "Use an injected Proton upload or request the browser workflow."
   [upload-fn handler override document]
-  (if upload-fn
-    (upload-fn document)
-    {:status :browser-required :handler handler :remote-path (:remote-path document)
-     :override override}))
+  (let [outcome (if upload-fn
+                  (upload-fn document)
+                  {:action :browser-required :handler handler
+                   :remote-path (:remote-path document) :override override})]
+    (assoc outcome :status
+           (or (:status outcome)
+               (case (:action outcome)
+                 :browser-required :browser-required
+                 :ignore :ignored
+                 :needs-review :needs-review
+                 :store :uploaded
+                 :needs-review)))))
 
 (defn- proton-verify!
   "Use an injected verifier or require explicit browser confirmation."

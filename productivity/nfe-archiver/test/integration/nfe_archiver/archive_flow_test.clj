@@ -207,7 +207,7 @@
                                                 :size 1234
                                                 :upload! (fn [_document]
                                                            (swap! upload-calls inc)
-                                                           {:status :uploaded})
+                                                           {:action :store :stored {:exists? true :size 1234}})
                                                 :verify! (fn [_evidence]
                                                            (swap! verify-calls inc)
                                                            {:verified "false"})})
@@ -227,7 +227,7 @@
                                         :size 1234
                                         :upload! (fn [_document]
                                                    (swap! upload-calls inc)
-                                                   {:status :uploaded})
+                                                   {:action :store :stored {:exists? true :size 1234}})
                                         :verify! (fn [_evidence]
                                                    (swap! verify-calls inc)
                                                    {:verified true})}))
@@ -277,3 +277,47 @@
              (match? {:pending {"00000000000000000000000000000000000000000000"
                                 {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
                      state)))
+
+(defflow proton-actions-never-acknowledge-pending-outcomes-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-proton-actions" (make-array FileAttribute 0)))
+                 state-file (str workspace "/archive.edn")
+                 documents (mapv (fn [fiscal-id]
+                                   (let [local-path (str workspace "/" fiscal-id ".pdf")]
+                                     (spit local-path fiscal-id)
+                                     {:fiscal-id fiscal-id
+                                      :local-path local-path
+                                      :remote-path (str "77_NFe/2026/health/" fiscal-id ".pdf")}))
+                                 ["browser" "ignore" "review"])
+                 settings {:destination {:type :proton-drive :root "77_NFe" :override true}
+                           :state-file state-file
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")}
+                 state {:pending (into {} (map (juxt :fiscal-id identity) documents))
+                        :archived {}}]
+             (store/save-state! state-file (:tempfile settings) state)
+             (spit (:plan-file settings) (pr-str {:pending documents :challenges []}))
+             {:settings settings :documents documents}))}
+  (flow/flow "Proton action outcomes stay pending even with a true verifier"
+             [settings (flow/get-state :settings)
+              documents (flow/get-state :documents)
+              outcome (flow/invoke
+                       #(cli/main!
+                         {:command :deliver
+                          :settings settings
+                          :verified-at "2026-12-14T18:00:00-03:00"
+                          :upload! (fn [document]
+                                     (case (:fiscal-id document)
+                                       "browser" {:action :browser-required}
+                                       "ignore" {:action :ignore}
+                                       "review" {:action :needs-review}))
+                          :verify! (fn [_evidence] {:verified true})}))
+              state (flow/invoke #(store/read-state! (:state-file settings)))
+              plan (flow/invoke #(store/read-state! (:plan-file settings)))]
+             (match? {:delivered 0 :browser-required 1 :ignored 1 :needs-review 1
+                      :pending 3 :archived 0}
+                     outcome)
+             (match? 3 (count (:pending state)))
+             (match? 3 (count (:pending plan)))
+             (match? [true true true]
+                     (mapv #(.exists (io/file (:local-path %))) documents))))

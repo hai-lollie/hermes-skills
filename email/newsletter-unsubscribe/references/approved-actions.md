@@ -21,7 +21,7 @@ Use this procedure only after an explicit selection in the weekly report chat. T
 
 Proton's official spam guidance says that when no unsubscribe link is available, you can try responding to the email with the word "unsubscribe": [How to avoid receiving spam in Proton Mail](https://proton.me/support/avoid-spam). Proton also documents its built-in unsubscribe routine and Mailing lists view: [How to unsubscribe from newsletters](https://proton.me/support/auto-unsubscribe) and [Managing newsletters in Proton Mail](https://proton.me/support/mail-newsletters-view).
 
-If no verified HTTPS link exists, prepare a reply to the original newsletter sender with the single word `Unsubscribe`, matching the email language when appropriate. Show that exact draft and obtain separate explicit approval before sending it. Never send the reply during a scan or without that approval. Effectiveness varies by sender, so sending is not proof of removal. Record `:action :unsubscribe` only after a sender or provider confirmation verifies it; otherwise leave the campaign eligible for a later report.
+If no verified HTTPS link exists, prepare a reply to the original newsletter sender with the single word `Unsubscribe`, matching the email language when appropriate. Show that exact draft and obtain separate explicit approval before sending it. Never send the reply during a scan or without that approval. Effectiveness varies by sender, so sending is not proof of removal. After a sender or provider confirmation verifies removal, record `:action :unsubscribe` with `:verification-method :verified-reply`; otherwise leave the campaign eligible for a later report.
 
 ## Move the approved messages to Trash
 

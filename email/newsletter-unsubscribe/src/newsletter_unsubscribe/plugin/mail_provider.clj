@@ -65,11 +65,12 @@
     :else (throw (ex-info "Invalid mail search payload" {:payload-type (type payload)}))))
 
 (defn- message-payload
-  "Require a valid provider message object with a stable identity."
-  [payload]
+  "Require a valid message object with payload or envelope identity."
+  [payload envelope]
   (when-not (and (map? payload)
                  (nil? (:error payload))
-                 (or (:messageId payload) (:message-id payload) (:id payload)))
+                 (or (:messageId payload) (:message-id payload) (:id payload)
+                     (:id envelope) (:message-id envelope)))
     (throw (ex-info "Invalid mail message payload" {:payload-type (type payload)})))
   payload)
 
@@ -92,7 +93,7 @@
                                            {"{mailbox}" (:mailbox descriptor)
                                             "{message-id}" (or (:id envelope) (:message-id envelope))})
                          timeout-ms)
-                        message-payload)))))
+                        (message-payload envelope))))))
 
 (defn command-providers!
   "Build command-backed dependencies for every command descriptor."

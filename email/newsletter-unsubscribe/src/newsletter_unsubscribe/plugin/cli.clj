@@ -13,7 +13,7 @@
   (merge {:providers "providers.edn"}
          (select-keys settings [:messages-dir :state-file :lookback-days :frequency-window-days
                                 :minimum-messages-per-window])
-         (select-keys options [:messages-dir :providers :at :campaign-id :report-id :action])))
+         (select-keys options [:messages-dir :providers :at :campaign-id :report-id :action :verification-method])))
 
 (defn- current-instant!
   "Use the requested instant or read the current clock once."
@@ -32,7 +32,8 @@
     (:state-file options)
     (fn []
       (let [provider-config (store/read-edn! (:providers options))
-            search-query (select-keys provider-config [:lookback-days :query-terms])
+            search-query (merge (select-keys provider-config [:query-terms])
+                                (select-keys options [:lookback-days]))
             providers (mail/command-providers! (:providers provider-config))
             collected (mail/collect-mail! providers search-query)]
         (store/write-messages! (:messages-dir options) (:messages collected))
@@ -97,7 +98,8 @@
     (fn []
       (let [state (store/read-state! (:state-file options))
             next-state (report/resolve-campaign state (:campaign-id options) (:action options)
-                                                (current-instant! options))]
+                                                (current-instant! options)
+                                                (select-keys options [:verification-method]))]
         (store/save-state! (:state-file options) next-state)
         (print-edn! {:resolved true})))))
 

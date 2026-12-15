@@ -60,3 +60,21 @@
   (let [body "Unsubscribe: https:///invalid, https://example.com/secure"]
     (is (match? {:url "https://example.com/secure" :source :body}
                 (subscription/from-message locales {:body body})))))
+
+(deftest unrelated-anchor-does-not-hide-a-direct-text-unsubscribe-link-test
+  (let [body (str "<p><a href=\"https://example.com\">Read online</a></p>"
+                  "<p>Unsubscribe: https://example.com/leave</p>")]
+    (is (match? {:url "https://example.com/leave" :source :body}
+                (subscription/from-message locales {:body body})))))
+
+(deftest direct-unsubscribe-url-stops-before-trailing-prose-test
+  (is (match? {:url "https://example.com/u" :source :body}
+              (subscription/from-message
+               locales
+               {:body "Unsubscribe: https://example.com/u Thank you for reading."}))))
+
+(deftest commas-inside-a-direct-unsubscribe-url-are-preserved-test
+  (is (match? {:url "https://example.com/u?t=a,b" :source :body}
+              (subscription/from-message
+               locales
+               {:body "Unsubscribe: https://example.com/u?t=a,b"}))))

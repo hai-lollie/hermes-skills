@@ -38,3 +38,10 @@
         collected (mail/collect-mail! [provider] {})]
     (is (= 1 (count (:errors collected))))
     (is (str/includes? (get-in collected [:errors 0 :error]) "timed out"))))
+
+(deftest envelope-identity-supports-a-read-without-an-rfc-message-id-test
+  (let [collected (mail/collect-mail!
+                   [(command-provider "[{\"id\":\"envelope-one\"}]" "{}")] {})]
+    (is (empty? (:errors collected)))
+    (is (= 1 (count (:messages collected))))
+    (is (= "envelope-one" (get-in collected [:messages 0 :envelope-id])))))

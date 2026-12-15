@@ -72,9 +72,100 @@
     (with-redefs [store/sync-directory! (fn [path]
                                           (swap! synced conj (str path)))]
       (store/save-state! state-file {:version 1}))
-    (is (= [workspace (str workspace "/one") (str workspace "/one/two")] @synced))
+    (is (every? (set @synced) [workspace (str workspace "/one") (str workspace "/one/two")]))
     (reset! synced [])
     (with-redefs [store/sync-directory! (fn [path]
                                           (swap! synced conj (str path)))]
       (store/save-state! state-file {:version 2}))
     (is (= [(str workspace "/one/two")] @synced))))
+
+(deftest interrupted-directory-sync-is-retried-on-both-initialization-paths-test
+  (doseq [write-state! [(fn [state-file]
+                          (store/save-state! state-file {:version 1}))
+                        (fn [state-file]
+                          (store/with-state-lock! state-file
+                            (fn [] (store/save-state! state-file {:version 1}))))]]
+    (let [workspace (temporary-directory!)
+          state-file (str workspace "/one/two/campaigns.edn")
+          failed-once? (atom false)
+          retry-synced (atom [])]
+      (with-redefs [store/sync-directory!
+                    (fn [path]
+                      (when (and (= (str path) (str workspace "/one"))
+                                 (compare-and-set! failed-once? false true))
+                        (throw (java.io.IOException. "simulated parent sync failure"))))]
+        (is (thrown? java.io.IOException (write-state! state-file))))
+      (with-redefs [store/sync-directory!
+                    (fn [path] (swap! retry-synced conj (str path)))]
+        (write-state! state-file))
+      (is (every? (set @retry-synced) [workspace (str workspace "/one")]))
+      (is (= 1 (:version (store/read-state! state-file)))))))
+
+(deftest partial-journal-write-does-not-poison-retry-test
+  (let [workspace (temporary-directory!)
+        state-file (str workspace "/one/two/campaigns.edn")
+        original-write-fully! store/write-fully!
+        first-write? (atom true)]
+    (with-redefs [store/write-fully!
+                  (fn [write! buffer]
+                    (if (compare-and-set! first-write? true false)
+                      (do
+                        (.limit buffer 1)
+                        (write! buffer)
+                        (throw (java.io.IOException. "simulated journal crash")))
+                      (original-write-fully! write! buffer)))]
+      (is (thrown? java.io.IOException (store/save-state! state-file {:version 1}))))
+    (store/save-state! state-file {:version 2})
+    (is (= 2 (:version (store/read-state! state-file))))))
+
+(deftest concurrent-first-initialization-does-not-observe-a-partial-journal-test
+  (let [workspace (temporary-directory!)
+        state-file (str workspace "/one/two/campaigns.edn")
+        original-write-fully! store/write-fully!
+        original-pending-journal! @#'store/pending-journal!
+        writer-started (promise)
+        finish-writer (promise)
+        second-read (promise)
+        first-write? (atom true)
+        pending-reads (atom 0)]
+    (with-redefs-fn
+      {#'store/write-fully!
+       (fn [write! buffer]
+         (when (compare-and-set! first-write? true false)
+           (.limit buffer 1)
+           (write! buffer)
+           (deliver writer-started true)
+           @finish-writer
+           (.limit buffer (.capacity buffer)))
+         (original-write-fully! write! buffer))
+       #'store/pending-journal!
+       (fn [directory]
+         (try
+           (original-pending-journal! directory)
+           (finally
+             (when (= 2 (swap! pending-reads inc))
+               (deliver second-read true)))))}
+      (fn []
+        (let [first-save (future (store/save-state! state-file {:version 1}))]
+          (deref writer-started 5000 ::timeout)
+          (let [second-save (future (store/save-state! state-file {:version 2}))]
+            (deref second-read 5000 ::timeout)
+            (deliver finish-writer true)
+            (is (map? (deref first-save 5000 ::timeout)))
+            (is (map? (deref second-save 5000 ::timeout)))))))
+    (is (#{1 2} (:version (store/read-state! state-file))))))
+
+(deftest journal-disappearing-between-check-and-read-is-tolerated-test
+  (let [workspace (temporary-directory!)
+        directory (java.io.File. workspace "one/two")
+        journal-name (@#'store/journal-name directory)
+        journal (java.io.File. workspace journal-name)
+        original-slurp clojure.core/slurp]
+    (spit journal (pr-str {:directory (.getAbsolutePath directory)
+                           :directories [(.getAbsolutePath directory)]}))
+    (with-redefs [clojure.core/slurp
+                  (fn [target]
+                    (when (= target journal)
+                      (Files/deleteIfExists (.toPath journal)))
+                    (original-slurp target))]
+      (is (nil? (@#'store/pending-journal! directory))))))

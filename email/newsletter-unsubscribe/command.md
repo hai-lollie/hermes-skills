@@ -52,6 +52,8 @@ clojure -X:run :command :ack :report-id '"2026-12-14T12:00:00Z"'
 
 A user reply in the attached report chat confirms that the report reached them. Do not acknowledge merely because printing succeeded. A stale or missing report ID fails without clearing a newer report. Unacknowledged reports and their campaign snapshots remain unchanged across rescans.
 
+If an action fails or a Trash batch is partial, keep the report pending while verification or retries continue. When the user explicitly confirms abandoning the selection or retrying later, state that no unverified action will be recorded, then use the same guarded `:ack` command to release that exact report. Do not use this path while selected actions are still being verified.
+
 ## Record a verified action
 
 After the approved action has succeeded and been verified:
@@ -63,6 +65,16 @@ clojure -X:run :command :resolve \
 ```
 
 Use the opaque campaign ID printed beside the selected sender. Use `:action :trash` after a verified Trash batch. A verified unsubscribe suppresses future reports for that sender. A Trash action does not suppress future mail.
+
+For the Proton reply fallback, add `:verification-method :verified-reply` only after a sender or provider confirmation verifies removal:
+
+```bash
+clojure -X:run :command :resolve \
+  :campaign-id '"campaign-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"' \
+  :action :unsubscribe :verification-method :verified-reply
+```
+
+Sending the reply alone is not confirmation and must not be recorded as a resolution.
 
 ## Development commands
 

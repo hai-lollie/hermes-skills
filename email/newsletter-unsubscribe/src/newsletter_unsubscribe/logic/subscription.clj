@@ -13,11 +13,24 @@
         (str uri)))
     (catch Exception _ nil)))
 
+(defn- unsubscribe-anchor?
+  "Check whether an anchor's visible text carries unsubscribe wording."
+  [locales anchor]
+  (some (fn [{:keys [unsubscribe-patterns]}]
+          (some #(re-find (re-pattern %) (.text anchor)) unsubscribe-patterns))
+        locales))
+
 (defn- plain-body-link
   "Extract an HTTPS URL directly identified by localized unsubscribe text."
   [locales body]
-  (let [document (Jsoup/parse (or body ""))]
-    (when (empty? (.select document "a[href]"))
+  (let [document (Jsoup/parse (or body ""))
+        anchors (.select document "a[href]")
+        unsafe-anchor? (some (fn [anchor]
+                               (and (unsubscribe-anchor? locales anchor)
+                                    (nil? (https-url (.attr anchor "href")))))
+                             anchors)]
+    (when-not unsafe-anchor?
+      (.remove anchors)
       (let [plain-body (.text document)]
         (->> locales
              (mapcat :unsubscribe-patterns)
@@ -30,10 +43,10 @@
                          (let [candidates (subs plain-body (.end matcher))]
                            (some (fn [segment]
                                    (when-let [[_ candidate]
-                                              (re-matches #"\s*(https://[^\s<>\"']+)" segment)]
+                                              (re-find #"^\s*(https://[^\s<>\"']+)" segment)]
                                      (when-let [url (https-url (str/replace candidate #"[).,;]+$" ""))]
                                        {:url url :source :body})))
-                                 (str/split candidates #"\s*,\s*")))))))
+                                 (str/split candidates #",\s+")))))))
              first)))))
 
 (defn- anchor-body-link
@@ -41,9 +54,7 @@
   [locales body]
   (->> (.select (Jsoup/parse (or body "")) "a[href]")
        (keep (fn [anchor]
-               (when (some (fn [{:keys [unsubscribe-patterns]}]
-                             (some #(re-find (re-pattern %) (.text anchor)) unsubscribe-patterns))
-                           locales)
+               (when (unsubscribe-anchor? locales anchor)
                  (when-let [url (https-url (.attr anchor "href"))]
                    {:url url :source :body}))))
        first))

@@ -8,8 +8,8 @@ This repository mirrors Hermes's skills-directory layout. Each skill contains it
 
 | Skill | Path | Description |
 | --- | --- | --- |
-|| [Package Tracker](shopping/package-tracker/README.md) | `shopping/package-tracker` | Reads shipping email through configured providers, extracts delivery updates with Clojure, deduplicates shipment state and delivers only new or changed notifications. |
-|| [Newsletter Unsubscribe](email/newsletter-unsubscribe/README.md) | `email/newsletter-unsubscribe` | Finds newsletter senders with Clojure using configurable lookback and rolling frequency windows, extracts verified unsubscribe links, and prepares an approval report for unsubscribe or Trash actions. |
+| [Package Tracker](shopping/package-tracker/README.md) | `shopping/package-tracker` | Reads shipping email through configured providers, extracts delivery updates with Clojure, deduplicates shipment state and delivers only new or changed notifications. |
+| [Newsletter Unsubscribe](email/newsletter-unsubscribe/README.md) | `email/newsletter-unsubscribe` | Finds newsletter senders with Clojure using configurable lookback and rolling frequency windows, extracts verified unsubscribe links, and prepares an approval report for unsubscribe or Trash actions. |
 
 ## Repository layout
 

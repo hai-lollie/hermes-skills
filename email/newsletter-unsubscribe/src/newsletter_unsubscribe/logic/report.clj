@@ -90,15 +90,22 @@
 
 (defn resolve-campaign
   "Record one externally verified unsubscribe or Trash resolution."
-  [state campaign-id action resolved-at]
-  (let [campaign (get-in state [:campaigns campaign-id])]
-    (when-not campaign
-      (throw (ex-info "Unknown newsletter campaign" {:campaign-id campaign-id})))
-    (when-not (#{:unsubscribe :trash} action)
-      (throw (ex-info "Unsupported campaign action" {:action action})))
-    (when (and (= :unsubscribe action) (not-any? :unsubscribe (:messages campaign)))
-      (throw (ex-info "Campaign has no verified HTTPS unsubscribe link"
-                      {:campaign-id campaign-id})))
-    (if (= :unsubscribe (get-in state [:resolutions campaign-id :action]))
-      state
-      (assoc-in state [:resolutions campaign-id] {:action action :resolved-at resolved-at}))))
+  ([state campaign-id action resolved-at]
+   (resolve-campaign state campaign-id action resolved-at {}))
+  ([state campaign-id action resolved-at {:keys [verification-method]}]
+   (let [campaign (get-in state [:campaigns campaign-id])
+         verified-reply? (= :verified-reply verification-method)]
+     (when-not campaign
+       (throw (ex-info "Unknown newsletter campaign" {:campaign-id campaign-id})))
+     (when-not (#{:unsubscribe :trash} action)
+       (throw (ex-info "Unsupported campaign action" {:action action})))
+     (when (and (= :unsubscribe action) (not-any? :unsubscribe (:messages campaign))
+                (not verified-reply?))
+       (throw (ex-info "Campaign has no verified HTTPS unsubscribe link"
+                       {:campaign-id campaign-id})))
+     (if (= :unsubscribe (get-in state [:resolutions campaign-id :action]))
+       state
+       (assoc-in state [:resolutions campaign-id]
+                 (cond-> {:action action :resolved-at resolved-at}
+                   (and (= :unsubscribe action) verified-reply?)
+                   (assoc :verification-method :verified-reply)))))))

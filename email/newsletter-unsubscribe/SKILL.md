@@ -38,7 +38,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
      install -m 0600 /dev/null /path/to/messages-dir/000000.json
      ```
 
-     Only then write the normalized JSON into that file. Subsequent files use the next deterministic name. Do not rely on `chmod` after content is written.
+     Only then write the normalized JSON into that file. `000000.json` is only an example when unused. List existing JSON files first, choose the first unused six-digit name, and never truncate or replace command-provider files already staged by `:fetch`. Subsequent files use the next unused deterministic name. Do not rely on `chmod` after content is written.
 
    - Write one JSON object per message into the configured `messages-dir`:
 

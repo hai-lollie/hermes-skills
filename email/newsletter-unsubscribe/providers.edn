@@ -1,5 +1,4 @@
-{:lookback-days 28
- :query-terms ["unsubscribe"
+{:query-terms ["unsubscribe"
                "descadastrar"
                "cancelar inscrição"
                "cancelar assinatura"

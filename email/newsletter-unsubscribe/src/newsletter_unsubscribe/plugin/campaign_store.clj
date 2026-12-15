@@ -6,7 +6,8 @@
            [java.nio.channels FileChannel]
            [java.nio.charset StandardCharsets]
            [java.nio.file AtomicMoveNotSupportedException CopyOption Files OpenOption StandardCopyOption StandardOpenOption]
-           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
+           [java.security MessageDigest]))
 
 (defn- owner-only!
   "Restrict one runtime path to its owner on a POSIX filesystem."
@@ -15,22 +16,75 @@
                                  (PosixFilePermissions/fromString
                                   (if directory? "rwx------" "rw-------"))))
 
-(declare sync-directory!)
+(declare sync-directory! write-fully! atomic-move!)
+
+(defn- journal-name
+  "Derive a stable journal filename for one absolute directory path."
+  [directory]
+  (let [digest (.digest (MessageDigest/getInstance "SHA-256")
+                        (.getBytes (.getAbsolutePath directory) StandardCharsets/UTF_8))]
+    (str ".newsletter-init-" (apply str (map #(format "%02x" %) digest)) ".edn")))
+
+(defn- pending-journal!
+  "Find a durable initialization journal in the directory's ancestors."
+  [directory]
+  (let [filename (journal-name directory)
+        absolute-path (.getAbsolutePath directory)]
+    (some (fn [ancestor]
+            (let [journal (io/file ancestor filename)]
+              (try
+                (let [pending (edn/read-string (slurp journal))]
+                  (when (= absolute-path (:directory pending))
+                    {:journal journal
+                     :directories (mapv io/file (:directories pending))}))
+                (catch java.io.FileNotFoundException _ nil))))
+          (take-while some? (iterate #(.getParentFile %) directory)))))
+
+(defn- write-pending-journal!
+  "Publish a complete journal atomically, then fsync its parent directory."
+  [journal directory directories]
+  (let [pending {:directory (.getAbsolutePath directory)
+                 :directories (mapv #(.getAbsolutePath %) directories)}
+        parent (.toPath (.getParentFile journal))
+        temporary (Files/createTempFile parent ".newsletter-init-" ".tmp" (make-array FileAttribute 0))]
+    (try
+      (owner-only! (.toFile temporary) false)
+      (with-open [channel (FileChannel/open temporary (into-array OpenOption [StandardOpenOption/WRITE]))]
+        (let [buffer (ByteBuffer/wrap (.getBytes (pr-str pending) StandardCharsets/UTF_8))]
+          (write-fully! (fn [_] (.write channel buffer)) buffer))
+        (.force channel true))
+      (try
+        (atomic-move! temporary (.toPath journal))
+        (catch AtomicMoveNotSupportedException exception
+          (throw (ex-info "Atomic journal publication is unavailable"
+                          {:journal (str journal)} exception))))
+      (sync-directory! parent)
+      journal
+      (finally
+        (Files/deleteIfExists temporary)))))
 
 (defn- ensure-directory!
-  "Create directories, secure them, and sync each new directory's parent."
+  "Create directories and durably retry every unfinished parent sync."
   [path]
   (let [directory (.getAbsoluteFile (io/file path))
-        new-directories (->> (iterate #(.getParentFile %) directory)
-                             (take-while #(and % (not (.exists %))))
-                             reverse
-                             vec)]
-    (Files/createDirectories (.toPath directory) (make-array FileAttribute 0))
-    (doseq [new-directory new-directories]
-      (owner-only! new-directory true)
-      (sync-directory! (.toPath (.getParentFile new-directory))))
+        ancestors (take-while some? (iterate #(.getParentFile %) directory))
+        new-directories (->> ancestors (remove #(.exists %)) reverse vec)
+        existing-root (some #(when (.exists %) %) ancestors)
+        pending (or (pending-journal! directory)
+                    (when (seq new-directories)
+                      {:journal (io/file existing-root (journal-name directory))
+                       :directories new-directories}))]
+    (when pending
+      (when-not (.exists (:journal pending))
+        (write-pending-journal! (:journal pending) directory (:directories pending)))
+      (Files/createDirectories (.toPath directory) (make-array FileAttribute 0))
+      (doseq [pending-directory (:directories pending)]
+        (owner-only! pending-directory true)
+        (sync-directory! (.toPath (.getParentFile pending-directory))))
+      (Files/deleteIfExists (.toPath (:journal pending)))
+      (sync-directory! (.toPath (.getParentFile (:journal pending)))))
     (owner-only! directory true)
-    new-directories))
+    (:directories pending)))
 
 (defn read-edn!
   "Read one EDN file, returning an empty map when it is absent."

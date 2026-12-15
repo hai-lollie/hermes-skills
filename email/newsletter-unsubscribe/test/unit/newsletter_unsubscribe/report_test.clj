@@ -76,3 +76,19 @@
         trashed-later (report/resolve-campaign unsubscribed campaign-id :trash
                                                "2026-12-14T12:06:00Z")]
     (is (= :unsubscribe (get-in trashed-later [:resolutions campaign-id :action])))))
+
+(deftest verified-reply-can-resolve-a-campaign-without-an-https-link-test
+  (let [reply-campaign (update campaign :messages
+                               (fn [messages]
+                                 (mapv #(dissoc % :unsubscribe) messages)))
+        reported (report/record-campaigns {} [reply-campaign] "2026-12-14T12:00:00Z")
+        campaign-id (first (keys (:campaigns reported)))
+        resolved (report/resolve-campaign reported campaign-id :unsubscribe
+                                          "2026-12-14T12:05:00Z"
+                                          {:verification-method :verified-reply})]
+    (is (thrown? clojure.lang.ExceptionInfo
+                 (report/resolve-campaign reported campaign-id :unsubscribe
+                                          "2026-12-14T12:05:00Z")))
+    (is (match? {:resolutions {campaign-id {:action :unsubscribe
+                                            :verification-method :verified-reply}}}
+                resolved))))

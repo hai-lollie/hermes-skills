@@ -85,6 +85,8 @@
                                            (get-in [:pending "00000000000000000000000000000000000000000000" :local-path])))
               fingerprint (flow/invoke #(get-in (store/read-state! state-file)
                                                 [:pending "00000000000000000000000000000000000000000000" :sha256]))
+              remote-path (flow/invoke #(get-in (store/read-state! state-file)
+                                                [:pending "00000000000000000000000000000000000000000000" :remote-path]))
               truthy-ack (flow/invoke #(try
                                          (cli/main! {:command :ack
                                                      :provider provider
@@ -92,6 +94,7 @@
                                                      :fiscal-id "00000000000000000000000000000000000000000000"
                                                      :destination-confirmed true
                                                      :sha256 fingerprint
+                                                     :remote-path remote-path
                                                      :verified-at "2026-12-14T17:58:00-03:00"
                                                      :verify! (fn [_evidence] {:verified :unknown})})
                                          (catch clojure.lang.ExceptionInfo exception
@@ -117,6 +120,7 @@
                                                    :settings settings
                                                    :fiscal-id "00000000000000000000000000000000000000000000"
                                                    :sha256 fingerprint
+                                                   :remote-path remote-path
                                                    :verified-at "2026-12-14T17:59:00-03:00"
                                                    :size 1234})
                                        (catch clojure.lang.ExceptionInfo exception
@@ -126,6 +130,7 @@
                                                      :settings settings
                                                      :fiscal-id "00000000000000000000000000000000000000000000"
                                                      :sha256 fingerprint
+                                                     :remote-path remote-path
                                                      :destination-confirmed true
                                                      :verified-at "2026-12-14T18:00:00-03:00"
                                                      :size 1234}))
@@ -336,7 +341,8 @@
                                                    {:verified true})}))
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:reason :invalid-verification} invalid-time-delivery)
-             (match? {:reason :unverified-destination} rejected-delivery)
+             (match? {:delivered 0 :browser-required 0 :pending 1 :archived 0 :needs-review 1}
+                     rejected-delivery)
              (match? {:pending 1 :plan-pending 1 :local-exists true} preserved-delivery)
              (match? {:delivered 1 :browser-required 0 :pending 0 :archived 1} delivered)
              (match? 2 @upload-calls)
@@ -399,7 +405,8 @@
                            :plan-file (str workspace "/pending.edn")}
                  state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
                                                :local-path new-path
-                                               :sha256 "new-fingerprint"}}
+                                               :sha256 "new-fingerprint"
+                                               :remote-path "77_NFe/new.pdf"}}
                         :archived {}}]
              (spit old-path "old")
              (spit new-path "new")
@@ -412,6 +419,7 @@
               refusal (flow/invoke #(try
                                       (cli/main! {:command :ack :fiscal-id "fiscal-id"
                                                   :sha256 "old-fingerprint"
+                                                  :remote-path "77_NFe/new.pdf"
                                                   :verified-at "2026-12-14T18:00:00-03:00"
                                                   :destination-confirmed true
                                                   :settings settings})
@@ -421,6 +429,87 @@
              (match? {:pending {"fiscal-id" {:sha256 "new-fingerprint"}} :archived {}}
                      (store/read-state! state-file))
              (match? true (.exists (io/file new-path)))))
+
+(defflow acknowledgement-rejects-a-different-pending-destination-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-ack-destination" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")
+                 state-file (str workspace "/archive.edn")
+                 settings {:destination {:type :proton-drive :root "77_NFe"}
+                           :runtime-dir workspace
+                           :state-file state-file
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")}]
+             (spit local-path "same content")
+             (let [fingerprint (store/file-sha256! local-path)
+                   state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
+                                                 :local-path local-path
+                                                 :sha256 fingerprint
+                                                 :remote-path "77_NFe/new.pdf"}}
+                          :archived {}}]
+               (store/save-state! state-file (:tempfile settings) state)
+               {:settings settings :state-file state-file :local-path local-path
+                :fingerprint fingerprint})))}
+  (flow/flow "old destination confirmation cannot acknowledge a replacement path"
+             [settings (flow/get-state :settings)
+              state-file (flow/get-state :state-file)
+              local-path (flow/get-state :local-path)
+              fingerprint (flow/get-state :fingerprint)
+              refusal (flow/invoke #(try
+                                      (cli/main! {:command :ack :fiscal-id "fiscal-id"
+                                                  :sha256 fingerprint
+                                                  :remote-path "77_NFe/old.pdf"
+                                                  :verified-at "2026-12-14T18:00:00-03:00"
+                                                  :destination-confirmed true
+                                                  :settings settings})
+                                      (catch clojure.lang.ExceptionInfo exception
+                                        (ex-data exception))))]
+             (match? {:reason :changed-pending-document} refusal)
+             (match? {:pending {"fiscal-id" {:remote-path "77_NFe/new.pdf"}} :archived {}}
+                     (store/read-state! state-file))
+             (match? true (.exists (io/file local-path)))))
+
+(defflow delivery-continues-after-one-verification-failure-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-delivery-recovery" (make-array FileAttribute 0)))
+                 bad-path (str workspace "/bad.pdf")
+                 good-path (str workspace "/good.pdf")
+                 state-file (str workspace "/archive.edn")]
+             (spit bad-path "bad")
+             (spit good-path "good")
+             (let [state {:pending (array-map
+                                    "bad" {:fiscal-id "bad" :local-path bad-path
+                                           :sha256 (store/file-sha256! bad-path)
+                                           :remote-path "77_NFe/bad.pdf"}
+                                    "good" {:fiscal-id "good" :local-path good-path
+                                            :sha256 (store/file-sha256! good-path)
+                                            :remote-path "77_NFe/good.pdf"})
+                          :archived {}}
+                   settings {:destination {:type :injected :root "77_NFe"}
+                             :runtime-dir workspace
+                             :state-file state-file
+                             :tempfile (str workspace "/archive.edn.tmp")
+                             :plan-file (str workspace "/pending.edn")}]
+               (store/save-state! state-file (:tempfile settings) state)
+               {:settings settings :state-file state-file :bad-path bad-path :good-path good-path})))}
+  (flow/flow "one failed verification leaves its PDF pending while the next document archives"
+             [settings (flow/get-state :settings)
+              state-file (flow/get-state :state-file)
+              bad-path (flow/get-state :bad-path)
+              good-path (flow/get-state :good-path)
+              summary (flow/invoke #(cli/main!
+                                     {:command :deliver :settings settings
+                                      :verified-at "2026-12-14T18:00:00-03:00"
+                                      :upload! (fn [_document] {:status :uploaded})
+                                      :verify! (fn [evidence]
+                                                 {:verified (= "good" (get-in evidence [:document :fiscal-id]))})}))]
+             (match? {:delivered 1 :browser-required 0 :needs-review 1 :pending 1 :archived 1}
+                     summary)
+             (match? {:pending {"bad" {:fiscal-id "bad"}}
+                      :archived {"good" {:fiscal-id "good"}}}
+                     (store/read-state! state-file))
+             (match? true (.exists (io/file bad-path)))
+             (match? false (.exists (io/file good-path)))))
 
 (defflow proton-actions-never-acknowledge-pending-outcomes-flow
   {:init (fn []

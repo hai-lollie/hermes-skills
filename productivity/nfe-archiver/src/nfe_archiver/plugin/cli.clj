@@ -199,10 +199,15 @@
   (when-not (valid-verification-time? (:verified-at options))
     (throw (ex-info "A valid verification timestamp is required"
                     {:reason :invalid-verification})))
-  (let [expected-sha256 (or (:sha256 options) (get-in options [:delivery :document :sha256]))]
+  (let [expected-sha256 (or (:sha256 options) (get-in options [:delivery :document :sha256]))
+        expected-remote-path (or (:remote-path options)
+                                 (get-in options [:delivery :document :remote-path]))]
     (when-not expected-sha256
       (throw (ex-info "A fiscal document fingerprint is required"
                       {:reason :missing-verification-fingerprint})))
+    (when-not expected-remote-path
+      (throw (ex-info "A fiscal document destination is required"
+                      {:reason :missing-verification-destination})))
     (let [next-state
           (store/with-state-lock!
             (:state-file settings)
@@ -211,7 +216,8 @@
                     fiscal-id (:fiscal-id options)
                     pending (get-in state [:pending fiscal-id])
                     local-path (:local-path pending)]
-                (when-not (= expected-sha256 (:sha256 pending))
+                (when-not (and (= expected-sha256 (:sha256 pending))
+                               (= expected-remote-path (:remote-path pending)))
                   (throw (ex-info "The pending fiscal document version has changed"
                                   {:reason :changed-pending-document})))
                 (when (and local-path (not= expected-sha256 (store/file-sha256! local-path)))
@@ -245,18 +251,22 @@
   (let [handler (destination/destination-handler settings options)
         pending (vec (vals (:pending (store/read-state! (:state-file settings)))))
         outcomes (mapv (fn [document]
-                         (let [delivery (destination/upload! handler document)
-                               status (destination/delivery-status delivery)]
-                           (case status
-                             :uploaded (do
-                                         (acknowledge-upload! (assoc options
-                                                                     :fiscal-id (:fiscal-id document)
-                                                                     :delivery (assoc delivery :document document))
-                                                              settings)
-                                         {:status :delivered})
-                             :browser-required {:status :browser-required}
-                             :ignored {:status :ignored}
-                             {:status :needs-review})))
+                         (try
+                           (let [delivery (destination/upload! handler document)
+                                 status (destination/delivery-status delivery)]
+                             (case status
+                               :uploaded (do
+                                           (acknowledge-upload! (assoc options
+                                                                       :fiscal-id (:fiscal-id document)
+                                                                       :delivery (assoc delivery :document document))
+                                                                settings)
+                                           {:status :delivered})
+                               :browser-required {:status :browser-required}
+                               :ignored {:status :ignored}
+                               {:status :needs-review}))
+                           (catch clojure.lang.ExceptionInfo exception
+                             {:status :needs-review
+                              :reason (or (:reason (ex-data exception)) :delivery-failed)})))
                        pending)
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))

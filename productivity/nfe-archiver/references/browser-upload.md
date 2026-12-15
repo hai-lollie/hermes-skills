@@ -11,3 +11,11 @@ Use this procedure for every entry in the private pending plan. Do not paste the
 7. Continue with the next pending entry. Report only uploaded, pending, challenge and error counts in chat or cron output.
 
 A missing vault entry, sign-in challenge or unverifiable destination blocks only the affected upload. It must never cause an acknowledgement.
+
+## Live-verified UI details
+
+- Drive can redirect to `https://account.proton.me/authorize`. Keep separate vault entries for `https://drive.proton.me` and `https://account.proton.me` when required by the live origin.
+- Open a folder by selecting its row and pressing Enter. A single JavaScript click alone may not navigate.
+- Drive exposes multiple hidden file inputs. The live upload succeeded through the first multi-file input with CDP `DOM.setFileInputFiles`; the single-file inputs did not start a transfer.
+- Uploading preserves the source filename. Rename the uploaded file afterward when the runtime name differs from the planned NFe name. Submit the rename dialog's own last `Rename` button, not the toolbar button with the same label.
+- Verify the visible filename and displayed size, then acknowledge and repeat the sweep to confirm the archived document stays out of the outbox.

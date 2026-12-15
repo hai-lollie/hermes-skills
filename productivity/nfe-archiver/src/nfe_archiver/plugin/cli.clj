@@ -265,8 +265,16 @@
                                :ignored {:status :ignored}
                                {:status :needs-review}))
                            (catch Exception exception
-                             {:status :needs-review
-                              :reason (or (:reason (ex-data exception)) :delivery-failed)})))
+                             (let [archived-document (get-in (store/read-state! (:state-file settings))
+                                                             [:archived (:fiscal-id document)])]
+                               (if (and (= (:sha256 document) (:sha256 archived-document))
+                                        (= (:remote-path document) (:remote-path archived-document)))
+                                 (do
+                                   (when (:local-path document)
+                                     (io/delete-file (:local-path document) true))
+                                   {:status :delivered})
+                                 {:status :needs-review
+                                  :reason (or (:reason (ex-data exception)) :delivery-failed)})))))
                        pending)
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))

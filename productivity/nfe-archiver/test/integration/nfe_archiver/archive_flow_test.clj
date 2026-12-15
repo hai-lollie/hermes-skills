@@ -522,6 +522,40 @@
              (match? true (.exists (io/file bad-path)))
              (match? false (.exists (io/file good-path)))))
 
+(defflow committed-acknowledgement-survives-plan-write-failure-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "nfe-plan-failure" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")
+                 state-file (str workspace "/archive.edn")
+                 settings {:destination {:type :injected :root "77_NFe"}
+                           :runtime-dir workspace
+                           :state-file state-file
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file workspace}
+                 state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
+                                               :local-path local-path
+                                               :sha256 nil
+                                               :remote-path "77_NFe/invoice.pdf"}}
+                        :archived {}}]
+             (spit local-path "content")
+             (let [state (assoc-in state [:pending "fiscal-id" :sha256]
+                                   (store/file-sha256! local-path))]
+               (store/save-state! state-file (:tempfile settings) state)
+               {:settings settings :state-file state-file :local-path local-path})))}
+  (flow/flow "a committed archive is reported delivered even if the plan cannot be rewritten"
+             [settings (flow/get-state :settings)
+              state-file (flow/get-state :state-file)
+              local-path (flow/get-state :local-path)
+              summary (flow/invoke #(cli/main!
+                                     {:command :deliver :settings settings
+                                      :verified-at "2026-12-14T18:00:00-03:00"
+                                      :upload! (fn [_document] {:status :uploaded})
+                                      :verify! (fn [_evidence] {:verified true})}))]
+             (match? {:delivered 1 :browser-required 0 :pending 0 :archived 1} summary)
+             (match? {:pending {} :archived {"fiscal-id" {:sha256 string?}}}
+                     (store/read-state! state-file))
+             (match? false (.exists (io/file local-path)))))
+
 (defflow proton-actions-never-acknowledge-pending-outcomes-flow
   {:init (fn []
            (let [workspace (str (Files/createTempDirectory "nfe-proton-actions" (make-array FileAttribute 0)))

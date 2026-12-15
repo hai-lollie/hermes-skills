@@ -226,23 +226,23 @@
                 (let [handler (destination/destination-handler settings options)
                       evidence (assoc (select-keys options [:destination-confirmed :verified-at :size :delivery])
                                       :document pending)
-                      verification-result (destination/verify! handler evidence)
-                      verified-at (if-let [verification-time! (:verification-time! options)]
-                                    (verification-time!)
-                                    (:verified-at options))]
+                      verification-result (destination/verify! handler evidence)]
                   (when-not (true? (:verified verification-result))
                     (throw (ex-info "The destination has not verified this fiscal document"
                                     {:reason :unverified-destination})))
-                  (when-not (valid-verification-time? verified-at)
-                    (throw (ex-info "A valid verification timestamp is required"
-                                    {:reason :invalid-verification})))
-                  (let [verification (cond-> {:verified-at verified-at}
-                                       (:size options) (assoc :size (:size options)))
-                        next-state (archive/acknowledge-document state fiscal-id verification)]
-                    (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-                    (write-plan! settings next-state (plan-challenges! settings))
-                    (when local-path (io/delete-file local-path true))
-                    next-state)))))
+                  (let [verified-at (if-let [verification-time! (:verification-time! options)]
+                                      (verification-time!)
+                                      (:verified-at options))]
+                    (when-not (valid-verification-time? verified-at)
+                      (throw (ex-info "A valid verification timestamp is required"
+                                      {:reason :invalid-verification})))
+                    (let [verification (cond-> {:verified-at verified-at}
+                                         (:size options) (assoc :size (:size options)))
+                          next-state (archive/acknowledge-document state fiscal-id verification)]
+                      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                      (write-plan! settings next-state (plan-challenges! settings))
+                      (when local-path (io/delete-file local-path true))
+                      next-state))))))
           summary {:pending (count (:pending next-state))
                    :archived (count (:archived next-state))}]
       (println (pr-str summary))

@@ -292,6 +292,7 @@
               _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
               upload-calls (flow/invoke #(atom 0))
               verify-calls (flow/invoke #(atom 0))
+              verification-clock (flow/invoke #(atom 0))
               local-path (flow/invoke #(get-in (store/read-state! state-file)
                                                [:pending "00000000000000000000000000000000000000000000" :local-path]))
               invalid-time-delivery (flow/invoke
@@ -312,6 +313,9 @@
                                                 :provider provider
                                                 :settings settings
                                                 :verified-at "2026-12-14T17:58:00-03:00"
+                                                :verification-time! (fn []
+                                                                      (swap! verification-clock inc)
+                                                                      "2026-12-14T18:01:00-03:00")
                                                 :size 1234
                                                 :upload! (fn [_document]
                                                            (swap! upload-calls inc)
@@ -348,6 +352,7 @@
              (match? {:delivered 1 :browser-required 0 :pending 0 :archived 1} delivered)
              (match? 2 @upload-calls)
              (match? 2 @verify-calls)
+             (match? 0 @verification-clock)
              (match? {:pending {}
                       :archived {"00000000000000000000000000000000000000000000"
                                  {:remote-path "InjectedRoot/2026/shopping/00000000000-MopShark-nfe.pdf"

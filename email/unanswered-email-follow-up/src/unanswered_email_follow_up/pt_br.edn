@@ -1,0 +1,7 @@
+{:locale "pt-BR"
+ :question-patterns ["(?iuU)\\?"]
+ :direct-request-patterns ["(?iuU)\\b(?:pode|poderia|por favor|me avise|quando|qual|por que|como)\\b"]
+ :automated-sender-patterns ["(?iuU)(?:no-?reply|donotreply|mailer-daemon|newsletter|notifica(?:ções|cao|ção)|(?:^|[._-])bot(?:[._-]|@))"]
+ :automated-content-patterns ["(?iuU)\\b(?:descadastrar|e-?mail automático|não responda|não responder)\\b"]
+ :language-patterns ["(?iuU)\\b(?:olá|oi|obrigad[oa]|por favor|pode|poderia|sim|não)\\b"]
+ :transactional-subject-patterns ["(?iuU)\\b(?:confirmação de pagamento|recibo|nota fiscal|confirmação de pedido|seu pedido|atualização de pedido|confirmação de envio|alerta de segurança|chave de acesso|saiu para entrega)\\b"]}

@@ -1,0 +1,7 @@
+{:locale "en-US"
+ :question-patterns ["(?iuU)\\?"]
+ :direct-request-patterns ["(?iuU)\\b(?:could|would|can you|please|let me know|when|what|why|how)\\b"]
+ :automated-sender-patterns ["(?iuU)(?:no-?reply|donotreply|mailer-daemon|newsletter|notifications?|(?:^|[._-])bot(?:[._-]|@))"]
+ :automated-content-patterns ["(?iuU)\\b(?:unsubscribe|automatic notification|do not reply|view in browser)\\b"]
+ :language-patterns ["(?iuU)\\b(?:hello|hi|thanks|please|could|would|yes|no)\\b"]
+ :transactional-subject-patterns ["(?iuU)\\b(?:payment acknowledg(?:e)?ment|receipt from|order confirmation|your order|order update|shipping confirmation|subscription confirmation|security alert|passkey|out for delivery|delivery notification)\\b"]}

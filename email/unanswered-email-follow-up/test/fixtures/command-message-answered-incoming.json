@@ -1,0 +1,1 @@
+{"id":"answered-incoming","messageId":"<second@example.com>","threadId":"thread-2","subject":"Second question","date":"2026-12-01T12:00:00Z","from":[{"name":"Friend","email":"friend@example.com"}],"to":[{"name":"Owner","email":"owner@example.com"}],"headers":{},"text":"Could you send the report?"}

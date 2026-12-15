@@ -1,0 +1,233 @@
+(ns unanswered-email-follow-up.follow-up-test
+  (:require [clojure.test :refer [deftest is]]
+            [matcher-combinators.test :refer [match?]]
+            [unanswered-email-follow-up.logic.follow-up :as follow-up]))
+
+(def ^:private locales
+  [{:locale "en-US"
+    :question-patterns ["(?i)\\?"]
+    :direct-request-patterns ["(?i)\\b(?:could|would|can you|please|let me know)\\b"]
+    :automated-sender-patterns ["(?i)(?:no-?reply|donotreply|bot)"]
+    :automated-content-patterns ["(?i)\\b(?:unsubscribe|automatic notification)\\b"]
+    :transactional-subject-patterns ["(?i)\\b(?:payment|receipt|invoice|order|shipping|subscription)\\b"]
+    :reply-suggestion "Thanks for your message. I’ll review this and reply soon."}])
+
+(defn- message
+  [message-id thread-id direction sent-at body]
+  {:message-id message-id
+   :thread-id thread-id
+   :direction direction
+   :sent-at sent-at
+   :subject "Report question"
+   :from {:name "Friend" :email "friend@example.com"}
+   :to [{:name "Owner" :email "owner@example.com"}]
+   :body body})
+
+(deftest incoming-question-older-than-seven-days-without-reply-is-a-candidate-test
+  (let [messages [(message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                           "Could you send the report?")
+                  (message "recent" "thread-2" :incoming "2026-12-13T12:00:00Z"
+                           "Could you send the report?")]]
+    (is (match? [{:subject "Report question"
+                  :language "en-US"
+                  :summary "Could you send the report?"
+                  :reply-suggestion string?}]
+                (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
+
+(deftest a-later-outgoing-reply-clears-the-thread-test
+  (let [messages [(message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                           "Could you send the report?")
+                  (message "outgoing" "thread-1" :outgoing "2026-12-10T12:00:00Z"
+                           "Here is the report.")]]
+    (is (empty? (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
+
+(deftest incoming-response-to-an-earlier-outgoing-message-counts-test
+  (let [messages [(message "outgoing" "thread-1" :outgoing "2026-12-01T12:00:00Z"
+                           "Could you review this?")
+                  (message "incoming" "thread-1" :incoming "2026-12-02T12:00:00Z"
+                           "I see your point, thank you.")]]
+    (is (match? [{:thread-id "thread-1" :summary "I see your point, thank you."}]
+                (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
+
+(deftest newsletters-and-autonomous-mail-are-excluded-test
+  (let [newsletter (assoc (message "newsletter" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                                   "Could you review our offer?")
+                          :headers {"list-unsubscribe" "<https://example.com/leave>"})
+        robot (assoc-in (message "robot" "thread-2" :incoming "2026-12-01T12:00:00Z"
+                                 "Could you review this?")
+                        [:from :email] "no-reply@example.com")]
+    (is (empty? (follow-up/candidates locales [newsletter robot] "2026-12-14T12:00:00Z")))))
+
+(deftest no-request-future-and-malformed-messages-are-skipped-test
+  (let [no-request (message "ordinary" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                            "Here is the document you mentioned.")
+        future (message "future" "thread-2" :incoming "2026-12-20T12:00:00Z"
+                        "Could you review this?")
+        malformed (assoc (message "broken" "thread-3" :incoming "2026-12-01T12:00:00Z"
+                                  "Could you review this?")
+                         :sent-at nil)]
+    (is (empty? (follow-up/candidates locales [no-request future malformed]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest rfc-references-join-an-outgoing-question-to-its-response-test
+  (let [outgoing (assoc (message "root" nil :outgoing "2026-12-01T12:00:00Z"
+                                 "Could you review this?")
+                        :thread-id nil)
+        incoming (assoc (message "reply" nil :incoming "2026-12-02T12:00:00Z"
+                                 "I see your point, thank you.")
+                        :thread-id nil :references ["root"])]
+    (is (match? [{:thread-id "root" :summary "I see your point, thank you."}]
+                (follow-up/candidates locales [outgoing incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest rfc-references-join-transitive-later-outgoing-replies-test
+  (let [root (assoc (message "root" nil :outgoing "2026-12-01T12:00:00Z"
+                             "Could you review this?")
+                    :thread-id nil)
+        incoming (assoc (message "reply" nil :incoming "2026-12-02T12:00:00Z"
+                                 "I see your point, thank you.")
+                        :thread-id nil :references ["root"])
+        later-outgoing (assoc (message "answer" nil :outgoing "2026-12-03T12:00:00Z"
+                                       "Here is the report.")
+                              :thread-id nil :in-reply-to ["reply"])]
+    (is (empty? (follow-up/candidates locales [root incoming later-outgoing]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest native-thread-ids-are-scoped-by-provider-and-mailbox-test
+  (let [gmail-incoming (assoc (message "gmail-incoming" "shared" :incoming "2026-12-01T12:00:00Z"
+                                       "Could you send the report?")
+                              :provider :gmail :mailbox "All Mail")
+        gmail-outgoing (assoc (message "gmail-outgoing" "shared" :outgoing "2026-12-10T12:00:00Z"
+                                       "Here is the report.")
+                              :provider :gmail :mailbox "All Mail")
+        proton-incoming (assoc (message "proton-incoming" "shared" :incoming "2026-12-01T12:00:00Z"
+                                        "Could you send the report?")
+                               :provider :proton :mailbox "All Mail")
+        results (follow-up/candidates locales [gmail-incoming gmail-outgoing proton-incoming]
+                                      "2026-12-14T12:00:00Z")]
+    (is (= 1 (count results)))
+    (is (= :proton (get-in results [0 :latest-message :provider])))))
+
+(deftest standalone-messages-use-fallback-despite-distinct-message-ids-test
+  (let [incoming (message "incoming-id" nil :incoming "2026-12-01T12:00:00Z"
+                          "Could you send the report?")
+        outgoing (message "outgoing-id" nil :outgoing "2026-12-10T12:00:00Z"
+                          "Here is the report.")]
+    (is (empty? (follow-up/candidates locales [incoming outgoing]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest missing-message-ids-never-union-unrelated-native-threads-test
+  (let [first-incoming (message nil "thread-a" :incoming "2026-12-01T12:00:00Z"
+                                "Could you send the report?")
+        second-incoming (message nil "thread-b" :incoming "2026-12-02T12:00:00Z"
+                                 "Could you send the report?")]
+    (is (= 2 (count (follow-up/candidates locales [first-incoming second-incoming]
+                                          "2026-12-14T12:00:00Z"))))))
+
+(deftest auto-submitted-no-remains-eligible-but-automated-values-do-not-test
+  (let [base (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                      "Could you send the report?")]
+    (is (= 1 (count (follow-up/candidates locales
+                                          [(assoc-in base [:headers "auto-submitted"] "no")]
+                                          "2026-12-14T12:00:00Z"))))
+    (is (empty? (follow-up/candidates locales
+                                      [(assoc-in base [:headers "auto-submitted"] "auto-generated")]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest outgoing-automated-looking-reply-still-clears-the-thread-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "Could you send the report?")
+        outgoing (message "outgoing" "thread-1" :outgoing "2026-12-10T12:00:00Z"
+                          "Here is the report. Do not reply")
+        automation-locales (assoc-in locales [0 :automated-content-patterns] ["(?i)do not reply"])]
+    (is (empty? (follow-up/candidates automation-locales [incoming outgoing]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest automated-incoming-notice-does-not-hide-a-human-question-test
+  (let [human (message "human" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                       "Could you send the report?")
+        automated (assoc (message "auto" "thread-1" :incoming "2026-12-02T12:00:00Z"
+                                  "Automatic acknowledgement")
+                         :headers {"auto-submitted" "auto-replied"})]
+    (is (match? [{:summary "Could you send the report?" :latest-message {:message-id "human"}}]
+                (follow-up/candidates locales [human automated]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest scalar-multi-id-reply-header-joins-the-existing-thread-test
+  (let [root (message "root" nil :outgoing "2026-12-01T12:00:00Z"
+                      "Could you review this?")
+        incoming (assoc (message "reply" nil :incoming "2026-12-02T12:00:00Z"
+                                 "I see your point, thank you.")
+                        :references ["root"])
+        outgoing (assoc (message "answer" nil :outgoing "2026-12-03T12:00:00Z"
+                                 "Here is the report.")
+                        :in-reply-to "reply root")]
+    (is (empty? (follow-up/candidates locales [root incoming outgoing]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest address-redaction-precedes-summary-sentence-splitting-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "Could you reply to owner@example.com?")]
+    (is (match? [{:summary "Could you reply to [redacted-email]?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest subject-and-participants-fallback-joins-only-the-same-conversation-test
+  (let [outgoing (assoc (message nil nil :outgoing "2026-12-01T12:00:00Z"
+                                 "Could you review this?")
+                        :message-id nil :thread-id nil)
+        incoming (assoc (message nil nil :incoming "2026-12-02T12:00:00Z"
+                                 "I see your point, thank you.")
+                        :message-id nil :thread-id nil)
+        unrelated (assoc-in (message "other" nil :incoming "2026-12-03T12:00:00Z"
+                                     "I see your point, thank you.")
+                            [:to 0 :email] "other@example.com")]
+    (is (match? [{:thread-id [:subject "report question" ["friend@example.com" "owner@example.com"]]
+                  :summary "I see your point, thank you."}]
+                (follow-up/candidates locales [outgoing incoming unrelated]
+                                      "2026-12-14T12:00:00Z")))))
+
+(deftest summary-prefers-the-direct-request-and-bounds-reply-context-test
+  (let [long-context (apply str (repeat 250 "Background detail. "))
+        incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          (str long-context "\n> Earlier quoted text\nCould you send the report?"))
+        candidate (first (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z"))]
+    (is (= "Could you send the report?" (:summary candidate)))
+    (is (string? (:reply-context candidate)))
+    (is (<= (count (:reply-context candidate)) 2000))))
+
+(deftest portuguese-request-uses-portuguese-reply-suggestion-test
+  (let [portuguese [{:locale "pt-BR"
+                     :question-patterns ["(?i)\\?"]
+                     :direct-request-patterns ["(?i)\\b(?:pode|poderia|por favor|me avise)\\b"]
+                     :automated-sender-patterns []
+                     :automated-content-patterns []
+                     :reply-suggestion "Agradeço pela sua mensagem. Vou analisar e retorno em breve."}]
+        incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "Pode me enviar o relatório?")]
+    (is (match? [{:language "pt-BR"
+                  :summary "Pode me enviar o relatório?"
+                  :reply-suggestion "Agradeço pela sua mensagem. Vou analisar e retorno em breve."}]
+                (follow-up/candidates portuguese [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest transactional-receipts-are-not-follow-up-requests-test
+  (let [receipt (assoc (message "receipt" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                                "Questions? Contact us.")
+                       :subject "Payment Acknowledgment (233760687)")
+        report (message "report" "thread-2" :incoming "2026-12-01T12:00:00Z"
+                        "Could you send the report?")]
+    (is (empty? (follow-up/candidates locales [receipt] "2026-12-14T12:00:00Z")))
+    (is (match? [{:thread-id "thread-2" :subject "Report question"}]
+                (follow-up/candidates locales [receipt report] "2026-12-14T12:00:00Z")))))
+
+(deftest mixed-boilerplate-uses-the-dominant-message-language-test
+  (let [both-locales (conj locales
+                           {:locale "pt-BR"
+                            :question-patterns ["(?i)\\?"]
+                            :direct-request-patterns ["(?i)\\b(?:pode|poderia|por favor)\\b"]
+                            :automated-sender-patterns []
+                            :automated-content-patterns []
+                            :language-patterns ["(?i)\\b(?:pode|obrigad[oa]|por favor)\\b"]
+                            :reply-suggestion "Agradeço pela sua mensagem."})
+        incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "Pode me enviar o relatório? This is an English legal disclaimer.")]
+    (is (match? [{:language "pt-BR" :reply-suggestion "Agradeço pela sua mensagem."}]
+                (follow-up/candidates both-locales [incoming] "2026-12-14T12:00:00Z")))))

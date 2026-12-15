@@ -1,0 +1,238 @@
+(ns unanswered-email-follow-up.logic.follow-up
+  (:require [clojure.string :as str]
+            [unanswered-email-follow-up.logic.mail :as mail])
+  (:import [java.time Duration Instant]
+           [org.jsoup Jsoup]))
+
+(def ^:private default-options
+  {:unanswered-after-days 7})
+
+(defn- sent-at
+  "Read a message timestamp as an instant, or nil when invalid."
+  [message]
+  (try
+    (some-> (:sent-at message) Instant/parse)
+    (catch Exception _ nil)))
+
+(defn- older-than-cutoff?
+  "Return true only for valid timestamps strictly older than the cutoff."
+  [reference-instant message unanswered-after-days]
+  (when-let [message-instant (sent-at message)]
+    (and (.isBefore message-instant
+                    (.minus reference-instant (Duration/ofDays unanswered-after-days)))
+         (not (.isAfter message-instant reference-instant)))))
+
+(defn- direct-request?
+  "Return true when visible text contains a direct request or question."
+  [locales body]
+  (let [visible-text (.text (Jsoup/parse (or body "")))]
+    (some (fn [{:keys [question-patterns direct-request-patterns]}]
+            (some #(re-find (re-pattern %) visible-text)
+                  (concat question-patterns direct-request-patterns)))
+          locales)))
+
+(defn- automated?
+  "Exclude automated senders, newsletters, and transactional messages."
+  [locales {:keys [from body headers subject]}]
+  (let [sender (get-in from [:email])
+        visible-text (.text (Jsoup/parse (or body "")))
+        auto-submitted (some-> (get headers "auto-submitted") str str/trim str/lower-case)]
+    (or (contains? headers "list-unsubscribe")
+        (and auto-submitted (not= "no" auto-submitted))
+        (some (fn [{:keys [automated-sender-patterns automated-content-patterns
+                           transactional-subject-patterns]}]
+                (or (and (string? sender)
+                         (some #(re-find (re-pattern %) sender) automated-sender-patterns))
+                    (some #(re-find (re-pattern %) visible-text) automated-content-patterns)
+                    (and (string? subject)
+                         (some #(re-find (re-pattern %) subject) transactional-subject-patterns))))
+              locales))))
+
+(defn- canonical-email
+  "Normalize one participant address for thread matching."
+  [address]
+  (-> (str (or address ""))
+      (str/replace #"[\p{Cc}\p{Cf}]" " ")
+      (str/replace #"\s+" " ")
+      str/trim
+      str/lower-case))
+
+(defn- participants
+  "Collect sorted canonical sender and recipient addresses."
+  [{:keys [from to cc]}]
+  (let [addresses (concat [(:email from)] (map :email to) (map :email cc))]
+    (->> addresses
+         (remove str/blank?)
+         (map canonical-email)
+         distinct
+         sort
+         vec)))
+
+(defn- normalized-subject
+  "Remove reply and forward prefixes from a thread subject."
+  [subject]
+  (-> (str (or subject ""))
+      (str/replace #"(?i)^\s*(?:(?:re|res|fwd|fw|enc):\s*)+" "")
+      (str/replace #"\s+" " ")
+      str/trim
+      str/lower-case))
+
+(defn- visible-summary
+  "Select a direct request or the first visible sentence, up to 240 chars."
+  [locales body]
+  (let [lines (remove #(str/starts-with? (str/trim %) ">")
+                      (str/split-lines (mail/redact-email-addresses
+                                        (.wholeText (Jsoup/parse (or body ""))))))
+        sentences (->> lines
+                       (mapcat #(re-seq #"[^.!?]+[.!?]?" %))
+                       (map #(-> % (str/replace #"\s+" " ") str/trim))
+                       (remove str/blank?))
+        summary (or (some #(when (direct-request? locales %) %) sentences)
+                    (first sentences)
+                    "")]
+    (if (> (count summary) 240)
+      (str (subs summary 0 239) "…")
+      summary)))
+
+(defn- conversation-fallback
+  "Build a scoped subject/participant fallback for standalone messages."
+  [{:keys [provider mailbox subject] :as message}]
+  (if (or provider mailbox)
+    [:conversation provider mailbox (normalized-subject subject) (participants message)]
+    [:subject (normalized-subject subject) (participants message)]))
+
+(defn- rfc-identities
+  "Return individual RFC message IDs from arrays or scalar header values."
+  [value]
+  (cond
+    (nil? value) []
+    (sequential? value) (vec (mapcat rfc-identities value))
+    (string? value) (let [bracketed (seq (re-seq #"<[^<>]+>" value))]
+                      (if bracketed
+                        (vec bracketed)
+                        (vec (remove str/blank? (str/split value #"\s+")))))
+    :else []))
+
+(defn- thread-identity
+  "Identify a scoped native thread, RFC reference, or conversation fallback."
+  [{:keys [thread-id references in-reply-to message-id provider mailbox] :as message}]
+  (let [reference (first (rfc-identities references))
+        reply-reference (first (rfc-identities in-reply-to))]
+    (or (when thread-id
+          (if (or provider mailbox)
+            [:native provider mailbox thread-id]
+            thread-id))
+        reference
+        reply-reference
+        (when (and (string? message-id) (not (str/blank? message-id))) message-id)
+        (conversation-fallback message))))
+
+(defn- message-links
+  "Collect every native, RFC, and eligible fallback conversation identity."
+  [{:keys [thread-id message-id references in-reply-to provider mailbox] :as message}]
+  (let [native (when thread-id [:native provider mailbox thread-id])
+        linked-references (->> [references in-reply-to]
+                               (mapcat rfc-identities)
+                               (filter #(and (string? %) (not (str/blank? %))))
+                               vec)
+        rfc-identities (->> (concat [message-id] linked-references)
+                            (filter #(and (string? %) (not (str/blank? %))))
+                            (mapv #(vector :rfc %)))]
+    (vec (concat (when native [native])
+                 rfc-identities
+                 (when (and (nil? native) (empty? linked-references))
+                   [(conversation-fallback message)])))))
+
+(defn- find-root
+  "Resolve one union-find identity to its current thread root."
+  [parents identity]
+  (let [parent (get parents identity identity)]
+    (if (= parent identity)
+      identity
+      (find-root parents parent))))
+
+(defn- union-links
+  "Join every identity belonging to one message into one component."
+  [parents links]
+  (if-let [first-identity (first links)]
+    (let [thread-root (find-root parents first-identity)]
+      (reduce (fn [updated-parents identity]
+                (let [identity-root (find-root updated-parents identity)]
+                  (if (= thread-root identity-root)
+                    updated-parents
+                    (assoc updated-parents identity-root thread-root))))
+              parents
+              (rest links)))
+    parents))
+
+(defn- thread-groups
+  "Group messages by their transitively connected conversation identities."
+  [messages]
+  (let [parents (reduce (fn [links message]
+                          (union-links links (message-links message)))
+                        {}
+                        messages)]
+    (group-by (fn [message]
+                (find-root parents (first (message-links message))))
+              messages)))
+
+(defn- bounded-context
+  "Keep at most 2000 trailing characters for a tailored reply draft."
+  [body]
+  (let [context (-> (.text (Jsoup/parse (or body "")))
+                    (str/replace #"\s+" " ")
+                    str/trim)]
+    (if (> (count context) 2000)
+      (subs context (- (count context) 2000))
+      context)))
+
+(defn- candidate
+  "Shape one thread's latest incoming request as a follow-up candidate."
+  [locale-rules message]
+  (let [{:keys [locale reply-suggestion]} locale-rules]
+    {:thread-id (thread-identity message)
+     :subject (:subject message)
+     :summary (visible-summary [locale-rules] (:body message))
+     :reply-context (bounded-context (:body message))
+     :language locale
+     :reply-suggestion reply-suggestion
+     :latest-message message}))
+
+(defn- best-locale
+  "Choose the locale with the strongest visible language evidence."
+  [locales body]
+  (let [visible-text (.text (Jsoup/parse (or body "")))
+        score (fn [locale-rules]
+                (reduce + 0
+                        (map (fn [pattern]
+                               (count (re-seq (re-pattern pattern) visible-text)))
+                             (:language-patterns locale-rules))))]
+    (or (->> locales
+             (map #(assoc % :language-score (score %)))
+             (sort-by :language-score >)
+             first)
+        (first locales))))
+
+(defn candidates
+  "Find threads whose latest decisive message is an unanswered incoming request."
+  ([locales messages reference-instant]
+   (candidates locales messages reference-instant {}))
+  ([locales messages reference-instant options]
+   (let [unanswered-after-days (or (:unanswered-after-days options) (:unanswered-after-days default-options))
+         cutoff (Instant/parse reference-instant)]
+     (when-not (pos-int? unanswered-after-days)
+       (throw (ex-info "Unanswered cutoff must be a positive integer" {:options options})))
+     (->> messages
+          (thread-groups)
+          (keep (fn [[_ thread-messages]]
+                  (let [decisive-messages (remove #(and (= :incoming (:direction %))
+                                                        (automated? locales %))
+                                                  thread-messages)
+                        latest (last (sort-by sent-at decisive-messages))]
+                    (when (and (= :incoming (:direction latest))
+                               (older-than-cutoff? cutoff latest unanswered-after-days)
+                               (or (direct-request? locales (:body latest))
+                                   (some #(= :outgoing (:direction %)) thread-messages)))
+                      (candidate (best-locale locales (:body latest)) latest)))))
+          (sort-by sent-at)
+          vec))))

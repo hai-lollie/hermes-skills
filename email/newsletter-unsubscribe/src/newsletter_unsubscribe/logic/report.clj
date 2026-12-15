@@ -1,0 +1,111 @@
+(ns newsletter-unsubscribe.logic.report
+  (:require [clojure.string :as str])
+  (:import [java.nio.charset StandardCharsets]
+           [java.security MessageDigest]))
+
+(def ^:private message-fields
+  [:message-id :sent-at :subject :provider :mailbox :envelope-id :unsubscribe])
+
+(defn- single-line
+  "Replace control and formatting characters with one safe space."
+  [value]
+  (-> (str (or value ""))
+      (str/replace #"[\p{Cc}\p{Cf}]" " ")
+      (str/replace #"\s+" " ")
+      str/trim))
+
+(defn- sender-key
+  "Return the canonical dictionary key for a campaign sender."
+  [campaign]
+  (str/lower-case (single-line (get-in campaign [:sender :email]))))
+
+(defn- campaign-id
+  "Derive a stable opaque campaign identity from the sender address."
+  [campaign]
+  (let [digest (.digest (MessageDigest/getInstance "SHA-256")
+                        (.getBytes (sender-key campaign) StandardCharsets/UTF_8))]
+    (str "campaign-" (apply str (map #(format "%02x" %) digest)))))
+
+(defn- snapshot
+  "Keep only sanitized campaign fields required for reports and actions."
+  [campaign]
+  {:campaign-id (campaign-id campaign)
+   :sender (let [sender (select-keys (:sender campaign) [:name :email])]
+             (-> sender
+                 (update :name single-line)
+                 (update :email single-line)))
+   :messages (mapv (fn [message]
+                     (-> (select-keys message message-fields)
+                         (update :sent-at single-line)
+                         (update :subject single-line)))
+                   (:messages campaign))})
+
+(defn- message-line
+  "Format one email's date, subject and unsubscribe evidence."
+  [{:keys [sent-at subject unsubscribe]}]
+  (str "  - " (single-line sent-at) " | " (single-line subject) " | "
+       (single-line (or (:url unsubscribe) "No verified HTTPS unsubscribe link"))))
+
+(defn- campaign-block
+  "Format one numbered sender, opaque identity and every matched email."
+  [index {:keys [sender messages campaign-id]}]
+  (str (inc index) ". " (single-line (:name sender)) " <" (single-line (:email sender)) "> ("
+       (count messages) " emails) [" campaign-id "]\n"
+       (str/join "\n" (map message-line messages))))
+
+(defn- weekly-text
+  "Build the complete approval prompt for the regular scheduler chat."
+  [report-id campaigns]
+  (str "Weekly newsletter candidates\nReport ID: " report-id "\n\n"
+       (str/join "\n\n" (map-indexed campaign-block campaigns))
+       "\n\nFor each number, choose `a` to unsubscribe or `b` to move all matched emails to Trash. "
+       "Examples: `1a`, `1b`, or `1a 2b`. No action happens without your explicit reply."))
+
+(defn record-campaigns
+  "Preserve an unacknowledged report, or record a new campaign snapshot."
+  [state campaigns scanned-at]
+  (if (get-in state [:pending :weekly])
+    state
+    (let [snapshots (->> campaigns
+                         (remove #(= :unsubscribe
+                                     (get-in state [:resolutions (campaign-id %) :action])))
+                         (mapv snapshot))
+          campaign-map (into {} (map (fn [campaign] [(:campaign-id campaign) campaign]) snapshots))]
+      (cond-> (assoc state :version 1 :campaigns campaign-map)
+        (seq snapshots) (assoc-in [:pending :weekly]
+                                  {:report-id scanned-at
+                                   :text (weekly-text scanned-at snapshots)
+                                   :campaigns snapshots
+                                   :created-at scanned-at})
+        (empty? snapshots) (assoc :pending {})))))
+
+(defn acknowledge-report
+  "Clear only the currently pending report with the same opaque report ID."
+  [state report-id delivered-at]
+  (let [current-report-id (get-in state [:pending :weekly :report-id])]
+    (when (or (nil? current-report-id) (not= report-id current-report-id))
+      (throw (ex-info "Report acknowledgement does not match the pending report"
+                      {:expected-report-id current-report-id :report-id report-id})))
+    (assoc state :pending {} :last-report-at delivered-at)))
+
+(defn resolve-campaign
+  "Record one externally verified unsubscribe or Trash resolution."
+  ([state campaign-id action resolved-at]
+   (resolve-campaign state campaign-id action resolved-at {}))
+  ([state campaign-id action resolved-at {:keys [verification-method]}]
+   (let [campaign (get-in state [:campaigns campaign-id])
+         verified-reply? (= :verified-reply verification-method)]
+     (when-not campaign
+       (throw (ex-info "Unknown newsletter campaign" {:campaign-id campaign-id})))
+     (when-not (#{:unsubscribe :trash} action)
+       (throw (ex-info "Unsupported campaign action" {:action action})))
+     (when (and (= :unsubscribe action) (not-any? :unsubscribe (:messages campaign))
+                (not verified-reply?))
+       (throw (ex-info "Campaign has no verified HTTPS unsubscribe link"
+                       {:campaign-id campaign-id})))
+     (if (= :unsubscribe (get-in state [:resolutions campaign-id :action]))
+       state
+       (assoc-in state [:resolutions campaign-id]
+                 (cond-> {:action action :resolved-at resolved-at}
+                   (and (= :unsubscribe action) verified-reply?)
+                   (assoc :verification-method :verified-reply)))))))

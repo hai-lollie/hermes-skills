@@ -1,0 +1,5 @@
+{:locale "pt-BR"
+ :unsubscribe-patterns ["(?i)\\bdescadastrar(?:-se)?\\b"
+                        "(?i)\\bcancelar (?:sua )?(?:inscrição|assinatura)\\b"
+                        "(?i)\\bsair da lista\\b"
+                        "(?i)\\bdeixar de receber (?:estes |esses )?e-?mails?\\b"]}

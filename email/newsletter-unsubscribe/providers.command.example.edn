@@ -1,0 +1,7 @@
+{:lookback-days 28
+ :query-terms ["unsubscribe" "descadastrar"]
+ :providers [{:id :command-example
+              :type :command
+              :mailbox "All Mail"
+              :search-command ["mail-search" "--mailbox" "{mailbox}" "--query" "{query}" "--json"]
+              :read-command ["mail-read" "--mailbox" "{mailbox}" "--id" "{message-id}" "--json"]}]}

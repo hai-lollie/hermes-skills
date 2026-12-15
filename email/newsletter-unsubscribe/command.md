@@ -1,0 +1,89 @@
+# Newsletter Unsubscribe command reference
+
+Exact shell invocations for operators. This file is documentation, not an auto-registered command.
+
+## Prerequisites
+
+Run from the skill directory. `main!` loads `config.edn` and both locale maps before executing the command.
+
+```bash
+clojure -X:run :command :schedules
+```
+
+The default `:command` is `:scan`.
+
+## Fetch command-backed providers
+
+```bash
+clojure -X:run :command :fetch
+```
+
+Use private provider and configuration overrides with EDN string values:
+
+```bash
+clojure -X:run :command :fetch :providers '"/path/to/providers.local.edn"'
+clojure -X:run :command :scan :config '"/path/to/config.local.edn"'
+```
+
+MCP providers are read by the Hermes agent with the configured search and read tools. They are not subprocesses.
+
+## Scan normalized mail
+
+```bash
+clojure -X:run :command :scan
+```
+
+The scan reads `messages-dir`, updates `state-file` under an inter-process lock using unique same-directory tempfiles, prints only counts, then removes temporary JSON messages. State writes are fsynced and must support atomic replacement; the skill fails instead of downgrading to a non-atomic move.
+
+## Inspect, deliver and acknowledge the report
+
+```bash
+clojure -X:run :command :pending
+clojure -X:run :command :deliver
+```
+
+`:pending` prints the durable outbox as EDN. `:deliver` prints the regular-chat approval report without clearing it. With no pending report it prints nothing; the cron response is then `[SILENT]`.
+
+After all approved actions have succeeded and been recorded with `:resolve`, acknowledge the exact report ID printed at the top of the report:
+
+```bash
+clojure -X:run :command :ack :report-id '"2026-12-14T12:00:00Z"'
+```
+
+A user reply in the attached report chat confirms that the report reached them. Do not acknowledge merely because printing succeeded. A stale or missing report ID fails without clearing a newer report. Unacknowledged reports and their campaign snapshots remain unchanged across rescans.
+
+If an action fails or a Trash batch is partial, keep the report pending while verification or retries continue. When the user chooses retry later, keep the report and its action snapshot pending so the same campaign IDs remain resolvable. Only when the user explicitly confirms abandoning the selection, state that no unverified action will be recorded and use the guarded `:ack` command to release that exact report. Never acknowledge a retry-later selection.
+
+## Record a verified action
+
+After the approved action has succeeded and been verified:
+
+```bash
+clojure -X:run :command :resolve \
+  :campaign-id '"campaign-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"' \
+  :action :unsubscribe
+```
+
+Use the opaque campaign ID printed beside the selected sender. Use `:action :trash` after a verified Trash batch. A verified unsubscribe suppresses future reports for that sender. A Trash action does not suppress future mail.
+
+For the Proton reply fallback, add `:verification-method :verified-reply` only after a sender or provider confirmation verifies removal:
+
+```bash
+clojure -X:run :command :resolve \
+  :campaign-id '"campaign-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"' \
+  :action :unsubscribe :verification-method :verified-reply
+```
+
+Sending the reply alone is not confirmation and must not be recorded as a resolution.
+
+## Development commands
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+clojure-lsp diagnostics --raw --filenames src,test
+for source in $(find src -name '*.clj'); do
+  clojure -M:mutate "$source" --test-command "clojure -M:test" \
+    --test-roots test/unit,test/integration --no-coverage --max-workers 4 || exit 1
+done
+```

@@ -1,0 +1,4 @@
+{:locale "en-US"
+ :unsubscribe-patterns ["(?i)\\bunsubscribe\\b"
+                        "(?i)\\bstop receiving (?:these )?emails?\\b"
+                        "(?i)\\bmanage (?:your )?email subscriptions?\\b"]}

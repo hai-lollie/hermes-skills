@@ -1,0 +1,34 @@
+# Approved newsletter actions
+
+Use this procedure only after an explicit selection in the weekly report chat. The scheduled scan itself never performs these actions.
+
+## Map the selection exactly
+
+1. Read the numbered report in the current chat. `1a` means unsubscribe campaign 1; `1b` means move the exact matched messages for campaign 1 to Trash. Record the opaque campaign ID printed beside that number.
+2. Run `:pending` and retain the matching report snapshot, including envelope and RFC message identities, for every selected action. Keep it pending throughout action verification.
+3. Confirm the sender address and message list from that same snapshot, but resolve actions only with the durable campaign ID. Never infer a campaign from rendered text, a newer email or a similar sender.
+4. If the selection is ambiguous, ask one focused question and do nothing.
+
+## Unsubscribe with the supplied link
+
+1. Select the newest listed HTTPS unsubscribe URL for the chosen sender, preferring the `List-Unsubscribe` source when available. If no verified HTTPS link exists, use the Proton reply fallback below instead of guessing.
+2. Open that exact URL. Do not follow a different subscription-management link unless the user approves it separately.
+3. Complete only a clearly labeled unsubscribe action for the selected subscription. Stop and ask on login, CAPTCHA, multiple list choices, unexpected forms or ambiguous outcomes. Never enter credentials or solve a CAPTCHA autonomously.
+4. Require visible confirmation or another verifiable success signal. A page load alone is not proof of unsubscription.
+5. Only after success, record `:resolve` with `:action :unsubscribe`. Report failures honestly and leave the campaign eligible for a later report.
+
+## Proton reply fallback
+
+Proton's official spam guidance says that when no unsubscribe link is available, you can try responding to the email with the word "unsubscribe": [How to avoid receiving spam in Proton Mail](https://proton.me/support/avoid-spam). Proton also documents its built-in unsubscribe routine and Mailing lists view: [How to unsubscribe from newsletters](https://proton.me/support/auto-unsubscribe) and [Managing newsletters in Proton Mail](https://proton.me/support/mail-newsletters-view).
+
+If no verified HTTPS link exists, prepare a reply to the original newsletter sender with the single word `Unsubscribe`, matching the email language when appropriate. Show that exact draft and obtain separate explicit approval before sending it. Never send the reply during a scan or without that approval. Effectiveness varies by sender, so sending is not proof of removal. After a sender or provider confirmation verifies removal, record `:action :unsubscribe` with `:verification-method :verified-reply`; otherwise leave the campaign eligible for a later report.
+
+## Move the approved messages to Trash
+
+1. Re-run a read-only sender search immediately before mutation. Intersect the results with the approved envelope and RFC message identities from the report; never silently include new arrivals.
+2. Resolve every selected message to its real source-folder identifier. Aggregate All Mail identifiers are not interchangeable with folder-local IMAP UIDs.
+3. Exclude Sent, Drafts, Spam, Trash and flagged/starred messages. If any approved message cannot be revalidated, pause that message and report it separately.
+4. Move only the approved identities to Trash using the provider's supported mutation adapter. Never permanently delete them.
+5. Verify the source copies disappeared and the same identities are present in Trash. Aggregate views may continue to show trashed copies on some providers, so do not use aggregate absence as the success check.
+6. Only after the complete approved batch succeeds, record the campaign with `:resolve` using `:action :trash`. Do not record a campaign-level resolution for a partial batch; report successful, failed and skipped identities separately instead.
+7. After every selected action has been verified and recorded, run `:ack` with the exact report ID printed at the top of the retained report.

@@ -62,6 +62,14 @@
     (is (= "MopShark-B-B-nfe.pdf"
            (get-in state [:pending "B" :remote-path])))))
 
+(deftest generic-pdf-destination-collisions-always-progress-test
+  (let [documents [{:fiscal-id "A" :remote-path "invoice.pdf"}
+                   {:fiscal-id "C" :remote-path "invoice-B.pdf"}
+                   {:fiscal-id "B" :remote-path "invoice.pdf"}]
+        state (reduce archive/record-document {} documents)]
+    (is (= "invoice-B-B.pdf"
+           (get-in state [:pending "B" :remote-path])))))
+
 (deftest acknowledgement-drops-the-local-pdf-path-test
   (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
                   :local-path "/runtime/health.pdf"

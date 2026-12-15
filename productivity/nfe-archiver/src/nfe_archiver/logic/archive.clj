@@ -1,6 +1,19 @@
 (ns nfe-archiver.logic.archive
   (:require [clojure.string :as str]))
 
+(defn- suffixed-destination
+  "Append a fiscal ID before the destination extension without stalling."
+  [candidate fiscal-id]
+  (cond
+    (str/ends-with? candidate "-nfe.pdf")
+    (str/replace candidate #"-nfe\.pdf$" (str "-" fiscal-id "-nfe.pdf"))
+
+    (str/ends-with? (str/lower-case candidate) ".pdf")
+    (str/replace candidate #"(?i)\.pdf$" (str "-" fiscal-id ".pdf"))
+
+    :else
+    (str candidate "-" fiscal-id ".pdf")))
+
 (defn record-document
   "Keep one pending outbox entry for a fiscal document."
   [state {:keys [fiscal-id] :as document}]
@@ -10,8 +23,7 @@
                                   (mapcat vals [(:pending state) (:archived state)]))
           unique-path (loop [candidate (:remote-path document)]
                         (if (some #(= candidate (:remote-path %)) other-documents)
-                          (recur (str/replace candidate #"-nfe\.pdf$"
-                                              (str "-" fiscal-id "-nfe.pdf")))
+                          (recur (suffixed-destination candidate fiscal-id))
                           candidate))]
       (update state :pending (fnil assoc {}) fiscal-id
               (assoc document :remote-path unique-path)))))

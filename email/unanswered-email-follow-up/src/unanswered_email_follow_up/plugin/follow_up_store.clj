@@ -188,10 +188,15 @@
     (io/delete-file message-file)))
 
 (defn delete-collection!
-  "Delete only one consumed generation's JSON files and directory."
+  "Delete one generation's JSON, known crash tempfiles, and directory."
   [messages-directory collection-id]
   (let [directory (io/file messages-directory collection-id)]
     (delete-messages! directory)
+    (doseq [temporary-file (.listFiles directory)
+            :when (and (.isFile temporary-file)
+                       (.startsWith (.getName temporary-file) ".message-")
+                       (.endsWith (.getName temporary-file) ".tmp"))]
+      (io/delete-file temporary-file))
     (Files/deleteIfExists (.toPath directory))))
 
 (defn reclaim-collections!

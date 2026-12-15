@@ -67,6 +67,15 @@
     (is (= ["gmail" "proton"]
            (mapv :message-id (store/read-messages! messages-directory))))))
 
+(deftest consumed-collection-cleanup-removes-crash-tempfile-test
+  (let [workspace (temporary-directory!)
+        collection-id "123e4567-e89b-42d3-a456-426614174000"
+        messages-directory (str workspace "/messages/" collection-id)]
+    (store/write-messages! messages-directory [{:message-id "one"}])
+    (spit (str messages-directory "/.message-crash.tmp") "partial")
+    (store/reclaim-collections! (str workspace "/messages") collection-id true)
+    (is (false? (.exists (java.io.File. messages-directory))))))
+
 (deftest short-channel-writes-loop-until-the-buffer-is-complete-test
   (let [buffer (java.nio.ByteBuffer/wrap
                 (.getBytes "abcdef" java.nio.charset.StandardCharsets/UTF_8))

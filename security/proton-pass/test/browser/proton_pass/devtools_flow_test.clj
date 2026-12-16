@@ -58,6 +58,19 @@
          (stop-chromium! {:browser browser :profile-dir profile-dir})
          (throw failure))))))
 
+(defn- await-password-field!
+  "Wait until the synthetic page has finished loading its password field."
+  [cdp!]
+  (loop [attempts 100]
+    (let [loaded? (get-in (cdp! "Runtime.evaluate"
+                                {:expression "document.readyState === 'complete' && !!document.querySelector('#password')"
+                                 :returnByValue true})
+                          [:result :value])]
+      (cond
+        loaded? true
+        (zero? attempts) (throw (ex-info "The synthetic page did not load" {}))
+        :else (do (Thread/sleep 50) (recur (dec attempts)))))))
+
 (defn- chromium-profiles
   "List the temporary browser profiles currently on disk."
   []
@@ -72,6 +85,7 @@
               typed-value (flow/invoke
                            #(devtools/with-page! endpoint (fn [url] (str/starts-with? url "data:"))
                               (fn [cdp!]
+                                (await-password-field! cdp!)
                                 (let [root (get-in (cdp! "DOM.getDocument" {:depth 0}) [:root :nodeId])
                                       node (:nodeId (cdp! "DOM.querySelector" {:nodeId root :selector "#password"}))]
                                   (cdp! "DOM.focus" {:nodeId node})

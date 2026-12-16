@@ -142,3 +142,18 @@
                                       {:refusal refusal
                                        :elapsed-ms (/ (- (System/nanoTime) started) 1e6)}))]
              (match? {:refusal {:reason :cleanup-failed} :elapsed-ms #(< % 2800)} outcome)))
+
+(defflow missing-cleanup-tools-are-reported-as-cleanup-failure-flow
+  {:init #(child-recording-script! "sleep 30 & echo $! > PIDFILE; wait")
+   :cleanup stop-recorded-child}
+  (flow/flow "kill or pgrep that cannot start leaves cleanup unconfirmed, within the shared deadline"
+             [script (flow/get-state :script)
+              outcome (flow/invoke #(let [started (System/nanoTime)
+                                          refusal (try ((process/command-runner!
+                                                         script 300 {:cleanup-tools {:kill "/nonexistent/kill"
+                                                                                     :pgrep "/nonexistent/pgrep"}})
+                                                        {:arguments [] :environment {}})
+                                                       (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+                                      {:refusal refusal
+                                       :elapsed-ms (/ (- (System/nanoTime) started) 1e6)}))]
+             (match? {:refusal {:reason :cleanup-failed} :elapsed-ms #(< % 2800)} outcome)))

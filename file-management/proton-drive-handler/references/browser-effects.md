@@ -1,12 +1,13 @@
 # Proton Drive browser effects
 
-Use these effects only through Hermes's managed browser and vault. Never request or accept a password or two-factor code in chat.
+Use these effects only through Hermes's managed browser when the Drive CLI is unavailable (`:fallback {:from :drive-cli ...}`) or `:effects-provider :browser` is configured. Never request or accept a password or two-factor code in chat.
 
 ## Authentication
 
-- Open `https://drive.proton.me/`.
-- Use a vault item matching the live origin. Authorization can redirect to `https://account.proton.me`, so separate items may be required for both origins.
-- Complete automatic two-factor entry through `browser_vault`. Stop if it is unavailable.
+- Open `https://drive.proton.me/`. Sign-in redirects to `https://account.proton.me`.
+- Default: sign in with the `proton-pass` skill, using the plan's `:sign-in` item. Read the live DOM for each field, then run its `fill` command once per step (`:identifier`, `:password`, then `:one-time-code`) with `:page-origin "https://account.proton.me"`. Submit each step with a coordinate click and verify the navigation.
+- Fallback: when Proton Pass is unavailable (`:session-unavailable`, `:credential-unavailable`), use a Hermes `browser_vault` item matching the live origin, including automatic two-factor entry, and say that the fallback was used.
+- A CAPTCHA or human verification is the user's to solve. Stop if neither credential path is available.
 
 ## Browser effect mapping
 

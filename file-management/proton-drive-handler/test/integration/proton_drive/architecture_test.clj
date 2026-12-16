@@ -4,8 +4,13 @@
             [clojure.test :refer [deftest is]]))
 
 (def ^:private side-effect-symbols
-  #{"slurp" "spit" "println" "clojure.java.io/delete-file" "java.nio.file.Files/move"
-    "java.nio.file.Files/write" "java.nio.file.Files/readAllBytes" "babashka.process/shell"})
+  #{"slurp" "spit" "println" "deliver" "reset!" "swap!"
+    "clojure.java.io/delete-file" "io/delete-file"
+    "java.nio.file.Files/move" "Files/move" "java.nio.file.Files/copy" "Files/copy"
+    "java.nio.file.Files/write" "Files/write" "java.nio.file.Files/readAllBytes" "Files/readAllBytes"
+    "Files/createTempDirectory" "Files/createDirectories" "Files/setPosixFilePermissions"
+    "babashka.process/shell" "process/shell" "babashka.process/process" "process/process"
+    "process/destroy-tree" "System/getenv"})
 
 (defn- source-files
   "Find every Clojure source file in the project."
@@ -67,4 +72,6 @@
     (is (or (not calls-bang?) plugin?)
         (str "Bang caller outside plugin: " source-file " " function-name))
     (is (or plugin? (not calls-side-effect?))
-        (str "Side effect outside plugin: " source-file " " function-name))))
+        (str "Side effect outside plugin: " source-file " " function-name))
+    (is (or (not calls-side-effect?) bang-name?)
+        (str "Side-effecting function lacks bang: " source-file " " function-name))))

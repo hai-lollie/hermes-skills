@@ -28,7 +28,7 @@
   {:init create-pdf!}
   (flow/flow "the handler reads text from a local PDF"
              [pdf-path (flow/get-state :pdf-path)
-              handler (flow/return (drive/handler {} {}))
+              handler (flow/return (drive/handler {:root "Invoices"} {}))
               text (flow/invoke #(drive/read-pdf-text! handler pdf-path))]
              (match? "Proton Drive PDF fixture" text))
   (flow/flow "the temporary PDF is removed"

@@ -12,7 +12,8 @@ This repository mirrors Hermes's skills-directory layout. Each skill contains it
 | [Newsletter Unsubscribe](email/newsletter-unsubscribe/README.md) | `email/newsletter-unsubscribe` | Finds newsletter senders with Clojure using configurable lookback and rolling frequency windows, extracts verified unsubscribe links, and prepares an approval report for unsubscribe or Trash actions. |
 | [Unanswered Email Follow-up](email/unanswered-email-follow-up/README.md) | `email/unanswered-email-follow-up` | Finds older unanswered email threads with transitive Clojure thread assembly, then prepares language-matching summaries and reply drafts without sending or modifying mail. |
 | [NFe Archiver](productivity/nfe-archiver/README.md) | `productivity/nfe-archiver` | Reads Brazilian fiscal PDFs from email, names and classifies them, and archives verified uploads with durable pending state. |
-| [Proton Drive Handler](file-management/proton-drive-handler/README.md) | `file-management/proton-drive-handler` | Provides safe Proton Drive navigation, metadata, uploads, downloads, PDF reading, SHA-256 verification and configurable duplicate handling. |
+| [Proton Drive Handler](file-management/proton-drive-handler/README.md) | `file-management/proton-drive-handler` | Provides safe Proton Drive navigation, metadata, uploads, downloads, PDF reading, SHA-256 verification and configurable duplicate handling, through the Proton Drive CLI with a Proton Pass browser fallback. |
+| [Proton Pass](security/proton-pass/README.md) | `security/proton-pass` | Reads credentials from Proton Pass with an AI agent token, keeps the session alive and fills browser sign-in forms without secrets entering the transcript. |
 
 ## Repository layout
 

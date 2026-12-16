@@ -1,0 +1,74 @@
+(ns proton-pass.plugin.cli
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.walk :as walk]
+            [proton-pass.logic.access :as access]
+            [proton-pass.plugin.browser-fill :as browser-fill]
+            [proton-pass.plugin.devtools :as devtools]
+            [proton-pass.plugin.pass-cli :as pass-cli]
+            [proton-pass.plugin.process :as process]))
+
+(defn- deep-merge
+  "Merge nested maps so a local override keeps its public siblings."
+  [public-settings local-settings]
+  (merge-with (fn [public local] (if (and (map? public) (map? local)) (deep-merge public local) local))
+              public-settings local-settings))
+
+(defn- hermes-home!
+  "Return HERMES_HOME, defaulting to ~/.hermes."
+  []
+  (or (System/getenv "HERMES_HOME") (str (System/getProperty "user.home") "/.hermes")))
+
+(defn load-settings!
+  "Load configuration, deep-merge config.local.edn and expand ${HERMES_HOME}."
+  [config-path]
+  (let [config-file (.getAbsoluteFile (io/file config-path))
+        local-file (io/file (.getParentFile config-file) "config.local.edn")
+        public-settings (edn/read-string (slurp config-file))
+        local-settings (when (.exists local-file) (edn/read-string (slurp local-file)))
+        home (hermes-home!)]
+    (walk/postwalk #(if (string? %) (str/replace % "${HERMES_HOME}" home) %)
+                   (deep-merge public-settings local-settings))))
+
+(defn- hermes-devtools-endpoint!
+  "Find the DevTools endpoint of the most recent Hermes-managed Chromium."
+  []
+  (let [browsers (io/file (hermes-home!) "cache/browser/chromium")
+        port-files (->> (.listFiles browsers)
+                        (map #(io/file % "DevToolsActivePort"))
+                        (filter #(.exists %))
+                        (sort-by #(- (.lastModified %))))]
+    (when-let [port-file (first port-files)]
+      (str "http://127.0.0.1:" (first (str/split-lines (slurp port-file)))))))
+
+(defn- production-effects!
+  "Build the real process, password-store and browser effects from settings."
+  [{:keys [command timeout-ms devtools-endpoint]}]
+  {:run-command! (process/command-runner! command timeout-ms)
+   :read-secret! (process/secret-reader! ["pass" "show"] timeout-ms)
+   :with-page! (fn [page-url-matches? work]
+                 (devtools/with-page! (or devtools-endpoint (hermes-devtools-endpoint!)) page-url-matches? work))})
+
+(defn- fill!
+  "Fill one sign-in step on the open page whose origin matches the request."
+  [credentials effects {:keys [vault item step selector page-origin purpose]}]
+  ((:with-page! effects)
+   #(= page-origin (access/origin-label %))
+   (fn [cdp!]
+     (browser-fill/fill-sign-in! credentials cdp! {:item {:vault vault :item item} :step step
+                                                   :selector selector :purpose purpose}))))
+
+(defn main!
+  "Run a Proton Pass status, discovery or password-blind fill command and print the outcome."
+  [{:keys [command settings effects config] :as request}]
+  (let [settings (or settings (load-settings! (or config "config.edn")))
+        effects (or effects (production-effects! settings))
+        credentials (pass-cli/pass-cli settings effects)
+        outcome (case command
+                  :status {:session (pass-cli/ensure-session! credentials)}
+                  :fill (fill! credentials effects request)
+                  :discover (pass-cli/discover! credentials (:vault request))
+                  (throw (ex-info "Unknown command. Use status, discover or fill." {:command command})))]
+    (println (pr-str outcome))
+    outcome))

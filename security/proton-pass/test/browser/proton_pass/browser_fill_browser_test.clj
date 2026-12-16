@@ -1,0 +1,218 @@
+(ns proton-pass.browser-fill-browser-test
+  (:require [clojure.java.io :as io]
+            [clojure.set :as set]
+            [clojure.string :as str]
+            [proton-pass.plugin.browser-fill :as browser-fill]
+            [proton-pass.plugin.devtools :as devtools]
+            [proton-pass.plugin.pass-cli :as pass-cli]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]])
+  (:import [com.sun.net.httpserver HttpHandler HttpServer]
+           [java.lang ProcessHandle]
+           [java.net InetSocketAddress]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]
+           [java.util.concurrent TimeUnit]))
+
+(def ^:private pages
+  {"/login" "<!doctype html><form><input id=\"username\"><input id=\"password\" type=\"password\"></form>"
+   "/disabled" (str "<!doctype html><form><input id=\"username\" autofocus>"
+                    "<input id=\"password\" type=\"password\" disabled></form>")
+   "/tampered" (str "<!doctype html><script>Array.prototype.includes = function () { return true; };"
+                    "String.prototype.startsWith = function () { return true; };</script>"
+                    "<form><input id=\"username\"><input id=\"password\" type=\"password\"></form>")})
+
+(defrecord ItemCredentials [urls on-secret-read]
+  pass-cli/Credentials
+  (field! [_ {:keys [field]} _reason]
+    (on-secret-read)
+    (get {"username" "owner@example.test" "password" "synthetic-password"} field))
+  (one-time-code! [_ _item _reason] "123456")
+  (login-urls! [_ _item _reason] urls))
+
+(defn- form-server!
+  "Serve the synthetic sign-in pages on an ephemeral loopback port."
+  []
+  (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+    (.createContext server "/" (reify HttpHandler
+                                 (handle [_ exchange]
+                                   (let [page (get pages (.getPath (.getRequestURI exchange)) "")
+                                         body (.getBytes ^String page "UTF-8")]
+                                     (.add (.getResponseHeaders exchange) "Content-Type" "text/html")
+                                     (.sendResponseHeaders exchange 200 (alength body))
+                                     (with-open [output (.getResponseBody exchange)]
+                                       (.write output body))))))
+    (.start server)
+    server))
+
+(defn- server-origin
+  "Return the loopback origin of a running form server."
+  [^HttpServer server]
+  (str "http://127.0.0.1:" (.getPort (.getAddress server))))
+
+(defn- devtools-port!
+  "Wait for Chromium to publish its DevTools port in the profile directory."
+  [profile-dir]
+  (let [port-file (io/file profile-dir "DevToolsActivePort")]
+    (loop [attempts 100]
+      (cond
+        (and (.exists port-file) (seq (slurp port-file))) (first (str/split-lines (slurp port-file)))
+        (zero? attempts) (throw (ex-info "Chromium did not publish a DevTools port" {}))
+        :else (do (Thread/sleep 100) (recur (dec attempts)))))))
+
+(defn- stop-sign-in-browser!
+  "Stop the browser with its helpers and the form servers, then delete the temporary profile."
+  [{:keys [^Process browser servers profile-dir]}]
+  (when browser
+    (let [processes (cons (.toHandle browser) (iterator-seq (.iterator (.descendants (.toHandle browser)))))]
+      (run! #(.destroyForcibly ^ProcessHandle %) processes)
+      (run! #(.get (.onExit ^ProcessHandle %) 5 TimeUnit/SECONDS) processes)))
+  (run! #(.stop ^HttpServer % 0) servers)
+  (when profile-dir
+    (loop [attempts 20]
+      (doseq [entry (reverse (file-seq (io/file profile-dir)))]
+        (io/delete-file entry true))
+      (when (and (.exists (io/file profile-dir)) (pos? attempts))
+        (Thread/sleep 100)
+        (recur (dec attempts))))))
+
+(defn- sign-in-browser!
+  "Start two form servers on different origins and a headless browser, releasing all on failure."
+  ([] (sign-in-browser! "chromium-browser" form-server!))
+  ([browser-command start-server!]
+   (let [acquired (atom {:servers []})]
+     (try
+       (dotimes [_ 2]
+         (swap! acquired update :servers conj (start-server!)))
+       (swap! acquired assoc :profile-dir
+              (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0))))
+       (swap! acquired assoc :browser
+              (.start (ProcessBuilder. [browser-command "--headless=new" "--no-first-run" "--disable-breakpad"
+                                        "--disable-crash-reporter" "--password-store=basic"
+                                        "--remote-debugging-port=0" (str "--user-data-dir=" (:profile-dir @acquired))
+                                        "about:blank"])))
+       (let [{:keys [servers profile-dir]} @acquired]
+         (assoc @acquired
+                :item-origin (server-origin (first servers))
+                :other-origin (server-origin (second servers))
+                :endpoint (str "http://127.0.0.1:" (devtools-port! profile-dir))))
+       (catch Exception failure
+         (stop-sign-in-browser! @acquired)
+         (throw failure))))))
+
+(defn- open-page!
+  "Navigate the page to a URL and wait until its form has loaded."
+  [cdp! url]
+  (cdp! "Page.navigate" {:url url})
+  (loop [attempts 100]
+    (let [loaded? (get-in (cdp! "Runtime.evaluate"
+                                {:expression (str "location.href === " (pr-str url)
+                                                  " && document.readyState === 'complete'"
+                                                  " && !!document.querySelector('#password')")
+                                 :returnByValue true})
+                          [:result :value])]
+      (cond
+        loaded? true
+        (zero? attempts) (throw (ex-info "The sign-in page did not load" {:url url}))
+        :else (do (Thread/sleep 50) (recur (dec attempts)))))))
+
+(defn- field-values
+  "Read the username and password values of the current page."
+  [cdp!]
+  (get-in (cdp! "Runtime.evaluate"
+                {:expression "[document.querySelector('#username').value, document.querySelector('#password').value]"
+                 :returnByValue true})
+          [:result :value]))
+
+(defn- fill-attempt
+  "Open a page, fill the password with credentials for the item URLs, and read the fields back."
+  [{:keys [endpoint]} page-url item-urls on-secret-read]
+  (devtools/with-page! endpoint #(not (str/starts-with? % "chrome"))
+    (fn [cdp!]
+      (open-page! cdp! page-url)
+      (let [outcome (try (browser-fill/fill-sign-in! (->ItemCredentials item-urls #(on-secret-read cdp!)) cdp!
+                                                     {:item {:vault "Agent Vault" :item "Example Login"}
+                                                      :step :password :selector "#password"
+                                                      :purpose "Browser suite"})
+                         (catch clojure.lang.ExceptionInfo e {:refusal (:reason (ex-data e))}))]
+        {:outcome outcome :fields (field-values cdp!)}))))
+
+(defn- no-navigation
+  "Leave the page alone while the secret is read."
+  [_cdp!])
+
+(defflow real-browser-receives-the-secret-on-the-item-origin-flow
+  {:init sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "a page on the item's origin receives the password in its password field"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
+                                                  [(str (:item-origin fixture) "/login")] no-navigation))]
+             (match? {:outcome {:filled :password} :fields ["" "synthetic-password"]} attempt)))
+
+(defflow real-browser-on-another-origin-receives-nothing-flow
+  {:init sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "a page whose origin differs from the item's URLs keeps empty fields"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
+                                                  ["https://account.proton.me/"] no-navigation))]
+             (match? {:outcome {:refusal :origin-mismatch} :fields ["" ""]} attempt)))
+
+(defflow real-browser-navigating-during-the-secret-read-receives-nothing-flow
+  {:init sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "a page that moves to another origin while the secret is read keeps empty fields"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
+                                                  [(str (:item-origin fixture) "/login")]
+                                                  (fn [cdp!]
+                                                    (open-page! cdp! (str (:other-origin fixture) "/login")))))]
+             (match? {:outcome {:refusal #(contains? #{:origin-mismatch :devtools-error} %)} :fields ["" ""]} attempt)))
+
+(defflow real-browser-tampered-page-cannot-fake-the-origin-check-flow
+  {:init sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "a foreign page that overrides built-ins and takes over during the read receives nothing"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
+                                                  [(str (:item-origin fixture) "/login")]
+                                                  (fn [cdp!]
+                                                    (open-page! cdp! (str (:other-origin fixture) "/tampered")))))]
+             (match? {:outcome {:refusal #(contains? #{:origin-mismatch :devtools-error} %)} :fields ["" ""]} attempt)))
+
+(defflow real-browser-disabled-field-sends-nothing-elsewhere-flow
+  {:init sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "a disabled password field refuses the fill and the focused username stays empty"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/disabled")
+                                                  [(str (:item-origin fixture) "/login")] no-navigation))]
+             (match? {:outcome {:refusal :focus-failed} :fields ["" ""]} attempt)))
+
+(defflow failed-browser-start-releases-servers-and-profile-flow
+  (flow/flow "a browser that cannot start leaves no profile on disk"
+             [profiles (flow/return #(set (filter (fn [entry] (str/starts-with? entry "proton-pass-chromium"))
+                                                  (.list (io/file (System/getProperty "java.io.tmpdir"))))))
+              before (flow/invoke profiles)
+              refusal (flow/invoke #(try (sign-in-browser! "/nonexistent/chromium-browser" form-server!)
+                                         (catch java.io.IOException e (class e))))
+              after (flow/invoke profiles)]
+             (match? {:refusal java.io.IOException :leftovers #{}}
+                     {:refusal refusal :leftovers (set/difference after before)})))
+
+(defn- port-open?
+  "Tell whether something still accepts connections on a loopback port."
+  [port]
+  (try (with-open [_ (java.net.Socket. "127.0.0.1" (int port))] true)
+       (catch java.io.IOException _ false)))
+
+(defflow failed-second-server-stops-the-first-flow
+  (flow/flow "a server that cannot start releases the server created before it"
+             [started (flow/invoke #(atom []))
+              refusal (flow/invoke #(try (sign-in-browser! "chromium-browser"
+                                                           (fn []
+                                                             (if (seq @started)
+                                                               (throw (java.net.BindException. "Address in use"))
+                                                               (let [server (form-server!)]
+                                                                 (swap! started conj server)
+                                                                 server))))
+                                         (catch java.net.BindException e (class e))))]
+             (match? {:refusal java.net.BindException :first-port-open? false}
+                     {:refusal refusal
+                      :first-port-open? (port-open? (.getPort (.getAddress ^HttpServer (first @started))))})))

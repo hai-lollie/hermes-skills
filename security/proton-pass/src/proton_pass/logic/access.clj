@@ -1,0 +1,80 @@
+(ns proton-pass.logic.access
+  (:require [clojure.string :as str])
+  (:import [java.net URI]))
+
+(defn field-request
+  "Build pass-cli arguments that read one field of a vault item."
+  [{:keys [vault item field]}]
+  ["item" "view" "--vault-name" vault "--item-title" item "--field" field])
+
+(defn field-missing?
+  "Tell whether a pass-cli outcome is its refusal for an empty or absent item field."
+  [{:keys [exit err]}]
+  (and (= 1 exit) (str/starts-with? (str err) "Error: Field does not exist")))
+
+(defn one-time-code-request
+  "Build pass-cli arguments that generate an item's current one-time codes as JSON."
+  [{:keys [vault item]}]
+  ["item" "totp" "--vault-name" vault "--item-title" item "--output" "json"])
+
+(defn one-time-code
+  "Select the login's own one-time code from pass-cli's JSON code map."
+  [codes]
+  (get codes "totp_uri"))
+
+(defn item-request
+  "Build pass-cli arguments that view one vault item as JSON."
+  [{:keys [vault item]}]
+  ["item" "view" "--vault-name" vault "--item-title" item "--output" "json"])
+
+(defn login-urls
+  "Select only the website URLs from pass-cli's JSON view of a login item."
+  [item-view]
+  (vec (get-in item-view ["item" "content" "content" "Login" "urls"])))
+
+(defn vault-names
+  "Select only the vault names from pass-cli's JSON vault list."
+  [vault-list]
+  (mapv #(get % "name") (get vault-list "vaults")))
+
+(defn item-summaries
+  "Select only item titles and types from pass-cli's JSON item list."
+  [item-list]
+  (mapv (fn [item] {:title (get item "title") :type (get item "item_type")}) (get item-list "items")))
+
+(defn access-reason
+  "Return a trimmed audit reason, refusing blank or over-long explanations."
+  [reason max-length]
+  (let [trimmed (some-> reason str/trim)]
+    (cond
+      (str/blank? trimmed)
+      (throw (ex-info "An access reason is required" {:reason :missing-access-reason}))
+      (> (count trimmed) max-length)
+      (throw (ex-info "The access reason is too long" {:reason :access-reason-too-long
+                                                       :max-length max-length}))
+      :else trimmed)))
+
+(def ^:private default-ports {"http" 80 "https" 443})
+
+(defn- origin
+  "Return the scheme, host and port triple of an absolute URL with default ports implicit."
+  [url]
+  (try
+    (let [uri (URI. url)
+          scheme (some-> (.getScheme uri) str/lower-case)
+          port (.getPort uri)]
+      (when (and scheme (.getHost uri))
+        [scheme (str/lower-case (.getHost uri)) (if (= port (default-ports scheme)) -1 port)]))
+    (catch java.net.URISyntaxException _ nil)))
+
+(defn origin-allowed?
+  "Tell whether a page URL shares an exact origin with one of the item's URLs."
+  [item-urls page-url]
+  (let [page-origin (origin page-url)]
+    (boolean (and page-origin (some #{page-origin} (keep origin item-urls))))))
+
+(defn origin-label
+  "Render a URL's origin as scheme, host and explicit port, or nil when it has none."
+  [url]
+  (when-let [[scheme host port] (origin url)]
+    (str scheme "://" host (when (pos? port) (str ":" port)))))

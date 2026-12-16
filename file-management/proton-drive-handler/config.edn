@@ -1,3 +1,8 @@
-{:root "77_NFe"
- :override false
- :runtime-dir "${HERMES_HOME}/proton-drive"}
+{:override false
+ :runtime-dir "${HERMES_HOME}/proton-drive"
+ :effects-provider :drive-cli
+ :drive-cli {:command "proton-drive"
+             :credentials-store "pass"
+             :remote-prefix "/my-files"
+             :timeout-ms 600000}
+ :sign-in {:provider :proton-pass}}

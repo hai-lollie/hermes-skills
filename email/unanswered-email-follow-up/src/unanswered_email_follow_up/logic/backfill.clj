@@ -75,6 +75,8 @@
                                    (:sent-at %)))
                      (sort-by :sent-at #(compare %2 %1))
                      first)
+         continuation (rfc-anchor messages)
+         prior-continuation (some-> (:incremental-continuation-message-id cursor) str str/trim not-empty)
          resume-page (some-> next-page str str/trim not-empty)]
      (cond
        (seq (remove #(contains? #{"incremental pagination cap reached"
@@ -82,9 +84,11 @@
                                   "Provider pagination page cap reached"}
                                 (:error %))
                     errors)) cursor
+       (and capped? resume-page (not (true? page-complete?))
+            (not continuation) (not prior-continuation)) cursor
        capped? (cond-> (assoc cursor :incremental-updated-at updated-at)
-                 newest (assoc :incremental-continuation-message-id (:message-id newest)
-                               :incremental-continuation-sent-at (:sent-at newest))
+                 continuation (assoc :incremental-continuation-message-id (:message-id continuation)
+                                     :incremental-continuation-sent-at (:sent-at continuation))
                  (and newest (not (:incremental-pending-message-id cursor)))
                  (assoc :incremental-pending-message-id (:message-id newest)
                         :incremental-pending-sent-at (:sent-at newest))

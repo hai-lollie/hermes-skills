@@ -109,6 +109,41 @@
       (is (nil? (:incremental-continuation-message-id completed)))
       (is (nil? (:incremental-pending-message-id completed))))))
 
+(deftest capped-incremental-prefix-separates-newest-checkpoint-from-page-continuation-test
+  (let [cursor (assoc (backfill/initial-cursor)
+                      :complete? true :phase :incremental
+                      :incremental-last-message-id "<anchor@example.invalid>")
+        capped (backfill/advance-incremental
+                cursor
+                [{:message-id "<newest@example.invalid>" :sent-at "2026-12-12T00:00:00Z"}
+                 {:message-id "<last-collected@example.invalid>" :sent-at "2026-12-11T00:00:00Z"}]
+                [{:error "incremental pagination cap reached"}]
+                "2026-12-12T01:00:00Z"
+                {:next-page "2" :page-complete? false})]
+    (is (= {:incremental-last-message-id "<anchor@example.invalid>"
+            :incremental-pending-message-id "<newest@example.invalid>"
+            :incremental-pending-sent-at "2026-12-12T00:00:00Z"
+            :incremental-continuation-message-id "<last-collected@example.invalid>"
+            :incremental-continuation-sent-at "2026-12-11T00:00:00Z"
+            :next-page "2"
+            :page-complete? false}
+           (select-keys capped [:incremental-last-message-id
+                                :incremental-pending-message-id :incremental-pending-sent-at
+                                :incremental-continuation-message-id :incremental-continuation-sent-at
+                                :next-page :page-complete?])))))
+
+(deftest unfinished-incremental-page-without-rfc-continuation-retains-checkpoint-test
+  (let [cursor (assoc (backfill/initial-cursor)
+                      :complete? true :phase :incremental
+                      :incremental-last-message-id "<anchor@example.invalid>"
+                      :incremental-updated-at "2026-12-12T00:00:00Z")]
+    (is (= cursor
+           (backfill/advance-incremental
+            cursor []
+            [{:error "incremental pagination cap reached"}]
+            "2026-12-12T01:00:00Z"
+            {:next-page "2" :page-complete? false})))))
+
 (deftest failed-incremental-sweep-does-not-advance-its-checkpoint-test
   (let [cursor (backfill/initial-cursor)]
     (is (= cursor
@@ -117,3 +152,31 @@
                                            :sent-at "2026-12-02T00:00:00Z"}]
                                          [{:error "read failed"}]
                                          "2026-12-15T23:00:00Z")))))
+
+(deftest envelopes-before-anchor-without-anchor-return-the-whole-prefix-test
+  (let [envelopes [{:messageId "<newest@example.invalid>"}
+                   {:messageId "<older@example.invalid>"}]]
+    (is (= {:anchor-found? true :envelopes envelopes}
+           (backfill/envelopes-before-anchor envelopes nil)))))
+
+(deftest incremental-pending-checkpoint-requires-a-usable-rfc-message-test
+  (let [advanced (backfill/advance-incremental
+                  (backfill/initial-cursor)
+                  [{:message-id " " :sent-at "2026-12-13T00:00:00Z"}
+                   {:message-id "<valid@example.invalid>" :sent-at "2026-12-12T00:00:00Z"}]
+                  [{:error "incremental pagination cap reached"}]
+                  "2026-12-13T01:00:00Z")]
+    (is (= "<valid@example.invalid>" (:incremental-pending-message-id advanced)))
+    (is (= "<valid@example.invalid>" (:incremental-continuation-message-id advanced)))))
+
+(deftest later-capped-prefix-does-not-replace-the-original-pending-checkpoint-test
+  (let [cursor (assoc (backfill/initial-cursor)
+                      :incremental-pending-message-id "<first-pending@example.invalid>"
+                      :incremental-pending-sent-at "2026-12-12T00:00:00Z")
+        advanced (backfill/advance-incremental
+                  cursor
+                  [{:message-id "<later-newest@example.invalid>" :sent-at "2026-12-13T00:00:00Z"}]
+                  [{:error "incremental pagination cap reached"}]
+                  "2026-12-13T01:00:00Z")]
+    (is (= "<first-pending@example.invalid>" (:incremental-pending-message-id advanced)))
+    (is (= "<later-newest@example.invalid>" (:incremental-continuation-message-id advanced)))))

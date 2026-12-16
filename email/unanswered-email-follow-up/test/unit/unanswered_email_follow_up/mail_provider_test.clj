@@ -46,6 +46,29 @@
     (is (= ["one" "two"] (mapv :id (:envelopes collected))))
     (is (empty? (:errors collected)))))
 
+(deftest later-page-search-failure-preserves-earlier-envelopes-test
+  (let [provider (mail/command-provider!
+                  {:id :later-page-failure-test
+                   :type :command
+                   :mailbox "All Mail"
+                   :timeout-ms 50
+                   :search-command ["bb" "-e"
+                                    (str "(if (= \"1\" (first *command-line-args*)) "
+                                         "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\"}],\\\"nextPage\\\":\\\"2\\\"}\") "
+                                         "(throw (ex-info \"temporary search failure for recipient@example.invalid\" {})))")
+                                    "{page}"]
+                   :read-command ["bb" "-e"
+                                  "(println \"{\\\"id\\\":\\\"one\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]})
+        collected (mail/collect-mail! [provider] {})]
+    (is (= ["one"] (mapv :envelope-id (:messages collected))))
+    (is (= 1 (count (:errors collected))))
+    (is (= :search (get-in collected [:errors 0 :phase])))
+    (is (false? (:history-exhausted? collected)))
+    (is (= {:next-page nil :page-complete? nil}
+           (select-keys (get-in collected [:search-metadata [:later-page-failure-test "All Mail"]])
+                        [:next-page :page-complete?])))
+    (is (not (str/includes? (pr-str (:errors collected)) "recipient@example.invalid")))))
+
 (deftest missing-page-placeholder-reports-incomplete-coverage-test
   (let [provider (command-provider "{\"envelopes\":[{\"id\":\"one\"}],\"nextPage\":\"2\"}" "null")
         collected ((:search! provider) {})]

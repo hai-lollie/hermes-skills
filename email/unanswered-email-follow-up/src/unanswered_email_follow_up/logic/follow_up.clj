@@ -121,6 +121,7 @@
         raw-lines (str/split-lines (block-separated-text document))
         lines (->> raw-lines
                    (map mail/redact-email-addresses)
+                   (map #(str/replace % #"(?iu)https?://\S+?([.!?])(?=\s|$)|https?://\S+" "$1"))
                    (remove #(str/starts-with? (str/trim %) ">"))
                    (remove #(and (greeting-line? %) (not (explicit-request? locales %)))))
         sentences (->> lines
@@ -220,7 +221,7 @@
 (defn- bounded-context
   "Keep at most 2000 trailing characters for a tailored reply draft."
   [body]
-  (let [context (-> (.text (Jsoup/parse (or body "")))
+  (let [context (-> (.text (latest-content-document body))
                     (str/replace #"\s+" " ")
                     str/trim)]
     (if (> (count context) 2000)

@@ -121,10 +121,40 @@
                                                     (:lookback-days provider-config))
                                                 :sort-order "newest-first"))
               providers (mapv (fn [descriptor]
-                                (assoc descriptor :incremental-cursor
-                                       (get-in cursor-state [:cursors [(:id descriptor) (:mailbox descriptor)]])))
+                                (cond-> descriptor
+                                  persistent? (assoc :incremental-cursor
+                                                     (get-in cursor-state [:cursors [(:id descriptor) (:mailbox descriptor)]]))))
                               (mail/command-providers! (:providers provider-config)))
-              collected (mail/collect-mail! providers search-query)
+              raw-collected (mail/collect-mail! providers search-query)
+              continuation-gaps
+              (when persistent?
+                (into []
+                      (keep (fn [descriptor]
+                              (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
+                                    cursor (get-in cursor-state [:cursors cursor-key])
+                                    metadata (get-in raw-collected [:search-metadata cursor-key])
+                                    provider-messages (filter #(and (= (:id descriptor) (:provider %))
+                                                                    (= (:mailbox descriptor) (:mailbox %)))
+                                                              (:messages raw-collected))
+                                    provider-errors (filter #(= (:id descriptor) (:provider %))
+                                                            (:errors raw-collected))
+                                    capped? (some #(contains? #{"incremental pagination cap reached"
+                                                                "pagination cap reached"
+                                                                "Provider pagination page cap reached"}
+                                                              (:error %))
+                                                  provider-errors)
+                                    continuation? (or (some-> (:incremental-continuation-message-id cursor)
+                                                              str str/trim not-empty)
+                                                      (some #(and (string? (:message-id %))
+                                                                  (not (str/blank? (:message-id %)))
+                                                                  (:sent-at %))
+                                                            provider-messages))]
+                                (when (and capped? (:next-page metadata)
+                                           (false? (:page-complete? metadata)) (not continuation?))
+                                  {:provider (:id descriptor)
+                                   :error "Incremental capped page cannot advance RFC continuation"}))))
+                      (:providers provider-config)))
+              collected (update raw-collected :errors #(vec (concat % continuation-gaps)))
               mcp-providers (mapv :id (filter #(= :mcp (:type %)) (:providers provider-config)))
               coverage-errors (vec (concat (:errors collected)
                                            (map (fn [provider-id]
@@ -172,7 +202,7 @@
                                                                     (:errors collected))
                                           token-rejected? (and (not (str/blank? (str (:next-page cursor))))
                                                                (some #(and (= :search (:phase %))
-                                                                           (= "Mail provider command failed" (:error %)))
+                                                                           (true? (:page-token-rejected? %)))
                                                                      checkpoint-errors))
                                           cursor-for-checkpoint (if token-rejected?
                                                                   (backfill/initial-cursor)
@@ -189,10 +219,10 @@
                        :collection-id collection-id}))))))
 
 (defn- message-identity
-  "Identify one normalized message across overlapping collections."
+  "Identify one normalized message within its provider and mailbox."
   [message]
   (if (and (string? (:message-id message)) (not (str/blank? (:message-id message))))
-    [:rfc (:message-id message)]
+    [:rfc (name (:provider message)) (:mailbox message) (:message-id message)]
     [(name (:provider message)) (:mailbox message)
      (:envelope-id message) (:message-id message)
      (:thread-id message) (:sent-at message) (:subject message)]))

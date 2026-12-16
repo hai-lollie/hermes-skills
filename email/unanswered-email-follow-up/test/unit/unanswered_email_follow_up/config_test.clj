@@ -73,8 +73,9 @@
   (let [real-owner (str/lower-case (str "Lol" "lie"))
         test-sources (map #(slurp %)
                           (filter #(and (.isFile %) (str/ends-with? (.getName %) ".clj"))
-                                  (file-seq (java.io.File. "test"))))]
-    (is (not-any? #(str/includes? (str/lower-case %) real-owner) test-sources))
+                                  (file-seq (java.io.File. "test"))))
+        owner-identifiers-absent? (not-any? #(str/includes? (str/lower-case %) real-owner) test-sources)]
+    (is owner-identifiers-absent? "Committed tests must not contain real owner identifiers")
     (is (str/includes? (slurp "test/unit/unanswered_email_follow_up/config_test.clj") "Owner Canary"))))
 
 (deftest command-scan-examples-include-private-provider-overrides-test

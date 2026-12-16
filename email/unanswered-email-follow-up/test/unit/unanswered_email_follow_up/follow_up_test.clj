@@ -207,10 +207,24 @@
     (is (string? (:reply-context candidate)))
     (is (<= (count (:reply-context candidate)) 2000))))
 
+(deftest reply-context-excludes-long-quoted-content-before-bounding-test
+  (let [request "Could you send the current report?"
+        quoted-newsletter (apply str (repeat 180 "Quoted newsletter detail. "))
+        incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          (str "<p>" request "</p><blockquote>" quoted-newsletter "</blockquote>"))
+        candidate (first (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z"))]
+    (is (= request (:reply-context candidate)))))
+
 (deftest url-query-strings-are-not-direct-questions-test
   (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
                           "<p>Track <a href=\"https://example.invalid/track?code=1\">https://example.invalid/track?code=1</a></p>")]
     (is (empty? (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest summary-url-query-fragments-do-not-outrank-the-explicit-request-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "See https://example.invalid/help?please=ignore. Could you review the report?")]
+    (is (match? [{:summary "Could you review the report?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
 
 (deftest html-quoted-request-alone-does-not-create-a-candidate-test
   (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"

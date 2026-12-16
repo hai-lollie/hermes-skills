@@ -5,6 +5,26 @@
             [unanswered-email-follow-up.logic.backfill :as backfill]
             [unanswered-email-follow-up.logic.mail :as mail]))
 
+(defn- page-token-rejected?
+  "Recognize provider rejection evidence without treating outages as token errors."
+  [exception]
+  (let [stderr (:stderr (ex-data exception))]
+    (boolean
+     (and (string? stderr)
+          (re-find (re-pattern
+                    (str "(?i)\\b(?:(?:bad|invalid|expired|rejected)\\s+"
+                         "(?:page\\s+)?token|(?:page\\s+)?token\\s+"
+                         "(?:was\\s+)?(?:rejected|expired|invalid))\\b"))
+                   stderr)))))
+
+(defn- search-error
+  "Sanitize a search failure and retain only explicit page-token rejection evidence."
+  [provider exception]
+  (cond-> {:provider (:id provider)
+           :phase :search
+           :error (mail/redact-private-text (ex-message exception))}
+    (page-token-rejected? exception) (assoc :page-token-rejected? true)))
+
 (defn- provider-mail!
   "Read one provider while preserving valid mail and per-envelope errors."
   [provider search-query]
@@ -42,9 +62,7 @@
                            (provider-mail! provider search-query)
                            (catch Exception exception
                              {:messages []
-                              :errors [{:provider (:id provider)
-                                        :phase :search
-                                        :error (mail/redact-private-text (ex-message exception))}]})))
+                              :errors [(search-error provider exception)]})))
                        providers)]
     {:messages (vec (mapcat :messages attempts))
      :errors (vec (mapcat :errors attempts))
@@ -194,16 +212,20 @@
            before-anchor-found? (nil? resume-before-id)
            collected []
            errors []]
-      (let [payload (-> (command-json!
-                         (expanded-command search-command
-                                           {"{mailbox}" (:mailbox descriptor)
-                                            "{query}" (json/write-str (dissoc search-query :resume-before-message-id :resume-after-message-id
-                                                                              :incremental-cursors :page))
-                                            "{query-terms}" query-terms
-                                            "{sort}" (or (:sort-order search-query) "newest-first")
-                                            "{page}" page-token})
-                         timeout-ms)
-                        (search-payload))
+      (let [payload (try
+                      (-> (command-json!
+                           (expanded-command search-command
+                                             {"{mailbox}" (:mailbox descriptor)
+                                              "{query}" (json/write-str (dissoc search-query :resume-before-message-id :resume-after-message-id
+                                                                                :incremental-cursors :page))
+                                              "{query-terms}" query-terms
+                                              "{sort}" (or (:sort-order search-query) "newest-first")
+                                              "{page}" page-token})
+                           timeout-ms)
+                          (search-payload))
+                      (catch Exception exception
+                        {::search-error exception}))
+            search-error-exception (::search-error payload)
             next-page (some-> (:next-page payload) str str/trim not-empty)
             next-page-count (inc page-count)
             after-result (if (and resume-after-id (not after-anchor-found?))
@@ -226,9 +248,11 @@
             missing-page-command? (and (not incremental-anchor-found?) next-page (not page-cursor-supported?))
             repeated-page? (and (not incremental-anchor-found?) next-page (contains? seen-tokens next-page))
             page-capped? (and (not incremental-anchor-found?) next-page (>= next-page-count max-pages))
-            missing-anchor? (and (or (nil? next-page) (and page-capped? (nil? resume-before-id)))
+            missing-anchor? (and (not search-error-exception)
+                                 (or (nil? next-page) (and page-capped? (nil? resume-before-id)))
                                  (or (not next-after-found?) (not next-before-found?)))
             next-errors (cond-> errors
+                          search-error-exception (conj (search-error descriptor search-error-exception))
                           missing-page-command? (conj {:provider (:id descriptor) :phase :search
                                                        :error "Provider pagination requires {page} in search-command"})
                           capped? (conj {:provider (:id descriptor) :phase :search
@@ -243,7 +267,8 @@
                                                  :error (if resume-before-id
                                                           "Incremental cursor not found within overlap"
                                                           "Backfill cursor not found")}))]
-        (if (or incremental-anchor-found? (nil? next-page) capped? missing-page-command? repeated-page? page-capped?)
+        (if (or search-error-exception incremental-anchor-found? (nil? next-page) capped?
+                missing-page-command? repeated-page? page-capped?)
           {:envelopes collected-envelopes
            :errors next-errors
            :anchor-found? (if resume-after-id next-after-found? next-before-found?)
@@ -251,7 +276,7 @@
                         (if (<= (count page-envelopes) remaining) next-page page-token))
            :page-complete? (when (and (or capped? page-capped?) (not missing-anchor?))
                              (<= (count page-envelopes) remaining))
-           :history-exhausted? (and (not missing-anchor?) (not capped?)
+           :history-exhausted? (and (not search-error-exception) (not missing-anchor?) (not capped?)
                                     (or incremental-anchor-found? (nil? next-page)))}
           (recur next-page next-page-count (conj seen-tokens next-page)
                  next-after-found? next-before-found? collected-envelopes next-errors))))))

@@ -67,6 +67,47 @@
     (is (= 1 (count (follow-up/candidates shipped-locales [message]
                                           "2026-12-14T12:00:00Z"))))))
 
+(deftest generic-human-feedback-requests-remain-candidates-test
+  (let [messages [{:thread-id "english-feedback"
+                   :message-id "english-feedback"
+                   :direction :incoming
+                   :sent-at "2026-12-01T12:00:00Z"
+                   :subject "Proposal"
+                   :from {:email "friend@example.invalid"}
+                   :body "Could you tell us what you think about the proposal?"}
+                  {:thread-id "portuguese-feedback"
+                   :message-id "portuguese-feedback"
+                   :direction :incoming
+                   :sent-at "2026-12-02T12:00:00Z"
+                   :subject "Proposta"
+                   :from {:email "amiga@example.invalid"}
+                   :body "Como foi sua experiência com a proposta?"}]]
+    (is (match? [{:language "en-US"
+                  :summary "Could you tell us what you think about the proposal?"}
+                 {:language "pt-BR"
+                  :summary "Como foi sua experiência com a proposta?"}]
+                (follow-up/candidates shipped-locales messages "2026-12-14T12:00:00Z")))))
+
+(deftest portuguese-device-request-is-not-a-security-notification-test
+  (let [human {:thread-id "device-request"
+               :message-id "device-request"
+               :direction :incoming
+               :sent-at "2026-12-01T12:00:00Z"
+               :subject "Preciso de um novo dispositivo"
+               :from {:email "pessoa@example.invalid"}
+               :body "Preciso de um novo dispositivo"}
+        automated (assoc human
+                         :thread-id "device-security"
+                         :message-id "device-security"
+                         :sent-at "2026-12-02T12:00:00Z"
+                         :subject "Novo dispositivo detectado"
+                         :body "Foi você? Revise seu acesso.")]
+    (is (match? [{:language "pt-BR"
+                  :subject "Preciso de um novo dispositivo"
+                  :summary "Preciso de um novo dispositivo"}]
+                (follow-up/candidates shipped-locales [human automated]
+                                      "2026-12-14T12:00:00Z")))))
+
 (deftest uppercase-portuguese-uses-unicode-aware-matching-test
   (let [message {:thread-id "uppercase" :message-id "uppercase" :direction :incoming
                  :sent-at "2026-12-01T12:00:00Z" :subject "PERGUNTA"

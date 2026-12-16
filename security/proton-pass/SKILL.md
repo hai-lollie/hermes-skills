@@ -23,6 +23,10 @@ Use whenever a tool or website needs a password, app password, API key or one-ti
 - Never type a secret with `fill_input` or any tool that puts the value in the transcript. Use the `fill` command below, which types from Proton Pass into the page without the value entering the transcript.
 - Do not create, update or trash items unless the user asked for that specific change.
 
+## Platform
+
+Linux only: every `pass-cli` call runs under `setsid`, and the runner stops and confirms the whole process group with `pgrep` after each call.
+
 ## Session
 
 The skill keeps an isolated session in `${HERMES_HOME}/pass-cli-session` (mode 0700). Before every read it runs `pass-cli info`; when the session expired (sessions last about 2 hours), it runs `logout --force` and logs in again with the PAT passed only through `PROTON_PASS_PERSONAL_ACCESS_TOKEN`. A failed read renews the session once and retries once, then refuses without echoing pass-cli's output. An empty field reads as absent (nil) on either attempt.
@@ -44,13 +48,14 @@ clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :i
   :selector '"#username"' :page-origin '"https://account.proton.me"' :purpose '"<why the sign-in is needed>"'
 ```
 
-Steps are `:identifier` (username, falling back to email), `:password` and `:one-time-code` (the login's current TOTP code). The command:
+Steps are `:identifier` (username, falling back to email), `:password` and `:one-time-code` (the login's current TOTP code). `:purpose` is required (at most 200 characters). The command:
 
 1. chooses the open tab whose origin equals `:page-origin`;
 2. refuses with `:origin-mismatch` unless that page shares an exact origin with one of the item's URLs (default ports are implicit);
 3. refuses with `:field-not-found` before reading any secret when the selector matches nothing;
 4. reads the secret with a specific `PROTON_PASS_AGENT_REASON`;
-5. inserts the secret with one page function bound to the current document object: it re-checks that document's origin, finds the field, focuses it and inserts the text in a single task, so a navigation can neither interleave nor redirect the secret (a replaced document voids the handle and the call fails).
+5. refuses with `:credential-missing` when the item has no value for the step;
+6. inserts the secret with one page function bound to the current document object: it re-checks that document's origin, finds the field, confirms the field took focus (`:focus-failed` otherwise) and inserts the text in a single task, so a navigation can neither interleave nor redirect the secret (a replaced document voids the handle and the call fails).
 
 Submit with a coordinate click and verify navigation yourself. A CAPTCHA or human verification is the user's to solve.
 

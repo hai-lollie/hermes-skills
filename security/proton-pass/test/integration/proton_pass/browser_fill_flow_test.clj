@@ -129,3 +129,41 @@
              (match? {:outcome {:refusal {:reason :devtools-error}}
                       :inserted []}
                      attempt)))
+
+(defflow missing-purpose-is-refused-before-any-read-flow
+  (flow/flow "a fill without a purpose never reaches Proton Pass"
+             [reads (flow/invoke #(atom []))
+              refusal (flow/invoke #(try (browser-fill/fill-sign-in! (fake-credentials reads)
+                                                                     (fake-page! sign-in-page reads (atom []))
+                                                                     {:item login-item :step :password :selector "#password"})
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :missing-access-reason} :reads []}
+                     {:refusal refusal :reads @reads})))
+
+(defflow missing-credential-value-is-refused-before-insertion-flow
+  (flow/flow "a login without the requested value is refused instead of reported as filled"
+             [reads (flow/invoke #(atom []))
+              inserted (flow/invoke #(atom []))
+              refusal (flow/invoke #(try (browser-fill/fill-sign-in!
+                                          (->FakeCredentials {} ["https://account.proton.me/"] nil reads)
+                                          (fake-page! sign-in-page reads inserted)
+                                          {:item login-item :step :password :selector "#password"
+                                           :purpose "Proton Drive browser fallback"})
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :credential-missing :step :password} :inserted []}
+                     {:refusal refusal :inserted @inserted})))
+
+(defflow field-that-cannot-take-focus-is-refused-flow
+  (flow/flow "the page reporting that focus did not reach the field is a refusal"
+             [reads (flow/invoke #(atom []))
+              refusal (flow/invoke #(try (browser-fill/fill-sign-in!
+                                          (fake-credentials reads)
+                                          (let [page (fake-page! sign-in-page reads (atom []))]
+                                            (fn [method params]
+                                              (if (= "Runtime.callFunctionOn" method)
+                                                {:result {:value {:status "focus-failed"}}}
+                                                (page method params))))
+                                          {:item login-item :step :password :selector "#password"
+                                           :purpose "Proton Drive browser fallback"})
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:reason :focus-failed :selector "#password"} refusal)))

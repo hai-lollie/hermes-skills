@@ -21,6 +21,7 @@ It does **not** create, edit or delete Proton Pass items.
 - A Proton Pass plan with AI access tokens, and an agent token with viewer access to the needed vaults or items
 - [`pass`](https://www.passwordstore.org/) holding the token at `hermes/proton-pass-pat`
 - Chromium for browser fills and the browser test suite
+- Linux with `setsid` (util-linux) and `pgrep` (procps): every `pass-cli` call runs in its own session so the whole process group can be stopped and confirmed gone. macOS and Windows are not supported.
 
 ## Install
 
@@ -72,9 +73,12 @@ clojure -X:run :command :status
 | Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |
+| Fill without a `:purpose` | `:missing-access-reason` | describe why the sign-in is needed (at most 200 characters) |
+| Login item has no value for the step | `:credential-missing` | add the username, password or authenticator to the item |
+| Field cannot take focus (for example disabled) | `:focus-failed` | wait for the page to enable the field, then retry |
 | Page replaced while filling | `:devtools-error` | reload the sign-in page and retry the step |
 | Command stalls past `:timeout-ms` | `:command-timed-out` | retry later or raise `:timeout-ms` |
-| Timed-out command's processes not confirmed stopped | `:cleanup-failed` | check for leftover `pass-cli` processes before retrying |
+| A command's processes not confirmed stopped | `:cleanup-failed` | check for leftover `pass-cli` processes before retrying |
 
 When Proton Pass is unavailable, a calling skill may fall back to its own documented sign-in path, such as Hermes's `browser_vault`, and must say so.
 

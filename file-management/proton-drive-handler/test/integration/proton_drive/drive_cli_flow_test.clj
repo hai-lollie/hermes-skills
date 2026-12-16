@@ -139,6 +139,11 @@
         (throw (ex-info "Command refused" {:reason reason}))
         (runner request)))))
 
+(defn- directories?
+  "Tell for each reported path whether it is still a directory on disk."
+  [paths]
+  (mapv (fn [path] (.isDirectory (java.io.File. ^String path))) paths))
+
 (defn- transfer-workspaces
   "List the transfer workspaces left in a staging folder."
   [staging-dir]
@@ -160,11 +165,33 @@
                                            refusal (try ((:store! effects) local-path "Invoices/invoice.pdf")
                                                         (catch clojure.lang.ExceptionInfo e (ex-data e)))]]
                                  [reason {:refusal (:reason refusal)
-                                          :kept (some-> (:workspace refusal) java.io.File. .isDirectory)
+                                          :reported (directories? (:workspaces refusal))
                                           :left (count (transfer-workspaces staging-dir))}])))]
-             (match? {:cleanup-failed {:refusal :cleanup-failed :kept true :left 1}
-                      :command-timed-out {:refusal :command-timed-out :kept nil :left 0}}
+             (match? {:cleanup-failed {:refusal :cleanup-failed :reported [true] :left 1}
+                      :command-timed-out {:refusal :command-timed-out :reported [] :left 0}}
                      outcomes)))
+
+(defflow unconfirmed-checksum-download-reports-every-kept-workspace-flow
+  {:init #(local-invoice! "abc")}
+  (flow/flow "a checksum download whose cleanup is unconfirmed reports both nested workspaces it keeps"
+             [workspace (flow/get-state :workspace)
+              staging-dir (flow/return (str workspace "/checksum/staging"))
+              drive (flow/invoke #(fake-drive/drive-with {"/my-files/Invoices" {:type :folder}
+                                                          "/my-files/Invoices/invoice.pdf" {:type :file
+                                                                                            :content "abc"}}))
+              effects (flow/invoke #(drive-cli/drive-cli-effects!
+                                     (assoc cli-settings :override true :staging-dir staging-dir)
+                                     (refusing-runner drive "download" :cleanup-failed)))
+              refusal (flow/invoke #(try ((:remote-metadata! effects) "Invoices/invoice.pdf")
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:reason :cleanup-failed
+                      :reported [true true]
+                      :distinct? true
+                      :left 2}
+                     {:reason (:reason refusal)
+                      :reported (directories? (:workspaces refusal))
+                      :distinct? (apply distinct? (:workspaces refusal))
+                      :left (count (transfer-workspaces staging-dir))})))
 
 (defflow existing-file-is-ignored-without-uploading-flow
   {:init #(local-invoice! "abcd")}

@@ -36,7 +36,7 @@
         outcome)
       (catch Exception failure
         (if (= :cleanup-failed (:reason (ex-data failure)))
-          (throw (ex-info (ex-message failure) (assoc (ex-data failure) :workspace workspace) failure))
+          (throw (ex-info (ex-message failure) (update (ex-data failure) :workspaces (fnil conj []) workspace) failure))
           (do (remove-workspace! workspace)
               (throw failure)))))))
 

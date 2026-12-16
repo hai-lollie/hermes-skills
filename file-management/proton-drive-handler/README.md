@@ -67,7 +67,7 @@ cp config.local.example.edn config.local.edn
            :item "<Proton login item>"}}
 ```
 
-`:root` is required: without it every command refuses with `:missing-root` instead of guessing a folder. The fingerprinted snapshot and the transfer workspaces live in `<runtime-dir>/staging` with owner-only permissions and are removed after each transfer. The exception is `:cleanup-failed`: the `transfer*` workspace is then kept on purpose, because a Drive CLI process may still be writing to it, and it can hold a plaintext copy of the file. Confirm that the whole process group has exited: `pgrep -g <process-group>` (the `:process-group` from the refusal) must print nothing and exit 1. Only then delete the workspace named in the refusal's `:workspace`. If the group ID is unknown, keep the workspace. Browser uploads use no snapshot: they attach the original file, so leave it unchanged until the upload is verified. Local paths are passed to the Drive CLI with glob characters escaped, so names such as `invoice[1].pdf` upload literally. Any other key can be overridden the same way, for example `{:drive-cli {:timeout-ms 60000}}`.
+`:root` is required: without it every command refuses with `:missing-root` instead of guessing a folder. The fingerprinted snapshot and the transfer workspaces live in `<runtime-dir>/staging` with owner-only permissions and are removed after each transfer. The exception is `:cleanup-failed`: the `transfer*` workspace is then kept on purpose, because a Drive CLI process may still be writing to it, and it can hold a plaintext copy of the file. Confirm that the whole process group has exited: `pgrep -g <process-group>` (the `:process-group` from the refusal) must exit with status 1, meaning no process matched. Any other status, even with empty output, is an error and confirms nothing. Only then delete every directory listed in the refusal's `:workspaces` (a checksum download keeps two nested ones). If the group ID is unknown, keep the workspaces. Browser uploads use no snapshot: they attach the original file, so leave it unchanged until the upload is verified. Local paths are passed to the Drive CLI with glob characters escaped, so names such as `invoice[1].pdf` upload literally. Any other key can be overridden the same way, for example `{:drive-cli {:timeout-ms 60000}}`.
 
 ## Usage
 
@@ -111,7 +111,7 @@ From Clojure, inject your own dependencies:
 | Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
 | A file sits where a folder belongs | `:folder-conflict` refusal | rename or move the remote file; nothing is created over it |
 | CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |
-| A command's processes not confirmed stopped | `:cleanup-failed` refusal; the `transfer*` workspace in `<runtime-dir>/staging` is kept | run `pgrep -g <process-group>` from the refusal; once it prints nothing, delete the refusal's `:workspace` and retry |
+| A command's processes not confirmed stopped | `:cleanup-failed` refusal; the `transfer*` workspaces in `<runtime-dir>/staging` are kept | run `pgrep -g <process-group>` from the refusal; only when it exits with status 1, delete every path in `:workspaces` and retry |
 | Downloading a folder path | `:download-failed` refusal; the local file is untouched | download individual files |
 
 ## Develop

@@ -47,15 +47,16 @@
   ([] (headless-chromium! "chromium-browser" 100))
   ([browser-command port-attempts]
    (let [profile-dir (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0)))
-         browser (.start (ProcessBuilder. [browser-command "--headless=new" "--no-first-run" "--disable-breakpad"
-                                           "--disable-crash-reporter" "--password-store=basic"
-                                           "--remote-debugging-port=0" (str "--user-data-dir=" profile-dir)
-                                           sign-in-page]))]
+         browser (volatile! nil)]
      (try
-       {:browser browser :profile-dir profile-dir
+       (vreset! browser (.start (ProcessBuilder. [browser-command "--headless=new" "--no-first-run" "--disable-breakpad"
+                                                  "--disable-crash-reporter" "--password-store=basic"
+                                                  "--remote-debugging-port=0" (str "--user-data-dir=" profile-dir)
+                                                  sign-in-page])))
+       {:browser @browser :profile-dir profile-dir
         :endpoint (str "http://127.0.0.1:" (devtools-port! profile-dir port-attempts))}
        (catch Exception failure
-         (stop-chromium! {:browser browser :profile-dir profile-dir})
+         (stop-chromium! {:browser @browser :profile-dir profile-dir})
          (throw failure))))))
 
 (defn- await-password-field!
@@ -116,4 +117,9 @@
   (let [before (chromium-profiles)]
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"DevTools port"
                           (headless-chromium! "true" 3)))
+    (is (= before (chromium-profiles)))))
+
+(deftest browser-that-cannot-start-releases-the-profile-test
+  (let [before (chromium-profiles)]
+    (is (thrown? java.io.IOException (headless-chromium! "/nonexistent/chromium-browser" 3)))
     (is (= before (chromium-profiles)))))

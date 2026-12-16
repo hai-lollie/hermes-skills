@@ -75,11 +75,12 @@
 
 (defn- sign-in-browser!
   "Start two form servers on different origins and a headless browser, releasing all on failure."
-  ([] (sign-in-browser! "chromium-browser"))
-  ([browser-command]
+  ([] (sign-in-browser! "chromium-browser" form-server!))
+  ([browser-command start-server!]
    (let [acquired (atom {:servers []})]
      (try
-       (swap! acquired assoc :servers [(form-server!) (form-server!)])
+       (dotimes [_ 2]
+         (swap! acquired update :servers conj (start-server!)))
        (swap! acquired assoc :profile-dir
               (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0))))
        (swap! acquired assoc :browser
@@ -175,8 +176,29 @@
              [profiles (flow/return #(set (filter (fn [entry] (str/starts-with? entry "proton-pass-chromium"))
                                                   (.list (io/file (System/getProperty "java.io.tmpdir"))))))
               before (flow/invoke profiles)
-              refusal (flow/invoke #(try (sign-in-browser! "/nonexistent/chromium-browser")
+              refusal (flow/invoke #(try (sign-in-browser! "/nonexistent/chromium-browser" form-server!)
                                          (catch java.io.IOException e (class e))))
               after (flow/invoke profiles)]
              (match? {:refusal java.io.IOException :leftovers #{}}
                      {:refusal refusal :leftovers (set/difference after before)})))
+
+(defn- port-open?
+  "Tell whether something still accepts connections on a loopback port."
+  [port]
+  (try (with-open [_ (java.net.Socket. "127.0.0.1" (int port))] true)
+       (catch java.io.IOException _ false)))
+
+(defflow failed-second-server-stops-the-first-flow
+  (flow/flow "a server that cannot start releases the server created before it"
+             [started (flow/invoke #(atom []))
+              refusal (flow/invoke #(try (sign-in-browser! "chromium-browser"
+                                                           (fn []
+                                                             (if (seq @started)
+                                                               (throw (java.net.BindException. "Address in use"))
+                                                               (let [server (form-server!)]
+                                                                 (swap! started conj server)
+                                                                 server))))
+                                         (catch java.net.BindException e (class e))))]
+             (match? {:refusal java.net.BindException :first-port-open? false}
+                     {:refusal refusal
+                      :first-port-open? (port-open? (.getPort (.getAddress ^HttpServer (first @started))))})))

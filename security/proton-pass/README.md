@@ -25,6 +25,17 @@ It does **not** create, edit or delete Proton Pass items.
 
 ## Install
 
+Install the process tools first (most distributions ship them already):
+
+```bash
+# Fedora, RHEL
+sudo dnf install util-linux-core procps-ng
+# Debian, Ubuntu
+sudo apt install util-linux procps
+# Check
+command -v setsid pgrep
+```
+
 ```bash
 cd ~/.hermes/skills/security/proton-pass
 pass insert -f hermes/proton-pass-pat

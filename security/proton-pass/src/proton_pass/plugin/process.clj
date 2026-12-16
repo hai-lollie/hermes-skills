@@ -6,32 +6,37 @@
 
 (def ^:private cleanup-wait-ms 2000)
 
+(defn- remaining-ms!
+  "Return the milliseconds left before a deadline, never negative."
+  [stop-at]
+  (max 0 (- stop-at (System/currentTimeMillis))))
+
 (defn- bounded-run!
-  "Run a short helper command, giving up after the cleanup wait."
-  [command-line]
+  "Run a short helper command, giving up when its wait runs out."
+  [command-line wait-ms]
   (let [helper (process/process {:cmd command-line :in "" :out :string :err :string})
-        finished (deref helper cleanup-wait-ms nil)]
+        finished (deref helper wait-ms nil)]
     (when-not finished
       (process/destroy helper {:force true}))
     finished))
 
 (defn- group-alive!
   "Tell whether a process group may still have members; an unclear probe counts as alive."
-  [group-id]
-  (not (process-group/group-gone? (bounded-run! ["pgrep" "-g" (str group-id)]))))
+  [group-id wait-ms]
+  (not (process-group/group-gone? (bounded-run! ["pgrep" "-g" (str group-id)] wait-ms))))
 
 (defn- stop-process-group!
-  "Kill whatever remains of a command's process group and confirm it is gone in time."
+  "Kill what remains of a command's process group; confirm it is gone by one deadline."
   [running group-alive?!]
   (let [^Process leader (:proc running)
         group-id (.pid leader)
         stop-at (+ (System/currentTimeMillis) cleanup-wait-ms)]
-    (bounded-run! ["kill" "-KILL" "--" (str "-" group-id)])
-    (.waitFor leader cleanup-wait-ms TimeUnit/MILLISECONDS)
+    (bounded-run! ["kill" "-KILL" "--" (str "-" group-id)] (remaining-ms! stop-at))
+    (.waitFor leader (remaining-ms! stop-at) TimeUnit/MILLISECONDS)
     (loop []
       (cond
-        (not (group-alive?! group-id)) true
-        (> (System/currentTimeMillis) stop-at) false
+        (not (group-alive?! group-id (remaining-ms! stop-at))) true
+        (zero? (remaining-ms! stop-at)) false
         :else (do (Thread/sleep 20) (recur))))))
 
 (defn- run-with-deadline!

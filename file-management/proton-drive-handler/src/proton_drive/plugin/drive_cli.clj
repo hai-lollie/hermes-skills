@@ -47,14 +47,15 @@
                             {:reason :drive-cli-failed :exit (:exit outcome)})))))
 
 (defn- download-into!
-  "Download one remote file into a local path through a private staging folder."
+  "Download one remote file into a local path through a private staging folder, files only."
   [settings run-command! cli-path local-path]
   (let [workspace (private-workspace! settings)]
     (try
       (let [outcome (run-drive! settings run-command!
-                                ["filesystem" "download" "--json" "-f" "remove" cli-path workspace])
+                                ["filesystem" "download" "--json" "-f" "remove" cli-path
+                                 (drive-cli/literal-local-path workspace)])
             staged (io/file workspace (last (str/split cli-path #"/")))]
-        (when-not (and (zero? (:exit outcome)) (.exists staged))
+        (when-not (and (zero? (:exit outcome)) (.isFile staged))
           (throw (ex-info "Proton Drive CLI download failed" {:reason :download-failed :exit (:exit outcome)})))
         (Files/move (.toPath staged) (.toPath (io/file local-path))
                     (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
@@ -101,11 +102,12 @@
     (try
       (let [staged (io/file workspace planned-name)]
         (Files/copy (.toPath (io/file local-path)) (.toPath staged) (make-array StandardCopyOption 0))
-        (let [summary (json/read-str (:out (run-drive! settings run-command!
-                                                       (drive-cli/upload-request
-                                                        (str staged)
-                                                        (subs cli-path 0 (str/last-index-of cli-path "/"))
-                                                        override))))
+        (let [{:keys [exit out]} (run-drive! settings run-command!
+                                             (drive-cli/upload-request
+                                              (str staged)
+                                              (subs cli-path 0 (str/last-index-of cli-path "/"))
+                                              override))
+              summary (when (zero? exit) (json/read-str out))
               metadata (some-> (node! settings run-command! cli-path) drive-cli/node-metadata)]
           (if (and (drive-cli/upload-transferred? summary) (= local-size (:size metadata)))
             (assoc metadata :verified true)

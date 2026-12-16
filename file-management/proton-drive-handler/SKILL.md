@@ -37,7 +37,9 @@ Order: injected `effects` map, then the Drive CLI, then an explicit `browser-req
 - `override false` ignores an existing remote file without invoking storage; the CLI upload also uses `skip` as a second guard.
 - `override true` compares local and remote SHA-256 checksums. The Drive CLI downloads the remote copy to a private workspace to fingerprint it. Identical content is ignored; different content is replaced (`replace`, the old file goes to Drive's trash). A missing checksum returns `needs-review` and never overwrites blindly.
 - `:effects-provider :browser` skips the Drive CLI entirely.
-- Upload staging copies live in `<runtime-dir>/staging` (owner-only) and are removed after each transfer.
+- The fingerprinted snapshot and upload staging copies live in `<runtime-dir>/staging` (owner-only) and are removed after each transfer.
+- Local paths reach the Drive CLI with glob characters escaped (`[`, `*`, `?`, `{` become one-character classes), because CLI 0.9.0 expands them as globs.
+- Linux only: every Drive CLI call runs under `setsid`, and the runner stops and confirms the whole process group with `pgrep` after each call.
 
 ## Handler contract
 
@@ -45,7 +47,7 @@ Order: injected `effects` map, then the Drive CLI, then an explicit `browser-req
 
 ## Upload procedure
 
-1. Copy the local file into an owner-only snapshot and compute that snapshot's SHA-256 fingerprint, so later edits to the source cannot reach Drive under the earlier checksum.
+1. Copy the local file into an owner-only snapshot under `<runtime-dir>/staging` and compute that snapshot's SHA-256 fingerprint, so later edits to the source cannot reach Drive under the earlier checksum.
 2. Read remote existence, size and, under `override true` for files, the remote SHA-256.
 3. Call `upload-decision`.
 4. For `store`, ensure parent folders (a file in a folder's place is refused as `:folder-conflict`), stage the snapshot under its planned name and upload it.

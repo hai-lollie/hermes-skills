@@ -27,10 +27,16 @@
   [{:keys [exit err]}]
   (and (= 1 exit) (str/starts-with? (str err) "Node not found")))
 
+(defn literal-local-path
+  "Escape glob characters so the Drive CLI treats a local path literally."
+  [local-path]
+  (str/replace local-path #"[*?\[{]" #(str "[" % "]")))
+
 (defn upload-request
-  "Build Drive CLI upload arguments that merge folders and skip or replace one file."
+  "Build Drive CLI upload arguments that merge folders and skip or replace one literal file."
   [local-path parent-path replace?]
-  ["filesystem" "upload" "--json" "-t" "-d" "merge" "-f" (if replace? "replace" "skip") local-path parent-path])
+  ["filesystem" "upload" "--json" "-t" "-d" "merge" "-f" (if replace? "replace" "skip")
+   (literal-local-path local-path) parent-path])
 
 (defn upload-transferred?
   "Tell whether a Drive CLI upload summary transferred a file without failures."

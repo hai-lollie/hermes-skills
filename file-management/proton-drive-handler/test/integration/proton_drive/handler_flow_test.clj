@@ -194,3 +194,24 @@
               after (flow/invoke snapshot-dirs)]
              (match? {:refusal java.nio.file.NoSuchFileException :leftovers #{}}
                      {:refusal refusal :leftovers (set/difference after before)})))
+
+(defflow snapshot-lives-in-the-configured-staging-folder-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive-store" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:workspace workspace :local-path local-path}))}
+  (flow/flow "the upload snapshot is created under <runtime-dir>/staging, not system temp"
+             [local-path (flow/get-state :local-path)
+              workspace (flow/get-state :workspace)
+              stored-path (flow/invoke #(atom nil))
+              _ (flow/invoke #(drive/upload-file!
+                               (drive/handler {:root "Invoices" :override false :runtime-dir (str workspace "/runtime")}
+                                              {:remote-metadata! (constantly {:exists? false})
+                                               :store! (fn [snapshot-path _remote-path]
+                                                         (reset! stored-path snapshot-path)
+                                                         {:verified true})})
+                               local-path "2026/invoice.pdf"))]
+             (match? {:under-staging? true :staging-empty? true}
+                     {:under-staging? (.startsWith ^String @stored-path (str workspace "/runtime/staging/"))
+                      :staging-empty? (empty? (.list (java.io.File. (str workspace "/runtime/staging"))))})))

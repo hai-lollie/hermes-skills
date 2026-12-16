@@ -15,6 +15,7 @@ A Hermes skill that lists, uploads, downloads and verifies files in Proton Drive
 - Hermes Agent and the Clojure CLI
 - [Proton Drive CLI](https://proton.me/support/drive-cli) 0.9 or later on `PATH` as `proton-drive`
 - [`pass`](https://www.passwordstore.org/) for the Drive CLI session on a headless host
+- Linux with `setsid` (util-linux) and `pgrep` (procps): every Drive CLI call runs in its own session so the whole process group can be stopped and confirmed gone. macOS and Windows are not supported.
 - For the browser fallback: the [`proton-pass`](../../security/proton-pass/README.md) skill and Hermes's managed browser
 
 ## Install
@@ -55,7 +56,7 @@ cp config.local.example.edn config.local.edn
            :item "<Proton login item>"}}
 ```
 
-`:root` is required: without it every command refuses with `:missing-root` instead of guessing a folder. Upload staging copies live in `<runtime-dir>/staging` with owner-only permissions and are removed after each transfer. Any other key can be overridden the same way, for example `{:drive-cli {:timeout-ms 60000}}`.
+`:root` is required: without it every command refuses with `:missing-root` instead of guessing a folder. The fingerprinted snapshot and upload staging copies live in `<runtime-dir>/staging` with owner-only permissions and are removed after each transfer. Local paths are passed to the Drive CLI with glob characters escaped, so names such as `invoice[1].pdf` upload literally. Any other key can be overridden the same way, for example `{:drive-cli {:timeout-ms 60000}}`.
 
 ## Usage
 
@@ -99,7 +100,8 @@ From Clojure, inject your own dependencies:
 | Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
 | A file sits where a folder belongs | `:folder-conflict` refusal | rename or move the remote file; nothing is created over it |
 | CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |
-| Timed-out command's processes not confirmed stopped | `:cleanup-failed` refusal | check for leftover `proton-drive` processes before retrying |
+| A command's processes not confirmed stopped | `:cleanup-failed` refusal | check for leftover `proton-drive` processes before retrying |
+| Downloading a folder path | `:download-failed` refusal; the local file is untouched | download individual files |
 
 ## Develop
 

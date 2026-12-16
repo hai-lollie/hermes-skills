@@ -37,12 +37,16 @@
     (io/delete-file (.getParentFile snapshot) true)))
 
 (defn- private-snapshot!
-  "Copy a local file under its own name into an owner-only directory; clean up on failure."
-  [local-path]
+  "Copy a local file into an owner-only staging directory; clean up on failure."
+  [local-path staging-dir]
   (let [owner-only (PosixFilePermissions/fromString "rwx------")
-        snapshot-dir (Files/createTempDirectory "proton-drive-snapshot"
-                                                (into-array FileAttribute
-                                                            [(PosixFilePermissions/asFileAttribute owner-only)]))
+        owner-only-attribute (into-array FileAttribute [(PosixFilePermissions/asFileAttribute owner-only)])
+        snapshot-dir (if staging-dir
+                       (let [staging-path (.toPath (io/file staging-dir))]
+                         (Files/createDirectories staging-path owner-only-attribute)
+                         (Files/setPosixFilePermissions staging-path owner-only)
+                         (Files/createTempDirectory staging-path "snapshot" owner-only-attribute))
+                       (Files/createTempDirectory "proton-drive-snapshot" owner-only-attribute))
         snapshot (.resolve snapshot-dir (.getName (io/file local-path)))]
     (try
       (Files/copy (.toPath (io/file local-path)) snapshot (make-array StandardCopyOption 0))
@@ -76,7 +80,7 @@
 
 (defn- browser-upload!
   "Apply the duplicate policy and invoke an injected storage effect on a private snapshot."
-  [root override effects local-path relative-path]
+  [root override staging-dir effects local-path relative-path]
   (let [remote-path (paths/join-path root relative-path)
         folder-path (str/join "/" (remove str/blank? [root (.getParent (io/file relative-path))]))]
     (if-not (:remote-metadata! effects)
@@ -85,7 +89,7 @@
        :remote-path remote-path
        :local-sha256 (file-sha256! local-path)
        :override override}
-      (let [snapshot-path (private-snapshot! local-path)]
+      (let [snapshot-path (private-snapshot! local-path staging-dir)]
         (try
           (let [outcome (policy-upload! override effects snapshot-path remote-path folder-path)]
             (if (= :browser-required (:action outcome))
@@ -93,7 +97,7 @@
               outcome))
           (finally (remove-snapshot! snapshot-path)))))))
 
-(defrecord ProtonDriveHandler [root override effects]
+(defrecord ProtonDriveHandler [root override staging-dir effects]
   DriveHandler
   (list-files! [_ relative-path]
     (if-let [list-files-effect! (:list-files! effects)]
@@ -111,7 +115,7 @@
       {:action :browser-required :operation :metadata
        :path (paths/join-path root relative-path)}))
   (upload-file! [_ local-path relative-path]
-    (browser-upload! root override effects local-path relative-path))
+    (browser-upload! root override staging-dir effects local-path relative-path))
   (download-file! [_ relative-path local-path]
     (if-let [download-effect! (:download! effects)]
       (do
@@ -126,7 +130,7 @@
 
 (defn handler
   "Build a Proton Drive handler for a configured root folder with injected effects."
-  [{:keys [root override] :or {override false}} effects]
+  [{:keys [root override runtime-dir] :or {override false}} effects]
   (when (str/blank? root)
     (throw (ex-info "Set :root in config.local.edn to the Proton Drive folder to use" {:reason :missing-root})))
-  (->ProtonDriveHandler root override (or effects {})))
+  (->ProtonDriveHandler root override (some-> runtime-dir (str "/staging")) (or effects {})))

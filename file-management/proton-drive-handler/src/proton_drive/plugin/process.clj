@@ -1,5 +1,6 @@
 (ns proton-drive.plugin.process
-  (:require [babashka.process :as process])
+  (:require [babashka.process :as process]
+            [proton-drive.logic.process-group :as process-group])
   (:import [java.util.concurrent TimeUnit]))
 
 (def ^:private cleanup-wait-ms 2000)
@@ -14,9 +15,9 @@
     finished))
 
 (defn- group-alive!
-  "Tell whether any process still belongs to a process group."
+  "Tell whether a process group may still have members; an unclear probe counts as alive."
   [group-id]
-  (zero? (:exit (bounded-run! ["pgrep" "-g" (str group-id)]) 1)))
+  (not (process-group/group-gone? (bounded-run! ["pgrep" "-g" (str group-id)]))))
 
 (defn- stop-process-group!
   "Kill whatever remains of a command's process group and confirm it is gone in time."

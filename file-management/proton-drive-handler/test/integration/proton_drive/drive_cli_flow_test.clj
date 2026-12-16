@@ -95,6 +95,39 @@
                       :has-sha256? (contains? metadata :sha256)
                       :downloads (filterv #(= "download" (second %)) @calls)})))
 
+(defflow folder-download-never-replaces-a-local-file-flow
+  {:init #(local-invoice! "keep me")}
+  (flow/flow "downloading a folder path is refused and leaves the local file intact"
+             [local-path (flow/get-state :local-path)
+              drive (flow/invoke #(fake-drive/drive-with {"/my-files/Invoices" {:type :folder}
+                                                          "/my-files/Invoices/2026" {:type :folder}}))
+              effects (flow/return (drive-cli/drive-cli-effects! (assoc cli-settings :override false)
+                                                                 (fake-drive/fake-drive-runner! drive (atom []))))
+              refusal (flow/invoke #(try ((:download! effects) "Invoices/2026" local-path)
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :download-failed} :local-content "keep me"}
+                     {:refusal refusal :local-content (slurp local-path)})))
+
+(defflow glob-characters-in-names-reach-drive-literally-flow
+  {:init #(local-invoice! "abc")}
+  (flow/flow "a planned name and a staging folder with glob characters upload and download literally"
+             [local-path (flow/get-state :local-path)
+              workspace (flow/get-state :workspace)
+              drive (flow/invoke #(fake-drive/drive-with {"/my-files/Invoices" {:type :folder}}))
+              effects (flow/return (drive-cli/drive-cli-effects!
+                                    (assoc cli-settings :override false
+                                           :staging-dir (str workspace "/run[x]{y}/staging"))
+                                    (fake-drive/fake-drive-runner! drive (atom []))))
+              stored (flow/invoke #((:store! effects) local-path "Invoices/invoice[1]*?.pdf"))
+              copy-path (flow/return (str workspace "/copy.pdf"))
+              _ (flow/invoke #((:download! effects) "Invoices/invoice[1]*?.pdf" copy-path))]
+             (match? {:stored {:verified true :name "invoice[1]*?.pdf"}
+                      :remote {:type :file :content "abc"}
+                      :copy "abc"}
+                     {:stored stored
+                      :remote (get @drive "/my-files/Invoices/invoice[1]*?.pdf")
+                      :copy (slurp copy-path)})))
+
 (defflow existing-file-is-ignored-without-uploading-flow
   {:init #(local-invoice! "abcd")}
   (flow/flow "override false leaves an existing remote file untouched"

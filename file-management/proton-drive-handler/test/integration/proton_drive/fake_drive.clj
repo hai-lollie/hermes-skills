@@ -27,6 +27,41 @@
         node-name (last (str/split path #"/"))]
     (if (= :file type) (file-node node-name content) (folder-node node-name))))
 
+(def ^:private glob-characters #"[*?\[{]")
+
+(defn- segment-pattern
+  "Translate one path segment of the glob subset the Drive CLI honours into a regular expression."
+  [segment]
+  (re-pattern (str/replace segment #"\[[^\]]+\]|\*|\?|[^\[*?]+"
+                           (fn [token]
+                             (cond
+                               (= "*" token) "[^/]*"
+                               (= "?" token) "[^/]"
+                               (str/starts-with? token "[")
+                               (str "[" (java.util.regex.Pattern/quote (subs token 1 (dec (count token)))) "]")
+                               :else (java.util.regex.Pattern/quote token))))))
+
+(defn- local-matches
+  "Resolve a local path argument like CLI 0.9.0: expanded as a glob when it has glob characters."
+  [local-path]
+  (if-not (re-find glob-characters local-path)
+    [local-path]
+    (filter #(.exists (io/file %))
+            (reduce (fn [candidates segment]
+                      (if (re-find glob-characters segment)
+                        (for [candidate candidates
+                              child (or (.list (io/file (if (str/blank? candidate) "/" candidate))) [])
+                              :when (re-matches (segment-pattern segment) child)]
+                          (str candidate "/" child))
+                        (map #(str % "/" segment) candidates)))
+                    [""]
+                    (rest (str/split local-path #"/"))))))
+
+(defn- no-match
+  "Answer like the CLI when a local glob matches nothing."
+  [local-path]
+  {:exit 1 :out "" :err (str "No paths matched: " local-path "\n")})
+
 (defn- answer
   "Answer one Drive CLI command against the in-memory Drive."
   [drive [_ action & options] environment]
@@ -52,21 +87,28 @@
           (do (swap! drive assoc path {:type :folder})
               {:exit 0 :out (json/write-str (folder-node folder-name)) :err ""})))
       (= "upload" action)
-      (let [[local-path parent] (remove #{"merge" "skip" "replace"} paths)
-            strategy (second (drop-while #(not= "-f" %) options))
-            path (str parent "/" (.getName (io/file local-path)))
-            content (slurp local-path)
-            existing (get @drive path)]
-        (if (and existing (or (= "skip" strategy) (= content (:content existing))))
-          {:exit 0 :out (slurp (io/resource "drive-cli/upload-skipped.json")) :err ""}
-          (do (swap! drive assoc path {:type :file :content content})
-              {:exit 0 :out (slurp (io/resource "drive-cli/upload-transferred.json")) :err ""})))
+      (let [[local-argument parent] (remove #{"merge" "skip" "replace"} paths)
+            strategy (second (drop-while #(not= "-f" %) options))]
+        (if-let [local-path (first (local-matches local-argument))]
+          (let [path (str parent "/" (.getName (io/file local-path)))
+                content (slurp local-path)
+                existing (get @drive path)]
+            (if (and existing (or (= "skip" strategy) (= content (:content existing))))
+              {:exit 0 :out (slurp (io/resource "drive-cli/upload-skipped.json")) :err ""}
+              (do (swap! drive assoc path {:type :file :content content})
+                  {:exit 0 :out (slurp (io/resource "drive-cli/upload-transferred.json")) :err ""})))
+          (no-match local-argument)))
       (= "download" action)
-      (let [[path local-folder] (remove #{"remove" "rename" "skip"} paths)]
-        (if-let [{:keys [content]} (get @drive path)]
-          (do (spit (io/file local-folder (last (str/split path #"/"))) content)
-              {:exit 0 :out (slurp (io/resource "drive-cli/upload-transferred.json")) :err ""})
-          (not-found path))))))
+      (let [[path local-argument] (remove #{"remove" "rename" "skip"} paths)
+            local-folder (first (local-matches local-argument))
+            target (when local-folder (io/file local-folder (last (str/split path #"/"))))]
+        (cond
+          (nil? local-folder) (no-match local-argument)
+          (not (contains? @drive path)) (not-found path)
+          (= :folder (:type (get @drive path))) (do (.mkdirs target)
+                                                    {:exit 0 :out (slurp (io/resource "drive-cli/upload-transferred.json")) :err ""})
+          :else (do (spit target (:content (get @drive path)))
+                    {:exit 0 :out (slurp (io/resource "drive-cli/upload-transferred.json")) :err ""}))))))
 
 (defn fake-drive-runner!
   "Build a fake Drive CLI runner over an atom of paths to files and folders."

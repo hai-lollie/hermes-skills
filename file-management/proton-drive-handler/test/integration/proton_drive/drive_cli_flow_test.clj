@@ -128,6 +128,40 @@
                       :remote (get @drive "/my-files/Invoices/invoice[1]*?.pdf")
                       :copy (slurp copy-path)})))
 
+(defn- refusing-runner
+  "Wrap a fake Drive CLI so one action fails with the given refusal reason."
+  [drive action reason]
+  (let [runner (fake-drive/fake-drive-runner! drive (atom []))]
+    (fn [{:keys [arguments] :as request}]
+      (if (= action (second arguments))
+        (throw (ex-info "Command refused" {:reason reason}))
+        (runner request)))))
+
+(defn- transfer-workspaces
+  "List the transfer workspaces left in a staging folder."
+  [staging-dir]
+  (vec (or (.list (java.io.File. ^String staging-dir)) [])))
+
+(defflow unconfirmed-cleanup-keeps-the-transfer-workspace-flow
+  {:init #(local-invoice! "abc")}
+  (flow/flow "a workspace whose writer may still run is left in place; a confirmed stop removes it"
+             [local-path (flow/get-state :local-path)
+              workspace (flow/get-state :workspace)
+              outcomes (flow/invoke
+                        #(into {}
+                               (for [reason [:cleanup-failed :command-timed-out]
+                                     :let [staging-dir (str workspace "/" (name reason) "/staging")
+                                           drive (fake-drive/drive-with {"/my-files/Invoices" {:type :folder}})
+                                           effects (drive-cli/drive-cli-effects!
+                                                    (assoc cli-settings :override false :staging-dir staging-dir)
+                                                    (refusing-runner drive "upload" reason))
+                                           refusal (try ((:store! effects) local-path "Invoices/invoice.pdf")
+                                                        (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))]]
+                                 [reason {:refusal refusal :left (count (transfer-workspaces staging-dir))}])))]
+             (match? {:cleanup-failed {:refusal :cleanup-failed :left 1}
+                      :command-timed-out {:refusal :command-timed-out :left 0}}
+                     outcomes)))
+
 (defflow existing-file-is-ignored-without-uploading-flow
   {:init #(local-invoice! "abcd")}
   (flow/flow "override false leaves an existing remote file untouched"

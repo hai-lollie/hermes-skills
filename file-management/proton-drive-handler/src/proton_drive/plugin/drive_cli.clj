@@ -26,6 +26,19 @@
   (doseq [entry (reverse (file-seq (io/file workspace)))]
     (io/delete-file entry true)))
 
+(defn- with-workspace!
+  "Run work in a private workspace; keep it only while a command may still write to it."
+  [settings work]
+  (let [workspace (private-workspace! settings)]
+    (try
+      (let [outcome (work workspace)]
+        (remove-workspace! workspace)
+        outcome)
+      (catch Exception failure
+        (when-not (= :cleanup-failed (:reason (ex-data failure)))
+          (remove-workspace! workspace))
+        (throw failure)))))
+
 (defn- run-drive!
   "Run one Drive CLI command, refusing when the CLI is missing or signed out."
   [{:keys [credentials-store]} run-command! arguments]
@@ -49,8 +62,8 @@
 (defn- download-into!
   "Download one remote file into a local path through a private staging folder, files only."
   [settings run-command! cli-path local-path]
-  (let [workspace (private-workspace! settings)]
-    (try
+  (with-workspace! settings
+    (fn [workspace]
       (let [outcome (run-drive! settings run-command!
                                 ["filesystem" "download" "--json" "-f" "remove" cli-path
                                  (drive-cli/literal-local-path workspace)])
@@ -59,16 +72,13 @@
           (throw (ex-info "Proton Drive CLI download failed" {:reason :download-failed :exit (:exit outcome)})))
         (Files/move (.toPath staged) (.toPath (io/file local-path))
                     (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
-        local-path)
-      (finally (remove-workspace! workspace)))))
+        local-path))))
 
 (defn- remote-sha256!
   "Fingerprint a remote file by downloading it into a private workspace."
   [settings run-command! cli-path]
-  (let [workspace (private-workspace! settings)]
-    (try
-      (handler/file-sha256! (download-into! settings run-command! cli-path (str workspace "/remote-copy")))
-      (finally (remove-workspace! workspace)))))
+  (with-workspace! settings
+    #(handler/file-sha256! (download-into! settings run-command! cli-path (str % "/remote-copy")))))
 
 (defn- folder-present!
   "Tell whether a Drive path holds a folder, refusing when a file occupies it."
@@ -95,25 +105,24 @@
 (defn- store!
   "Upload a local file under its planned remote name and verify the stored size."
   [{:keys [remote-prefix override] :as settings} run-command! local-path remote-path]
-  (let [workspace (private-workspace! settings)
-        planned-name (last (str/split remote-path #"/"))
+  (let [planned-name (last (str/split remote-path #"/"))
         cli-path (drive-cli/cli-path remote-prefix remote-path)
         local-size (.length (io/file local-path))]
-    (try
-      (let [staged (io/file workspace planned-name)]
-        (Files/copy (.toPath (io/file local-path)) (.toPath staged) (make-array StandardCopyOption 0))
-        (let [{:keys [exit out]} (run-drive! settings run-command!
-                                             (drive-cli/upload-request
-                                              (str staged)
-                                              (subs cli-path 0 (str/last-index-of cli-path "/"))
-                                              override))
-              summary (when (zero? exit) (json/read-str out))
-              metadata (some-> (node! settings run-command! cli-path) drive-cli/node-metadata)]
-          (if (and (drive-cli/upload-transferred? summary) (= local-size (:size metadata)))
-            (assoc metadata :verified true)
-            (throw (ex-info "Proton Drive upload could not be verified"
-                            {:reason :upload-unverified :remote-path remote-path})))))
-      (finally (remove-workspace! workspace)))))
+    (with-workspace! settings
+      (fn [workspace]
+        (let [staged (io/file workspace planned-name)]
+          (Files/copy (.toPath (io/file local-path)) (.toPath staged) (make-array StandardCopyOption 0))
+          (let [{:keys [exit out]} (run-drive! settings run-command!
+                                               (drive-cli/upload-request
+                                                (str staged)
+                                                (subs cli-path 0 (str/last-index-of cli-path "/"))
+                                                override))
+                summary (when (zero? exit) (json/read-str out))
+                metadata (some-> (node! settings run-command! cli-path) drive-cli/node-metadata)]
+            (if (and (drive-cli/upload-transferred? summary) (= local-size (:size metadata)))
+              (assoc metadata :verified true)
+              (throw (ex-info "Proton Drive upload could not be verified"
+                              {:reason :upload-unverified :remote-path remote-path})))))))))
 
 (defn drive-cli-effects!
   "Build the handler's Drive effects over the Proton Drive CLI and an injected runner."

@@ -20,6 +20,17 @@ A Hermes skill that lists, uploads, downloads and verifies files in Proton Drive
 
 ## Install
 
+Install the process tools first (most distributions ship them already):
+
+```bash
+# Fedora, RHEL
+sudo dnf install util-linux-core procps-ng
+# Debian, Ubuntu
+sudo apt install util-linux procps
+# Check
+command -v setsid pgrep
+```
+
 ```bash
 cd ~/.hermes/skills/file-management/proton-drive-handler
 PROTON_DRIVE_CREDENTIALS_STORE=pass proton-drive auth login

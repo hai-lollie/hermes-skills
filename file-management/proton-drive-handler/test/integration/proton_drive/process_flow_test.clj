@@ -112,7 +112,7 @@
   (flow/flow "a timeout whose process group cannot be confirmed stopped is not reported as a clean timeout"
              [script (flow/get-state :script)
               outcome (flow/invoke #(let [started (System/nanoTime)
-                                          refusal (try ((process/command-runner! script 300 {:group-alive?! (constantly true)})
+                                          refusal (try ((process/command-runner! script 300 {:group-alive?! (fn [_group-id _wait-ms] true)})
                                                         {:arguments [] :environment {}})
                                                        (catch clojure.lang.ExceptionInfo e (ex-data e)))]
                                       {:refusal refusal
@@ -129,3 +129,16 @@
                                           pid (recorded-pid pid-file)]
                                       {:result result :child-exited? (boolean (and pid (exited-within? pid 0)))}))]
              (match? {:result {:exit 0 :out "done\n"} :child-exited? true} outcome)))
+
+(defflow cleanup-shares-one-bounded-deadline-flow
+  {:init #(executable-script! "sleep 30")}
+  (flow/flow "slow group probes cannot stretch cleanup past one shared wait"
+             [script (flow/get-state :script)
+              outcome (flow/invoke #(let [started (System/nanoTime)
+                                          slow-probe (fn [_group-id wait-ms] (Thread/sleep (min wait-ms 1500)) true)
+                                          refusal (try ((process/command-runner! script 300 {:group-alive?! slow-probe})
+                                                        {:arguments [] :environment {}})
+                                                       (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+                                      {:refusal refusal
+                                       :elapsed-ms (/ (- (System/nanoTime) started) 1e6)}))]
+             (match? {:refusal {:reason :cleanup-failed} :elapsed-ms #(< % 2800)} outcome)))

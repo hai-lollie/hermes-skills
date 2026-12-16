@@ -101,7 +101,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
 | Field cannot take focus (for example disabled) | `:focus-failed` | wait for the page to enable the field, then retry |
 | Page replaced while filling | `:devtools-error` | reload the sign-in page and retry the step |
 | Command stalls past `:timeout-ms` | `:command-timed-out` | retry later or raise `:timeout-ms` |
-| A command's processes not confirmed stopped | `:cleanup-failed` with `:process-group` | retry once `pgrep -g <process-group>` prints nothing |
+| A command's processes not confirmed stopped | `:cleanup-failed` with `:process-group` | retry only when `pgrep -g <process-group>` exits with status 1 (no process matched) |
 
 When Proton Pass is unavailable, a calling skill may fall back to its own documented sign-in path, such as Hermes's `browser_vault`, and must say so.
 

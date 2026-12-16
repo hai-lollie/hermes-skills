@@ -112,7 +112,9 @@
   (flow/flow "a timeout whose process group cannot be confirmed stopped is not reported as a clean timeout"
              [script (flow/get-state :script)
               outcome (flow/invoke #(let [started (System/nanoTime)
-                                          refusal (try ((process/command-runner! script 300 {:group-alive?! (fn [_group-id _wait-ms] true)})
+                                          always-alive (fn [_group-id _wait-ms] true)
+                                          runner (process/command-runner! script 300 {:group-alive?! always-alive})
+                                          refusal (try (runner
                                                         {:arguments [] :environment {}})
                                                        (catch clojure.lang.ExceptionInfo e (ex-data e)))]
                                       {:refusal refusal

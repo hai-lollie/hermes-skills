@@ -35,7 +35,9 @@
                                                         "2026/shopping/invoice-0001.pdf"))]
              (match? {:outcome {:action :store :stored {:verified true :size 3}}
                       :stored-content (get @drive "/my-files/Invoices/2026/shopping/invoice-0001.pdf")
-                      :folders (mapv @drive ["/my-files/Invoices" "/my-files/Invoices/2026" "/my-files/Invoices/2026/shopping"])}
+                      :folders (mapv @drive ["/my-files/Invoices"
+                                             "/my-files/Invoices/2026"
+                                             "/my-files/Invoices/2026/shopping"])}
                      {:outcome outcome
                       :stored-content {:type :file :content "abc"}
                       :folders [{:type :folder} {:type :folder} {:type :folder}]})))
@@ -221,7 +223,8 @@
                                     (assoc cli-settings :override false)
                                     (fn [{:keys [arguments] :as request}]
                                       (when (= "upload" (second arguments))
-                                        (swap! drive assoc "/my-files/Invoices/invoice.pdf" {:type :file :content "zz"}))
+                                        (swap! drive assoc "/my-files/Invoices/invoice.pdf"
+                                               {:type :file :content "zz"}))
                                       ((fake-drive/fake-drive-runner! drive calls) request))))
               refusal (flow/invoke #(try ((:store! effects) local-path "Invoices/invoice.pdf")
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]

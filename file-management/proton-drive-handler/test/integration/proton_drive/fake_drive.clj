@@ -57,6 +57,11 @@
                     [""]
                     (rest (str/split local-path #"/"))))))
 
+(defn- download-name
+  "Rename a downloaded node like CLI 0.9.0: <>:\"|?*\\ and control characters become underscores."
+  [node-name]
+  (str/replace node-name #"[<>:\"|?*\\\x00-\x1f]" "_"))
+
 (defn- no-match
   "Answer like the CLI when a local glob matches nothing."
   [local-path]
@@ -101,12 +106,13 @@
       (= "download" action)
       (let [[path local-argument] (remove #{"remove" "rename" "skip"} paths)
             local-folder (first (local-matches local-argument))
-            target (when local-folder (io/file local-folder (last (str/split path #"/"))))]
+            target (when local-folder (io/file local-folder (download-name (last (str/split path #"/")))))]
         (cond
           (nil? local-folder) (no-match local-argument)
           (not (contains? @drive path)) (not-found path)
           (= :folder (:type (get @drive path))) (do (.mkdirs target)
-                                                    {:exit 0 :out (slurp (io/resource "drive-cli/upload-transferred.json")) :err ""})
+                                                    {:exit 0 :err ""
+                                                     :out (slurp (io/resource "drive-cli/upload-transferred.json"))})
           :else (do (spit target (:content (get @drive path)))
                     {:exit 0 :out (slurp (io/resource "drive-cli/upload-transferred.json")) :err ""}))))))
 

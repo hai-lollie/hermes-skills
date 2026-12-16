@@ -28,7 +28,10 @@
                                                 :run-command! drive-tripwire
                                                 :local-path local-path
                                                 :remote-path "2026/health/invoice.pdf"}))]
-             (match? {:root "CustomRoot" :runtime-dir (str (or (System/getenv "HERMES_HOME") (str (System/getProperty "user.home") "/.hermes")) "/custom")}
+             (match? {:root "CustomRoot"
+                      :runtime-dir (str (or (System/getenv "HERMES_HOME")
+                                            (str (System/getProperty "user.home") "/.hermes"))
+                                        "/custom")}
                      loaded)
              (match? {:action :browser-required :remote-path "CustomRoot/2026/health/invoice.pdf"}
                      outcome)))

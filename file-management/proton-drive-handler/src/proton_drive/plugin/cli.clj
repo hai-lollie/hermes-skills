@@ -17,7 +17,9 @@
   "Merge nested maps so an override keeps the sibling keys it does not name."
   [base override]
   (merge-with (fn [base-value override-value]
-                (if (and (map? base-value) (map? override-value)) (deep-merge base-value override-value) override-value))
+                (if (and (map? base-value) (map? override-value))
+                  (deep-merge base-value override-value)
+                  override-value))
               base override))
 
 (defn load-settings!

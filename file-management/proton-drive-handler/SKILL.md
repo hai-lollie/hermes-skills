@@ -37,7 +37,7 @@ Order: injected `effects` map, then the Drive CLI, then an explicit `browser-req
 - `override false` ignores an existing remote file without invoking storage; the CLI upload also uses `skip` as a second guard.
 - `override true` compares local and remote SHA-256 checksums. The Drive CLI downloads the remote copy to a private workspace to fingerprint it. Identical content is ignored; different content is replaced (`replace`, the old file goes to Drive's trash). A missing checksum returns `needs-review` and never overwrites blindly.
 - `:effects-provider :browser` skips the Drive CLI entirely.
-- The fingerprinted snapshot and upload staging copies live in `<runtime-dir>/staging` (owner-only) and are removed after each transfer.
+- The fingerprinted snapshot and the transfer workspaces live in `<runtime-dir>/staging` (owner-only) and are removed after each transfer, with one exception: after `:cleanup-failed`, the `transfer*` workspace is kept, because a Drive CLI process may still be writing to it. It can hold a plaintext copy of the file. Confirm that no `proton-drive` process is left (`pgrep -af proton-drive`), then delete that workspace.
 - Local paths reach the Drive CLI with glob characters escaped (`[`, `*`, `?`, `{` become one-character classes), because CLI 0.9.0 expands them as globs.
 - Linux only: every Drive CLI call runs under `setsid`, and the runner stops and confirms the whole process group with `pgrep` after each call.
 
@@ -47,7 +47,7 @@ Order: injected `effects` map, then the Drive CLI, then an explicit `browser-req
 
 ## Upload procedure
 
-1. Copy the local file into an owner-only snapshot under `<runtime-dir>/staging` and compute that snapshot's SHA-256 fingerprint, so later edits to the source cannot reach Drive under the earlier checksum.
+1. On the Drive CLI path, copy the local file into an owner-only snapshot under `<runtime-dir>/staging` and compute that snapshot's SHA-256 fingerprint, so later edits to the source cannot reach Drive under the earlier checksum. The browser path has no snapshot: its `browser-required` plan returns the original `:local-path` and a SHA-256 of the original file, and the browser attaches that path later. Do not edit the file until the browser upload is verified; the browser check covers only name and size, so a same-size edit would pass it.
 2. Read remote existence, size and, under `override true` for files, the remote SHA-256.
 3. Call `upload-decision`.
 4. For `store`, ensure parent folders (a file in a folder's place is refused as `:folder-conflict`), stage the snapshot under its planned name and upload it.

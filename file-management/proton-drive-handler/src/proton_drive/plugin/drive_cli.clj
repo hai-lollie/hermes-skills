@@ -60,15 +60,15 @@
                             {:reason :drive-cli-failed :exit (:exit outcome)})))))
 
 (defn- download-into!
-  "Download one remote file into a local path through a private staging folder, files only."
+  "Download one remote file through an empty private folder, taking the single file written."
   [settings run-command! cli-path local-path]
   (with-workspace! settings
     (fn [workspace]
       (let [outcome (run-drive! settings run-command!
                                 ["filesystem" "download" "--json" "-f" "remove" cli-path
                                  (drive-cli/literal-local-path workspace)])
-            staged (io/file workspace (last (str/split cli-path #"/")))]
-        (when-not (and (zero? (:exit outcome)) (.isFile staged))
+            [staged & others] (.listFiles (io/file workspace))]
+        (when-not (and (zero? (:exit outcome)) staged (empty? others) (.isFile ^java.io.File staged))
           (throw (ex-info "Proton Drive CLI download failed" {:reason :download-failed :exit (:exit outcome)})))
         (Files/move (.toPath staged) (.toPath (io/file local-path))
                     (into-array StandardCopyOption [StandardCopyOption/REPLACE_EXISTING]))
@@ -128,9 +128,8 @@
   "Build the handler's Drive effects over the Proton Drive CLI and an injected runner."
   [{:keys [remote-prefix override] :as settings} run-command!]
   {:list-files! (fn [folder-path]
-                  (drive-cli/listing (json/read-str (:out (run-drive! settings run-command!
-                                                                      ["filesystem" "list" "--json"
-                                                                       (drive-cli/cli-path remote-prefix folder-path)])))))
+                  (let [request ["filesystem" "list" "--json" (drive-cli/cli-path remote-prefix folder-path)]]
+                    (drive-cli/listing (json/read-str (:out (run-drive! settings run-command! request))))))
    :ensure-folders! (fn [folder-path] (ensure-folders! settings run-command! folder-path))
    :remote-metadata! (fn [remote-path]
                        (let [cli-path (drive-cli/cli-path remote-prefix remote-path)]

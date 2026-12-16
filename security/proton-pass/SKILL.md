@@ -51,11 +51,11 @@ clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :i
 Steps are `:identifier` (username, falling back to email), `:password` and `:one-time-code` (the login's current TOTP code). `:purpose` is required (at most 200 characters). The command:
 
 1. chooses the open tab whose origin equals `:page-origin`;
-2. refuses with `:origin-mismatch` unless that page shares an exact origin with one of the item's URLs (default ports are implicit);
+2. refuses with `:origin-mismatch` unless that page shares an exact origin with one of the item's URLs (default ports are implicit), reading the page URL from the browser's frame tree rather than from page scripts;
 3. refuses with `:field-not-found` before reading any secret when the selector matches nothing;
 4. reads the secret with a specific `PROTON_PASS_AGENT_REASON`;
-5. refuses with `:credential-missing` when the item has no value for the step;
-6. inserts the secret with one page function bound to the current document object: it re-checks that document's origin, finds the field, confirms the field took focus (`:focus-failed` otherwise) and inserts the text in a single task, so a navigation can neither interleave nor redirect the secret (a replaced document voids the handle and the call fails).
+5. refuses with `:credential-missing` when the item has no value for the step (an empty or absent value; a password made of spaces is a real value and is filled unchanged);
+6. inserts the secret from a fresh isolated world (`Page.createIsolatedWorld`), which shares the DOM but not the page's JavaScript, so page scripts cannot replace the built-ins the check relies on. One function on that world's handle to the current document re-checks the origin, finds the field, confirms the field took focus (`:focus-failed` otherwise) and inserts the text in a single task. The secret enters only the isolated world, and only reaches the field after the check passes. A navigation can neither interleave nor redirect it: a replaced document destroys the world and the call fails.
 
 Submit with a coordinate click and verify navigation yourself. A CAPTCHA or human verification is the user's to solve.
 

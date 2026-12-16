@@ -12,15 +12,22 @@
    :password "Fill the password"
    :one-time-code "Fill the one-time code"})
 
-(defn- page-url!
-  "Read the current page URL through the DevTools connection."
+(def ^:private isolated-world-name "proton-pass-fill")
+
+(defn- main-frame!
+  "Read the main frame's id and URL from the browser, not from page scripts."
   [cdp!]
-  (get-in (cdp! "Runtime.evaluate" {:expression "location.href" :returnByValue true}) [:result :value]))
+  (get-in (cdp! "Page.getFrameTree" {}) [:frameTree :frame]))
+
+(defn- page-url!
+  "Read the current page URL as the browser reports it."
+  [cdp!]
+  (:url (main-frame! cdp!)))
 
 (defn- field-node!
   "Find the node id of the first element matching a CSS selector, refusing absent fields."
   [cdp! selector]
-  (let [root (get-in (cdp! "DOM.getDocument" {:depth 0}) [:root :nodeId])
+  (let [root (get-in (cdp! "DOM.getDocument" {}) [:root :nodeId])
         node (:nodeId (cdp! "DOM.querySelector" {:nodeId root :selector selector}))]
     (when-not (pos? (or node 0))
       (throw (ex-info "Sign-in field not found" {:reason :field-not-found :selector selector})))
@@ -38,7 +45,7 @@
                     username))))
 
 (def ^:private insert-into-document
-  "Page function run on one document object: check its origin, then insert into the field."
+  "Isolated-world function on one document object: check its origin, then insert into the field."
   (str "function (origins, selector, secret) {"
        "  if (!origins.includes(this.location.origin)) {"
        "    return {status: 'origin-mismatch', origin: this.location.origin}; }"
@@ -56,10 +63,17 @@
       (throw (ex-info "The page origin does not match the login item"
                       {:reason :origin-mismatch :page-origin (access/origin-label page-url)})))))
 
+(defn- isolated-document!
+  "Get the current document through a fresh isolated world that page scripts cannot alter."
+  [cdp!]
+  (let [context-id (:executionContextId (cdp! "Page.createIsolatedWorld"
+                                              {:frameId (:id (main-frame! cdp!)) :worldName isolated-world-name}))]
+    (get-in (cdp! "Runtime.evaluate" {:expression "document" :contextId context-id}) [:result :objectId])))
+
 (defn- insert-secret!
-  "Check the origin and insert the secret in one page task bound to the current document."
+  "Check origin, then insert the secret in one isolated-world task on the current document."
   [cdp! urls selector secret]
-  (let [document-id (get-in (cdp! "Runtime.evaluate" {:expression "document"}) [:result :objectId])
+  (let [document-id (isolated-document! cdp!)
         {:keys [status origin]} (get-in (cdp! "Runtime.callFunctionOn"
                                               {:objectId document-id
                                                :functionDeclaration insert-into-document
@@ -80,7 +94,7 @@
   "Read the step's secret, refusing when the login item has no value for it."
   [credentials item step purpose]
   (let [secret (step-secret! credentials item step (str (step-labels step) ": " purpose))]
-    (when (str/blank? secret)
+    (when (or (nil? secret) (= "" secret))
       (throw (ex-info "The login item has no value for this sign-in step" {:reason :credential-missing :step step})))
     secret))
 

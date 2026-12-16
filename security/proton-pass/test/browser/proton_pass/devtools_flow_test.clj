@@ -64,7 +64,8 @@
   [cdp!]
   (loop [attempts 100]
     (let [loaded? (get-in (cdp! "Runtime.evaluate"
-                                {:expression "document.readyState === 'complete' && !!document.querySelector('#password')"
+                                {:expression (str "document.readyState === 'complete'"
+                                                  " && !!document.querySelector('#password')")
                                  :returnByValue true})
                           [:result :value])]
       (cond

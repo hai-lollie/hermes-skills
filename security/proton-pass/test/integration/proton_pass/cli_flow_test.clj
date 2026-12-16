@@ -36,9 +36,11 @@
   (fn [method params]
     (swap! typed conj method)
     (case method
-      "Runtime.evaluate" (if (= "document" (:expression params))
+      "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url "https://account.proton.me/login"}}}
+      "Page.createIsolatedWorld" {:executionContextId 100}
+      "Runtime.evaluate" (if (= 100 (:contextId params))
                            {:result {:objectId "document-0"}}
-                           {:result {:value "https://account.proton.me/login"}})
+                           (throw (ex-info "Only the isolated world may touch the document" {:params params})))
       "DOM.getDocument" {:root {:nodeId 1}}
       "DOM.querySelector" {:nodeId 7}
       "Runtime.callFunctionOn" {:result {:value {:status "filled"}}})))

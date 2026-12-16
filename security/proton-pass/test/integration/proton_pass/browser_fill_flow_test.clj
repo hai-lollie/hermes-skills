@@ -23,7 +23,7 @@
     (str (.getScheme uri) "://" (.getHost uri))))
 
 (defn- fake-page!
-  "Build a fake DevTools page whose document can navigate; insertions land in `inserted`."
+  "Build a fake DevTools page with an isolated world and navigation; insertions land in `inserted`."
   [{:keys [url fields navigate-after-secret-read navigate-after-document-handle]} reads inserted]
   (let [current-url (atom url)
         document-version (atom 0)]
@@ -31,13 +31,16 @@
       (when (and navigate-after-secret-read (some #(#{:field :one-time-code} (first %)) @reads))
         (reset! current-url navigate-after-secret-read))
       (case method
-        "Runtime.evaluate" (if (= "document" (:expression params))
+        "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url @current-url}}}
+        "Page.createIsolatedWorld" {:executionContextId (+ 100 @document-version)}
+        "Runtime.evaluate" (if (and (= "document" (:expression params))
+                                    (= (+ 100 @document-version) (:contextId params)))
                              (let [handle (str "document-" @document-version)]
                                (when navigate-after-document-handle
                                  (reset! current-url navigate-after-document-handle)
                                  (swap! document-version inc))
                                {:result {:objectId handle}})
-                             {:result {:value @current-url}})
+                             (throw (ex-info "Only the isolated world may touch the document" {:params params})))
         "DOM.getDocument" {:root {:nodeId 1}}
         "DOM.querySelector" {:nodeId (if (contains? fields (:selector params)) 7 0)}
         "Runtime.callFunctionOn"
@@ -133,9 +136,10 @@
 (defflow missing-purpose-is-refused-before-any-read-flow
   (flow/flow "a fill without a purpose never reaches Proton Pass"
              [reads (flow/invoke #(atom []))
-              refusal (flow/invoke #(try (browser-fill/fill-sign-in! (fake-credentials reads)
-                                                                     (fake-page! sign-in-page reads (atom []))
-                                                                     {:item login-item :step :password :selector "#password"})
+              refusal (flow/invoke #(try (browser-fill/fill-sign-in!
+                                          (fake-credentials reads)
+                                          (fake-page! sign-in-page reads (atom []))
+                                          {:item login-item :step :password :selector "#password"})
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:refusal {:reason :missing-access-reason} :reads []}
                      {:refusal refusal :reads @reads})))
@@ -167,3 +171,29 @@
                                            :purpose "Proton Drive browser fallback"})
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:reason :focus-failed :selector "#password"} refusal)))
+
+(defflow whitespace-password-is-inserted-unchanged-flow
+  (flow/flow "a password made of spaces is a real value, not a missing one"
+             [reads (flow/invoke #(atom []))
+              inserted (flow/invoke #(atom []))
+              outcome (flow/invoke #(browser-fill/fill-sign-in!
+                                     (->FakeCredentials {"password" "   "} ["https://account.proton.me/"] nil reads)
+                                     (fake-page! sign-in-page reads inserted)
+                                     {:item login-item :step :password :selector "#password"
+                                      :purpose "Proton Drive browser fallback"}))]
+             (match? {:outcome {:filled :password} :inserted [["#password" "   "]]}
+                     {:outcome outcome :inserted @inserted})))
+
+(defflow field-lookup-without-a-node-is-refused-before-reading-secrets-flow
+  (flow/flow "a DevTools lookup that returns no node id counts as a missing field"
+             [reads (flow/invoke #(atom []))
+              refusal (flow/invoke #(try (browser-fill/fill-sign-in!
+                                          (fake-credentials reads)
+                                          (let [page (fake-page! sign-in-page reads (atom []))]
+                                            (fn [method params]
+                                              (if (= "DOM.querySelector" method) {} (page method params))))
+                                          {:item login-item :step :password :selector "#password"
+                                           :purpose "Proton Drive browser fallback"})
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :field-not-found} :reads [[:urls string?]]}
+                     {:refusal refusal :reads @reads})))

@@ -137,10 +137,12 @@
              [calls (flow/invoke #(atom []))
               credentials (flow/return
                            (pass-cli/pass-cli settings
-                                              {:run-command! (active-runner! calls
-                                                                             (constantly {:exit 1 :out ""
-                                                                                          :err (fixture "field-missing.txt")}))}))
-              value (flow/invoke #(pass-cli/field! credentials {:vault "Agent Vault" :item "Example Login" :field "username"}
+                                              {:run-command! (active-runner!
+                                                              calls
+                                                              (constantly {:exit 1 :out ""
+                                                                           :err (fixture "field-missing.txt")}))}))
+              value (flow/invoke #(pass-cli/field! credentials
+                                                   {:vault "Agent Vault" :item "Example Login" :field "username"}
                                                    "Fill the sign-in identifier: Proton Drive browser fallback"))]
              (match? {:value nil
                       :commands [["info"] ["item" "view" "--vault-name" "Agent Vault" "--item-title" "Example Login"
@@ -160,7 +162,8 @@
                                                                            {:exit 1 :out "" :err "Error: not logged in"}
                                                                            {:exit 0 :out (fixture "info.json") :err ""})
                                                                   ("logout" "login") {:exit 0 :out "" :err ""}
-                                                                  "item" {:exit 1 :out "" :err "Error: session expired"})))
+                                                                  "item" {:exit 1 :out ""
+                                                                          :err "Error: session expired"})))
                                                :read-secret! (constantly "pst_synthetic::key")}))
               refusal (flow/invoke #(try (pass-cli/field! credentials
                                                           {:vault "Agent Vault" :item "Example Login" :field "password"}
@@ -211,10 +214,11 @@
              [calls (flow/invoke #(atom []))
               credentials (flow/return
                            (pass-cli/pass-cli settings
-                                              {:run-command! (active-runner! calls
-                                                                             (constantly {:exit 0
-                                                                                          :out (fixture "item-view.json")
-                                                                                          :err ""}))}))
+                                              {:run-command! (active-runner!
+                                                              calls
+                                                              (constantly {:exit 0
+                                                                           :out (fixture "item-view.json")
+                                                                           :err ""}))}))
               urls (flow/invoke #(pass-cli/login-urls! credentials {:vault "Agent Vault" :item "Example Login"}
                                                        "Check the sign-in page origin before filling"))]
              (match? {:urls ["https://account.proton.me" "https://proton.com"]

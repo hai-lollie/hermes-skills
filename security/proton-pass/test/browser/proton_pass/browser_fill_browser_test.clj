@@ -17,7 +17,10 @@
 (def ^:private pages
   {"/login" "<!doctype html><form><input id=\"username\"><input id=\"password\" type=\"password\"></form>"
    "/disabled" (str "<!doctype html><form><input id=\"username\" autofocus>"
-                    "<input id=\"password\" type=\"password\" disabled></form>")})
+                    "<input id=\"password\" type=\"password\" disabled></form>")
+   "/tampered" (str "<!doctype html><script>Array.prototype.includes = function () { return true; };"
+                    "String.prototype.startsWith = function () { return true; };</script>"
+                    "<form><input id=\"username\"><input id=\"password\" type=\"password\"></form>")})
 
 (defrecord ItemCredentials [urls on-secret-read]
   pass-cli/Credentials
@@ -160,7 +163,18 @@
              [fixture (flow/get-state identity)
               attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
                                                   [(str (:item-origin fixture) "/login")]
-                                                  (fn [cdp!] (open-page! cdp! (str (:other-origin fixture) "/login")))))]
+                                                  (fn [cdp!]
+                                                    (open-page! cdp! (str (:other-origin fixture) "/login")))))]
+             (match? {:outcome {:refusal #(contains? #{:origin-mismatch :devtools-error} %)} :fields ["" ""]} attempt)))
+
+(defflow real-browser-tampered-page-cannot-fake-the-origin-check-flow
+  {:init sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "a foreign page that overrides built-ins and takes over during the read receives nothing"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
+                                                  [(str (:item-origin fixture) "/login")]
+                                                  (fn [cdp!]
+                                                    (open-page! cdp! (str (:other-origin fixture) "/tampered")))))]
              (match? {:outcome {:refusal #(contains? #{:origin-mismatch :devtools-error} %)} :fields ["" ""]} attempt)))
 
 (defflow real-browser-disabled-field-sends-nothing-elsewhere-flow

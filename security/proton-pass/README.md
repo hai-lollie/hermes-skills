@@ -42,6 +42,18 @@ pass insert -f hermes/proton-pass-pat
 clojure -X:run :command :status
 ```
 
+## Limit what the token can reach
+
+The skill reads whatever vault and item a call names; it does not restrict vaults itself. What the agent can reach is decided by the access token you create in Proton Pass, so keep it small:
+
+- Put only the logins the agent needs in a dedicated vault (for example `Agent Vault`), and create the token for that vault alone. A token granted every vault lets any caller of the skill read every login.
+- Set an expiration on the token and rotate it; you can revoke it at any time in Proton Pass.
+- Tokens are read-only: the agent cannot create or edit items.
+- Every read is logged in Proton Pass with the reason the skill sends (`:purpose`), so review that log now and then.
+- Check what the token can see with `clojure -X:run :command :discover`, which lists vault names only.
+
+See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tokens) for how tokens, vault sharing and audit logs work.
+
 ## Configure
 
 `config.edn`:

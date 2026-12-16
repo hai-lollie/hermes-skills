@@ -50,6 +50,27 @@
                  :body "I see your point."}
                 (mail/normalize-message provider envelope message own-addresses)))))
 
+(deftest envelope-rfc-message-id-is-used-when-payload-omits-it-test
+  (doseq [envelope-key [:messageId :message-id]]
+    (let [normalized (mail/normalize-message
+                      provider
+                      {:id "envelope-rfc" envelope-key "<envelope-only@example.invalid>"
+                       :date "2026-12-02T12:00:00Z"}
+                      {:from {:email "friend@example.invalid"} :body "Could you review this?"}
+                      ["owner@example.invalid"])]
+      (is (= "<envelope-only@example.invalid>" (:message-id normalized))
+          (str envelope-key)))))
+
+(deftest blank-payload-rfc-id-falls-back-to-envelope-test
+  (doseq [payload-id ["" "   "]]
+    (let [normalized (mail/normalize-message
+                      provider
+                      {:id "envelope-rfc" :message-id "<envelope@example.invalid>"
+                       :date "2026-12-02T12:00:00Z"}
+                      {:messageId payload-id :from {:email "friend@example.invalid"}}
+                      ["owner@example.invalid"])]
+      (is (= "<envelope@example.invalid>" (:message-id normalized)) (pr-str payload-id)))))
+
 (deftest blank-sender-is-unknown-rather-than-incoming-test
   (let [normalized (mail/normalize-message provider {:id "one"}
                                            {:from {:name "Unknown" :email "  "}}

@@ -22,14 +22,29 @@
   (expand-runtime-path path {"HERMES_HOME" (System/getenv "HERMES_HOME")
                              "HOME" (System/getenv "HOME")}))
 
+(def ^:private positive-integer-settings
+  [:backfill-chunk-size :incremental-overlap-days])
+
+(defn- validate-positive-integers!
+  "Require configured backfill counts to be positive integers."
+  [settings]
+  (doseq [setting positive-integer-settings
+          :when (contains? settings setting)]
+    (when-not (pos-int? (get settings setting))
+      (throw (ex-info (str setting " must be a positive integer")
+                      {:setting setting :value (get settings setting)})))))
+
 (defn load-config!
   "Read config.edn and resolve its runtime paths."
   [path]
   (let [settings (edn/read-string (slurp path))]
+    (validate-positive-integers! settings)
     (reduce (fn [expanded setting]
-              (update expanded setting expand-runtime-path!))
+              (if (contains? expanded setting)
+                (update expanded setting expand-runtime-path!)
+                expanded))
             settings
-            [:messages-dir :state-file])))
+            [:messages-dir :state-file :backfill-file])))
 
 (defn load-locales!
   "Read every locale rule map declared by the supplied configuration."

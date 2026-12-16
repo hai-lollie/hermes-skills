@@ -1,7 +1,7 @@
 {:locale "pt-BR"
  :question-patterns ["(?iuU)\\?"]
- :direct-request-patterns ["(?iuU)\\b(?:pode|poderia|por favor|me avise|quando|qual|por que|como)\\b"]
+ :direct-request-patterns ["(?iuU)\\b(?:pode|poderia|poderiam|por favor|por gentileza|me avise|quando|qual|por que|como|preciso|gostaria de|fico no aguardo|alguma novidade|tem previsão|aguardo (?:retorno|resposta))\\b"]
  :automated-sender-patterns ["(?iuU)(?:no-?reply|donotreply|mailer-daemon|newsletter|notifica(?:ções|cao|ção)|(?:^|[._-])bot(?:[._-]|@))"]
- :automated-content-patterns ["(?iuU)\\b(?:descadastrar|e-?mail automático|não responda|não responder)\\b"]
- :language-patterns ["(?iuU)\\b(?:olá|oi|obrigad[oa]|por favor|pode|poderia|sim|não)\\b"]
- :transactional-subject-patterns ["(?iuU)\\b(?:confirmação de pagamento|recibo|nota fiscal|confirmação de pedido|seu pedido|atualização de pedido|confirmação de envio|alerta de segurança|chave de acesso|saiu para entrega)\\b"]}
+ :automated-content-patterns ["(?iuU)\\b(?:descadastrar|e-?mail automático|não responda|não responder|queremos te ouvir|deixe sua avaliação|nos conte o que você achou|como foi sua experiência)\\b"]
+ :language-patterns ["(?iuU)\\b(?:olá|oi|obrigad[oa]|por favor|por gentileza|pode|poderia|poderiam|sim|não|preciso|gostaria|quando|qual|por que|como|fico no aguardo|alguma novidade|previsão|retorno|resposta)\\b"]
+ :transactional-subject-patterns ["(?iuU)\\b(?:confirmação de pagamento|recibo|nota fiscal|confirmação de pedido|seu pedido|atualização de pedido|confirmação de envio|alerta de segurança|chave de acesso|saiu para entrega|pedido\\s+(?:#?\\d+\\s+)?(?:confirmado|aprovado)|c[óo]digo\\s+de\\s+(?:login|acesso|verifica[çc][aã]o)|novo dispositivo|queremos te ouvir|deixe sua avaliação)\\b"]}

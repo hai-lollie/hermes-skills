@@ -22,22 +22,43 @@
                     (.minus reference-instant (Duration/ofDays unanswered-after-days)))
          (not (.isAfter message-instant reference-instant)))))
 
+(defn- latest-content-document
+  "Parse a message and remove quoted or non-content HTML blocks."
+  [body]
+  (let [document (Jsoup/parse (or body ""))]
+    (.. document (select "script, style, blockquote") (remove))
+    document))
+
+(defn- searchable-text
+  "Return latest visible text without URL query strings."
+  [body]
+  (-> (.text (latest-content-document body))
+      (str/replace #"(?iu)https?://\S+" "")))
+
+(defn- explicit-request?
+  "Return true when latest content contains an explicit request phrase."
+  [locales body]
+  (let [visible-text (searchable-text body)]
+    (some (fn [{:keys [direct-request-patterns]}]
+            (some #(re-find (re-pattern %) visible-text) direct-request-patterns))
+          locales)))
+
 (defn- direct-request?
   "Return true when visible text contains a direct request or question."
   [locales body]
-  (let [visible-text (.text (Jsoup/parse (or body "")))]
-    (some (fn [{:keys [question-patterns direct-request-patterns]}]
-            (some #(re-find (re-pattern %) visible-text)
-                  (concat question-patterns direct-request-patterns)))
-          locales)))
+  (or (explicit-request? locales body)
+      (let [visible-text (searchable-text body)]
+        (some (fn [{:keys [question-patterns]}]
+                (some #(re-find (re-pattern %) visible-text) question-patterns))
+              locales))))
 
 (defn- automated?
   "Exclude automated senders, newsletters, and transactional messages."
   [locales {:keys [from body headers subject]}]
   (let [sender (get-in from [:email])
-        visible-text (.text (Jsoup/parse (or body "")))
+        visible-text (searchable-text body)
         auto-submitted (some-> (get headers "auto-submitted") str str/trim str/lower-case)]
-    (or (contains? headers "list-unsubscribe")
+    (or (some-> (get headers "list-unsubscribe") str str/trim not-empty)
         (and auto-submitted (not= "no" auto-submitted))
         (some (fn [{:keys [automated-sender-patterns automated-content-patterns
                            transactional-subject-patterns]}]
@@ -77,17 +98,37 @@
       str/trim
       str/lower-case))
 
+(defn- greeting-line?
+  "Return true for a greeting-only line without a substantive request."
+  [line]
+  (boolean
+   (or (re-find #"(?iu)^\s*(?:(?:olá|oi|hello|hi|dear|bom dia|boa tarde|boa noite)\s*[,!-]?\s*(?:[\p{L}\p{M}]+)?\s*[.!?]?|tudo bem\??|how are you\??|espero que (?:você )?esteja bem|espero que vocês estejam bem|i hope you are well|i hope this email finds you well)\s*[.!?]?\s*$"
+                (str line))
+       (re-find #"(?iu)^\s*como (?:você está|vocês estão)\s*[.!?]?\s*$" (str line)))))
+
+(defn- block-separated-text
+  "Insert line boundaries around visible blocks before extracting whole text."
+  [document]
+  (doseq [element (.select document "p, li, div")]
+    (.before element "\n")
+    (.after element "\n"))
+  (.wholeText document))
+
 (defn- visible-summary
   "Select a direct request or the first visible sentence, up to 240 chars."
   [locales body]
-  (let [lines (remove #(str/starts-with? (str/trim %) ">")
-                      (str/split-lines (mail/redact-email-addresses
-                                        (.wholeText (Jsoup/parse (or body ""))))))
+  (let [document (latest-content-document body)
+        raw-lines (str/split-lines (block-separated-text document))
+        lines (->> raw-lines
+                   (map mail/redact-email-addresses)
+                   (remove #(str/starts-with? (str/trim %) ">"))
+                   (remove #(and (greeting-line? %) (not (explicit-request? locales %)))))
         sentences (->> lines
                        (mapcat #(re-seq #"[^.!?]+[.!?]?" %))
                        (map #(-> % (str/replace #"\s+" " ") str/trim))
                        (remove str/blank?))
-        summary (or (some #(when (direct-request? locales %) %) sentences)
+        summary (or (some #(when (and (explicit-request? locales %) (not (greeting-line? %))) %) sentences)
+                    (some #(when (and (direct-request? locales %) (not (greeting-line? %))) %) sentences)
                     (first sentences)
                     "")]
     (if (> (count summary) 240)
@@ -201,7 +242,7 @@
 (defn- best-locale
   "Choose the locale with the strongest visible language evidence."
   [locales body]
-  (let [visible-text (.text (Jsoup/parse (or body "")))
+  (let [visible-text (searchable-text body)
         score (fn [locale-rules]
                 (reduce + 0
                         (map (fn [pattern]

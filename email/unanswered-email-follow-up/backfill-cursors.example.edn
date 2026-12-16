@@ -1,0 +1,10 @@
+{:version 1
+ :fingerprint "synthetic-fingerprint"
+ :collection-id "backfill-synthetic-fingerprint"
+ :cursors {[:proton "All Mail"]
+           {:phase :backfill
+            :complete? false
+            :processed-count 200
+            :last-message-id "<synthetic-message@example.invalid>"
+            :last-sent-at "2020-01-02T00:00:00Z"
+            :updated-at "2026-12-15T23:00:00Z"}}}

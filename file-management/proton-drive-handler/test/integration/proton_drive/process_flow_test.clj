@@ -119,7 +119,7 @@
                                                        (catch clojure.lang.ExceptionInfo e (ex-data e)))]
                                       {:refusal refusal
                                        :bounded? (< (/ (- (System/nanoTime) started) 1e6) 5000)}))]
-             (match? {:refusal {:reason :cleanup-failed} :bounded? true} outcome)))
+             (match? {:refusal {:reason :cleanup-failed :process-group pos-int?} :bounded? true} outcome)))
 
 (defflow completed-command-leaves-no-process-behind-flow
   {:init #(child-recording-script! "sleep 30 >/dev/null 2>&1 & echo $! > PIDFILE; echo done")
@@ -143,7 +143,7 @@
                                                        (catch clojure.lang.ExceptionInfo e (ex-data e)))]
                                       {:refusal refusal
                                        :elapsed-ms (/ (- (System/nanoTime) started) 1e6)}))]
-             (match? {:refusal {:reason :cleanup-failed} :elapsed-ms #(< % 2800)} outcome)))
+             (match? {:refusal {:reason :cleanup-failed :process-group pos-int?} :elapsed-ms #(< % 2800)} outcome)))
 
 (defflow missing-cleanup-tools-are-reported-as-cleanup-failure-flow
   {:init #(child-recording-script! "sleep 30 & echo $! > PIDFILE; wait")
@@ -158,4 +158,4 @@
                                                        (catch clojure.lang.ExceptionInfo e (ex-data e)))]
                                       {:refusal refusal
                                        :elapsed-ms (/ (- (System/nanoTime) started) 1e6)}))]
-             (match? {:refusal {:reason :cleanup-failed} :elapsed-ms #(< % 2800)} outcome)))
+             (match? {:refusal {:reason :cleanup-failed :process-group pos-int?} :elapsed-ms #(< % 2800)} outcome)))

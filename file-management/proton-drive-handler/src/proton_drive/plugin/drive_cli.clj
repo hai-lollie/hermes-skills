@@ -35,9 +35,10 @@
         (remove-workspace! workspace)
         outcome)
       (catch Exception failure
-        (when-not (= :cleanup-failed (:reason (ex-data failure)))
-          (remove-workspace! workspace))
-        (throw failure)))))
+        (if (= :cleanup-failed (:reason (ex-data failure)))
+          (throw (ex-info (ex-message failure) (assoc (ex-data failure) :workspace workspace) failure))
+          (do (remove-workspace! workspace)
+              (throw failure)))))))
 
 (defn- run-drive!
   "Run one Drive CLI command, refusing when the CLI is missing or signed out."

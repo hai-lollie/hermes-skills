@@ -158,10 +158,12 @@
                                                     (assoc cli-settings :override false :staging-dir staging-dir)
                                                     (refusing-runner drive "upload" reason))
                                            refusal (try ((:store! effects) local-path "Invoices/invoice.pdf")
-                                                        (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))]]
-                                 [reason {:refusal refusal :left (count (transfer-workspaces staging-dir))}])))]
-             (match? {:cleanup-failed {:refusal :cleanup-failed :left 1}
-                      :command-timed-out {:refusal :command-timed-out :left 0}}
+                                                        (catch clojure.lang.ExceptionInfo e (ex-data e)))]]
+                                 [reason {:refusal (:reason refusal)
+                                          :kept (some-> (:workspace refusal) java.io.File. .isDirectory)
+                                          :left (count (transfer-workspaces staging-dir))}])))]
+             (match? {:cleanup-failed {:refusal :cleanup-failed :kept true :left 1}
+                      :command-timed-out {:refusal :command-timed-out :kept nil :left 0}}
                      outcomes)))
 
 (defflow existing-file-is-ignored-without-uploading-flow

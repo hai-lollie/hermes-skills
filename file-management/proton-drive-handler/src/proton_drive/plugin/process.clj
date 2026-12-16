@@ -51,7 +51,8 @@
         stopped? (stop-process-group! running kill-command group-alive?!)]
     (cond
       (not stopped?) (throw (ex-info "The command's processes could not be confirmed stopped"
-                                     {:reason :cleanup-failed :timeout-ms timeout-ms}))
+                                     {:reason :cleanup-failed :timeout-ms timeout-ms
+                                      :process-group (.pid ^Process (:proc running))}))
       (= ::timed-out finished) (throw (ex-info "Command timed out" {:reason :command-timed-out :timeout-ms timeout-ms}))
       :else (select-keys finished [:exit :out :err]))))
 

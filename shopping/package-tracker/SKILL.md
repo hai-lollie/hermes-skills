@@ -12,7 +12,7 @@ Read shipping email from injected providers, keep durable shipment state, and se
 - Mail access is read-only. Never mark seen, move, delete, flag or answer messages.
 - Do not print message bodies or recipient addresses in chat, cron reports or logs.
 - Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`.
-- Only extract fields supported by message text. Omit unknown dates, codes and carriers.
+- Only extract fields supported by message text. Omit unknown product names, dates, codes and carriers.
 - Treat future expectations and marketplace progress labels as non-events: "await the delivery attempt" is not a failed delivery, "will be shipped" is not a shipment, and an upcoming "Saiu para entrega Entregue" timeline is not out for delivery or delivered. Require a separate actual status sentence for the event.
 - Do not turn an estimated-delivery phrase in a marketing newsletter into a shipment unless the same message also contains a shipping status or tracking code.
 - Require order or parcel context in the same sentence as a delivery-status phrase. Status words alone also describe software releases and automated receipts, so they are not shipment evidence.
@@ -133,7 +133,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 
 Use test-first changes. Unit tests live in `test/unit`; provider, filesystem, architecture and real-fixture tests live in `test/integration`. See [command.md](command.md) for test, lint and mutation commands. Follow `references/fixtures.md` when collecting or refreshing real-mail fixtures.
 
-For locale-status changes, include the surrounding receipt or footer text that made the phrase ambiguous, a genuine shipping positive control and an assertion on the final Pulse text. Extraction-only tests miss misleading merchant labels, while a narrowed pattern without a positive control can suppress real courier updates.
+For locale-status or product-extraction changes, include the surrounding receipt or footer text that made the phrase ambiguous, a genuine shipping positive control and an assertion on the final Pulse text. Extraction-only tests miss misleading merchant labels, while a narrowed pattern without a positive control can suppress real courier updates. Include a long product name to prove that truncation cannot hide the exception, order or tracking code.
 
 Architecture tests enforce short one-line docstrings, plugin placement and transitive `!` naming. Inspect every mutation survivor rather than weakening assertions to hide it.
 

@@ -18,10 +18,12 @@
                         messages)]
     (is (= 11 (count shipments)))
     (is (match? [{:merchant "Amazon.com.br"
+                  :product-name "Livro de exemplo"
                   :order-id "702-0000000-0000000"
                   :status :shipped
                   :estimated-delivery "2026-12-08"}
                  {:merchant "Amazon.com"
+                  :product-name "Books"
                   :order-id "112-0000000-0000000"
                   :status :shipped
                   :estimated-delivery "2026-12-15"}

@@ -62,6 +62,12 @@
   (some #(first-capture (re-pattern %) text)
         (locale-patterns locales :carrier-patterns)))
 
+(defn- product-name
+  "Extract a shipment product name from a localized subject or order summary."
+  [locales text]
+  (some #(first-capture (re-pattern %) text)
+        (locale-patterns locales :product-name-patterns)))
+
 (defn- delivery-status
   "Match the first delivery milestone declared with shipment context."
   [locales text]
@@ -142,6 +148,7 @@
     (when (or status parcel-code delivery-date)
       (assoc (select-keys message [:provider :mailbox :message-id :subject :sent-at])
              :merchant (merchant message)
+             :product-name (product-name locales text)
              :order-id (order-id locales text)
              :carrier carrier-name
              :tracking-code parcel-code

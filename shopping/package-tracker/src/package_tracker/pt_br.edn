@@ -5,12 +5,17 @@
                      "(?i)\\bpedido\\s+([A-Z][A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
  :carrier-patterns ["(?i)\\bTransporte via\\s*[:#]?\\s*([^\\r\\n]+)"
                     "(?i)\\bTransportadora\\b\\s*[:#]\\s*([^\\r\\n]+)"]
- :status-rules [{:status :delivery-attempt :patterns ["(?i)(?:não\\s+(?:foi\\s+)?entregue|carteiro\\s+não\\s+atendido)\\b"]}
+ :product-name-patterns ["(?im)^\\s*(?:Enviado|Tentativa de entrega|Possível problema de entrega|Problema na entrega)\\s*:(?!\\s*\\\"?Seu (?:pacote|pedido) foi enviad[oa]\\b)\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
+                         "(?im)^\\s*Resumo do pedido\\s*\\r?\\n(?!\\s*Esse email\\b)\\s*([^\\r\\n]+)"]
+ :status-rules [{:status :damaged-return :patterns ["(?i)\\bpacote\\b[^\\r\\n.]*\\bdanificad[oa]\\b[^\\r\\n.]*\\bdevolvid[oa]\\b"]}
+                {:status :recipient-unavailable :patterns ["(?i)carteiro\\s+não\\s+atendido\\b"]}
+                {:status :delivery-attempt :patterns ["(?i)não\\s+(?:foi\\s+)?entregue\\b"]}
                 {:status :delivered :patterns ["(?i)\\bentregue\\b(?!\\s+Chega\\b)"]}
                 {:status :delivery-attempt :patterns ["(?im)^\\s*tentativa de entrega\\b|não conseguimos entregar"]}
-                {:status :exception :patterns ["(?i)saiu para entrega\\s+ao\\s+remetente\\b"]}
+                {:status :return-to-sender :patterns ["(?i)saiu para entrega\\s+ao\\s+remetente\\b"]}
                 {:status :out-for-delivery :patterns ["(?i)(?:saiu para entrega(?!\\s+entregue\\b)|em rota de entrega)"]}
-                {:status :exception :patterns ["(?i)(?:problema na entrega|atraso)"]}
+                {:status :delayed :patterns ["(?i)\\b(?:atraso|atrasad[oa])\\b"]}
+                {:status :exception :patterns ["(?i)problema na entrega"]}
                 {:status :label-created :patterns ["(?i)etiqueta criada"]}
                 {:status :in-transit :patterns ["(?i)(?:em trânsito|a caminho)"]}
                 {:status :shipped :patterns ["(?i)(?:\\b(?:pedido|pacote|compra)\\b(?:(?!\\bnão\\s+foi\\s+enviad[oa]\\b)(?!\\be-?mail\\s+foi\\s+enviad[oa]\\b)[^\\r\\n]){0,50}\\bfoi enviad[oa]\\b|\\bpedido enviado\\b|\\bremessa\\b[^\\r\\n]{0,50}\\bfoi enviada\\b)"]}

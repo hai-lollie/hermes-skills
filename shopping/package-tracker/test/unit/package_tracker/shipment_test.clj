@@ -158,7 +158,9 @@
   (doseq [[sentence expected-status]
           [["Your package was delivered" :delivered]
            ["Saiu para entrega" :out-for-delivery]
-           ["Delivery exception: delayed" :exception]
+           ["Delivery exception: delayed" :delayed]
+           ["Entrega do pacote atrasada" :delayed]
+           ["Delivery exception: address problem" :exception]
            ["Shipping label created" :label-created]
            ["Seu pedido foi enviado" :shipped]
            ["Objeto entregue" :delivered]]]
@@ -183,16 +185,63 @@
                            "Pedido feito Enviado Saiu para entrega Entregue Chega em 23 dezembro "
                            "Pedido nº 701-0000000-0000001")}))))
 
-(deftest correios-return-to-sender-is-an-exception-test
+(deftest product-names-come-from-shipment-subjects-and-order-summaries-test
+  (doseq [[subject body expected-product]
+          [["Enviado: \"Produto Exemplo\""
+            "Seu pacote foi enviado"
+            "Produto Exemplo"]
+           ["Shipped 2 items: Example Books"
+            "Your package was shipped"
+            "Example Books"]
+           ["Possível problema de entrega: Produto Exemplo"
+            "Problema na entrega. O pacote foi danificado e será devolvido."
+            "Produto Exemplo"]
+           ["O seu pedido foi confirmado (n.º 10001)"
+            "Pedido n.º 10001\nResumo do pedido\nProduto Exemplo\nEsse email foi enviado automaticamente."
+            "Produto Exemplo"]]]
+    (is (match? {:product-name expected-product}
+                (shipment/shipment-from-message locales
+                                                {:provider :test
+                                                 :message-id expected-product
+                                                 :subject subject
+                                                 :body body}))
+        (str "product name in " (pr-str subject)))))
+
+(deftest shipping-status-and-footer-text-are-not-product-names-test
+  (doseq [[subject body]
+          [["Shipped: Your package was shipped"
+            "Your package was shipped"]
+           ["O seu pedido foi confirmado (n.º 10001)"
+            "Pedido n.º 10001\nResumo do pedido\nEsse email foi enviado automaticamente."]]]
+    (is (nil? (:product-name
+               (shipment/shipment-from-message locales
+                                               {:provider :test
+                                                :message-id subject
+                                                :subject subject
+                                                :body body})))
+        (pr-str subject))))
+
+(deftest damaged-parcels-returning-to-sender-have-a-specific-status-test
+  (doseq [sentence ["O pacote foi danificado e será devolvido"
+                    "The package was damaged and will be returned"]]
+    (is (= :damaged-return
+           (:status (shipment/shipment-from-message locales
+                                                    {:provider :test
+                                                     :message-id sentence
+                                                     :subject sentence
+                                                     :body sentence})))
+        (pr-str sentence))))
+
+(deftest correios-return-to-sender-has-a-specific-status-test
   (let [sentence "Pacote: Objeto saiu para entrega ao remetente"]
-    (is (= :exception
+    (is (= :return-to-sender
            (:status (shipment/shipment-from-message
                      locales
                      {:subject sentence :body sentence :message-id sentence}))))))
 
-(deftest correios-unanswered-delivery-is-a-delivery-attempt-test
+(deftest correios-unanswered-delivery-is-a-recipient-unavailable-test
   (let [sentence "Pacote: Objeto não entregue - carteiro não atendido"]
-    (is (= :delivery-attempt
+    (is (= :recipient-unavailable
            (:status (shipment/shipment-from-message
                      locales
                      {:subject sentence :body sentence :message-id sentence}))))))

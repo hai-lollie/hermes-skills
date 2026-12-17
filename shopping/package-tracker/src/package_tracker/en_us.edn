@@ -8,10 +8,16 @@
  :carrier-patterns ["(?i)Shipping method\\s*[:#]?\\s*([^\\r\\n]+)"
                     "(?i)Carrier\\s*[:#]?\\s*([^\\r\\n]+)"
                     "(?i)\\b(FedEx|Global-e)\\s+tracking number\\b"]
- :status-rules [{:status :delivered :patterns ["(?i)\\bdelivered\\b"]}
+ :product-name-patterns ["(?im)^\\s*(?:Shipped(?:\\s+\\d+\\s+items?)?|Delivery attempt|Possible delivery problem)\\s*:(?!\\s*\\\"?Your package was shipped\\b)\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
+                         "(?im)^\\s*Order summary\\s*\\r?\\n(?!\\s*This email\\b)\\s*([^\\r\\n]+)"]
+ :status-rules [{:status :damaged-return :patterns ["(?i)\\bpackage\\b[^\\r\\n.]*\\bdamaged\\b[^\\r\\n.]*\\breturned\\b"]}
+                {:status :recipient-unavailable :patterns ["(?i)recipient (?:was )?unavailable"]}
+                {:status :delivered :patterns ["(?i)\\bdelivered\\b"]}
                 {:status :delivery-attempt :patterns ["(?i)delivery attempt"]}
                 {:status :out-for-delivery :patterns ["(?i)out for delivery"]}
-                {:status :exception :patterns ["(?i)(?:delivery exception|\\bdelayed\\b)"]}
+                {:status :return-to-sender :patterns ["(?i)return(?:ing)? to sender"]}
+                {:status :delayed :patterns ["(?i)\\bdelayed\\b"]}
+                {:status :exception :patterns ["(?i)delivery exception"]}
                 {:status :label-created :patterns ["(?i)shipping label created"]}
                 {:status :in-transit :patterns ["(?i)(?:\\bin transit\\b|on its way|on the way)"]}
                 {:status :shipped :patterns ["(?i)(?:(?<!will be )\\bshipped\\b|being shipped)"]}

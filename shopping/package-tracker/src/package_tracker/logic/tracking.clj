@@ -4,12 +4,16 @@
             [tick.core :as t]))
 
 (def ^:private shipment-fields
-  [:merchant :order-id :carrier :tracking-code :status :estimated-delivery])
+  [:merchant :product-name :order-id :carrier :tracking-code :status :estimated-delivery])
 
 (def ^:private status-labels
   {:delivered "Delivered"
    :delivery-attempt "Delivery attempted"
+   :recipient-unavailable "Delivery attempted, recipient unavailable"
    :out-for-delivery "Out for delivery"
+   :damaged-return "Damaged, returning to sender"
+   :return-to-sender "Returning to sender"
+   :delayed "Delivery delayed"
    :exception "Delivery exception"
    :in-transit "In transit"
    :label-created "Shipping label created"
@@ -47,15 +51,35 @@
                           [existing incoming])]
     (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) earlier later)))
 
+(def ^:private pulse-product-name-limit 80)
+
+(def ^:private delivery-estimate-exclusions
+  #{:delivered :damaged-return :return-to-sender})
+
+(defn- pulse-product-name
+  "Keep a product name recognizable without crowding out tracking details."
+  [product-name]
+  (when product-name
+    (if (> (count product-name) pulse-product-name-limit)
+      (str (subs product-name 0 (dec pulse-product-name-limit)) "…")
+      product-name)))
+
+(defn- pending-delivery-date
+  "Return an estimate only while the current parcel can still arrive."
+  [{:keys [estimated-delivery status]}]
+  (when (and estimated-delivery (not (delivery-estimate-exclusions status)))
+    estimated-delivery))
+
 (defn- pulse-text
   "Shape one shipment into a Pulse reminder of at most 300 characters."
-  [{:keys [merchant order-id carrier tracking-code status estimated-delivery]}]
+  [{:keys [merchant product-name order-id carrier tracking-code status] :as parcel}]
   (let [parcel-owner (str (or merchant "Package") (when order-id (str " order " order-id)))
-        details [(get status-labels status "Tracking update")
+        details [(pulse-product-name product-name)
+                 (get status-labels status "Tracking update")
                  (when carrier (str "Carrier: " carrier))
                  (when tracking-code (str "Tracking: " tracking-code))
-                 (when (and estimated-delivery (not= :delivered status))
-                   (str "Estimated delivery: " estimated-delivery))]
+                 (when-let [delivery-date (pending-delivery-date parcel)]
+                   (str "Estimated delivery: " delivery-date))]
         message (str parcel-owner ": " (str/join ". " (remove nil? details)) ".")]
     (if (> (count message) 300)
       (str (subs message 0 299) "…")
@@ -64,12 +88,13 @@
 (defn- pulse-reminder
   "Build a pending Pulse reminder and its shipment fingerprint."
   [parcel-id parcel fingerprint scanned-at]
-  (cond-> {:shipment-id parcel-id
-           :fingerprint fingerprint
-           :what (pulse-text parcel)
-           :created-at scanned-at}
-    (and (:estimated-delivery parcel) (not= :delivered (:status parcel)))
-    (assoc :when (:estimated-delivery parcel))))
+  (let [reminder {:shipment-id parcel-id
+                  :fingerprint fingerprint
+                  :what (pulse-text parcel)
+                  :created-at scanned-at}]
+    (if-let [delivery-date (pending-delivery-date parcel)]
+      (assoc reminder :when delivery-date)
+      reminder)))
 
 (defn- historical-update?
   "Return true for old delivered or order-confirmation mail."

@@ -91,4 +91,7 @@
                  :message-id "<synthetic-reply@example.invalid>"
                  :subject "Re: Synthetic order 0001"
                  :from {:email "shop@example.invalid"}}
-                (message/canonical-message proton himalaya-envelope {:text "Body only."})))))
+                (message/canonical-message proton himalaya-envelope {:text "Body only."}))))
+  (testing "an empty sender list in the read falls back to the envelope sender"
+    (is (match? {:from {:email "shop@example.invalid"}}
+                (message/canonical-message proton himalaya-envelope {:from [] :text "Body only."})))))

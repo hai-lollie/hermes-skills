@@ -22,9 +22,13 @@
         headers))
 
 (defn- first-present
-  "The first value that is neither nil nor a blank string."
+  "The first value that is not nil, a blank string or an empty collection."
   [& values]
-  (some #(when-not (or (nil? %) (and (string? %) (str/blank? %))) %) values))
+  (some #(when-not (or (nil? %)
+                       (and (string? %) (str/blank? %))
+                       (and (coll? %) (empty? %)))
+           %)
+        values))
 
 (defn- instant?
   "True when the value reads as an ISO-8601 instant."

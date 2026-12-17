@@ -9,10 +9,11 @@
 
 (defn- provider-collection!
   "Collect one configured provider, isolating its failure as a search gap."
-  [reader provider-id {:keys [query-terms max-envelopes max-pages]}]
+  [reader provider-id {:keys [query-terms sort max-envelopes max-pages]}]
   (try
     (let [{:keys [descriptor provider]} (config/configured-provider reader provider-id)]
       (select-keys (mailbox/collect! provider descriptor {:query-terms query-terms
+                                                          :sort (or sort :newest-first)
                                                           :max-envelopes max-envelopes
                                                           :max-pages (or max-pages 100)})
                    [:messages :gaps]))

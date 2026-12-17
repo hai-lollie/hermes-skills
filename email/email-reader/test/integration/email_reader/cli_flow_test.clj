@@ -74,6 +74,17 @@
                       "message read --account proton --mailbox All Mail --json 7"]
                      (flow/invoke #(fake-mail/calls dir)))))
 
+(defflow collect-asks-for-the-requested-sort-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "collect passes :sort to the provider"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(stage-one-message! dir))
+              _ (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                          :provider :proton :query-terms ["subject:nfe"]
+                                                          :sort :oldest-first}))))]
+             (match? "envelope search --account proton --mailbox All Mail --page-size 50 --sort oldest-first --json -- subject:nfe"
+                     (flow/invoke #(first (fake-mail/calls dir))))))
+
 (defflow collect-names-a-bare-output-inside-staging-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a bare output name is written inside the private staging directory"

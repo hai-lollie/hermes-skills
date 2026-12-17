@@ -336,7 +336,7 @@
                                    (nil? (present (:next-page cursor))))
             cursor-for-advance (cond
                                  empty-end-restart empty-end-restart
-                                 (or token-rejected? anchor-lost?) (backfill/initial-cursor)
+                                 (or token-rejected? anchor-lost?) (backfill/restart-backfill cursor)
                                  blank-page-token? (dissoc cursor :next-page :page-complete?)
                                  :else cursor)
             zero-after-filter? (and capped?

@@ -44,6 +44,12 @@
         history-exhausted? (-> (assoc :phase :incremental :complete? true)
                                (dissoc :restarted-after-empty-end?))))))
 
+(defn restart-backfill
+  "Restart a backfill at page one, keeping whether it already restarted for an empty end."
+  [cursor]
+  (cond-> (initial-cursor)
+    (:restarted-after-empty-end? cursor) (assoc :restarted-after-empty-end? true)))
+
 (defn restart-after-empty-end
   "Restart a backfill at page one once; nil when it already restarted for an empty end."
   [cursor]

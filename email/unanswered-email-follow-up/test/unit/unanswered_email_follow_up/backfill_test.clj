@@ -247,6 +247,13 @@
     (is (= (assoc (backfill/initial-cursor) :restarted-after-empty-end? true) restarted))
     (is (nil? (backfill/restart-after-empty-end (assoc restarted :next-page "3" :page-complete? true))))))
 
+(deftest backfill-restart-keeps-only-the-empty-end-marker-test
+  (let [resumed (assoc (backfill/initial-cursor) :processed-count 4 :next-page "3" :page-complete? true
+                       :last-message-id "<four@example.invalid>")]
+    (is (= (backfill/initial-cursor) (backfill/restart-backfill resumed)))
+    (is (= (assoc (backfill/initial-cursor) :restarted-after-empty-end? true)
+           (backfill/restart-backfill (assoc resumed :restarted-after-empty-end? true))))))
+
 (deftest completed-backfill-forgets-its-empty-end-restart-test
   (let [restarted (backfill/restart-after-empty-end (backfill/initial-cursor))
         chunk [{:message-id "<one@example.invalid>" :sent-at "2020-01-01T00:00:00Z"}]]

@@ -1594,8 +1594,10 @@
    :search-command ["bb" "-e"
                     (str "(let [f (str " (pr-str (str workspace "/" (name provider-id) "-page-"))
                          " (first *command-line-args*) \".json\")] "
-                         "(if (.exists (java.io.File. f)) (println (slurp f)) "
-                         "(do (binding [*out* *err*] (println \"connection reset by peer\")) (System/exit 3))))")
+                         "(cond (.exists (java.io.File. f)) (println (slurp f)) "
+                         "(= \"refused\" (first *command-line-args*)) "
+                         "(do (binding [*out* *err*] (println \"invalid page token\")) (System/exit 4)) "
+                         ":else (do (binding [*out* *err*] (println \"connection reset by peer\")) (System/exit 3))))")
                     "{page}"]
    :read-command ["bb" "-e"
                   (str "(require '[clojure.data.json :as json]) (let [id (first *command-line-args*)] "
@@ -1873,3 +1875,30 @@
       (is (= {:complete? true :processed-count 2 :last-message-id "<two@example.invalid>"}
              (select-keys cursor [:complete? :processed-count :last-message-id :restarted-after-empty-end?])))
       (is (= [] errors)))))
+
+(deftest empty-end-restart-survives-refused-token-and-anchor-loss-resets-test
+  (let [{:keys [backfill-file provider-config] :as mailbox}
+        (empty-end-mailbox! "follow-up-empty-end-reset-test"
+                            {"1" {:envelopes (envelopes "one" "two") :nextPage "2"}
+                             "2" {:envelopes []}}
+                            2)
+        save-cursor! (fn [cursor]
+                       (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                                         :fingerprint (cli/provider-fingerprint provider-config)
+                                                         :cursors {[:archive "All Mail"] cursor}}))
+        restarted (assoc (backfill/initial-cursor) :restarted-after-empty-end? true)]
+    (save-cursor! (assoc restarted :processed-count 2 :next-page "refused" :page-complete? true))
+    (let [refused (backfill-run! mailbox)]
+      (is (= restarted (:cursor refused)))
+      (is (some #{"Provider page token failed; falling back to page one"} (:errors refused))))
+    (save-cursor! (assoc restarted :processed-count 1 :next-page "1" :page-complete? false
+                         :last-message-id "<gone@example.invalid>"))
+    (let [anchor-lost (backfill-run! mailbox)]
+      (is (= restarted (:cursor anchor-lost)))
+      (is (some #{"Backfill anchor missing; restarting at page one"} (:errors anchor-lost))))
+    (let [runs (vec (repeatedly 3 #(backfill-run! mailbox)))]
+      (is (= [{:next-page "2" :complete? false} {:next-page nil :complete? true}
+              {:next-page nil :complete? true}]
+             (mapv (fn [{:keys [cursor]}] {:next-page (:next-page cursor) :complete? (:complete? cursor)})
+                   runs)))
+      (is (not-any? #(some #{empty-end-note} (:errors %)) runs)))))

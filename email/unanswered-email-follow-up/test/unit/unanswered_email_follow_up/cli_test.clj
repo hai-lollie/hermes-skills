@@ -1734,7 +1734,8 @@
                                deletion-failure)]
     (is (= "Staged mail file kept after the command" (ex-message failure)))
     (is (identical? deletion-failure (ex-cause failure)))
-    (is (empty? (.getSuppressed failure)))))
+    (is (empty? (.getSuppressed failure)))
+    (is (.exists (java.io.File. staged-file)))))
 
 (deftest only-stage-owns-the-staged-file-test
   (let [{:keys [config-file staged-file]} (staged-mcp-collection! "follow-up-stage-ownership-test")]

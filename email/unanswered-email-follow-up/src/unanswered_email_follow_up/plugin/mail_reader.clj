@@ -2,7 +2,6 @@
   (:require [email-reader.plugin.config :as reader-config]
             [email-reader.plugin.mailbox :as mailbox]
             [email-reader.plugin.provider :as provider]
-            [email-reader.plugin.sweep :as sweep]
             [unanswered-email-follow-up.logic.mail :as mail]))
 
 (defn- pageable?
@@ -40,12 +39,12 @@
        :history-exhausted? false})))
 
 (defn staged-mail!
-  "Read one provider's staged MCP file through email-reader, which deletes the file."
+  "Read one provider's staged MCP file through email-reader, leaving the file to the caller."
   [{:keys [reader-config max-envelopes max-pages]} provider-id staged-file own-addresses]
-  (let [swept (sweep/read-providers! {:reader-config reader-config
-                                      :providers [provider-id]
-                                      :max-envelopes max-envelopes
-                                      :max-pages max-pages}
-                                     {:provider provider-id :staged-file staged-file})]
-    {:messages (mapv #(mail/follow-up-message % own-addresses) (:messages swept))
-     :errors (mapv mail/coverage-error (concat (:errors swept) (:coverage swept)))}))
+  (let [settings (assoc-in (reader-config/settings! reader-config)
+                           [:providers provider-id :staged-file] staged-file)
+        staged (mailbox-mail! (reader-config/configured-provider settings provider-id)
+                              {:query-terms [] :sort :newest-first
+                               :max-envelopes max-envelopes :max-pages max-pages}
+                              own-addresses)]
+    (select-keys staged [:messages :errors])))

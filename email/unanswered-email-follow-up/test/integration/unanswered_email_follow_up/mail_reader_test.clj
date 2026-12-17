@@ -107,7 +107,7 @@
            ((juxt :provider :phase :gap) (first (:errors collected)))))
     (is (false? (:history-exhausted? collected)))))
 
-(deftest staged-mcp-mail-is-read-through-the-reader-and-deleted-test
+(deftest staged-mcp-mail-is-read-through-the-reader-and-left-to-the-caller-test
   (let [mail (reader-mail {:assistant {:type :mcp :mailbox "All Mail"}})
         staged-file (str (.getParentFile (io/file (:reader-config mail))) "/assistant.staged.json")
         envelope (fn [id] {:id id :messageId (str "<" id "@example.invalid>")})
@@ -124,4 +124,4 @@
       (is (= [[:assistant :read :message-unreadable "missing"]]
              (mapv (juxt :provider :phase :gap :envelope-id) (:errors staged))))
       (is (not (str/includes? (pr-str (:errors staged)) "example.invalid")))
-      (is (false? (.exists (io/file staged-file)))))))
+      (is (.exists (io/file staged-file))))))

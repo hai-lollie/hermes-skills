@@ -278,3 +278,8 @@
                       (candidate (best-locale locales (:body latest)) latest)))))
           (sort-by sent-at)
           vec))))
+
+(defn read-thread-ids
+  "The thread identity each read message would give a candidate whose latest it is."
+  [messages]
+  (set (map thread-identity messages)))

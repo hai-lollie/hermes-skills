@@ -116,3 +116,44 @@
      :headers (normalized-headers headers)
      :flags (or (:flags message) (:flags envelope))
      :body (or (message-body message) "")}))
+
+(defn follow-up-message
+  "Project a canonical email-reader message onto the follow-up detector's contract."
+  [message own-addresses]
+  {:provider (:provider message)
+   :mailbox (:mailbox message)
+   :envelope-id (:envelope-id message)
+   :message-id (:message-id message)
+   :thread-id (:thread-id message)
+   :references (:references message)
+   :in-reply-to (:in-reply-to message)
+   :sent-at (:sent-at message)
+   :direction (direction (:from message) own-addresses)
+   :from (:from message)
+   :to (:to message)
+   :cc (:cc message)
+   :subject (:subject message)
+   :headers (normalized-headers (:headers message))
+   :flags (:flags message)
+   :body (or (message-body message) "")})
+
+(def ^:private gap-errors
+  "Public wording for reader gaps that carry no provider error text."
+  {:envelope-cap-reached "pagination cap reached"
+   :page-cap-reached "Provider pagination page cap reached"
+   :stop-anchor-missing "Incremental cursor not found within overlap"
+   :resume-anchor-missing "Resume anchor not found on its page"
+   :page-token-repeated "Provider pagination cursor repeated"
+   :pagination-unsupported "Provider pagination unsupported"
+   :envelope-unreadable "Envelope could not be listed"})
+
+(defn coverage-error
+  "Turn one email-reader gap into a sanitized coverage error of this skill."
+  [{:keys [provider gap envelope-id error page-token-rejected?]}]
+  (let [read-gap? (contains? #{:message-unreadable :envelope-unreadable} gap)]
+    (cond-> {:provider provider
+             :phase (if read-gap? :read :search)
+             :gap gap
+             :error (redact-private-text (or error (gap-errors gap) (name gap)))}
+      read-gap? (assoc :envelope-id envelope-id)
+      (true? page-token-rejected?) (assoc :page-token-rejected? true))))

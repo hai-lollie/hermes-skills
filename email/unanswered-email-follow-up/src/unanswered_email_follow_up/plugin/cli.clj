@@ -594,7 +594,8 @@
           (store/save-state! (:state-file options)
                              (assoc state :coverage
                                     (assoc coverage
-                                           :complete? (and (empty? remaining-pending) (empty? errors))
+                                           :complete? (and (empty? remaining-pending) (empty? errors)
+                                                           (empty? (:notes coverage)))
                                            :errors errors
                                            :pending-providers remaining-pending
                                            :fetched-at (current-instant! options))))
@@ -663,8 +664,10 @@
                                     (:errors options))
               errors (vec (concat (remove #(= provider-id (:provider %)) (:errors coverage))
                                   reported-errors))
-              next-coverage {:complete? (and (empty? remaining-pending) (empty? errors))
+              next-coverage {:complete? (and (empty? remaining-pending) (empty? errors)
+                                             (empty? (:notes coverage)))
                              :errors errors
+                             :notes (vec (:notes coverage))
                              :pending-providers remaining-pending
                              :provider-fingerprint (:provider-fingerprint coverage)
                              :collection-id (:collection-id coverage)

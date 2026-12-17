@@ -2029,3 +2029,45 @@
     (is (true? (:partial-history? follow-up)))
     (is (= [["Not read yet" true]] (mapv (juxt :subject :carried-over?) (:candidates follow-up))))
     (is (= [{:provider :archive :processed-count 2 :complete? false}] (get-in follow-up [:coverage :backfill])))))
+
+(defn- mixed-collection-with-a-skipped-envelope!
+  "Fetch from a command mailbox that skips one envelope plus a pending MCP provider."
+  [prefix]
+  (let [workspace (fixture/workspace! prefix)
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file}))
+    (fixture/configure-mail! config-file
+                             {:own-addresses ["owner@example.invalid"]
+                              :providers [(scripted-mailbox workspace :archive
+                                                            {"1" {:envelopes (envelopes "one")
+                                                                  :errors [{:id "undecodable"}]}})
+                                          {:id :gmail :type :mcp :mailbox "All Mail"}]})
+    (with-out-str (cli/main! {:command :fetch :config config-file}))
+    {:workspace workspace :config-file config-file :state-file state-file
+     :collection-id (get-in (store/read-state! state-file) [:coverage :collection-id])}))
+
+(def ^:private skipped-note
+  "The coverage note of the one envelope the command mailbox could not decode."
+  {:provider :archive :note "Undecodable envelopes skipped" :count 1})
+
+(deftest staging-the-last-mcp-provider-keeps-skip-notes-and-incomplete-coverage-test
+  (let [{:keys [workspace config-file state-file collection-id]}
+        (mixed-collection-with-a-skipped-envelope! "follow-up-stage-notes-test")
+        staged-file (str workspace "/gmail.staged.json")]
+    (fixture/staged-file! staged-file {:pages [{:envelopes []}] :reads []})
+    (with-out-str (cli/main! {:command :stage :config config-file :provider-id :gmail
+                              :collection-id collection-id :staged-file staged-file}))
+    (is (= {:complete? false :errors [] :pending-providers [] :notes [skipped-note]}
+           (select-keys (:coverage (store/read-state! state-file))
+                        [:complete? :errors :pending-providers :notes])))))
+
+(deftest recording-the-last-mcp-provider-keeps-skip-notes-and-incomplete-coverage-test
+  (let [{:keys [config-file state-file collection-id]}
+        (mixed-collection-with-a-skipped-envelope! "follow-up-record-notes-test")]
+    (with-out-str (cli/main! {:command :record-coverage :config config-file :provider-id :gmail
+                              :collection-id collection-id :errors []}))
+    (is (= {:complete? false :errors [] :pending-providers [] :notes [skipped-note]}
+           (select-keys (:coverage (store/read-state! state-file))
+                        [:complete? :errors :pending-providers :notes])))))

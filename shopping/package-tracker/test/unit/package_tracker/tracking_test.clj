@@ -1,5 +1,6 @@
 (ns package-tracker.tracking-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
             [matcher-combinators.test :refer [match?]]
             [package-tracker.plugin.config :as config]
             [package-tracker.logic.tracking :as tracking]))
@@ -92,7 +93,7 @@
     (is (match? {:pending {shipment-id {:what "Amazon.com.br order 701-0000000-0000001: Produto Exemplo. Shipped."}}}
                 state))))
 
-(deftest damaged-marketplace-parcel-creates-precise-pulse-text-test
+(deftest damaged-marketplace-parcel-creates-precise-pulse-text-without-stale-eta-test
   (let [message {:provider :proton
                  :message-id "synthetic-damaged-marketplace-parcel"
                  :subject "Possível problema de entrega: Produto Exemplo"
@@ -100,11 +101,41 @@
                  :from {:name "Amazon.com.br" :email "order-update@amazon.com.br"}
                  :body (str "O pacote foi danificado e será devolvido. "
                             "Pedido nº 701-0000000-0000001 "
-                            "Código de rastreamento: SKAMZUS0000000000")}
+                            "Código de rastreamento: SKAMZUS0000000000 "
+                            "Previsão de entrega: 18/12/2026")}
         shipment-id "tracking:SKAMZUS0000000000"
-        state (tracking/record-messages locales {} [message] "2026-12-16T22:00:00Z")]
-    (is (match? {:pending {shipment-id {:what "Amazon.com.br order 701-0000000-0000001: Produto Exemplo. Damaged, returning to sender. Tracking: SKAMZUS0000000000."}}}
-                state))))
+        state (tracking/record-messages locales {} [message] "2026-12-16T22:00:00Z")
+        reminder (get-in state [:pending shipment-id])]
+    (is (match? {:what "Amazon.com.br order 701-0000000-0000001: Produto Exemplo. Damaged, returning to sender. Tracking: SKAMZUS0000000000."}
+                reminder))
+    (is (not (contains? reminder :when)))))
+
+(deftest long-product-name-does-not-hide-pulse-exception-and-tracking-test
+  (let [product-name (str "Aspirador de colchão com luz UV-C, "
+                          (apply str (repeat 18 "sucção forte, "))
+                          "filtro HEPA")
+        message {:provider :proton
+                 :message-id "synthetic-long-product-name"
+                 :subject (str "Possível problema de entrega: " product-name)
+                 :sent-at "2026-12-16T21:00:00Z"
+                 :from {:name "Amazon.com.br" :email "order-update@amazon.com.br"}
+                 :body (str "O pacote foi danificado e será devolvido. "
+                            "Pedido nº 701-0000000-0000001 "
+                            "Código de rastreamento: SKAMZUS0000000000")}
+        state (tracking/record-messages locales {} [message] "2026-12-16T22:00:00Z")
+        what (get-in state [:pending "tracking:SKAMZUS0000000000" :what])]
+    (is (match? {:within-pulse-limit? true
+                 :names-product? true
+                 :shortens-product? true
+                 :keeps-order? true
+                 :keeps-exception? true
+                 :keeps-tracking? true}
+                {:within-pulse-limit? (<= (count what) 300)
+                 :names-product? (str/includes? what "Aspirador de colchão")
+                 :shortens-product? (str/includes? what "…")
+                 :keeps-order? (str/includes? what "701-0000000-0000001")
+                 :keeps-exception? (str/includes? what "Damaged, returning to sender")
+                 :keeps-tracking? (str/includes? what "SKAMZUS0000000000")}))))
 
 (deftest portuguese-order-confirmation-creates-expected-pulse-text-test
   (let [message {:provider :proton

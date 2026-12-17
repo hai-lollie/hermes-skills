@@ -1,7 +1,6 @@
 {:schedule {:timezone "America/Sao_Paulo"
             :weekdays [:monday :thursday]
             :times ["08:00"]}
- :lookback-days 90
  :unanswered-after-days 7
  :locale-files ["src/unanswered_email_follow_up/en_us.edn"
                 "src/unanswered_email_follow_up/pt_br.edn"]
@@ -9,4 +8,11 @@
  :state-file "${HERMES_HOME}/unanswered-email-follow-up/follow-ups.edn"
  :backfill-file "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
  :backfill-chunk-size 200
- :incremental-overlap-days 30}
+ :incremental-overlap-days 30
+ :own-addresses []
+ :mail {:reader-config "../email-reader/config.edn"
+        :providers []
+        :lookback-days 90
+        :max-envelopes 500
+        :max-pages 100
+        :query-terms []}}

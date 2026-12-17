@@ -14,10 +14,33 @@
                (config/expand-runtime-path "${HERMES_HOME}/state.edn" {}))))
 
 (deftest default-backfill-paths-live-outside-the-skill-repository-test
-  (doseq [path ["config.edn" "config.local.example.edn"]]
-    (is (= "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
-           (:backfill-file (read-string (slurp path))))
-        path)))
+  (is (= "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
+         (:backfill-file (read-string (slurp "config.edn"))))))
+
+(deftest private-local-config-merges-over-public-mail-settings-test
+  (let [workspace (java.nio.file.Files/createTempDirectory
+                   "follow-up-config-merge-" (make-array java.nio.file.attribute.FileAttribute 0))
+        config-file (str workspace "/config.edn")
+        local-file (str workspace "/config.local.edn")]
+    (try
+      (spit config-file (pr-str {:unanswered-after-days 7
+                                 :mail {:reader-config "../email-reader/config.edn"
+                                        :providers []
+                                        :max-envelopes 500}
+                                 :own-addresses []}))
+      (spit local-file (pr-str {:mail {:providers [:gmail :proton]}
+                                :own-addresses ["owner@example.invalid"]}))
+      (is (= {:unanswered-after-days 7
+              :mail {:reader-config (str (.normalize (.resolve (.getParent workspace)
+                                                               "email-reader/config.edn")))
+                     :providers [:gmail :proton]
+                     :max-envelopes 500}
+              :own-addresses ["owner@example.invalid"]}
+             (config/load-config! config-file)))
+      (finally
+        (java.nio.file.Files/deleteIfExists (.toPath (java.io.File. local-file)))
+        (java.nio.file.Files/deleteIfExists (.toPath (java.io.File. config-file)))
+        (java.nio.file.Files/deleteIfExists workspace)))))
 
 (deftest backfill-numeric-settings-require-positive-integers-test
   (let [config-file (java.nio.file.Files/createTempFile

@@ -1,15 +1,16 @@
 (ns unanswered-email-follow-up.follow-up-store-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is use-fixtures]]
             [unanswered-email-follow-up.logic.follow-up :as follow-up]
             [unanswered-email-follow-up.plugin.config :as config]
-            [unanswered-email-follow-up.plugin.follow-up-store :as store])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [unanswered-email-follow-up.mail-fixture :as fixture]
+            [unanswered-email-follow-up.plugin.follow-up-store :as store]))
+
+(use-fixtures :each fixture/delete-workspaces)
 
 (defn- temporary-directory!
-  "Create an isolated store test workspace."
+  "Create an isolated test workspace that the fixture deletes afterwards."
   []
-  (str (Files/createTempDirectory "follow-up-store-test" (make-array FileAttribute 0))))
+  (fixture/workspace! "follow-up-store-test"))
 
 (deftest json-round-trip-restores-direction-keywords-test
   (let [messages-directory (str (temporary-directory!) "/messages")]

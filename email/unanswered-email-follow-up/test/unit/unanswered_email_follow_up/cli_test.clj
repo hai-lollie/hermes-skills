@@ -2071,3 +2071,24 @@
     (is (= {:complete? false :errors [] :pending-providers [] :notes [skipped-note]}
            (select-keys (:coverage (store/read-state! state-file))
                         [:complete? :errors :pending-providers :notes])))))
+
+(deftest skipped-envelope-survives-completion-until-it-is-read-test
+  (let [{:keys [workspace state-file backfill-file config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-skip-persist-test"
+                            {"1" {:envelopes (envelopes "one") :errors [{:id "late"}] :nextPage "2"}
+                             "2" {:envelopes (envelopes "two")}}
+                            1)
+        cursor-key [:archive "All Mail"]
+        coverage #(select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])
+        status #(-> (with-out-str (cli/main! {:command :backfill-status :config config-file}))
+                    read-string :cursors vals first :skipped-envelope-count)
+        [first-chunk last-chunk] (vec (repeatedly 2 #(backfill-run! mailbox)))]
+    (is (= [false true] [(get-in first-chunk [:cursor :complete?]) (get-in last-chunk [:cursor :complete?])]))
+    (is (= {:complete? false :errors [] :notes [skipped-note]} (coverage)))
+    (is (= ["late"] (get-in (store/read-state! backfill-file) [:cursors cursor-key :skipped-envelope-ids])))
+    (is (= 1 (status)))
+    (spit (str workspace "/archive-page-1.json") (json/write-str {:envelopes (envelopes "late" "one")}))
+    (with-out-str (cli/main! {:command :fetch :config config-file}))
+    (is (= {:complete? true :errors [] :notes []} (coverage)))
+    (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :skipped-envelope-ids])))
+    (is (nil? (status)))))

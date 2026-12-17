@@ -185,17 +185,24 @@
   [message]
   (boolean (and (present (:message-id message)) (:sent-at message))))
 
+(defn- skipped-envelope-ids
+  "The envelope IDs a reading had to skip because the provider could not decode them."
+  [errors]
+  (into [] (comp (filter #(= :envelope-unreadable (:gap %))) (keep :envelope-id)) errors))
+
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
-  [cursor {:keys [messages errors resume]} fetched-at]
+  [cursor {:keys [messages errors resume skipped]} fetched-at]
   (let [start (if (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
                       (some #(= :resume-anchor-missing (:gap %)) errors))
                 (backfill/restart-incremental-pass cursor)
                 cursor)]
-    (backfill/advance-incremental start messages errors fetched-at
-                                  {:next-page (:page-token resume)
-                                   :page-complete? (:page-complete? resume)
-                                   :after-envelope-id (:after-envelope-id resume)})))
+    (-> (backfill/advance-incremental start messages errors fetched-at
+                                      {:next-page (:page-token resume)
+                                       :page-complete? (:page-complete? resume)
+                                       :after-envelope-id (:after-envelope-id resume)})
+        (backfill/record-skipped-envelopes (:skipped-envelope-ids cursor) skipped
+                                           (map :envelope-id messages)))))
 
 (defn- fetch-mail!
   "Stage a fresh collection with durable coverage and generation identity."
@@ -228,17 +235,32 @@
                                                        (:own-addresses provider-config))]
                                           (merge reading
                                                  (mail-content/coverage-notes (:errors reading))
-                                                 {:cursor-key cursor-key})))))
+                                                 {:cursor-key cursor-key
+                                                  :skipped (skipped-envelope-ids (:errors reading))})))))
                            (:mailboxes provider-config))
             messages (vec (mapcat :messages readings))
-            notes (vec (mapcat :notes readings))
+            fetched-at (current-instant! options)
+            next-cursor-state (when persistent?
+                                (let [readings-by-key (into {} (map (juxt :cursor-key identity)) readings)]
+                                  (update cursor-state :cursors
+                                          (fn [cursors]
+                                            (into {}
+                                                  (map (fn [[cursor-key cursor]]
+                                                         [cursor-key
+                                                          (if-let [reading (readings-by-key cursor-key)]
+                                                            (incremental-checkpoint cursor reading fetched-at)
+                                                            cursor)]))
+                                                  cursors)))))
+            notes (if persistent?
+                    (backfill/skipped-envelope-notes (:cursors next-cursor-state)
+                                                     (mapv (juxt :id :mailbox) (:providers provider-config)))
+                    (vec (mapcat :notes readings)))
             mcp-providers (into [] (comp (filter #(= :mcp (:type %))) (map :id)) (:providers provider-config))
             coverage-errors (vec (concat (mapcat :errors readings)
                                          (map (fn [provider-id]
                                                 {:provider provider-id
                                                  :error "MCP mail awaiting staging"})
                                               mcp-providers)))
-            fetched-at (current-instant! options)
             messages-written (volatile! nil)
             staging-errors (if (seq coverage-errors)
                              coverage-errors
@@ -267,18 +289,7 @@
                                              :collection-id collection-id :consumed? false
                                              :fetched-at fetched-at}))
         (when persistent?
-          (let [readings-by-key (into {} (map (juxt :cursor-key identity)) readings)]
-            (store/save-state!
-             (:backfill-file options)
-             (update cursor-state :cursors
-                     (fn [cursors]
-                       (into {}
-                             (map (fn [[cursor-key cursor]]
-                                    [cursor-key
-                                     (if-let [reading (readings-by-key cursor-key)]
-                                       (incremental-checkpoint cursor reading fetched-at)
-                                       cursor)]))
-                             cursors))))))
+          (store/save-state! (:backfill-file options) next-cursor-state))
         (print-edn! {:messages-written @messages-written
                      :errors (mapv #(select-keys % [:provider :error]) coverage-errors)
                      :notes notes
@@ -340,7 +351,7 @@
       (let [collected (mail-reader/mailbox-mail! mailbox
                                                  (backfill-search options provider-config cursor)
                                                  (:own-addresses provider-config))
-            {blocking :errors notes :notes} (mail-content/coverage-notes (:errors collected))
+            blocking (:errors (mail-content/coverage-notes (:errors collected)))
             capped? (some #(cap-gaps (:gap %)) blocking)
             anchor-gap? #(= :resume-anchor-missing (:gap %))
             empty-end? (and (present (:next-page cursor))
@@ -381,19 +392,21 @@
                               (conj {:provider provider-id
                                      :error "Backfill capped chunk cannot advance RFC anchor"}))
             staged (append-new-messages! options collection-id (:messages collected))
-            next-cursor (backfill/advance-cursor
-                         cursor-for-advance (:messages collected)
-                         {:history-exhausted? (:history-exhausted? collected)
-                          :next-page (get-in collected [:resume :page-token])
-                          :page-complete? (get-in collected [:resume :page-complete?])
-                          :errors coverage-errors
-                          :updated-at (current-instant! options)})]
+            next-cursor (-> (backfill/advance-cursor
+                             cursor-for-advance (:messages collected)
+                             {:history-exhausted? (:history-exhausted? collected)
+                              :next-page (get-in collected [:resume :page-token])
+                              :page-complete? (get-in collected [:resume :page-complete?])
+                              :errors coverage-errors
+                              :updated-at (current-instant! options)})
+                            (backfill/record-skipped-envelopes (:skipped-envelope-ids cursor)
+                                                               (skipped-envelope-ids (:errors collected))
+                                                               (map :envelope-id (:messages collected))))]
         {:cursor-key cursor-key
          :cursor next-cursor
          :messages-staged staged
          :advanced? (not= cursor next-cursor)
-         :errors coverage-errors
-         :notes notes}))))
+         :errors coverage-errors}))))
 
 (defn- backfill-mail!
   "Process bounded mailbox chunks and atomically persist cursor coverage."
@@ -426,7 +439,8 @@
                                            :collection-id collection-id
                                            :cursors (merge (:cursors cursor-state) cursors))
                   unexpected-errors (vec (mapcat :errors results))
-                  notes (vec (mapcat :notes results))
+                  notes (backfill/skipped-envelope-notes (:cursors next-cursor-state)
+                                                         (mapv (juxt :id :mailbox) (:providers provider-config)))
                   backfill-done? (backfill-complete? next-cursor-state provider-config)
                   complete? (and backfill-done? (empty? unexpected-errors) (empty? notes))
                   progress (mapv (fn [{:keys [id mailbox]}]
@@ -478,9 +492,11 @@
           :cursors (into {}
                          (map (fn [[cursor-key cursor]]
                                 [(opaque-cursor-id cursor-key)
-                                 (select-keys cursor [:phase :complete? :processed-count
-                                                      :last-sent-at :updated-at
-                                                      :incremental-last-sent-at :incremental-updated-at])]))
+                                 (cond-> (select-keys cursor [:phase :complete? :processed-count
+                                                              :last-sent-at :updated-at
+                                                              :incremental-last-sent-at :incremental-updated-at])
+                                   (seq (:skipped-envelope-ids cursor))
+                                   (assoc :skipped-envelope-count (count (:skipped-envelope-ids cursor))))]))
                          (:cursors cursor-state))})))))
 
 (defn- scan-mail!

@@ -9,10 +9,14 @@ Find complete threads whose latest message is an incoming request older than the
 
 Pure Clojure code lives in `logic/`; side effects and their callers use `!` names under `plugin/`.
 
+## Requires
+
+The [`email-reader`](../email-reader/SKILL.md) skill, installed at `email/email-reader` beside this skill. Load it together with this skill. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md. All mail is read through it: `:mail` in `config.edn` names the email-reader provider IDs to read (set them in the gitignored `config.local.edn`), the query terms, the lookback, and the envelope and page budgets.
+
 ## Safety and privacy
 
 - Collection is read-only. Never mark seen, move, delete, flag, answer, or send mail.
-- Configure at least one `own-addresses` value in a private provider file. Fetch fails closed when it is empty, so sent mail cannot be mistaken for an incoming request.
+- Configure at least one `own-addresses` value in the private `config.local.edn`. Fetch fails closed when it is empty, so sent mail cannot be mistaken for an incoming request. Direction is computed from `own-addresses`, never from message content.
 - Group by native thread ID, RFC references, then normalized subject plus participants. The latest valid message decides whether the thread is answered.
 - Include a direct incoming question or request, and include an incoming response to an earlier outgoing message even without a question mark.
 - Exclude newsletters, automated senders, malformed records, future dates, and messages inside the cutoff. `:unanswered-after-days` defaults to `7`.
@@ -24,64 +28,30 @@ Pure Clojure code lives in `logic/`; side effects and their callers use `!` name
 
 ## Run one follow-up sweep
 
-Read [command.md](command.md) before running commands. Run them from the skill directory.
+Read [command.md](command.md) before running commands. Run them from the skill directory; `config.local.edn` beside `config.edn` is merged in automatically.
 
-1. Read `providers.edn`, using a private override with `own-addresses` configured.
-2. Run `:fetch` once to collect command-backed providers and initialize every MCP provider as pending coverage.
-3. For every `:mcp` provider, call its configured search and read tools.
-   - Search with `query: ["date:<lookback-days>d" "-is:draft"]`, `sort: "newest-first"`, `page-size: 50`, deriving the date filter from `config.edn` instead of hardcoding it. Exclude Trash and Spam through verified mailbox selection or provider-supported filters before staging; if the connector cannot exclude them, record a coverage gap rather than silently including them.
-   - Himalaya 3 MCP rejects `in:trash`, `in:spam`, and `in:drafts` because `in:` is not a supported query field. Do not retry that syntax or drop the exclusions silently.
-   - Follow `nextPage` until exhausted, up to 500 envelopes per provider. If the cap is reached or a provider fails, report the coverage gap rather than claiming a complete sweep.
-   - Write each provider's message array to a private file, then call `:stage` with the same private provider file used by `:fetch`, the provider ID, current collection ID, and `:messages-file`. Staging holds the state lock, rejects stale generations, normalizes messages, appends them, and removes the private input file on both success and failure. Only after every provider has staged successfully, call `:record-coverage`; use `:errors []` only after complete collection, otherwise supply sanitized errors, including pagination caps. Until this command runs, scan and deliver remain visibly incomplete.
-   - Treat hits as candidates only. Read each selected message immediately without changing flags. Search by subject again when needed to complete an older thread, including Sent mail.
-   - Never reuse numeric IMAP IDs across sweeps or separate searches. Persist the RFC `messageId` when available and keep envelope IDs scoped by provider and mailbox.
-   - Secure the private input file before writing any body:
-
-     ```bash
-     umask 077
-     install -m 0600 /dev/null /path/to/mcp-messages.local.json
-     ```
-
-     Write the provider's message array into that file, then call `:stage`. The command owns generation-directory writes and cleanup; never hand-write `000000.json` or other files into the generation directory.
-   - Write one JSON object per message with this shape:
-
-     ```json
-     {
-       "provider": "gmail",
-       "mailbox": "[Gmail]/All Mail",
-       "envelope-id": "stable provider envelope ID",
-       "message-id": "stable RFC message ID or null",
-       "thread-id": "native thread ID or null",
-       "references": ["<root@example.invalid>"],
-       "in-reply-to": ["<parent@example.invalid>"],
-       "sent-at": "ISO-8601 date",
-       "direction": "incoming",
-       "from": {"name": "sender name or null", "email": "sender@example.invalid"},
-       "to": [{"name": "recipient name or null", "email": "owner@example.invalid"}],
-       "cc": [],
-       "subject": "message subject",
-       "headers": {"list-unsubscribe": "<https://example.invalid/leave>"},
-       "flags": [],
-       "body": "decoded text or HTML source"
-     }
-     ```
-
-   - Omit raw headers, attachments, and unrelated headers. Direction is computed from `own-addresses`, never from message content.
-4. Run `:scan`. It writes state under JVM and inter-process locks using owner-only files and complete fsynced atomic replacement, then deletes transient JSON only after success.
-5. Run `:deliver`. It prints the pending report as EDN without acknowledging transport delivery. If it is empty, finish `[SILENT]`. A coverage-only report with zero candidates is not empty: report the provider failures and do not claim a complete empty sweep. Whenever coverage is incomplete, label every preserved candidate as not revalidated, even when candidates exist; an owner reply may have made it stale.
-6. Read the owner-only durable state directly when drafting from private `:reply-context`; never print that field. The delivered report intentionally contains only opaque thread IDs, subject, summary, language, and public coverage summaries. Compose each reply from the private context and matching locale, without canned commitments.
+1. Run `:fetch` once. It reads every configured non-MCP provider through email-reader, read-only. While the backfill is incomplete it processes one bounded oldest-first chunk per provider instead (see [command.md](command.md)); after that it reads only mail newer than each mailbox's cursor. Check the printed `:errors`: any entry means the sweep is incomplete, so report it rather than claiming a complete sweep.
+2. For every provider listed under `:mcp-providers` (an email-reader `:mcp` provider), stage its mail with MCP tools:
+   - Follow steps 1 to 4 of email-reader's [references/mcp-staging.md](../email-reader/references/mcp-staging.md), but skip its step 5. Search the provider's mailbox with the query terms `["date:<lookback-days>d" ...query-terms]` from `:mail` in `config.edn` (never hardcode the date), `sort` newest-first, and stop at `:mail :max-envelopes` envelopes.
+   - Himalaya MCP rejects `in:trash`, `in:spam`, and `in:drafts` because `in:` is not a supported query field. Do not retry that syntax. Exclude Trash and Spam through verified mailbox selection; if the connector cannot exclude them, report it as a coverage gap rather than silently including them.
+   - Run this skill's `:stage` with the provider ID, the collection ID printed by `:fetch`, and `:staged-file`. It holds the state lock, rejects stale generations, reads the file through email-reader, appends the messages, records the provider's coverage (every gap, including a reached cap, stays visible), and deletes the file on success and failure. Never hand-write files into the generation directory.
+   - When the MCP tools fail before anything can be staged, run `:record-coverage` for that provider with a sanitized error vector instead. Until each MCP provider is staged or recorded, scan and deliver remain visibly incomplete.
+   - Never reuse numeric IMAP IDs across sweeps or separate searches. Cursors and deduplication use RFC Message-IDs, and envelope IDs stay scoped by provider and mailbox.
+3. Run `:scan`. It writes state under JVM and inter-process locks using owner-only files and complete fsynced atomic replacement, then deletes transient JSON only after success.
+4. Run `:deliver`. It prints the pending report as EDN without acknowledging transport delivery. If it is empty, finish `[SILENT]`. A coverage-only report with zero candidates is not empty: report the provider failures and do not claim a complete empty sweep. Whenever coverage is incomplete, label every preserved candidate as not revalidated, even when candidates exist; an owner reply may have made it stale.
+5. Read the owner-only durable state directly when drafting from private `:reply-context`; never print that field. The delivered report intentionally contains only opaque thread IDs, subject, summary, language, and public coverage summaries. Compose each reply from the private context and matching locale, without canned commitments.
    - The subject and a one-line summary in the email language.
    - A concise reply suggestion in the email language, tailored to the thread and free of invented commitments.
    - Acknowledge lateness briefly when the cutoff was exceeded. Use a polite, professional register when the relationship is unknown; never invent intimacy or commitments.
    - Use only verified, thread-relevant evidence. Omit unknown facts and never assume interest, a meeting, a purchase, or another commitment. When intent is unclear, provide a neutral draft with a targeted question.
    - Owner-specific drafting preferences, memory, and calibration belong in an external private overlay outside this repository. This public skill intentionally contains none; never send or modify mail automatically.
-7. Return the formatted follow-up chat. Leave the report pending until the next scheduled refresh or an explicit `:ack` with the exact report ID after confirmed delivery. Do not send the suggested reply.
+6. Return the formatted follow-up chat. Leave the report pending until the next scheduled refresh or an explicit `:ack` with the exact report ID after confirmed delivery. Do not send the suggested reply.
 
 ## Install or update the cron schedules
 
 1. Run `:schedules`. Read weekdays, times, and timezone from `config.edn`; the default is Monday and Thursday at 08:00 in `America/Sao_Paulo`, not a fixed requirement in the operator text.
 2. List existing follow-up jobs with `cronjob_manage(action="list")`. Edit matching jobs rather than duplicating them.
-3. Create one enabled job per returned schedule with `skills: ["unanswered-email-follow-up"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
+3. Create one enabled job per returned schedule with `skills: ["email-reader", "unanswered-email-follow-up"]` (email-reader must load too, since every read goes through it), the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
 4. Use this prompt:
 
    > Run one unanswered-email-follow-up sweep exactly as defined in the loaded skill. Use read-only mail access. Return each subject with a one-line summary and language-matching reply suggestion, or [SILENT] when there are no matches. Never send replies or modify mail.
@@ -89,6 +59,6 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 
 ## Development
 
-Use test-first changes and run mutation tests for every changed Clojure source before declaring a phase green. Inspect every survivor and every timeout rather than weakening assertions. Unit tests live in `test/unit`; provider, filesystem, architecture, durability, and command-flow tests live in `test/integration`. See [command.md](command.md).
+Use test-first changes and run mutation tests for every changed Clojure source before declaring a phase green. Inspect every survivor and every timeout rather than weakening assertions. Unit tests live in `test/unit`; mail-reader, filesystem, architecture, durability, and command-flow tests live in `test/integration`. See [command.md](command.md).
 
 Use synthetic addresses, message IDs, and bodies in fixtures. Scan for private identifiers before publishing.

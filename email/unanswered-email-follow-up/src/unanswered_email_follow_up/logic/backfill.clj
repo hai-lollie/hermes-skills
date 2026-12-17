@@ -112,3 +112,24 @@
                               :incremental-continuation-envelope-id
                               :incremental-pending-message-id :incremental-pending-sent-at
                               :next-page :page-complete?)))))))
+
+(defn record-skipped-envelopes
+  "Keep a mailbox's skipped envelope IDs: earlier and new skips minus those read since."
+  [cursor earlier-skipped skipped-ids read-ids]
+  (let [present-ids (keep #(some-> % str str/trim not-empty))
+        still-skipped (->> (into (set earlier-skipped) present-ids skipped-ids)
+                           (remove (set (sequence present-ids read-ids)))
+                           sort
+                           vec)]
+    (if (seq still-skipped)
+      (assoc cursor :skipped-envelope-ids still-skipped)
+      (dissoc cursor :skipped-envelope-ids))))
+
+(defn skipped-envelope-notes
+  "Coverage notes counting the envelopes each listed mailbox cursor still skips."
+  [cursors cursor-keys]
+  (into []
+        (keep (fn [[provider :as cursor-key]]
+                (when-let [skipped (seq (get-in cursors [cursor-key :skipped-envelope-ids]))]
+                  {:provider provider :note "Undecodable envelopes skipped" :count (count skipped)})))
+        cursor-keys))

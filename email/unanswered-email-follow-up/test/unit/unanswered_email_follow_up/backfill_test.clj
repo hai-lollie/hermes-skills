@@ -266,3 +266,18 @@
             :updated-at "2026-12-15T23:00:00Z"}
            (backfill/advance-cursor restarted chunk {:history-exhausted? true :errors []
                                                      :updated-at "2026-12-15T23:00:00Z"})))))
+
+(deftest skipped-envelopes-accumulate-until-read-test
+  (let [cursor (backfill/initial-cursor)]
+    (is (= (assoc cursor :skipped-envelope-ids ["3" "7"])
+           (backfill/record-skipped-envelopes cursor ["3" "5"] [" 7 " "3"] ["5"])))
+    (is (= cursor (backfill/record-skipped-envelopes (assoc cursor :skipped-envelope-ids ["5"]) ["5"] [] ["5"])))
+    (is (= cursor (backfill/record-skipped-envelopes cursor nil [nil " "] nil)))))
+
+(deftest skipped-envelope-notes-count-each-mailbox-still-skipping-test
+  (let [cursors {[:proton "All Mail"] {:skipped-envelope-ids ["3" "7"]}
+                 [:gmail "[Mail]/All Mail"] {:complete? true}
+                 [:removed "All Mail"] {:skipped-envelope-ids ["1"]}}]
+    (is (= [{:provider :proton :note "Undecodable envelopes skipped" :count 2}]
+           (backfill/skipped-envelope-notes cursors [[:gmail "[Mail]/All Mail"] [:proton "All Mail"]])))
+    (is (= [] (backfill/skipped-envelope-notes {} [[:proton "All Mail"]])))))

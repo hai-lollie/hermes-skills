@@ -12,13 +12,16 @@ Options:
 
 - `:provider`: a provider ID from the merged config (required).
 - `:query-terms`: himalaya query terms, passed after `--` (default none).
+- `:sort`: `:newest-first` (default) or `:oldest-first`.
 - `:max-envelopes` (default 500) and `:max-pages` (default 100).
 - `:page-token` and `:after-envelope-id`: copy them from the `:resume` of a capped run, unchanged, as EDN strings quoted for the shell: `:page-token '"2"' :after-envelope-id '"4242"'`. Unquoted, `"2"` reaches the CLI as the number 2. Omit an option whose value is nil. An `:mcp` provider needs a new staged file for the resumed run (see [references/mcp-staging.md](references/mcp-staging.md)).
+- `:after-message-id`: resume after the envelope whose RFC Message-ID matches, checked on the first page read (use with `:page-token`). Unlike `:after-envelope-id`, it never matches a provider ID, so it survives mailbox renumbering.
+- `:until-message-id`: stop just before the envelope whose RFC Message-ID matches, on any page. Use it with `:newest-first` to read only mail newer than the last processed message. The summary then has `:anchor-reached? true`. If history ends first, a `:stop-anchor-missing` gap reports that older mail may be unread.
 - `:staged-file`: the agent's private staged MCP output, for `:mcp` providers. It is deleted after the run, on success or failure.
 - `:output`: a target file. Relative paths resolve against `:staging-dir`, so a bare name lands inside it, while `..` can point outside it. The default is a new file in `:staging-dir`. It must differ from `:staged-file`, and it is always created owner-only.
 - `:config`: another `config.edn` (default `config.edn`; its sibling `config.local.edn` merges in).
 
-The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`, `:resume` and `:history-exhausted?`. The output file is JSON: `{"messages": [...], "gaps": [...], "resume": ..., "history-exhausted?": ...}`.
+The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`, `:resume`, `:anchor-reached?` and `:history-exhausted?`. The output file is JSON: `{"messages": [...], "gaps": [...], "resume": ..., "anchor-reached?": ..., "history-exhausted?": ...}`. A `:search-failed` gap on a later page (a `:page-token` was given) carries `:page-token-rejected? true` when the command's stderr names a bad, invalid, expired or rejected token, rather than an outage.
 
 ## Test, lint and mutate
 

@@ -48,7 +48,15 @@ From a skill's Clojure code (the usual path):
                                          :max-envelopes 500 :max-pages 100}))
 ```
 
-`collect!` answers `{:messages [...] :gaps [...] :resume ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token` and `:after-envelope-id` are option names (`:page-complete?` is informational). `email-reader.plugin.provider/attachment-bytes` reads one attachment by part ID.
+`collect!` answers `{:messages [...] :gaps [...] :resume ... :anchor-reached? ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token` and `:after-envelope-id` are option names (`:page-complete?` is informational).
+
+Options for consumers that keep their own cursor (see [command.md](command.md) for details):
+- `:sort` (`:newest-first` or `:oldest-first`).
+- `:after-message-id`: resume after an RFC Message-ID on the first page read.
+- `:until-message-id`: stop before an RFC Message-ID on any page, answering `:anchor-reached? true`, or a `:stop-anchor-missing` error gap when history ends first.
+- A `:search-failed` gap for a given `:page-token` carries `:page-token-rejected? true` when the provider refused the token itself, so the consumer can restart at page one.
+
+The consumer stores the anchors; the reader only honours them. `email-reader.plugin.provider/attachment-bytes` reads one attachment by part ID.
 
 For a consumer skill's sweep over several providers, use `email-reader.plugin.sweep/read-providers!`. It takes `{:reader-config "<path>" :providers [:gmail :proton] :query-terms [...] :max-envelopes N}` plus `{:provider :id :staged-file "<path>"}` to read one staged MCP provider. It answers `{:messages [...] :errors [...] :coverage [...] :awaiting-staging [ids]}`. `:coverage` holds reached caps and a resume anchor that is no longer on its page, which limit coverage without losing mail. Every other gap is an error under `:errors`: failed searches, unlistable envelopes, unreadable messages, repeated page tokens, unsupported pagination, a resume that cannot continue, staged mail that could not be deleted, or no providers configured. It also:
 - It isolates each provider's failure as a `:search-failed` gap.

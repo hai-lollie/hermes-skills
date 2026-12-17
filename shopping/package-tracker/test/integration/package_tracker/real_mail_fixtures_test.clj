@@ -1,5 +1,6 @@
 (ns package-tracker.real-mail-fixtures-test
   (:require [clojure.test :refer [deftest is]]
+            [email-reader.logic.message :as message]
             [matcher-combinators.test :refer [match?]]
             [package-tracker.logic.mail :as mail]
             [package-tracker.plugin.config :as config]
@@ -14,7 +15,7 @@
         shipments (mapv (fn [message]
                           (shipment/shipment-from-message
                            locales
-                           (mail/normalize-message provider message message)))
+                           (mail/tracker-message (message/canonical-message provider message message))))
                         messages)]
     (is (= 11 (count shipments)))
     (is (match? [{:merchant "Amazon.com.br"

@@ -1,15 +1,17 @@
 (ns package-tracker.scheduler-delivery-flow-test
-  (:require [package-tracker.plugin.cli :as cli]
+  (:require [clojure.test :refer [use-fixtures]]
+            [package-tracker.plugin.cli :as cli]
             [package-tracker.plugin.tracking-store :as store]
+            [package-tracker.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
-            [state-flow.assertions.matcher-combinators :refer [match?]])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [state-flow.assertions.matcher-combinators :refer [match?]]))
+
+(use-fixtures :once workspace/delete-workspaces-fixture)
 
 (defn- temporary-directory!
   "Create an isolated workspace for the scheduler delivery flow."
   []
-  (str (Files/createTempDirectory "package-tracker-delivery" (make-array FileAttribute 0))))
+  (workspace/workspace! "package-tracker-delivery"))
 
 (defflow scheduler-plugin-delivers-and-acknowledges-pending-reminder-flow
   (flow/flow "main injects scheduler chat when no Pulse effect is supplied"

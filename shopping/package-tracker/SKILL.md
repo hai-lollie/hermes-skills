@@ -5,7 +5,11 @@ description: Use when tracking packages or resolving delivery exceptions.
 
 # Package Tracker
 
-Read shipping email from injected providers, keep durable shipment state, and send only new or changed deliveries through an available adapter. Pure Clojure code lives in `logic/`; all side effects and their callers use `!` names under `plugin/`.
+Read shipping email through the `email-reader` skill, keep durable shipment state, and send only new or changed deliveries through an available adapter. Pure Clojure code lives in `logic/`; all side effects and their callers use `!` names under `plugin/`.
+
+## Requires
+
+The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `email/email-reader` beside this skill's `shopping/` directory. Load it together with this skill. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md.
 
 ## Safety and privacy
 
@@ -66,7 +70,7 @@ When delivery is confirmed, record the shipment status. If Conduit Pulse is avai
 
 ## Configuration
 
-`config.edn` owns the schedule, locale files and runtime paths:
+`config.edn` owns the schedule, locale files, runtime paths and mail search:
 
 ```clojure
 {:schedule {:timezone "America/Sao_Paulo"
@@ -75,41 +79,30 @@ When delivery is confirmed, record the shipment status. If Conduit Pulse is avai
                 "src/package_tracker/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/package-tracker/messages"
  :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
- :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"}
+ :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"
+ :mail {:reader-config "../../email/email-reader/config.edn"
+        :providers []
+        :lookback-days 45
+        :max-envelopes 50
+        :query-terms ["tracking" "rastreio" "..."]}}
 ```
 
 - Times are unique, strict 24-hour `HH:mm` values.
+- `:mail :providers` names provider IDs configured in email-reader. The public default is empty: set them in the gitignored `config.local.edn`, which deep-merges over `config.edn` (`cp config.local.example.edn config.local.edn`).
+- `:reader-config` is relative to this directory. Each sweep searches `date:<lookback-days>d` and any of the `:query-terms`, newest first, up to `:max-envelopes` per provider.
 - `plugin.config/load-locales!` reads locale regex and date rules for pure extraction.
-- `main!` loads config and locales once and injects `state-file` and `tempfile` into the store.
 - Keep private overrides, runtime state and temporary mail outside the publishable skill.
 
 ## Run one sweep
 
 Read [command.md](command.md) for exact CLI invocations before running commands. Run them from the skill directory.
 
-1. Read `providers.edn`, using a private override when configured.
-2. Fetch every `:command` provider with the documented `:fetch` command.
-3. For every `:mcp` provider, call its configured `search-tool` and `read-tool`.
-   - Search with `query: ["date:45d", "(tracking or rastreio or rastreamento or shipped or shipping confirmation or out for delivery or estimated delivery or order confirmed or pedido confirmado or pedido enviado or saiu para entrega or previsão de entrega)"]`, `sort: "newest-first"`, `page-size: 50`.
-   - Follow `nextPage` with `page`, up to 50 envelopes per provider per sweep.
-   - Treat search hits as candidates; IMAP text searches can return unrelated messages, so extract only from the read message.
-   - Read each selected message immediately. Never use mutating mail tools.
-   - Never reuse numeric IMAP IDs across sweeps or separate searches. Persist the RFC `messageId` as normalized `message-id` when available.
-   - Write one JSON file per message into the configured `messages-dir`:
-
-     ```json
-     {
-       "provider": "gmail",
-       "mailbox": "[Gmail]/All Mail",
-       "message-id": "stable RFC message ID or provider ID",
-       "sent-at": "ISO-8601 date",
-       "subject": "message subject",
-       "from": {"name": "sender name or null", "email": "sender@example.invalid"},
-       "body": "decoded text, or HTML with tags stripped"
-     }
-     ```
-
-   - Keep only normalized fields. Never write raw headers, recipients, addresses or attachments.
+1. Run the documented `:fetch` command. It reads every configured provider through email-reader, read-only, and writes one normalized JSON file per message into `messages-dir`: provider, mailbox, message ID, sent-at, subject, sender and body only.
+2. Check the printed summary:
+   - `:errors` lists providers or messages that could not be read. Report them; never hide one.
+   - `:coverage` notes caps, such as `:envelope-cap-reached` when more than `:max-envelopes` messages matched. They are normal and not failures.
+   - `:awaiting-staging` lists `:mcp` providers. For each, follow steps 1 to 4 of email-reader's [references/mcp-staging.md](../../email/email-reader/references/mcp-staging.md) with the same query and cap, but skip its step 5: instead run this skill's `:fetch` with `:provider` and `:staged-file`, which reads and then deletes the file.
+3. Search hits are candidates only: IMAP text searches can return unrelated messages, and extraction reads the message itself.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.
 5. Choose the delivery plugin:
@@ -123,7 +116,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 1. Run the documented `:schedules` command.
 2. List existing package-tracker jobs with `cronjob_manage(action="list")`.
 3. Create exactly one enabled job per returned time. Edit existing jobs rather than duplicating them.
-4. Use `skills: ["package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, and this prompt:
+4. Use `skills: ["email-reader", "package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, and this prompt:
 
    > Run one package tracking sweep exactly as defined in the loaded package-tracker skill. Use read-only mail access and the durable outbox. Load references/pulse.md only when Conduit Pulse is available; otherwise load references/scheduler-chat.md. Acknowledge only successful plugin writes. Finish [SILENT] when nothing changed.
 

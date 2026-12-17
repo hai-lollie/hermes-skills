@@ -4,15 +4,15 @@
             [package-tracker.plugin.config :as config]
             [package-tracker.plugin.delivery :as delivery]
             [package-tracker.plugin.delivery-selection :as selection]
-            [package-tracker.plugin.mail-provider :as mail]
+            [package-tracker.plugin.mail-reader :as mail-reader]
             [package-tracker.plugin.tracking-store :as store]
             [tick.core :as t]))
 
 (defn- runtime-options
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
-  (merge (select-keys settings [:messages-dir :state-file :tempfile])
-         (select-keys options [:messages-dir :providers :at :shipment-id :pulse-id :comes-at])))
+  (merge (select-keys settings [:messages-dir :state-file :tempfile :mail])
+         (select-keys options [:messages-dir :provider :staged-file :at :shipment-id :pulse-id :comes-at])))
 
 (defn- current-instant!
   "Use the requested instant or read the current clock once."
@@ -25,17 +25,14 @@
   (println (pr-str value)))
 
 (defn- fetch-mail!
-  "Fetch command-backed providers and write normalized runtime mail."
+  "Read mail through email-reader and write normalized runtime mail."
   [options]
-  (let [provider-config (store/read-edn! (:providers options))
-        search-query (select-keys provider-config [:lookback-days :query-terms])
-        providers (mail/command-providers! (:providers provider-config))
-        collected (mail/collect-mail! providers search-query)]
-    (store/write-messages! (:messages-dir options) (:messages collected))
-    (print-edn! {:messages-written (count (:messages collected))
-                 :errors (:errors collected)
-                 :mcp-providers (mapv :id (filter #(= :mcp (:type %))
-                                                  (:providers provider-config)))})))
+  (let [fetched (mail-reader/fetch-mail! (:mail options) (select-keys options [:provider :staged-file]))]
+    (store/write-messages! (:messages-dir options) (:messages fetched))
+    (print-edn! {:messages-written (count (:messages fetched))
+                 :errors (:errors fetched)
+                 :coverage (:coverage fetched)
+                 :awaiting-staging (:awaiting-staging fetched)})))
 
 (defn- scan-mail!
   "Scan runtime mail and save state through the configured tempfile."

@@ -13,16 +13,15 @@
           (str/replace #"\s+" " ")
           str/trim))
 
-(defn normalize-message
-  "Shape one raw provider message into the tracker's mail contract."
-  [provider envelope message]
-  (let [sender (or (:from message) (:from envelope))
-        sent-at (or (:date message) (:sent-at message) (:date envelope) (:sent-at envelope))]
-    (assoc (select-keys message [:subject :messageId])
-           :provider (:id provider)
-           :mailbox (:mailbox provider)
-           :message-id (or (:messageId message) (:message-id message) (:id message) (:id envelope))
-           :sent-at sent-at
-           :from (if (sequential? sender) (first sender) sender)
-           :subject (or (:subject message) (:subject envelope))
-           :body (or (:text message) (:body message) (html-body (:html message)) ""))))
+(defn tracker-message
+  "Shape one canonical email-reader message into the tracker's mail contract."
+  [message]
+  {:provider (:provider message)
+   :mailbox (:mailbox message)
+   :message-id (or (:message-id message) (:envelope-id message))
+   :sent-at (:sent-at message)
+   :from (:from message)
+   :subject (:subject message)
+   :body (or (first (remove str/blank? [(:text message) (:body message)]))
+             (not-empty (html-body (:html message)))
+             "")})

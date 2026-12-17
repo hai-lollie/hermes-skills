@@ -27,12 +27,12 @@
                                                             {:timeout-ms 10000}))]
              (match? "synthetic output" output)))
 
-(defflow failed-command-reports-exit-and-stderr-flow
-  (flow/flow "a failing command is refused with its exit status and standard error"
-             [failure (flow/invoke #(refusal ["sh" "-c" "echo 'synthetic failure' >&2; exit 2"]
+(defflow failed-command-reports-exit-and-output-flow
+  (flow/flow "a failing command is refused with its exit status, standard error and standard output"
+             [failure (flow/invoke #(refusal ["sh" "-c" "echo 'synthetic page'; echo 'synthetic failure' >&2; exit 2"]
                                              {:timeout-ms 10000}))]
              (match? {:message "Mail command failed"
-                      :data {:exit 2 :stderr "synthetic failure\n"}}
+                      :data {:exit 2 :stderr "synthetic failure\n" :stdout "synthetic page\n"}}
                      failure)))
 
 (defflow accepted-exit-status-answers-output-flow

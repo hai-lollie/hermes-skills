@@ -12,13 +12,13 @@
   (message/first-present (:messageId envelope) (:message-id envelope)))
 
 (def ^:private token-rejection
-  "Stderr wording that names a refused page token, as opposed to an outage."
+  "Command output wording that names a refused page token, as opposed to an outage."
   #"(?i)\b(?:(?:bad|invalid|expired|rejected)\s+page\s+token|page\s+token\s+(?:(?:was|is|has\s+been)\s+)?(?:rejected|expired|invalid))\b")
 
 (defn page-token-rejected?
-  "True when a failed command's stderr says it refused the page token."
-  [stderr]
-  (boolean (and (string? stderr) (re-find token-rejection stderr))))
+  "True when a failed command's stderr or stdout says it refused the page token."
+  [output]
+  (boolean (and (string? output) (re-find token-rejection output))))
 
 (defn- page-stop
   "The gap that ends the walk after this page, or nil when the next page should be read."

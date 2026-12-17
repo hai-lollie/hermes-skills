@@ -1,7 +1,8 @@
 (ns unanswered-email-follow-up.mail-fixture
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
-            [clojure.java.io :as io])
+            [clojure.java.io :as io]
+            [clojure.string :as str])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
@@ -38,22 +39,25 @@
 
 (defn reader-config!
   "Write a synthetic email-reader config beside the skill config and return its path."
-  [config-file reader-providers]
-  (let [reader-file (io/file (.getParentFile (io/file config-file)) "email-reader/config.edn")]
-    (io/make-parents reader-file)
-    (spit reader-file (pr-str {:providers reader-providers
-                               :himalaya {:command "himalaya" :timeout-ms 120000 :page-size 50}
-                               :retry {:attempts 1}}))
-    (str reader-file)))
+  ([config-file reader-providers]
+   (reader-config! config-file reader-providers "himalaya"))
+  ([config-file reader-providers himalaya-command]
+   (let [reader-file (io/file (.getParentFile (io/file config-file)) "email-reader/config.edn")]
+     (io/make-parents reader-file)
+     (spit reader-file (pr-str {:providers reader-providers
+                                :himalaya {:command himalaya-command :timeout-ms 120000 :page-size 50}
+                                :retry {:attempts 1}}))
+     (str reader-file))))
 
 (defn configure-mail!
   "Write a test's mailboxes into the reader config and its mail settings into config-file."
-  [config-file {:keys [providers own-addresses query-terms lookback-days]}]
+  [config-file {:keys [providers own-addresses query-terms lookback-days himalaya-command]}]
   (let [reader-file (reader-config! config-file
                                     (into {} (map (fn [descriptor]
                                                     [(:id descriptor)
                                                      (dissoc descriptor :id :max-pages :max-envelopes)]))
-                                          providers))
+                                          providers)
+                                    (or himalaya-command "himalaya"))
         settings (if (.exists (io/file config-file)) (edn/read-string (slurp config-file)) {})
         mail (cond-> {:reader-config reader-file
                       :providers (mapv :id providers)
@@ -83,3 +87,42 @@
                       (into-array FileAttribute [(PosixFilePermissions/asFileAttribute
                                                   (PosixFilePermissions/fromString "rw-------"))]))
     (spit file (json/write-str staged))))
+
+(def ^:private stand-in-himalaya
+  "A stand-in himalaya CLI: logs argv, prints the staged reply for the call, exits as staged."
+  (str/join "\n"
+            ["#!/bin/sh"
+             "here=$(dirname \"$0\")"
+             "printf '%s\\n' \"$*\" >> \"$here/himalaya-calls.log\""
+             "case \"$1\" in"
+             "  envelope) reply=search-1; prev=''; for arg in \"$@\"; do"
+             "      [ \"$prev\" = '--page-token' ] && reply=\"search-$arg\"; prev=\"$arg\"; done ;;"
+             "  message) for arg in \"$@\"; do reply=\"read-$arg\"; done ;;"
+             "esac"
+             "cat \"$here/$reply.json\""
+             "[ -f \"$here/$reply.exit\" ] && exit \"$(cat \"$here/$reply.exit\")\""
+             "exit 0"
+             ""]))
+
+(defn fake-himalaya!
+  "Install the stand-in himalaya CLI in the workspace and answer its path."
+  [workspace]
+  (let [command (io/file workspace "fake-himalaya")]
+    (spit command stand-in-himalaya)
+    (.setExecutable command true true)
+    (str command)))
+
+(defn himalaya-reply!
+  "Stage the JSON the stand-in himalaya prints for one call, optionally with an exit status."
+  ([workspace call-name payload]
+   (himalaya-reply! workspace call-name payload 0))
+  ([workspace call-name payload exit-status]
+   (spit (io/file workspace (str call-name ".json")) (json/write-str payload))
+   (when-not (zero? exit-status)
+     (spit (io/file workspace (str call-name ".exit")) (str exit-status)))))
+
+(defn himalaya-calls
+  "The argv lines the stand-in himalaya received, in order."
+  [workspace]
+  (let [log (io/file workspace "himalaya-calls.log")]
+    (if (.exists log) (str/split-lines (slurp log)) [])))

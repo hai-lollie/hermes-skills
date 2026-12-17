@@ -1,0 +1,80 @@
+(ns email-reader.mailbox-flow-test
+  (:require [email-reader.plugin.mailbox :as mailbox]
+            [email-reader.plugin.provider :as provider]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]]))
+
+(defrecord ScriptedMailbox [pages reads searched]
+  provider/MailProvider
+  (envelope-page [_ query-terms page-token]
+    (swap! searched conj [query-terms page-token])
+    (let [page (get pages page-token)]
+      (if (instance? Exception page) (throw page) page)))
+  (read-message [_ envelope]
+    (let [message (get reads (:id envelope))]
+      (if (instance? Exception message) (throw message) message)))
+  (attachment-bytes [_ _ _] (byte-array 0))
+  (page-support? [_] true))
+
+(def ^:private descriptor {:id :proton :mailbox "All Mail"})
+
+(defn- scripted
+  "A provider answering scripted pages and reads, recording each search."
+  [pages reads]
+  (->ScriptedMailbox pages reads (atom [])))
+
+(defn- read-of
+  "A minimal provider read for one envelope id."
+  [id]
+  {:id id :from [{:email "shop@example.invalid"}] :date "2026-12-01T12:00:00Z" :text (str "Body " id)})
+
+(defflow collect-reads-every-envelope-flow
+  (flow/flow "every listed envelope becomes one canonical message"
+             [:let [mail (scripted {nil {:envelopes [{:id "1"}] :next-page "2" :gaps []}
+                                    "2" {:envelopes [{:id "2"}] :next-page nil :gaps []}}
+                                   {"1" (read-of "1") "2" (read-of "2")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms ["subject:nfe"]
+                                                                          :max-envelopes 500 :max-pages 100}))]
+             (match? {:messages [{:provider :proton :envelope-id "1" :text "Body 1"}
+                                 {:provider :proton :envelope-id "2" :text "Body 2"}]
+                      :gaps []
+                      :resume nil
+                      :history-exhausted? true}
+                     collected)
+             (match? [[["subject:nfe"] nil] [["subject:nfe"] "2"]] (flow/invoke #(deref (:searched mail))))))
+
+(defflow collect-keeps-unreadable-messages-visible-flow
+  (flow/flow "a failed read is a gap for its envelope and the other messages still arrive"
+             [:let [mail (scripted {nil {:envelopes [{:id "1"} {:id "2"}] :next-page nil :gaps []}}
+                                   {"1" (ex-info "Mail command timed out" {}) "2" (read-of "2")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms []
+                                                                          :max-envelopes 500 :max-pages 100}))]
+             (match? {:messages [{:envelope-id "2"}]
+                      :gaps [{:provider :proton :gap :message-unreadable :envelope-id "1"
+                              :error "Mail command timed out"}]
+                      :history-exhausted? true}
+                     collected)))
+
+(defflow collect-reports-a-failed-search-flow
+  (flow/flow "a failed page keeps earlier messages and names the provider"
+             [:let [mail (scripted {nil {:envelopes [{:id "1"}] :next-page "2" :gaps []}
+                                    "2" (ex-info "Mail command failed" {:exit 1 :stderr "private detail"})}
+                                   {"1" (read-of "1")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms []
+                                                                          :max-envelopes 500 :max-pages 100}))]
+             (match? {:messages [{:envelope-id "1"}]
+                      :gaps [{:provider :proton :gap :search-failed :error "Mail command failed"}]
+                      :history-exhausted? false}
+                     collected)))
+
+(defflow collect-resumes-where-the-cap-stopped-flow
+  (flow/flow "a resumed collection starts at the saved page and reports where to resume next"
+             [:let [mail (scripted {"4" {:envelopes [{:id "7"} {:id "8"}] :next-page "5" :gaps []}}
+                                   {"7" (read-of "7")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :page "4"
+                                                                          :max-envelopes 1 :max-pages 100}))]
+             (match? {:messages [{:envelope-id "7"}]
+                      :gaps [{:provider :proton :gap :envelope-cap-reached}]
+                      :resume {:page-token "4" :page-complete? false}
+                      :history-exhausted? false}
+                     collected)))

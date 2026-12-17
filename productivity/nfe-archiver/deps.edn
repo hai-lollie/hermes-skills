@@ -3,7 +3,8 @@
         org.clojure/data.json {:mvn/version "2.5.2"}
         org.clojure/data.xml {:mvn/version "0.2.0-alpha9"}
         babashka/process {:mvn/version "0.6.26"}
-        org.apache.pdfbox/pdfbox {:mvn/version "3.0.5"}}
+        org.apache.pdfbox/pdfbox {:mvn/version "3.0.5"}
+        email-reader/email-reader {:local/root "../../email/email-reader"}}
  :aliases
  {:test {:extra-paths ["test/unit" "test/integration"]
          :extra-deps {lambdaisland/kaocha {:mvn/version "1.91.1392"}

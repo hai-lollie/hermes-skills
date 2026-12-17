@@ -1,13 +1,12 @@
 (ns nfe-archiver.download-flow-test
   (:require [clojure.java.io :as io]
             [nfe-archiver.plugin.download :as download]
+            [nfe-archiver.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [com.sun.net.httpserver HttpServer]
            [java.net InetSocketAddress]
-           [java.nio.charset StandardCharsets]
-           [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.charset StandardCharsets]))
 
 (defn- respond!
   "Serve one complete test response."
@@ -67,7 +66,7 @@
   {:init start-fixture-server!}
   (flow/flow "a direct invoice link becomes a local PDF"
              [base-url (flow/get-state :base-url)
-              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-download" (make-array FileAttribute 0))))
+              workspace (flow/invoke #(workspace/workspace! "nfe-download"))
               destination (flow/return (str workspace "/health.pdf"))
               downloaded (flow/invoke #(download/download-pdf!
                                         (str base-url "/contribuinte/notaprint.aspx")
@@ -78,7 +77,7 @@
              (flow/invoke #(io/delete-file destination)))
   (flow/flow "an unsupported page is reported without a downloaded file"
              [base-url (flow/get-state :base-url)
-              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-challenge" (make-array FileAttribute 0))))
+              workspace (flow/invoke #(workspace/workspace! "nfe-challenge"))
               destination (flow/return (str workspace "/challenge.pdf"))
               refusal (flow/invoke #(try
                                       (download/download-pdf! (str base-url "/challenge") destination
@@ -89,7 +88,7 @@
              (match? false (.exists (io/file destination))))
   (flow/flow "a direct PDF served as text/plain remains valid bytes"
              [base-url (flow/get-state :base-url)
-              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-plain" (make-array FileAttribute 0))))
+              workspace (flow/invoke #(workspace/workspace! "nfe-plain"))
               destination (flow/return (str workspace "/plain.pdf"))
               downloaded (flow/invoke #(download/download-pdf!
                                         (str base-url "/plain-pdf")
@@ -99,7 +98,7 @@
              (match? "%PDF-1.7 plain" (slurp destination)))
   (flow/flow "a redirect into a private address is refused"
              [base-url (flow/get-state :base-url)
-              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-private" (make-array FileAttribute 0))))
+              workspace (flow/invoke #(workspace/workspace! "nfe-private"))
               destination (flow/return (str workspace "/private.pdf"))
               refusal (flow/invoke #(try
                                       (download/download-pdf! (str base-url "/redirect-private") destination
@@ -110,7 +109,7 @@
              (match? false (.exists (io/file destination))))
   (flow/flow "a stalled response body is cancelled at its read deadline"
              [base-url (flow/get-state :base-url)
-              workspace (flow/invoke #(str (Files/createTempDirectory "nfe-timeout" (make-array FileAttribute 0))))
+              workspace (flow/invoke #(workspace/workspace! "nfe-timeout"))
               destination (flow/return (str workspace "/slow.pdf"))
               refusal (flow/invoke #(try
                                       (download/download-pdf! (str base-url "/slow-body") destination

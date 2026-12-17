@@ -1,16 +1,16 @@
 (ns nfe-archiver.pdf-flow-test
   (:require [nfe-archiver.plugin.pdf :as pdf]
+            [nfe-archiver.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]
            [org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream]
            [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]))
 
 (defn- create-pdf!
   "Create a small real PDF fixture and return its path."
   []
-  (let [path (Files/createTempFile "nfe-archiver-reader" ".pdf" (make-array FileAttribute 0))
+  (let [path (workspace/temp-file! "nfe-archiver-reader" ".pdf")
         document (PDDocument.)]
     (try
       (.addPage document (PDPage.))

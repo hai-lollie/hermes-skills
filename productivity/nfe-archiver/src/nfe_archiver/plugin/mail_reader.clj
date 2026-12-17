@@ -1,0 +1,53 @@
+(ns nfe-archiver.plugin.mail-reader
+  (:require [email-reader.plugin.config :as reader-config]
+            [email-reader.plugin.mailbox :as mailbox]
+            [email-reader.plugin.provider :as provider]
+            [nfe-archiver.logic.mail-message :as mail-message]))
+
+(def ^:private error-gaps
+  "Gaps meaning mail went unread, as opposed to a cap that limited coverage."
+  #{:search-failed :message-unreadable :envelope-unreadable})
+
+(defn configured-providers!
+  "The email-reader providers named in the mail settings, as descriptor and implementation."
+  [{:keys [reader-config providers]}]
+  (let [reader (reader-config/settings! reader-config)]
+    (mapv #(reader-config/configured-provider reader %) providers)))
+
+(defn- query-collection!
+  "One provider's canonical messages for one query, with that query's gaps."
+  [{:keys [descriptor provider]} query max-envelopes]
+  (try
+    (let [collected (mailbox/collect! provider descriptor {:query-terms [query]
+                                                           :max-envelopes max-envelopes
+                                                           :max-pages 100})]
+      {:messages (:messages collected)
+       :gaps (mapv #(assoc % :query query) (:gaps collected))})
+    (catch Exception failure
+      {:gaps [{:provider (:id descriptor) :query query :gap :search-failed :error (ex-message failure)}]})))
+
+(defn fiscal-candidates!
+  "Fiscal candidates from every provider and query, once each, with errors and coverage."
+  [mail-providers queries max-envelopes]
+  (let [attempts (for [mail mail-providers
+                       query queries]
+                   (assoc (query-collection! mail query max-envelopes) :mail (:provider mail)))
+        candidates (for [{:keys [messages mail]} attempts
+                         message (map mail-message/fiscal-message messages)
+                         :when (mail-message/fiscal-candidate? message)]
+                     {:message message :mail mail})
+        gaps (mapcat :gaps attempts)]
+    {:candidates (first (reduce (fn [[kept seen] candidate]
+                                  (let [identity (get-in candidate [:message :message-id])]
+                                    (if (seen identity)
+                                      [kept seen]
+                                      [(conj kept candidate) (conj seen identity)])))
+                                [[] #{}]
+                                candidates))
+     :errors (filterv #(error-gaps (:gap %)) gaps)
+     :coverage (filterv #(not (error-gaps (:gap %))) gaps)}))
+
+(defn attachment-bytes!
+  "The bytes of one attachment, read from the provider that listed the candidate."
+  [{:keys [message mail]} attachment]
+  (provider/attachment-bytes mail {:id (:envelope-id message)} (:id attachment)))

@@ -7,6 +7,10 @@ description: Use when archiving Brazilian NF-e/NFS-e email to Proton Drive.
 
 Read Brazilian fiscal documents from email and archive their PDFs under a Proton Drive root. Pure Clojure domain code lives in `logic/`; mail, PDF, download, state and command side effects live in `plugin/`.
 
+## Requires
+
+The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `email/email-reader` beside this skill's `productivity/` directory. Load it together with this skill. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md. `:mail :providers` names the email-reader providers to read: `[:proton]` by default, and more can be added through `config.local.edn` (for example `{:mail {:providers [:proton :gmail]}}`). Each query runs separately, up to `:max-envelopes` per provider and query. A message found by several queries is archived once. The `archive` summary lists unread mail under `:errors` and caps under `:coverage`; report both.
+
 ## Scope and safety
 
 - Support PDF attachments, direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF.
@@ -35,7 +39,7 @@ Library callers can supply `:destination-handler` with their own implementation,
 
 ## Configuration
 
-`config.edn` contains the account, mailbox, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`. Change `root` to use another Proton Drive folder. `override false` never uploads over an existing file; a checksum match can archive after verification, while different or unverified content remains pending. `override true` requires matching SHA-256 verification before storing different content. `config.local.edn` is ignored by git and recursively overrides nested settings without discarding their public siblings. Runtime paths expand `${HERMES_HOME}`.
+`config.edn` contains the mail settings, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`. Change `root` to use another Proton Drive folder. `override false` never uploads over an existing file; a checksum match can archive after verification, while different or unverified content remains pending. `override true` requires matching SHA-256 verification before storing different content. `config.local.edn` is ignored by git and recursively overrides nested settings without discarding their public siblings. Runtime paths expand `${HERMES_HOME}`.
 
 Naming rules are optional:
 
@@ -58,7 +62,7 @@ All identifiers above are synthetic examples.
 
 ## Cron boundary
 
-Create or edit the cron entry at the cron configuration level, using Lollie's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["nfe-archiver"]`, `catch_up: false`, and a prompt such as:
+Create or edit the cron entry at the cron configuration level, using Lollie's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["email-reader", "nfe-archiver"]`, `catch_up: false`, and a prompt such as:
 
 > Run one NFe archiver sweep exactly as defined in the loaded skill. Use read-only mail access. Upload pending PDFs through Proton Drive's web app with the browser vault, verify every destination, then acknowledge each verified fiscal ID. Finish [SILENT] when there are no pending uploads, challenges or errors. Report only counts, never plan contents or recipient identifiers.
 

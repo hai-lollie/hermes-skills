@@ -48,6 +48,14 @@ From a skill's Clojure code (the usual path):
 
 `collect!` answers `{:messages [...] :gaps [...] :resume ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token` and `:after-envelope-id` are option names (`:page-complete?` is informational). `email-reader.plugin.provider/attachment-bytes` reads one attachment by part ID.
 
+For a consumer skill's sweep over several providers, use `email-reader.plugin.sweep/read-providers!`. It takes `{:reader-config "<path>" :providers [:gmail :proton] :query-terms [...] :max-envelopes N}` plus `{:provider :id :staged-file "<path>"}` to read one staged MCP provider. It answers `{:messages [...] :gaps [...] :awaiting-staging [ids]}`:
+- It isolates each provider's failure as a `:search-failed` gap.
+- It lists `:mcp` providers under `:awaiting-staging` instead of reading them.
+- It reports an empty provider list as `:providers-not-configured`.
+- It deletes a staged file whatever the outcome.
+
+`email-reader.logic.query/lookback-and-any-term` builds `["date:45d" "(a or \"b c\")"]` query terms.
+
 From the agent or a shell, run [command.md](command.md)'s `collect` command. It prints a summary and writes the collection to a private file.
 
 ## Canonical message

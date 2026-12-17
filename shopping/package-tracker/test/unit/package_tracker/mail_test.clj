@@ -47,13 +47,6 @@
   (testing "a message without a Message-ID is identified by its provider envelope id"
     (is (= "41" (:message-id (mail/tracker-message (assoc canonical :message-id nil)))))))
 
-(deftest search-terms-test
-  (testing "the lookback and every query term become one himalaya search, phrases quoted"
-    (is (= ["date:45d" "(tracking or rastreio or \"shipping confirmation\" or \"previsão de entrega\")"]
-           (mail/search-terms 45 ["tracking" "rastreio" "shipping confirmation" "previsão de entrega"]))))
-  (testing "without query terms only the lookback is searched"
-    (is (= ["date:7d"] (mail/search-terms 7 [])))))
-
 (deftest sweep-outcome-test
   (testing "failed searches and unreadable mail are errors; caps are coverage notes"
     (is (= {:errors [{:provider :gmail :gap :search-failed :error "Mail command timed out"}

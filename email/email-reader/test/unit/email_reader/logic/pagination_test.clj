@@ -87,6 +87,36 @@
                 (pagination/walk (assoc limits :max-pages 0 :page-token "4" :after-envelope-id "x")
                                  (fn [_] (throw (ex-info "no lookup expected" {}))))))))
 
+(deftest walk-resume-edge-cases-test
+  (testing "a failed anchored lookup reports only the failure"
+    (is (match? {:envelopes [] :gaps [{:gap :search-failed :error "provider timed out"}] :resume nil}
+                (pagination/walk (assoc limits :page-token "4" :after-envelope-id "a")
+                                 {"4" {:error "provider timed out"}}))))
+  (testing "a zero envelope budget reads nothing and keeps the resume point"
+    (is (match? {:envelopes []
+                 :gaps [{:gap :envelope-cap-reached}]
+                 :resume {:page-token "4" :page-complete? false :after-envelope-id "a"}
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :max-envelopes 0 :page-token "4" :after-envelope-id "a")
+                                 (fn [_] (throw (ex-info "no lookup expected" {})))))))
+  (testing "envelopes known only by Message-ID anchor the resume and the next walk"
+    (is (match? {:resume {:page-token nil :page-complete? false :after-envelope-id "<b@example.invalid>"}}
+                (pagination/walk (assoc limits :max-envelopes 2)
+                                 {nil {:envelopes [{:messageId "<a@example.invalid>"}
+                                                   {:message-id "<b@example.invalid>"}
+                                                   {:messageId "<c@example.invalid>"}]}})))
+    (is (match? {:envelopes [{:messageId "<c@example.invalid>"}] :gaps []}
+                (pagination/walk (assoc limits :after-envelope-id "<b@example.invalid>")
+                                 {nil {:envelopes [{:messageId "<a@example.invalid>"}
+                                                   {:message-id "<b@example.invalid>"}
+                                                   {:messageId "<c@example.invalid>"}]}}))))
+  (testing "a cap on an envelope without any identity reports that the walk cannot resume"
+    (is (match? {:envelopes [{:subject "no identity"}]
+                 :gaps [{:gap :envelope-cap-reached} {:gap :resume-anchor-unavailable}]
+                 :resume nil}
+                (pagination/walk (assoc limits :max-envelopes 1)
+                                 {nil {:envelopes [{:subject "no identity"} {:id "b"}]}})))))
+
 (deftest walk-page-cap-test
   (testing "the page cap stops the walk and resumes at the unread page"
     (is (match? {:envelopes (envelopes "a" "b")

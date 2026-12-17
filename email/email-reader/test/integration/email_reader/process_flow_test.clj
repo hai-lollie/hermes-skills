@@ -67,3 +67,18 @@
                                               (alive? pid)))]
              (match? {:message "Mail command timed out"} failure)
              (match? false stubborn-alive?)))
+
+(defflow failed-group-signal-still-stops-the-command-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a process group that cannot be signalled is still stopped through its process tree"
+             [workspace (flow/get-state :workspace)
+              :let [pid-file (str workspace "/child.pid")]
+              failure (flow/invoke #(with-redefs-fn {#'process/signal-group!
+                                                     (fn [& _] (throw (java.io.IOException. "kill unavailable")))}
+                                      (fn [] (refusal ["sh" "-c" (str "sleep 30 & echo $! > " pid-file "; wait")]
+                                                      {:timeout-ms 500}))))
+              child-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
+                                           (Thread/sleep 200)
+                                           (alive? pid)))]
+             (match? {:message "Mail command timed out"} failure)
+             (match? false child-alive?)))

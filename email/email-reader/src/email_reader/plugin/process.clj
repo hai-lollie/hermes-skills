@@ -11,14 +11,15 @@
   "Start Linux commands in their own session so a timeout can stop the whole group."
   [argv]
   (if (and (str/starts-with? (str/lower-case (System/getProperty "os.name")) "linux")
-           (.isFile (File. "/usr/bin/setsid")))
+           (.isFile (File. "/usr/bin/setsid"))
+           (.isFile (File. "/usr/bin/kill")))
     {:argv (into ["setsid"] argv) :group? true}
     {:argv argv :group? false}))
 
 (defn- signal-group!
   "Send a signal to a process group and answer true when the group still had members."
   [signal group-id]
-  (zero? (:exit (deref (process/process {:out :string :err :string} "kill" (str "-" signal) (str "-" group-id))
+  (zero? (:exit (deref (process/process {:out :string :err :string} "/usr/bin/kill" (str "-" signal) (str "-" group-id))
                        1000 {:exit 1}))))
 
 (defn- stop-group!
@@ -35,14 +36,17 @@
 (defn- stop-command!
   "Stop the command's process group and release its output readers."
   [child stdout stderr group-id]
-  (when group-id
-    (stop-group! group-id))
-  (process/destroy-tree child {:force true})
-  (.close (:out child))
-  (.close (:err child))
-  (future-cancel stdout)
-  (future-cancel stderr)
-  (deref child 5000 ::stopped)
+  (try
+    (when group-id
+      (stop-group! group-id))
+    (catch Exception _ nil)
+    (finally
+      (process/destroy-tree child {:force true})
+      (.close (:out child))
+      (.close (:err child))
+      (future-cancel stdout)
+      (future-cancel stderr)
+      (deref child 5000 ::stopped)))
   nil)
 
 (defn command-output!

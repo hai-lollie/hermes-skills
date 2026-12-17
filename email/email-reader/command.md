@@ -13,9 +13,9 @@ Options:
 - `:provider`: a provider ID from the merged config (required).
 - `:query-terms`: himalaya query terms, passed after `--` (default none).
 - `:max-envelopes` (default 500) and `:max-pages` (default 100).
-- `:page-token` and `:after-envelope-id`: copy them from the `:resume` of a capped run, unchanged.
+- `:page-token` and `:after-envelope-id`: copy them from the `:resume` of a capped run, unchanged. An `:mcp` provider needs a new staged file for the resumed run (see [references/mcp-staging.md](references/mcp-staging.md)).
 - `:staged-file`: the agent's private staged MCP output, for `:mcp` providers. It is deleted after the run, on success or failure.
-- `:output`: a target file; a relative name resolves inside `:staging-dir` (default: a new file there). It must differ from `:staged-file`.
+- `:output`: a target file. Relative paths resolve against `:staging-dir`, so a bare name lands inside it, while `..` can point outside it. The default is a new file in `:staging-dir`. It must differ from `:staged-file`, and it is always created owner-only.
 - `:config`: another `config.edn` (default `config.edn`; its sibling `config.local.edn` merges in).
 
 The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`, `:resume` and `:history-exhausted?`. The output file is JSON: `{"messages": [...], "gaps": [...], "resume": ..., "history-exhausted?": ...}`.

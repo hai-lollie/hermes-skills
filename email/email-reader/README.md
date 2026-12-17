@@ -25,7 +25,7 @@ Library callers can add their own types with `{:provider-types {:my-type constru
 
 - Hermes Agent and the Clojure CLI
 - himalaya 3 on `PATH`, with the accounts you want to read, for `:himalaya` providers
-- Linux with `setsid` (util-linux), so a timed-out command's whole process group can be stopped
+- Linux with `/usr/bin/setsid` and `/usr/bin/kill`, so a timed-out command's whole process group can be stopped (without them, only the command's process tree is stopped)
 
 ## Install
 

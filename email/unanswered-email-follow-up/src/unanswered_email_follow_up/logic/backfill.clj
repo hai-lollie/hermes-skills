@@ -1,6 +1,5 @@
 (ns unanswered-email-follow-up.logic.backfill
-  (:require [clojure.string :as str]
-            [unanswered-email-follow-up.logic.mail :as mail]))
+  (:require [clojure.string :as str]))
 
 (defn initial-cursor
   "Start a provider mailbox at the oldest history with no stable anchor."
@@ -18,28 +17,6 @@
   (cond-> cursor-state
     (and cursor-state (= legacy-fingerprint (:fingerprint cursor-state)))
     (assoc :fingerprint fingerprint)))
-
-(defn envelopes-after-anchor
-  "Select envelopes after an RFC anchor and report whether it was found."
-  [envelopes anchor-message-id]
-  (if (nil? anchor-message-id)
-    {:anchor-found? true :envelopes (vec envelopes)}
-    (let [remaining (drop-while #(not= anchor-message-id
-                                       (mail/rfc-message-id %))
-                                envelopes)]
-      {:anchor-found? (boolean (seq remaining))
-       :envelopes (if (seq remaining) (vec (rest remaining)) [])})))
-
-(defn envelopes-before-anchor
-  "Select newest-first envelopes before an RFC anchor and report whether it was found."
-  [envelopes anchor-message-id]
-  (if (nil? anchor-message-id)
-    {:anchor-found? true :envelopes (vec envelopes)}
-    (let [newer (vec (take-while #(not= anchor-message-id
-                                        (mail/rfc-message-id %))
-                                 envelopes))]
-      {:anchor-found? (< (count newer) (count envelopes))
-       :envelopes newer})))
 
 (defn- rfc-anchor
   "Find the newest processed message that can anchor a later resume."

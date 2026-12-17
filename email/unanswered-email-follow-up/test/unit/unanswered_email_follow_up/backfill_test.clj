@@ -61,18 +61,6 @@
                                           :errors []
                                           :updated-at "2026-12-15T23:00:00Z"})))))
 
-(deftest envelopes-after-anchor-selects-only-later-history-test
-  (let [envelopes [{:messageId "<one@example.invalid>"}
-                   {:messageId "<two@example.invalid>"}
-                   {:messageId "<three@example.invalid>"}]]
-    (is (match? {:anchor-found? true
-                 :envelopes [{:messageId "<three@example.invalid>"}]}
-                (backfill/envelopes-after-anchor envelopes "<two@example.invalid>")))
-    (is (match? {:anchor-found? false :envelopes []}
-                (backfill/envelopes-after-anchor envelopes "<missing@example.invalid>")))
-    (is (match? {:anchor-found? true :envelopes envelopes}
-                (backfill/envelopes-after-anchor envelopes nil)))))
-
 (deftest incremental-checkpoint-preserves-the-backfill-anchor-test
   (let [cursor (assoc (backfill/initial-cursor)
                       :last-message-id "<backfill@example.invalid>"
@@ -152,12 +140,6 @@
                                            :sent-at "2026-12-02T00:00:00Z"}]
                                          [{:error "read failed"}]
                                          "2026-12-15T23:00:00Z")))))
-
-(deftest envelopes-before-anchor-without-anchor-return-the-whole-prefix-test
-  (let [envelopes [{:messageId "<newest@example.invalid>"}
-                   {:messageId "<older@example.invalid>"}]]
-    (is (= {:anchor-found? true :envelopes envelopes}
-           (backfill/envelopes-before-anchor envelopes nil)))))
 
 (deftest incremental-pending-checkpoint-requires-a-usable-rfc-message-test
   (let [advanced (backfill/advance-incremental

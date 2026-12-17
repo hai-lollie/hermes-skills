@@ -1,6 +1,5 @@
 (ns unanswered-email-follow-up.logic.mail
-  (:require [clojure.string :as str])
-  (:import [java.time Instant]))
+  (:require [clojure.string :as str]))
 
 (defn- normalized-headers
   "Keep only follow-up headers and normalize their names."
@@ -19,16 +18,6 @@
                                   "auto-submitted" "auto-submitted"}
                                  normalized)]
                   (when canonical [canonical header-value]))))
-        headers))
-
-(defn- header-value
-  "Find a provider header by case-insensitive keyword or string name."
-  [headers wanted]
-  (some (fn [[header-name value]]
-          (when (= wanted (str/lower-case (if (keyword? header-name)
-                                            (name header-name)
-                                            (str header-name))))
-            value))
         headers))
 
 (defn- message-body
@@ -73,49 +62,6 @@
       (str/blank? sender-email) :unknown
       (contains? owned sender-email) :outgoing
       :else :incoming)))
-
-(defn- first-valid-timestamp
-  "Return the first value that parses as an Instant, or nil."
-  [values]
-  (some (fn [value]
-          (try
-            (when value
-              (Instant/parse value)
-              value)
-            (catch Exception _ nil)))
-        values))
-
-(defn rfc-message-id
-  "Select the first nonblank RFC Message-ID from camelCase or snake_case keys."
-  [record]
-  (some #(when (and (string? %) (not (str/blank? %))) %)
-        [(:messageId record) (:message-id record)]))
-
-(defn normalize-message
-  "Shape provider mail into the follow-up detector's normalized contract."
-  [provider envelope message own-addresses]
-  (let [sender (or (:from message) (:from envelope))
-        sender (if (sequential? sender) (first sender) sender)
-        headers (:headers message)]
-    {:provider (:id provider)
-     :mailbox (:mailbox provider)
-     :envelope-id (or (:id envelope) (:message-id envelope) (:id message))
-     :message-id (or (rfc-message-id message) (rfc-message-id envelope))
-     :thread-id (or (:threadId message) (:thread-id message)
-                    (:threadId envelope) (:thread-id envelope))
-     :references (or (:references message) (header-value headers "references"))
-     :in-reply-to (or (:inReplyTo message) (:in-reply-to message)
-                      (header-value headers "in-reply-to"))
-     :sent-at (first-valid-timestamp [(:date message) (:sent-at message)
-                                      (:date envelope) (:sent-at envelope)])
-     :direction (direction sender own-addresses)
-     :from sender
-     :to (or (:to message) [])
-     :cc (or (:cc message) [])
-     :subject (or (:subject message) (:subject envelope))
-     :headers (normalized-headers headers)
-     :flags (or (:flags message) (:flags envelope))
-     :body (or (message-body message) "")}))
 
 (defn follow-up-message
   "Project a canonical email-reader message onto the follow-up detector's contract."

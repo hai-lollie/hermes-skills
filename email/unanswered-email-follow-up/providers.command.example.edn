@@ -1,9 +1,0 @@
-{:lookback-days 90
- :query-terms []
- :own-addresses ["owner@example.invalid"]
- :providers [{:id :command-example
-              :type :command
-              :mailbox "All Mail"
-              :timeout-ms 120000
-              :search-command ["mail-search" "--mailbox" "{mailbox}" "--sort" "{sort}" "--query" "{query-terms}" "--page" "{page}" "--json"]
-              :read-command ["mail-read" "--mailbox" "{mailbox}" "--id" "{message-id}" "--json"]}]}

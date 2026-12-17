@@ -58,6 +58,19 @@
                         [:from :email] "no-reply@example.com")]
     (is (empty? (follow-up/candidates locales [newsletter robot] "2026-12-14T12:00:00Z")))))
 
+(deftest null-and-blank-list-unsubscribe-values-remain-eligible-test
+  (let [null-header (assoc-in (message "null-header" "thread-null" :incoming "2026-12-01T12:00:00Z"
+                                       "Could you send the report?")
+                              [:headers "list-unsubscribe"] nil)
+        blank-header (assoc-in (message "blank-header" "thread-blank" :incoming "2026-12-02T12:00:00Z"
+                                        "Could you send the document?")
+                               [:headers "list-unsubscribe"] "")]
+    (is (match? #{"null-header" "blank-header"}
+                (into #{}
+                      (map #(get-in % [:latest-message :message-id]))
+                      (follow-up/candidates locales [null-header blank-header]
+                                            "2026-12-14T12:00:00Z"))))))
+
 (deftest no-request-future-and-malformed-messages-are-skipped-test
   (let [no-request (message "ordinary" "thread-1" :incoming "2026-12-01T12:00:00Z"
                             "Here is the document you mentioned.")
@@ -193,6 +206,84 @@
     (is (= "Could you send the report?" (:summary candidate)))
     (is (string? (:reply-context candidate)))
     (is (<= (count (:reply-context candidate)) 2000))))
+
+(deftest reply-context-excludes-long-quoted-content-before-bounding-test
+  (let [request "Could you send the current report?"
+        quoted-newsletter (apply str (repeat 180 "Quoted newsletter detail. "))
+        incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          (str "<p>" request "</p><blockquote>" quoted-newsletter "</blockquote>"))
+        candidate (first (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z"))]
+    (is (= request (:reply-context candidate)))))
+
+(deftest url-query-strings-are-not-direct-questions-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "<p>Track <a href=\"https://example.invalid/track?code=1\">https://example.invalid/track?code=1</a></p>")]
+    (is (empty? (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest summary-url-query-fragments-do-not-outrank-the-explicit-request-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "See https://example.invalid/help?please=ignore. Could you review the report?")]
+    (is (match? [{:summary "Could you review the report?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest html-quoted-request-alone-does-not-create-a-candidate-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "<p>Here is your document.</p><blockquote><p>Could you send the report?</p></blockquote>")]
+    (is (empty? (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest summary-prefers-an-explicit-request-over-a-greeting-question-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "How are you? Could you review this?")]
+    (is (match? [{:summary "Could you review this?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest generic-question-selection-also-excludes-greeting-only-lines-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "How are you? Send the report?")]
+    (is (match? [{:summary "Send the report?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest summary-includes-visible-div-alongside-paragraph-signature-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "<div>Could you review the report?</div><p>Sent from my phone</p>")]
+    (is (match? [{:summary "Could you review the report?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest summary-preserves-parent-div-text-with-nested-signature-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "<div>Could you review the report?<p>Sent from my phone</p></div>")
+        candidate (first (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z"))]
+    (is (= "Could you review the report?" (:summary candidate)))
+    (is (= 1 (count (re-seq #"Could you review the report\?" (:reply-context candidate)))))))
+
+(deftest summary-preserves-sibling-mixed-block-content-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          (str "<div>Could you review the report?<p>Sent from my phone</p></div>"
+                               "<ul><li>Use the latest attachment.</li></ul>"))]
+    (is (match? [{:summary "Could you review the report?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest summary-uses-latest-unquoted-content-test
+  (let [messages [(message "outgoing" "thread-1" :outgoing "2026-12-01T12:00:00Z"
+                           "Could you send the documents?")
+                  (message "incoming" "thread-1" :incoming "2026-12-02T12:00:00Z"
+                           "<p>Here are the requested documents.</p><blockquote><p>Could you send the documents?</p></blockquote>")]]
+    (is (match? [{:summary "Here are the requested documents."}]
+                (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
+
+(deftest summary-skips-greeting-only-lines-test
+  (let [messages [(message "outgoing" "thread-1" :outgoing "2026-12-01T12:00:00Z"
+                           "Could you send the documents?")
+                  (message "incoming" "thread-1" :incoming "2026-12-02T12:00:00Z"
+                           "<p>Olá, Friend</p><p>Espero que esteja bem.</p><p>Here are the requested documents.</p><blockquote><p>Could you send the documents?</p></blockquote>")]]
+    (is (match? [{:summary "Here are the requested documents."}]
+                (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
+
+(deftest summary-keeps-a-request-on-a-greeting-line-test
+  (let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          "<p>Hi, could you review this?</p>")]
+    (is (match? [{:summary "Hi, could you review this?"}]
+                (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))
 
 (deftest portuguese-request-uses-portuguese-reply-suggestion-test
   (let [portuguese [{:locale "pt-BR"

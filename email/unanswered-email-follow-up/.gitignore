@@ -6,4 +6,6 @@
 .heretic/
 target/
 *.local.edn
+*.mutation-backup
 messages/
+.cache/

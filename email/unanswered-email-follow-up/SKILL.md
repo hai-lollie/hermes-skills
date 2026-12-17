@@ -29,7 +29,8 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 1. Read `providers.edn`, using a private override with `own-addresses` configured.
 2. Run `:fetch` once to collect command-backed providers and initialize every MCP provider as pending coverage.
 3. For every `:mcp` provider, call its configured search and read tools.
-   - Search with `query: ["date:<lookback-days>d" "-in:trash -in:spam -in:drafts"]`, `sort: "newest-first"`, `page-size: 50`, deriving the date filter from `config.edn` instead of hardcoding it.
+   - Search with `query: ["date:<lookback-days>d" "-is:draft"]`, `sort: "newest-first"`, `page-size: 50`, deriving the date filter from `config.edn` instead of hardcoding it. Exclude Trash and Spam through verified mailbox selection or provider-supported filters before staging; if the connector cannot exclude them, record a coverage gap rather than silently including them.
+   - Himalaya 3 MCP rejects `in:trash`, `in:spam`, and `in:drafts` because `in:` is not a supported query field. Do not retry that syntax or drop the exclusions silently.
    - Follow `nextPage` until exhausted, up to 500 envelopes per provider. If the cap is reached or a provider fails, report the coverage gap rather than claiming a complete sweep.
    - Write each provider's message array to a private file, then call `:stage` with the same private provider file used by `:fetch`, the provider ID, current collection ID, and `:messages-file`. Staging holds the state lock, rejects stale generations, normalizes messages, appends them, and removes the private input file on both success and failure. Only after every provider has staged successfully, call `:record-coverage`; use `:errors []` only after complete collection, otherwise supply sanitized errors, including pagination caps. Until this command runs, scan and deliver remain visibly incomplete.
    - Treat hits as candidates only. Read each selected message immediately without changing flags. Search by subject again when needed to complete an older thread, including Sent mail.
@@ -71,8 +72,10 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 6. Read the owner-only durable state directly when drafting from private `:reply-context`; never print that field. The delivered report intentionally contains only opaque thread IDs, subject, summary, language, and public coverage summaries. Compose each reply from the private context and matching locale, without canned commitments.
    - The subject and a one-line summary in the email language.
    - A concise reply suggestion in the email language, tailored to the thread and free of invented commitments.
-7. Calibrate against 20-50 recent sent replies when available, preferring similar recipients or thread types. If Sent is unavailable, say so and match the incoming thread's register instead. Never expose those calibration messages.
-8. Return the formatted follow-up chat. Leave the report pending until the next scheduled refresh or an explicit `:ack` with the exact report ID after confirmed delivery. Do not send the suggested reply.
+   - Acknowledge lateness briefly when the cutoff was exceeded. Use a polite, professional register when the relationship is unknown; never invent intimacy or commitments.
+   - Use only verified, thread-relevant evidence. Omit unknown facts and never assume interest, a meeting, a purchase, or another commitment. When intent is unclear, provide a neutral draft with a targeted question.
+   - Owner-specific drafting preferences, memory, and calibration belong in an external private overlay outside this repository. This public skill intentionally contains none; never send or modify mail automatically.
+7. Return the formatted follow-up chat. Leave the report pending until the next scheduled refresh or an explicit `:ack` with the exact report ID after confirmed delivery. Do not send the suggested reply.
 
 ## Install or update the cron schedules
 

@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.config-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is]]
             [unanswered-email-follow-up.plugin.config :as config]))
 
 (deftest home-placeholders-expand-only-when-needed-test
@@ -11,3 +12,85 @@
                (config/expand-runtime-path "${HOME}/state.edn" {})))
   (is (thrown? clojure.lang.ExceptionInfo
                (config/expand-runtime-path "${HERMES_HOME}/state.edn" {}))))
+
+(deftest default-backfill-paths-live-outside-the-skill-repository-test
+  (doseq [path ["config.edn" "config.local.example.edn"]]
+    (is (= "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
+           (:backfill-file (read-string (slurp path))))
+        path)))
+
+(deftest backfill-numeric-settings-require-positive-integers-test
+  (let [config-file (java.nio.file.Files/createTempFile
+                     "follow-up-config-validation-" ".edn"
+                     (make-array java.nio.file.attribute.FileAttribute 0))]
+    (doseq [setting [:backfill-chunk-size :incremental-overlap-days]
+            invalid [0 -1 1.5 "2" nil]]
+      (spit (str config-file) (pr-str {setting invalid}))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"positive integer"
+                            (config/load-config! (str config-file)))
+          (str setting " accepted " (pr-str invalid))))
+    (doseq [setting [:backfill-chunk-size :incremental-overlap-days]]
+      (spit (str config-file) (pr-str {setting 1}))
+      (is (= 1 (setting (config/load-config! (str config-file))))))
+    (java.nio.file.Files/deleteIfExists config-file)))
+
+(deftest readme-separates-mcp-fetch-from-command-backfill-test
+  (let [readme (slurp "README.md")
+        mcp-section (second (re-find #"(?ms)^## Default MCP workflow\n(.*?)(?=^## )" readme))
+        command-section (second (re-find #"(?ms)^## Command-provider backfill\n(.*?)(?=^## )" readme))]
+    (is (string? mcp-section))
+    (is (string? command-section))
+    (is (not (str/includes? (str mcp-section) ":backfill")))
+    (is (str/includes? (str mcp-section) ":stage"))
+    (is (str/includes? (str command-section) "`:scan` is refused"))
+    (is (str/includes? (str command-section) "until every configured command provider is complete"))))
+
+(deftest lifecycle-example-includes-synthetic-fingerprint-and-collection-test
+  (let [example (read-string (slurp "backfill-cursors.example.edn"))]
+    (is (= "synthetic-fingerprint" (:fingerprint example)))
+    (is (= "backfill-synthetic-fingerprint" (:collection-id example)))))
+
+(deftest readme-explains-fingerprint-isolation-and-incremental-resume-test
+  (let [readme (slurp "README.md")]
+    (is (str/includes? readme "deterministic fingerprint"))
+    (is (str/includes? readme "new isolated collection"))
+    (is (str/includes? readme "incremental-last-message-id"))
+    (is (str/includes? readme "newest-first"))
+    (is (str/includes? readme "cursor is absent from the overlap"))
+    (is (str/includes? readme "normalized, sorted own-addresses"))
+    (is (str/includes? readme "missing fingerprint"))
+    (is (str/includes? readme "duplicate provider IDs"))
+    (is (str/includes? readme "MCP staging requires a `:mcp` descriptor"))))
+
+(deftest public-skill-delegates-personal-drafting-to-an-external-overlay-test
+  (let [skill (slurp "SKILL.md")]
+    (is (not (str/includes? skill (str "Lol" "lie"))))
+    (is (not (str/includes? skill "20-50")))
+    (is (not (str/includes? skill "shared memory")))
+    (is (str/includes? skill "external private overlay"))))
+
+(deftest committed-tests-contain-no-real-owner-identifiers-test
+  (let [real-owner (str/lower-case (str "Lol" "lie"))
+        test-sources (map #(slurp %)
+                          (filter #(and (.isFile %) (str/ends-with? (.getName %) ".clj"))
+                                  (file-seq (java.io.File. "test"))))
+        owner-identifiers-absent? (not-any? #(str/includes? (str/lower-case %) real-owner) test-sources)]
+    (is owner-identifiers-absent? "Committed tests must not contain real owner identifiers")
+    (is (str/includes? (slurp "test/unit/unanswered_email_follow_up/config_test.clj") "Owner Canary"))))
+
+(deftest command-scan-examples-include-private-provider-overrides-test
+  (let [command-doc (slurp "command.md")
+        scan-commands (re-seq #"clojure -X:run :command :scan[^\n]*" command-doc)]
+    (is (seq scan-commands))
+    (doseq [scan-command scan-commands]
+      (is (str/includes? scan-command ":config") scan-command)
+      (is (str/includes? scan-command ":providers '\"/path/to/providers.local.edn\"'") scan-command))))
+
+(deftest command-doc-explains-safe-page-token-and-within-page-rfc-resume-test
+  (let [command-doc (slurp "command.md")]
+    (is (str/includes? command-doc "fully collected"))
+    (is (str/includes? command-doc "within-page RFC"))
+    (is (str/includes? command-doc "provider page token"))
+    (is (str/includes? command-doc "blank or invalid page token"))
+    (is (str/includes? command-doc "current page token"))
+    (is (str/includes? command-doc "provider error"))))

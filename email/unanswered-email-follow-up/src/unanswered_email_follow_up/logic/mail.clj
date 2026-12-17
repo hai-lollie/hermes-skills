@@ -85,6 +85,12 @@
             (catch Exception _ nil)))
         values))
 
+(defn rfc-message-id
+  "Select the first nonblank RFC Message-ID from camelCase or snake_case keys."
+  [record]
+  (some #(when (and (string? %) (not (str/blank? %))) %)
+        [(:messageId record) (:message-id record)]))
+
 (defn normalize-message
   "Shape provider mail into the follow-up detector's normalized contract."
   [provider envelope message own-addresses]
@@ -94,7 +100,7 @@
     {:provider (:id provider)
      :mailbox (:mailbox provider)
      :envelope-id (or (:id envelope) (:message-id envelope) (:id message))
-     :message-id (or (:messageId message) (:message-id message))
+     :message-id (or (rfc-message-id message) (rfc-message-id envelope))
      :thread-id (or (:threadId message) (:thread-id message)
                     (:threadId envelope) (:thread-id envelope))
      :references (or (:references message) (header-value headers "references"))

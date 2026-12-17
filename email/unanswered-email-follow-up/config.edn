@@ -6,4 +6,7 @@
  :locale-files ["src/unanswered_email_follow_up/en_us.edn"
                 "src/unanswered_email_follow_up/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/unanswered-email-follow-up/messages"
- :state-file "${HERMES_HOME}/unanswered-email-follow-up/follow-ups.edn"}
+ :state-file "${HERMES_HOME}/unanswered-email-follow-up/follow-ups.edn"
+ :backfill-file "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
+ :backfill-chunk-size 200
+ :incremental-overlap-days 30}

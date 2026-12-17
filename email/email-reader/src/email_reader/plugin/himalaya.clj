@@ -10,12 +10,23 @@
   "Himalaya exits 3 when a listing names envelopes it could not read."
   3)
 
+(defn- page-token-invalid?
+  "True when a failed himalaya run printed JSON with its page-token-invalid error code."
+  [{:keys [stdout]}]
+  (= "page-token-invalid"
+     (:code (try
+              (json/read-str (str stdout) :key-fn keyword)
+              (catch Exception _ nil)))))
+
 (defn- himalaya-json!
   "Run one read-only himalaya subcommand for the account and decode its JSON output."
-  [{:keys [command timeout-ms retry]} subcommand arguments accepted-exits]
+  [{:keys [command timeout-ms retry]} subcommand arguments accepted-exits refused?]
   (json/read-str (retry/with-retry! retry
-                   #(process/command-output! (into [command] (concat subcommand arguments))
-                                             {:timeout-ms timeout-ms :accepted-exits accepted-exits}))
+                   #(retry/marking-page-token-refusal!
+                     refused?
+                     (fn []
+                       (process/command-output! (into [command] (concat subcommand arguments))
+                                                {:timeout-ms timeout-ms :accepted-exits accepted-exits}))))
                  :key-fn keyword))
 
 (defrecord HimalayaProvider [account mailbox cli]
@@ -27,18 +38,21 @@
                               "--page-size" (str (:page-size cli)) "--sort" (name sort) "--json"]
                              (when page-token ["--page-token" page-token])
                              ["--"] query-terms)
-                     #{0 partial-listing-exit})))
+                     #{0 partial-listing-exit}
+                     page-token-invalid?)))
   (read-message [_ envelope]
     (payload/message-for-envelope
      (himalaya-json! cli ["message" "read"]
                      ["--account" account "--mailbox" mailbox "--json" (str (:id envelope))]
-                     #{0})
+                     #{0}
+                     (constantly false))
      envelope))
   (attachment-bytes [_ envelope attachment-id]
     (let [part (himalaya-json! cli ["attachment" "download"]
                                ["--account" account "--mailbox" mailbox "--stdout" "--json"
                                 (str (:id envelope)) (str attachment-id)]
-                               #{0})]
+                               #{0}
+                               (constantly false))]
       (.decode (Base64/getDecoder) ^String (:data part))))
   (page-support? [_] true))
 

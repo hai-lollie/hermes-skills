@@ -11,7 +11,7 @@
       (provider/envelope-page mail query-terms page-token sort)
       (catch Exception failure
         (cond-> {:error (ex-message failure)}
-          (and page-token (pagination/page-token-rejected? (:stderr (ex-data failure))))
+          (and page-token (:page-token-rejected? (ex-data failure)))
           (assoc :page-token-rejected? true))))))
 
 (defn- message-attempt

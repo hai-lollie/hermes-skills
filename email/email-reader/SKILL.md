@@ -32,7 +32,7 @@ Provider types:
 
 Provider quirks: [references/gmail.md](references/gmail.md), [references/proton-mail.md](references/proton-mail.md).
 
-`:retry` in `config.edn` reruns failed `:himalaya` and `:command` calls with exponential backoff (4 attempts, 2/4/8 s waits, capped at 30 s by default). Only non-zero command exits are retried; payload refusals and timeouts are final. Lower the attempts in `config.local.edn` rather than adding sleeps around reads.
+`:retry` in `config.edn` reruns failed `:himalaya` and `:command` calls with exponential backoff (4 attempts, 2/4/8 s waits, capped at 30 s by default). Only non-zero command exits are retried; payload refusals, refused page tokens and timeouts are final. Lower the attempts in `config.local.edn` rather than adding sleeps around reads.
 
 ## Collect mail
 
@@ -54,7 +54,8 @@ Options for consumers that keep their own cursor (see [command.md](command.md) f
 - `:sort` (`:newest-first` or `:oldest-first`). Staged `:mcp` providers keep the order the agent staged, so request that order when staging.
 - `:after-message-id`: resume after an RFC Message-ID on the first page read.
 - `:until-message-id`: stop before an RFC Message-ID on any page, answering `:anchor-reached? true`. When history ends first, a `:stop-anchor-missing` gap says the anchor is gone (deleted, moved, or outside the query window). Every listed message was still read, so nothing is lost, but some were processed before: deduplicate by Message-ID.
-- A `:search-failed` gap for a given `:page-token` carries `:page-token-rejected? true` when the provider refused the token itself, so the consumer can restart at page one.
+- A `:search-failed` gap for a given `:page-token` carries `:page-token-rejected? true` when the provider refused the token itself (himalaya's `page-token-invalid` code, or a `:command` provider's output naming a bad page token), so the consumer can restart at page one.
+- A staged `:mcp` provider reads and checks its staged file once, on first use, then answers every page and read from that snapshot.
 
 The consumer stores the anchors; the reader only honours them. `email-reader.plugin.provider/attachment-bytes` reads one attachment by part ID.
 

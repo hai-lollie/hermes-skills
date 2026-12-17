@@ -96,5 +96,5 @@
       (when (some #{::timeout} [out err])
         (timed-out!))
       (when-not (accepted-exits (:exit completed))
-        (throw (ex-info "Mail command failed" {:exit (:exit completed) :stderr err})))
+        (throw (ex-info "Mail command failed" {:exit (:exit completed) :stderr err :stdout out})))
       out)))

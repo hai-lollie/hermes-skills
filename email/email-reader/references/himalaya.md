@@ -7,3 +7,5 @@
 - Attachment: `himalaya attachment download --account A --mailbox M --stdout --json <id> <part-id>`, base64 decoded.
 - Output contracts: `himalaya json-schema himalaya-envelope-search`, `himalaya-message-read`, `himalaya-attachment-download`.
 - `nextPage` is a string token or null and is passed back as `--page-token`. Envelope IDs are mailbox-local: never reuse them across mailboxes.
+- A page token himalaya does not know fails with exit 1, empty stderr, and JSON on stdout: `{"envelopes": [], "nextPage": null, "error": "Invalid page token ...", "code": "page-token-invalid"}`. The provider recognizes that `code`, marks the failure as a refused page token (`:page-token-rejected? true` on the `:search-failed` gap) and does not retry it. A numeric token past the last page is not refused: it exits 0 with an empty page and a null `nextPage`.
+- A failed command keeps its stdout and stderr in the exception data only, to classify the failure. Gaps carry the exception message alone, so neither output is ever printed or stored.

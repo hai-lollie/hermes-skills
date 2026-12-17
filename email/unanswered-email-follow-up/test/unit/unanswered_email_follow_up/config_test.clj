@@ -14,10 +14,33 @@
                (config/expand-runtime-path "${HERMES_HOME}/state.edn" {}))))
 
 (deftest default-backfill-paths-live-outside-the-skill-repository-test
-  (doseq [path ["config.edn" "config.local.example.edn"]]
-    (is (= "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
-           (:backfill-file (read-string (slurp path))))
-        path)))
+  (is (= "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
+         (:backfill-file (read-string (slurp "config.edn"))))))
+
+(deftest private-local-config-merges-over-public-mail-settings-test
+  (let [workspace (java.nio.file.Files/createTempDirectory
+                   "follow-up-config-merge-" (make-array java.nio.file.attribute.FileAttribute 0))
+        config-file (str workspace "/config.edn")
+        local-file (str workspace "/config.local.edn")]
+    (try
+      (spit config-file (pr-str {:unanswered-after-days 7
+                                 :mail {:reader-config "../email-reader/config.edn"
+                                        :providers []
+                                        :max-envelopes 500}
+                                 :own-addresses []}))
+      (spit local-file (pr-str {:mail {:providers [:gmail :proton]}
+                                :own-addresses ["owner@example.invalid"]}))
+      (is (= {:unanswered-after-days 7
+              :mail {:reader-config (str (.normalize (.resolve (.getParent workspace)
+                                                               "email-reader/config.edn")))
+                     :providers [:gmail :proton]
+                     :max-envelopes 500}
+              :own-addresses ["owner@example.invalid"]}
+             (config/load-config! config-file)))
+      (finally
+        (java.nio.file.Files/deleteIfExists (.toPath (java.io.File. local-file)))
+        (java.nio.file.Files/deleteIfExists (.toPath (java.io.File. config-file)))
+        (java.nio.file.Files/deleteIfExists workspace)))))
 
 (deftest backfill-numeric-settings-require-positive-integers-test
   (let [config-file (java.nio.file.Files/createTempFile
@@ -34,16 +57,16 @@
       (is (= 1 (setting (config/load-config! (str config-file))))))
     (java.nio.file.Files/deleteIfExists config-file)))
 
-(deftest readme-separates-mcp-fetch-from-command-backfill-test
+(deftest readme-separates-mcp-staging-from-resumable-backfill-test
   (let [readme (slurp "README.md")
-        mcp-section (second (re-find #"(?ms)^## Default MCP workflow\n(.*?)(?=^## )" readme))
-        command-section (second (re-find #"(?ms)^## Command-provider backfill\n(.*?)(?=^## )" readme))]
+        mcp-section (second (re-find #"(?ms)^## Staged MCP workflow\n(.*?)(?=^## )" readme))
+        backfill-section (second (re-find #"(?ms)^## Resumable backfill\n(.*?)(?=^## )" readme))]
     (is (string? mcp-section))
-    (is (string? command-section))
+    (is (string? backfill-section))
     (is (not (str/includes? (str mcp-section) ":backfill")))
-    (is (str/includes? (str mcp-section) ":stage"))
-    (is (str/includes? (str command-section) "`:scan` is refused"))
-    (is (str/includes? (str command-section) "until every configured command provider is complete"))))
+    (is (str/includes? (str mcp-section) ":staged-file"))
+    (is (str/includes? (str backfill-section) "`:scan` is refused"))
+    (is (str/includes? (str backfill-section) "until every configured mailbox is complete"))))
 
 (deftest lifecycle-example-includes-synthetic-fingerprint-and-collection-test
   (let [example (read-string (slurp "backfill-cursors.example.edn"))]
@@ -60,7 +83,9 @@
     (is (str/includes? readme "normalized, sorted own-addresses"))
     (is (str/includes? readme "missing fingerprint"))
     (is (str/includes? readme "duplicate provider IDs"))
-    (is (str/includes? readme "MCP staging requires a `:mcp` descriptor"))))
+    (is (str/includes? readme "MCP staging requires a `:mcp` descriptor"))
+    (is (str/includes? readme "legacy fingerprint"))
+    (is (str/includes? readme "providers.local.edn"))))
 
 (deftest public-skill-delegates-personal-drafting-to-an-external-overlay-test
   (let [skill (slurp "SKILL.md")]
@@ -78,13 +103,16 @@
     (is owner-identifiers-absent? "Committed tests must not contain real owner identifiers")
     (is (str/includes? (slurp "test/unit/unanswered_email_follow_up/config_test.clj") "Owner Canary"))))
 
-(deftest command-scan-examples-include-private-provider-overrides-test
-  (let [command-doc (slurp "command.md")
-        scan-commands (re-seq #"clojure -X:run :command :scan[^\n]*" command-doc)]
-    (is (seq scan-commands))
-    (doseq [scan-command scan-commands]
-      (is (str/includes? scan-command ":config") scan-command)
-      (is (str/includes? scan-command ":providers '\"/path/to/providers.local.edn\"'") scan-command))))
+(deftest documented-commands-read-providers-from-config-test
+  (doseq [doc ["command.md" "README.md"]
+          :let [commands (re-seq #"clojure -X:run :command[^\n]*" (slurp doc))]]
+    (is (seq commands) doc)
+    (doseq [command commands]
+      (is (not (str/includes? command ":providers")) command)
+      (is (not (str/includes? command ":messages-file")) command))))
+
+(deftest cron-jobs-load-email-reader-with-this-skill-test
+  (is (str/includes? (slurp "SKILL.md") "skills: [\"email-reader\", \"unanswered-email-follow-up\"]")))
 
 (deftest command-doc-explains-safe-page-token-and-within-page-rfc-resume-test
   (let [command-doc (slurp "command.md")]

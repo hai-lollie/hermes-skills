@@ -4,71 +4,62 @@ Exact shell invocations for operators. This file is documentation, not an auto-r
 
 ## Prerequisites
 
-Run from the skill directory. Configure `own-addresses` in a private provider file before fetching. Fetch fails closed when it is empty.
+Run from the skill directory. The [email-reader](../email-reader/SKILL.md) skill must sit at `email/email-reader` beside this skill, with the accounts configured in its `config.local.edn`. Name the provider IDs to read and set `own-addresses` in this skill's gitignored `config.local.edn`; it is deep-merged over `config.edn` automatically. Fetch fails closed when `own-addresses` is empty.
 
 ```bash
 clojure -X:run :command :schedules
 ```
 
-The default `:command` is `:scan`.
+The default `:command` is `:scan`. Every command accepts `:config '"/path/to/config.edn"'` to use another config file; its sibling `config.local.edn` is merged in the same way.
 
-## Fetch command-backed providers
+## Fetch
 
 ```bash
-clojure -X:run :command :fetch :config '"/path/to/config.local.edn"'
+clojure -X:run :command :fetch
 ```
 
-Use private provider and configuration overrides with EDN string values:
+Fetch reads every configured provider except `:mcp` ones through email-reader, newest first, within `:mail :lookback-days`, `:max-envelopes` and `:max-pages` per provider. It prints counts, sanitized `:errors`, the `:collection-id`, and the `:mcp-providers` still awaiting staging. While the backfill of a persistent configuration is incomplete, fetch runs one backfill chunk instead.
+
+MCP providers are read by the Hermes agent with MCP tools; they are not subprocesses. Stage each one in an owner-only file following email-reader's [MCP staging procedure](../email-reader/references/mcp-staging.md) steps 1 to 4, then add it to the current collection through the locked, generation-checked command:
 
 ```bash
-clojure -X:run :command :fetch :config '"/path/to/config.local.edn"' :providers '"/path/to/providers.local.edn"'
-clojure -X:run :command :scan :config '"/path/to/config.local.edn"' :providers '"/path/to/providers.local.edn"'
+clojure -X:run :command :stage :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :staged-file '"/path/to/gmail.staged.json"'
 ```
 
-MCP providers are read by the Hermes agent with the configured search and read tools. They are not subprocesses. `:fetch` marks each MCP provider pending. Write each provider's messages as an owner-only JSON array outside the skill, then append them through the locked, generation-checked command:
+Staging records that provider's coverage from email-reader's gaps (a reached cap, unreadable messages, a missing staged page) and deletes the staged file whatever the outcome, including when the configuration cannot be loaded or the collection is stale. When MCP collection failed before anything could be staged, record the failure instead:
 
 ```bash
-clojure -X:run :command :stage :config '"/path/to/config.local.edn"' :providers '"/path/to/providers.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :messages-file '"/path/to/mcp-messages.local.json"'
-```
-
-After complete collection, acknowledge that provider:
-
-```bash
-clojure -X:run :command :record-coverage :config '"/path/to/config.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :errors []
-```
-
-On a provider failure or pagination cap, pass a sanitized error vector instead:
-
-```bash
-clojure -X:run :command :record-coverage :config '"/path/to/config.local.edn"' :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :errors '[{:error "pagination cap reached"}]'
+clojure -X:run :command :record-coverage :provider-id :gmail :collection-id '"<collection-id-from-fetch>"' :errors '[{:error "search tool unavailable"}]'
 ```
 
 Only currently pending providers and the exact current `:collection-id` are accepted. Fetch returns that ID and writes an incomplete staging marker before replacing the message cache. Scan saves a consumed marker before deleting input, so a second scan without fresh fetch preserves the report and exposes a coverage warning. Errors are address-redacted before persistence. A pending, failed, stale, or consumed collection remains visibly incomplete.
 
 ## Backfill oldest history
 
-`config.edn` enables bounded historical backfill with `backfill-file` and `backfill-chunk-size`. The default cursor path is `${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn`, outside the skill repository. A private `config.local.edn` can override it for another Hermes home. This runtime file is owner-only, atomically replaced, and must never be committed or hand-edited. Use `backfill-cursors.example.edn` for its synthetic schema.
+`config.edn` enables bounded historical backfill with `backfill-file` and `backfill-chunk-size`. It applies when every configured provider pages by itself (email-reader `:himalaya` providers, or `:command` providers whose search command has a `{page}` or `{page-token}` placeholder). The default cursor path is `${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn`, outside the skill repository. A private `config.local.edn` can override it for another Hermes home. This runtime file is owner-only, atomically replaced, and must never be committed or hand-edited. Use `backfill-cursors.example.edn` for its synthetic schema.
 
-Run one bounded oldest-first chunk per command provider:
+Run one bounded oldest-first chunk per provider:
 
 ```bash
-clojure -X:run :command :backfill :config '"/path/to/config.local.edn"' :providers '"/path/to/providers.local.edn"'
+clojure -X:run :command :backfill
 ```
 
-Each run starts or resumes from the oldest unprocessed message. Cursors persist RFC `Message-ID` and timestamp evidence, never numeric IMAP IDs. An oversized page stores its current page token and uses within-page RFC resume until the remainder is consumed. The next provider page token is persisted only after the current page is fully collected and every read succeeds. Zero-after-filter pages retain page progress without changing processed-count or replacing the RFC anchor. A blank or invalid page token falls back safely to page one with explicit coverage; a provider error for a stored token clears that token instead of retrying it forever. Expected chunk caps are progress, not completion. Valid messages from a partial chunk are deduplicated on retry, but its cursor advances only when every read succeeds. A missing RFC anchor is a visible coverage error.
+Each run starts or resumes from the oldest unprocessed message. Cursors persist RFC `Message-ID` and timestamp evidence, never numeric IMAP IDs. An oversized page stores its current page token and uses within-page RFC resume (email-reader's `:after-message-id`) until the remainder is consumed. The next provider page token is persisted only after the current page is fully collected and every read succeeds. Zero-after-filter pages retain page progress without changing processed-count or replacing the RFC anchor. A blank or invalid page token falls back safely to page one with explicit coverage: when the provider rejects the stored page token itself, or the RFC anchor is no longer on its page, the mailbox restarts at page one and re-read messages are deduplicated. A resumed read that finds an empty last page (no envelopes, no next page, with or without a missing in-page anchor) restarts the mailbox at page one once, with the coverage note `Backfill page token past the end; restarting at page one once`, because deletions can move unread mail onto earlier pages. The cursor remembers that restart (`:restarted-after-empty-end?`), so the same empty end on the fresh pass completes the backfill instead of restarting again. Any other provider error for a stored token, such as an outage, keeps the cursor for the next run. Expected chunk caps are progress, not completion. Valid messages from a partial chunk are deduplicated on retry, but its cursor advances only when every read succeeds.
 
 Inspect sanitized progress without message IDs or addresses:
 
 ```bash
-clojure -X:run :command :backfill-status :config '"/path/to/config.local.edn"'
+clojure -X:run :command :backfill-status
 ```
 
-Once every provider reports `:complete? true`, run `:scan` to include all staged history. An incomplete backfill makes `:fetch` resume the next bounded chunk automatically. After completion, `:fetch` uses `incremental-overlap-days`, deduplicates overlapping messages into the same persistent collection, and checkpoints the newest RFC anchor. Scans of that collection do not delete it, so still-unanswered historical threads remain visible. Configurations without `backfill-file` retain the legacy bounded-generation behavior.
+Once every provider reports `:complete? true`, run `:scan` to include all staged history. An incomplete backfill makes `:fetch` resume the next bounded chunk automatically. After completion, `:fetch` uses `incremental-overlap-days`, stops before each mailbox's last processed RFC Message-ID (email-reader's `:until-message-id`), deduplicates overlapping messages into the same persistent collection, and checkpoints the newest RFC anchor. A capped incremental page keeps the reader's last envelope ID (email-reader's `:after-envelope-id`) with its page token until that page is finished, so the next fetch resumes right after it even when that message has no RFC Message-ID; a finished page moves on with the next page token alone. When the provider rejects a stored incremental page token, or the incremental continuation is no longer on its page, only the incremental pass restarts: the next fetch begins at page one, newest-first, and still stops at the last processed message. The finished backfill (phase, completion, processed count and backfill anchors) is kept, and the rejection stays visible as a coverage error. Scans of that collection do not delete it, so still-unanswered historical threads remain visible. Configurations without `backfill-file`, or with any `:mcp` provider, use bounded disposable generations instead.
+
+A cursor file written before the move to email-reader carries the legacy fingerprint (every provider typed `:command`). It is accepted once and rewritten to the current fingerprint, so its cursors continue. Coverage written under that same legacy fingerprint for the adopted collection is accepted by `:scan` too, so a manual scan after the upgrade works without a new fetch; any other fingerprint is still refused.
 
 ## Scan normalized mail
 
 ```bash
-clojure -X:run :command :scan :config '"/path/to/config.local.edn"' :providers '"/path/to/providers.local.edn"'
+clojure -X:run :command :scan
 ```
 
 The scan reads `messages-dir`, updates `state-file` under locks using unique same-directory tempfiles, prints only counts, then removes temporary JSON messages. State writes are fsynced and must support atomic replacement; the skill fails instead of downgrading atomicity.
@@ -76,8 +67,8 @@ The scan reads `messages-dir`, updates `state-file` under locks using unique sam
 ## Inspect and deliver the report
 
 ```bash
-clojure -X:run :command :pending :config '"/path/to/config.local.edn"'
-clojure -X:run :command :deliver :config '"/path/to/config.local.edn"'
+clojure -X:run :command :pending
+clojure -X:run :command :deliver
 ```
 
 Both print the current report as EDN when present, after removing private reply context, participant addresses, legacy source-message fields, and individual coverage envelope IDs. `:deliver` does not acknowledge transport delivery. With no report it prints nothing; the cron response is then `[SILENT]`. A pending coverage failure prints even when it has no candidates.
@@ -85,7 +76,7 @@ Both print the current report as EDN when present, after removing private reply 
 After delivery is explicitly confirmed, acknowledge the exact report ID:
 
 ```bash
-clojure -X:run :command :ack :config '"/path/to/config.local.edn"' :report-id '"2026-12-14T08:00:00Z"'
+clojure -X:run :command :ack :report-id '"2026-12-14T08:00:00Z"'
 ```
 
 A stale or missing report ID fails without clearing a newer report. A later scheduled scan refreshes the pending candidates.

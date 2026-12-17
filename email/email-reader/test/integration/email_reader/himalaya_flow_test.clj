@@ -167,3 +167,43 @@
               failure (flow/invoke #(refusal (fn [] (provider/read-message (proton! dir) {:id "7"}))))]
              (match? "Mail command failed" failure)
              (match? 1 (flow/invoke #(count (fake-mail/calls dir))))))
+
+(defn- failure-data
+  "Run a provider call expected to fail and answer the failure's message and data."
+  [call]
+  (try
+    (call)
+    ::answered
+    (catch clojure.lang.ExceptionInfo failure
+      (assoc (ex-data failure) :message (ex-message failure)))))
+
+(def ^:private invalid-page-token
+  "Himalaya's JSON answer, exit 1 with empty stderr, for a page token it does not know."
+  {:envelopes [] :nextPage nil :code "page-token-invalid"
+   :error "Invalid page token `zzz`: pass a `nextPage` value as printed"})
+
+(defflow refused-page-token-is-flagged-and-not-retried-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "himalaya's page-token-invalid code marks the failure, and asking again cannot help"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "search-zzz" invalid-page-token 1))
+              failure (flow/invoke #(failure-data (fn [] (provider/envelope-page (retrying-proton! dir) [] "zzz"
+                                                                                 :newest-first))))]
+             (match? {:message "Mail command failed" :exit 1 :page-token-rejected? true} failure)
+             (match? 1 (flow/invoke #(count (fake-mail/calls dir))))))
+
+(defflow other-search-failures-are-outages-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a failed search with another error code, or no JSON at all, is retried and not flagged"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "search-7" (assoc invalid-page-token :code "imap-error") 1))
+              failure (flow/invoke #(failure-data (fn [] (provider/envelope-page (retrying-proton! dir) [] "7"
+                                                                                 :newest-first))))
+              _ (flow/invoke #(do (spit (str dir "/search-8.json") "not json")
+                                  (spit (str dir "/search-8.exit") "1")))
+              unparsable (flow/invoke #(failure-data (fn [] (provider/envelope-page (proton! dir) [] "8"
+                                                                                    :newest-first))))]
+             (match? false (contains? failure :page-token-rejected?))
+             (match? 4 (flow/invoke #(count (fake-mail/calls dir))))
+             (match? {:message "Mail command failed" :exit 1} unparsable)
+             (match? false (contains? unparsable :page-token-rejected?))))

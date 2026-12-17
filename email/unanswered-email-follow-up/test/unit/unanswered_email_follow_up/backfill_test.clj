@@ -61,18 +61,6 @@
                                           :errors []
                                           :updated-at "2026-12-15T23:00:00Z"})))))
 
-(deftest envelopes-after-anchor-selects-only-later-history-test
-  (let [envelopes [{:messageId "<one@example.invalid>"}
-                   {:messageId "<two@example.invalid>"}
-                   {:messageId "<three@example.invalid>"}]]
-    (is (match? {:anchor-found? true
-                 :envelopes [{:messageId "<three@example.invalid>"}]}
-                (backfill/envelopes-after-anchor envelopes "<two@example.invalid>")))
-    (is (match? {:anchor-found? false :envelopes []}
-                (backfill/envelopes-after-anchor envelopes "<missing@example.invalid>")))
-    (is (match? {:anchor-found? true :envelopes envelopes}
-                (backfill/envelopes-after-anchor envelopes nil)))))
-
 (deftest incremental-checkpoint-preserves-the-backfill-anchor-test
   (let [cursor (assoc (backfill/initial-cursor)
                       :last-message-id "<backfill@example.invalid>"
@@ -153,12 +141,6 @@
                                          [{:error "read failed"}]
                                          "2026-12-15T23:00:00Z")))))
 
-(deftest envelopes-before-anchor-without-anchor-return-the-whole-prefix-test
-  (let [envelopes [{:messageId "<newest@example.invalid>"}
-                   {:messageId "<older@example.invalid>"}]]
-    (is (= {:anchor-found? true :envelopes envelopes}
-           (backfill/envelopes-before-anchor envelopes nil)))))
-
 (deftest incremental-pending-checkpoint-requires-a-usable-rfc-message-test
   (let [advanced (backfill/advance-incremental
                   (backfill/initial-cursor)
@@ -180,3 +162,107 @@
                   "2026-12-13T01:00:00Z")]
     (is (= "<first-pending@example.invalid>" (:incremental-pending-message-id advanced)))
     (is (= "<later-newest@example.invalid>" (:incremental-continuation-message-id advanced)))))
+
+(deftest legacy-fingerprint-is-adopted-once-and-other-states-are-kept-test
+  (let [cursors {[:proton "All Mail"] {:phase :backfill :next-page "3" :processed-count 200}}
+        stored {:version 1 :fingerprint "legacy" :collection-id "backfill-legacy" :cursors cursors}]
+    (is (= {:version 1 :fingerprint "current" :collection-id "backfill-legacy" :cursors cursors}
+           (backfill/adopt-legacy-fingerprint stored "current" "legacy")))
+    (is (= (assoc stored :fingerprint "current")
+           (backfill/adopt-legacy-fingerprint (assoc stored :fingerprint "current") "current" "legacy")))
+    (is (= (assoc stored :fingerprint "unrelated")
+           (backfill/adopt-legacy-fingerprint (assoc stored :fingerprint "unrelated") "current" "legacy")))
+    (is (nil? (backfill/adopt-legacy-fingerprint nil "current" "legacy")))))
+
+(deftest unfinished-first-page-without-rfc-continuation-retains-checkpoint-test
+  (let [cursor (assoc (backfill/initial-cursor)
+                      :complete? true :phase :incremental
+                      :incremental-last-message-id "<anchor@example.invalid>"
+                      :incremental-updated-at "2026-12-12T00:00:00Z")]
+    (is (= cursor
+           (backfill/advance-incremental
+            cursor []
+            [{:error "pagination cap reached"}]
+            "2026-12-12T01:00:00Z"
+            {:next-page nil :page-complete? false})))))
+
+(deftest lost-continuation-anchor-restarts-the-incremental-pass-at-page-one-test
+  (let [cursor (assoc (backfill/initial-cursor)
+                      :complete? true :phase :incremental :processed-count 9
+                      :last-message-id "<backfill@example.invalid>"
+                      :incremental-last-message-id "<anchor@example.invalid>"
+                      :incremental-pending-message-id "<pending@example.invalid>"
+                      :incremental-pending-sent-at "2026-12-12T00:00:00Z"
+                      :incremental-continuation-message-id "<gone@example.invalid>"
+                      :incremental-continuation-sent-at "2026-12-11T00:00:00Z"
+                      :incremental-continuation-envelope-id "gone"
+                      :next-page "2" :page-complete? false)]
+    (is (= (dissoc cursor :incremental-continuation-message-id :incremental-continuation-sent-at
+                   :incremental-continuation-envelope-id :next-page :page-complete?
+                   :incremental-pending-message-id :incremental-pending-sent-at)
+           (backfill/restart-incremental-pass cursor)))))
+
+(deftest capped-page-continues-after-the-readers-last-envelope-test
+  (let [cursor (assoc (backfill/initial-cursor) :complete? true :phase :incremental
+                      :incremental-last-message-id "<anchor@example.invalid>")
+        capped (backfill/advance-incremental
+                cursor
+                [{:message-id "<page-one@example.invalid>" :sent-at "2026-12-12T00:00:00Z"}
+                 {:message-id nil :sent-at "2026-12-11T00:00:00Z"}]
+                [{:error "pagination cap reached"}]
+                "2026-12-12T01:00:00Z"
+                {:next-page "2" :page-complete? false :after-envelope-id "u"})]
+    (is (= {:incremental-last-message-id "<anchor@example.invalid>"
+            :incremental-pending-message-id "<page-one@example.invalid>"
+            :incremental-continuation-envelope-id "u"
+            :next-page "2" :page-complete? false}
+           (select-keys capped [:incremental-last-message-id :incremental-pending-message-id
+                                :incremental-continuation-envelope-id :next-page :page-complete?])))
+    (is (= {:next-page "3" :page-complete? true}
+           (select-keys (backfill/advance-incremental capped [] [{:error "pagination cap reached"}]
+                                                      "2026-12-12T02:00:00Z"
+                                                      {:next-page "3" :page-complete? true :after-envelope-id nil})
+                        [:next-page :page-complete? :incremental-continuation-envelope-id])))
+    (is (= {:incremental-last-message-id "<page-one@example.invalid>"}
+           (select-keys (backfill/advance-incremental capped [] [] "2026-12-12T02:00:00Z")
+                        [:incremental-last-message-id :incremental-continuation-envelope-id
+                         :next-page :page-complete?])))))
+
+(deftest capped-first-page-without-rfc-ids-continues-after-its-last-envelope-test
+  (let [cursor (assoc (backfill/initial-cursor) :complete? true :phase :incremental)
+        capped (backfill/advance-incremental
+                cursor
+                [{:message-id " " :sent-at "2026-12-12T00:00:00Z"}]
+                [{:error "pagination cap reached"}]
+                "2026-12-12T01:00:00Z"
+                {:next-page nil :page-complete? false :after-envelope-id " one "})]
+    (is (= (assoc cursor :incremental-updated-at "2026-12-12T01:00:00Z"
+                  :incremental-continuation-envelope-id "one" :page-complete? false)
+           capped))))
+
+(deftest empty-end-restarts-a-backfill-only-once-test
+  (let [resumed (assoc (backfill/initial-cursor) :processed-count 4
+                       :last-message-id "<four@example.invalid>" :next-page "3" :page-complete? true)
+        restarted (backfill/restart-after-empty-end resumed)]
+    (is (= (assoc (backfill/initial-cursor) :restarted-after-empty-end? true) restarted))
+    (is (nil? (backfill/restart-after-empty-end (assoc restarted :next-page "3" :page-complete? true))))))
+
+(deftest backfill-restart-keeps-only-the-empty-end-marker-test
+  (let [resumed (assoc (backfill/initial-cursor) :processed-count 4 :next-page "3" :page-complete? true
+                       :last-message-id "<four@example.invalid>")]
+    (is (= (backfill/initial-cursor) (backfill/restart-backfill resumed)))
+    (is (= (assoc (backfill/initial-cursor) :restarted-after-empty-end? true)
+           (backfill/restart-backfill (assoc resumed :restarted-after-empty-end? true))))))
+
+(deftest completed-backfill-forgets-its-empty-end-restart-test
+  (let [restarted (backfill/restart-after-empty-end (backfill/initial-cursor))
+        chunk [{:message-id "<one@example.invalid>" :sent-at "2020-01-01T00:00:00Z"}]]
+    (is (true? (:restarted-after-empty-end?
+                (backfill/advance-cursor restarted chunk {:history-exhausted? false :errors []
+                                                          :next-page "2" :page-complete? true
+                                                          :updated-at "2026-12-15T23:00:00Z"}))))
+    (is (= {:phase :incremental :complete? true :processed-count 1
+            :last-message-id "<one@example.invalid>" :last-sent-at "2020-01-01T00:00:00Z"
+            :updated-at "2026-12-15T23:00:00Z"}
+           (backfill/advance-cursor restarted chunk {:history-exhausted? true :errors []
+                                                     :updated-at "2026-12-15T23:00:00Z"})))))

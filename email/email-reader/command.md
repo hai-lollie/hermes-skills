@@ -21,7 +21,7 @@ Options:
 - `:output`: a target file. Relative paths resolve against `:staging-dir`, so a bare name lands inside it, while `..` can point outside it. The default is a new file in `:staging-dir`. It must differ from `:staged-file`, and it is always created owner-only.
 - `:config`: another `config.edn` (default `config.edn`; its sibling `config.local.edn` merges in).
 
-The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`, `:resume`, `:anchor-reached?` and `:history-exhausted?`. The output file is JSON: `{"messages": [...], "gaps": [...], "resume": ..., "anchor-reached?": ..., "history-exhausted?": ...}`. A `:search-failed` gap on a later page (a `:page-token` was given) carries `:page-token-rejected? true` when the command's stderr says the *page token* is bad, invalid, expired or rejected, rather than an outage or an expired account token.
+The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`, `:resume`, `:anchor-reached?` and `:history-exhausted?`. The output file is JSON: `{"messages": [...], "gaps": [...], "resume": ..., "anchor-reached?": ..., "history-exhausted?": ...}`. A `:search-failed` gap on a later page (a `:page-token` was given) carries `:page-token-rejected? true` when the provider refused the *page token* itself, rather than an outage or an expired account token: a `:himalaya` provider recognizes himalaya's `page-token-invalid` error code on stdout (see [references/himalaya.md](references/himalaya.md)), and a `:command` provider recognizes stderr or stdout saying the page token is bad, invalid, expired or rejected. A refused page token is never retried.
 
 ## Test, lint and mutate
 

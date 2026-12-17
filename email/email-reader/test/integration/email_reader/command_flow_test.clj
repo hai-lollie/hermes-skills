@@ -107,3 +107,42 @@
                                                      (command-provider! dir ["envelope" "search"])
                                                      {:id "7"} "2"))))]
              (match? "Mail provider cannot read attachments" failure)))
+
+(defn- retrying-command-provider!
+  "A command provider for the stand-in CLI, retrying a failed command up to three times."
+  [workspace]
+  (let [cli (fake-mail/fake-mail-command! workspace)]
+    (providers/mail-provider {:id :archive-command :type :command :mailbox "All Mail" :timeout-ms 10000
+                              :search-command [cli "envelope" "search" "--page-token" "{page-token}"]
+                              :read-command [cli "message" "read" "{message-id}"]}
+                             {:retry {:attempts 3 :base-delay-ms 1 :max-delay-ms 1}})))
+
+(defn- failure-data
+  "Run a provider call expected to fail and answer the failure's data."
+  [call]
+  (try
+    (call)
+    ::answered
+    (catch clojure.lang.ExceptionInfo failure
+      (ex-data failure))))
+
+(defflow command-search-refusing-its-page-token-is-flagged-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a search whose output names a refused page token is flagged and not retried"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "search-zzz" {:error "invalid page token"} 1))
+              failure (flow/invoke #(failure-data (fn [] (provider/envelope-page (retrying-command-provider! dir)
+                                                                                 [] "zzz" :newest-first))))]
+             (match? {:exit 1 :page-token-rejected? true} failure)
+             (match? 1 (flow/invoke #(count (fake-mail/calls dir))))))
+
+(defflow command-search-other-token-failure-is-an-outage-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "output naming some other token is an ordinary failure, retried and not flagged"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "search-zzz" {:error "invalid token"} 1))
+              failure (flow/invoke #(failure-data (fn [] (provider/envelope-page (retrying-command-provider! dir)
+                                                                                 [] "zzz" :newest-first))))]
+             (match? {:exit 1} failure)
+             (match? false (contains? failure :page-token-rejected?))
+             (match? 3 (flow/invoke #(count (fake-mail/calls dir))))))

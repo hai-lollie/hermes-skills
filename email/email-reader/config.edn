@@ -1,0 +1,5 @@
+{:providers {}
+ :himalaya {:command "himalaya"
+            :timeout-ms 120000
+            :page-size 50}
+ :staging-dir "${HERMES_HOME}/email-reader/staging"}

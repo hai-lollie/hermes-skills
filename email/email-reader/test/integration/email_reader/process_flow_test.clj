@@ -1,0 +1,84 @@
+(ns email-reader.process-flow-test
+  (:require [clojure.string :as str]
+            [email-reader.plugin.process :as process]
+            [email-reader.workspace :as workspace]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]])
+  (:import [java.lang ProcessHandle]))
+
+(defn- refusal
+  "Run a command expected to fail and answer the failure's message and data."
+  [argv options]
+  (try
+    (process/command-output! argv options)
+    ::finished
+    (catch clojure.lang.ExceptionInfo failure
+      {:message (ex-message failure) :data (ex-data failure)})))
+
+(defn- alive?
+  "True while the process with this id still runs."
+  [pid]
+  (let [handle (ProcessHandle/of pid)]
+    (and (.isPresent handle) (.isAlive (.get handle)))))
+
+(defflow finished-command-answers-standard-output-flow
+  (flow/flow "a command that exits cleanly answers its standard output"
+             [output (flow/invoke #(process/command-output! ["sh" "-c" "printf 'synthetic output'"]
+                                                            {:timeout-ms 10000}))]
+             (match? "synthetic output" output)))
+
+(defflow failed-command-reports-exit-and-stderr-flow
+  (flow/flow "a failing command is refused with its exit status and standard error"
+             [failure (flow/invoke #(refusal ["sh" "-c" "echo 'synthetic failure' >&2; exit 2"]
+                                             {:timeout-ms 10000}))]
+             (match? {:message "Mail command failed"
+                      :data {:exit 2 :stderr "synthetic failure\n"}}
+                     failure)))
+
+(defflow accepted-exit-status-answers-output-flow
+  (flow/flow "an exit status the caller accepts still answers standard output"
+             [output (flow/invoke #(process/command-output! ["sh" "-c" "printf 'partial page'; exit 3"]
+                                                            {:timeout-ms 10000 :accepted-exits #{0 3}}))]
+             (match? "partial page" output)))
+
+(defflow timed-out-command-stops-its-children-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a command past its deadline is refused and its whole process group stops"
+             [workspace (flow/get-state :workspace)
+              :let [pid-file (str workspace "/child.pid")]
+              failure (flow/invoke #(refusal ["sh" "-c" (str "sleep 30 & echo $! > " pid-file "; wait")]
+                                             {:timeout-ms 500}))
+              child-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
+                                           (Thread/sleep 200)
+                                           (alive? pid)))]
+             (match? {:message "Mail command timed out" :data {:timeout-ms 500}} failure)
+             (match? false child-alive?)))
+
+(defflow timed-out-output-stops-a-term-ignoring-descendant-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a descendant that ignores TERM and holds the output pipe is killed after the grace period"
+             [workspace (flow/get-state :workspace)
+              :let [pid-file (str workspace "/stubborn.pid")]
+              failure (flow/invoke #(refusal ["sh" "-c" (str "sh -c 'trap \"\" TERM; echo $$ > " pid-file
+                                                             "; while :; do sleep 1; done' &")]
+                                             {:timeout-ms 1000}))
+              stubborn-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
+                                              (Thread/sleep 300)
+                                              (alive? pid)))]
+             (match? {:message "Mail command timed out"} failure)
+             (match? false stubborn-alive?)))
+
+(defflow failed-group-signal-still-stops-the-command-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a process group that cannot be signalled is still stopped through its process tree"
+             [workspace (flow/get-state :workspace)
+              :let [pid-file (str workspace "/child.pid")]
+              failure (flow/invoke #(with-redefs-fn {#'process/signal-group!
+                                                     (fn [& _] (throw (java.io.IOException. "kill unavailable")))}
+                                      (fn [] (refusal ["sh" "-c" (str "sleep 30 & echo $! > " pid-file "; wait")]
+                                                      {:timeout-ms 500}))))
+              child-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
+                                           (Thread/sleep 200)
+                                           (alive? pid)))]
+             (match? {:message "Mail command timed out"} failure)
+             (match? false child-alive?)))

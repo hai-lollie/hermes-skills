@@ -1,0 +1,10 @@
+.cpcache/
+.lsp/
+.clj-kondo/
+.nrepl-port
+.metrics/
+.heretic/
+target/
+*.local.edn
+*.mutation-backup
+.cache/

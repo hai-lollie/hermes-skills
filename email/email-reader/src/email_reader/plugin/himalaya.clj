@@ -1,0 +1,46 @@
+(ns email-reader.plugin.himalaya
+  (:require [clojure.data.json :as json]
+            [email-reader.logic.payload :as payload]
+            [email-reader.plugin.process :as process]
+            [email-reader.plugin.provider :as provider])
+  (:import [java.util Base64]))
+
+(def ^:private partial-listing-exit
+  "Himalaya exits 3 when a listing names envelopes it could not read."
+  3)
+
+(defn- himalaya-json!
+  "Run one read-only himalaya subcommand for the account and decode its JSON output."
+  [{:keys [command timeout-ms]} subcommand arguments accepted-exits]
+  (json/read-str (process/command-output! (into [command] (concat subcommand arguments))
+                                          {:timeout-ms timeout-ms :accepted-exits accepted-exits})
+                 :key-fn keyword))
+
+(defrecord HimalayaProvider [account mailbox cli]
+  provider/MailProvider
+  (envelope-page [_ query-terms page-token]
+    (payload/listing
+     (himalaya-json! cli ["envelope" "search"]
+                     (concat ["--account" account "--mailbox" mailbox
+                              "--page-size" (str (:page-size cli)) "--sort" "newest-first" "--json"]
+                             (when page-token ["--page-token" page-token])
+                             ["--"] query-terms)
+                     #{0 partial-listing-exit})))
+  (read-message [_ envelope]
+    (payload/message-for-envelope
+     (himalaya-json! cli ["message" "read"]
+                     ["--account" account "--mailbox" mailbox "--json" (str (:id envelope))]
+                     #{0})
+     envelope))
+  (attachment-bytes [_ envelope attachment-id]
+    (let [part (himalaya-json! cli ["attachment" "download"]
+                               ["--account" account "--mailbox" mailbox "--stdout" "--json"
+                                (str (:id envelope)) (str attachment-id)]
+                               #{0})]
+      (.decode (Base64/getDecoder) ^String (:data part))))
+  (page-support? [_] true))
+
+(defn himalaya-provider
+  "A provider reading one himalaya account and mailbox with the shared CLI settings."
+  [{:keys [account mailbox]} settings]
+  (->HimalayaProvider account mailbox (:himalaya settings)))

@@ -42,11 +42,11 @@
         bytes (.digest digest (.getBytes value java.nio.charset.StandardCharsets/UTF_8))]
     (apply str (map #(format "%02x" (bit-and % 0xff)) bytes))))
 
-(defn provider-fingerprint
-  "Fingerprint providers, query terms, and normalized own addresses."
-  [provider-config]
+(defn- mailbox-fingerprint
+  "Fingerprint the chosen descriptor keys, query terms, and normalized own addresses."
+  [provider-config descriptor-keys]
   (sha256-hex
-   (pr-str {:providers (mapv #(select-keys % [:id :mailbox :type])
+   (pr-str {:providers (mapv #(select-keys % descriptor-keys)
                              (sort-by (juxt #(str (:id %)) #(str (:mailbox %)) #(str (:type %)))
                                       (:providers provider-config)))
             :query-terms (vec (or (:query-terms provider-config) []))
@@ -55,6 +55,25 @@
                                 distinct
                                 sort
                                 vec)})))
+
+(defn provider-fingerprint
+  "Fingerprint provider mailboxes, query terms, and normalized own addresses."
+  [provider-config]
+  (mailbox-fingerprint provider-config [:id :mailbox]))
+
+(defn legacy-provider-fingerprint
+  "Fingerprint the same mailboxes as the former command-provider descriptors did."
+  [provider-config]
+  (mailbox-fingerprint (update provider-config :providers
+                               (partial mapv #(assoc % :type :command)))
+                       [:id :mailbox :type]))
+
+(defn- cursor-state!
+  "Read stored cursors, adopting a legacy command-provider fingerprint once."
+  [backfill-file provider-config]
+  (backfill/adopt-legacy-fingerprint (store/read-state! backfill-file)
+                                     (provider-fingerprint provider-config)
+                                     (legacy-provider-fingerprint provider-config)))
 
 (defn- backfill-complete?
   "Return true when the current fingerprint has only completed command mailboxes."
@@ -111,7 +130,7 @@
         (validate-own-addresses! provider-config (:providers options))
         (validate-providers! provider-config (:providers options))
         (let [cursor-state (when (:backfill-file options)
-                             (store/read-state! (:backfill-file options)))
+                             (cursor-state! (:backfill-file options) provider-config))
               persistent? (persistent-backfill-collection? cursor-state provider-config
                                                            (:collection-id cursor-state))
               collection-id (if persistent? (:collection-id cursor-state) (str (UUID/randomUUID)))
@@ -330,7 +349,7 @@
                     (validate-own-addresses! provider-config (:providers options))
                     (validate-providers! provider-config (:providers options)))
                 fingerprint (provider-fingerprint provider-config)
-                cursor-state (let [stored-state (store/read-state! (:backfill-file options))]
+                cursor-state (let [stored-state (cursor-state! (:backfill-file options) provider-config)]
                                (if (= fingerprint (:fingerprint stored-state))
                                  (assoc stored-state :fingerprint fingerprint)
                                  {:version 1 :fingerprint fingerprint
@@ -417,7 +436,7 @@
             directory (when collection-id (collection-directory options collection-id))
             messages (if directory (store/read-messages! directory) [])
             cursor-state (when (:backfill-file options)
-                           (store/read-state! (:backfill-file options)))
+                           (cursor-state! (:backfill-file options) (store/read-edn! (:providers options))))
             persistent? (persistent-backfill-collection? cursor-state
                                                          (store/read-edn! (:providers options))
                                                          collection-id)
@@ -579,7 +598,8 @@
                       (let [descriptors (:providers (store/read-edn! (:providers runtime)))]
                         (and (seq descriptors)
                              (every? #(= :command (:type %)) descriptors)))
-                      (not (backfill-complete? (store/read-state! (:backfill-file runtime))
+                      (not (backfill-complete? (cursor-state! (:backfill-file runtime)
+                                                              (store/read-edn! (:providers runtime)))
                                                (store/read-edn! (:providers runtime)))))
                (backfill-mail! runtime)
                (fetch-mail! runtime))

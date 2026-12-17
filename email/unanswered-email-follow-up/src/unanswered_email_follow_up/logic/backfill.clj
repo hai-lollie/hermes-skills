@@ -12,6 +12,13 @@
    :last-sent-at nil
    :updated-at nil})
 
+(defn adopt-legacy-fingerprint
+  "Rewrite a cursor state stored under the legacy fingerprint to the current one."
+  [cursor-state fingerprint legacy-fingerprint]
+  (cond-> cursor-state
+    (and cursor-state (= legacy-fingerprint (:fingerprint cursor-state)))
+    (assoc :fingerprint fingerprint)))
+
 (defn envelopes-after-anchor
   "Select envelopes after an RFC anchor and report whether it was found."
   [envelopes anchor-message-id]

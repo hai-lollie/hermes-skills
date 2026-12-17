@@ -180,3 +180,14 @@
                   "2026-12-13T01:00:00Z")]
     (is (= "<first-pending@example.invalid>" (:incremental-pending-message-id advanced)))
     (is (= "<later-newest@example.invalid>" (:incremental-continuation-message-id advanced)))))
+
+(deftest legacy-fingerprint-is-adopted-once-and-other-states-are-kept-test
+  (let [cursors {[:proton "All Mail"] {:phase :backfill :next-page "3" :processed-count 200}}
+        stored {:version 1 :fingerprint "legacy" :collection-id "backfill-legacy" :cursors cursors}]
+    (is (= {:version 1 :fingerprint "current" :collection-id "backfill-legacy" :cursors cursors}
+           (backfill/adopt-legacy-fingerprint stored "current" "legacy")))
+    (is (= (assoc stored :fingerprint "current")
+           (backfill/adopt-legacy-fingerprint (assoc stored :fingerprint "current") "current" "legacy")))
+    (is (= (assoc stored :fingerprint "unrelated")
+           (backfill/adopt-legacy-fingerprint (assoc stored :fingerprint "unrelated") "current" "legacy")))
+    (is (nil? (backfill/adopt-legacy-fingerprint nil "current" "legacy")))))

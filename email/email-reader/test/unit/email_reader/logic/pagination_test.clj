@@ -28,7 +28,7 @@
   (testing "a cap inside a page keeps the partial page and resumes at that page"
     (is (match? {:envelopes (envelopes "a" "b" "c")
                  :gaps [{:gap :envelope-cap-reached}]
-                 :resume {:page-token "2" :page-complete? false}
+                 :resume {:page-token "2" :page-complete? false :after-envelope-id "c"}
                  :history-exhausted? false}
                 (pagination/walk (assoc limits :max-envelopes 3)
                                  {nil {:envelopes (envelopes "a" "b") :next-page "2"}
@@ -44,6 +44,26 @@
     (is (match? {:envelopes (envelopes "a" "b") :gaps [] :resume nil :history-exhausted? true}
                 (pagination/walk (assoc limits :max-envelopes 2)
                                  {nil {:envelopes (envelopes "a" "b") :next-page nil}})))))
+
+(deftest walk-resumes-inside-a-page-test
+  (testing "a resumed walk skips the envelopes read before the cap on its first page"
+    (is (match? {:envelopes (envelopes "c" "d")
+                 :gaps []
+                 :resume nil
+                 :history-exhausted? true}
+                (pagination/walk (assoc limits :after-envelope-id "b")
+                                 {nil {:envelopes (envelopes "a" "b" "c" "d") :next-page nil}}))))
+  (testing "the first page of a resumed walk stops again at the cap and moves the anchor"
+    (is (match? {:envelopes (envelopes "b")
+                 :resume {:page-token nil :page-complete? false :after-envelope-id "b"}}
+                (pagination/walk (assoc limits :after-envelope-id "a" :max-envelopes 1)
+                                 {nil {:envelopes (envelopes "a" "b" "c") :next-page nil}}))))
+  (testing "an anchor missing from its page keeps the whole page and reports the gap"
+    (is (match? {:envelopes (envelopes "x" "y")
+                 :gaps [{:gap :resume-anchor-missing :envelope-id "gone"}]
+                 :history-exhausted? true}
+                (pagination/walk (assoc limits :after-envelope-id "gone")
+                                 {nil {:envelopes (envelopes "x" "y") :next-page nil}})))))
 
 (deftest walk-page-cap-test
   (testing "the page cap stops the walk and resumes at the unread page"

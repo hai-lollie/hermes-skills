@@ -22,11 +22,13 @@
 
 (defn collect!
   "Read every message matching the query within the limits, as canonical messages with coverage gaps.
-  Options: :query-terms, :max-envelopes, :max-pages, and :page to resume a capped collection."
-  [mail descriptor {:keys [query-terms max-envelopes max-pages page]}]
+  Options: :query-terms, :max-envelopes, :max-pages, and the :page and :after-envelope-id of a
+  previous :resume to continue a capped collection."
+  [mail descriptor {:keys [query-terms max-envelopes max-pages page after-envelope-id]}]
   (let [walked (pagination/walk {:max-envelopes max-envelopes
                                  :max-pages max-pages
                                  :page page
+                                 :after-envelope-id after-envelope-id
                                  :page-support? (provider/page-support? mail)}
                                 (page-at mail query-terms))
         attempts (mapv #(message-attempt mail descriptor %) (:envelopes walked))]

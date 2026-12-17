@@ -36,7 +36,7 @@
 
 (defn- collection
   "Collect from the configured provider, staging the agent's MCP file into its descriptor."
-  [settings {:keys [provider staged-file query-terms max-envelopes max-pages page]}]
+  [settings {:keys [provider staged-file query-terms max-envelopes max-pages page after-envelope-id]}]
   (let [settings (cond-> settings
                    staged-file (assoc-in [:providers provider :staged-file] staged-file))
         {:keys [descriptor] :as configured} (config/configured-provider settings provider)]
@@ -44,7 +44,8 @@
                       {:query-terms (vec query-terms)
                        :max-envelopes (or max-envelopes 500)
                        :max-pages (or max-pages 100)
-                       :page page})))
+                       :page page
+                       :after-envelope-id after-envelope-id})))
 
 (defn- collect!
   "Write one provider's canonical messages to a private file and answer a content-free summary."

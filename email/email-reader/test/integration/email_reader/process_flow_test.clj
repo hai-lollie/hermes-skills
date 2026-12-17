@@ -68,6 +68,19 @@
              (match? {:message "Mail command timed out"} failure)
              (match? false stubborn-alive?)))
 
+(defflow exited-command-with-a-lingering-descendant-times-out-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a command that exits while its process group lives on is refused and the group stops"
+             [workspace (flow/get-state :workspace)
+              :let [pid-file (str workspace "/lingering.pid")]
+              failure (flow/invoke #(refusal ["sh" "-c" (str "sleep 30 > /dev/null 2>&1 & echo $! > " pid-file)]
+                                             {:timeout-ms 500}))
+              lingering-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
+                                               (Thread/sleep 200)
+                                               (alive? pid)))]
+             (match? {:message "Mail command timed out" :data {:timeout-ms 500}} failure)
+             (match? false lingering-alive?)))
+
 (defflow failed-group-signal-still-stops-the-command-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a process group that cannot be signalled is still stopped through its process tree"

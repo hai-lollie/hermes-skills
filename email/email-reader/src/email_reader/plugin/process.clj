@@ -33,6 +33,15 @@
           (< (System/nanoTime) grace-deadline) (do (Thread/sleep 50) (recur))
           :else (signal-group! "KILL" group-id))))))
 
+(defn- group-finished?
+  "Wait until the process group is empty, answering false if the deadline passes first."
+  [group-id deadline]
+  (loop []
+    (cond
+      (not (signal-group! "0" group-id)) true
+      (< (System/nanoTime) deadline) (do (Thread/sleep 50) (recur))
+      :else false)))
+
 (defn- stop-command!
   "Stop the command's process group and release its output readers."
   [child stdout stderr group-id]
@@ -63,7 +72,8 @@
                      (stop-command! child stdout stderr group-id)
                      (throw (ex-info "Mail command timed out" {:timeout-ms timeout-ms})))
         completed (deref child (remaining-ms) ::timeout)]
-    (when (= ::timeout completed)
+    (when (or (= ::timeout completed)
+              (and group-id (not (group-finished? group-id deadline))))
       (timed-out!))
     (let [out (deref stdout (remaining-ms) ::timeout)
           err (deref stderr (remaining-ms) ::timeout)]

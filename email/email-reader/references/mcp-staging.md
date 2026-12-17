@@ -6,7 +6,9 @@ Use an `:mcp` provider only for an account reachable solely through MCP tools. I
 
    ```bash
    umask 077
-   install -m 0600 /dev/null "$HERMES_HOME/email-reader/staging/<provider>.staged.json"
+   staging="${HERMES_HOME:-$HOME/.hermes}/email-reader/staging"
+   mkdir -p "$staging"
+   install -m 0600 /dev/null "$staging/<provider>.staged.json"
    ```
 
 2. Call the search tool with the mailbox, query, `page-size` 50 and `sort` newest-first. Follow `nextPage` as `page-token` until it is null, keeping every page in order. Stop at the consumer's cap; the unstaged next page is reported as a gap.

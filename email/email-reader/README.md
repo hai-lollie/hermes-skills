@@ -36,7 +36,7 @@ mkdir -p ~/.hermes/skills/email
 ln -s "$PWD/email/email-reader" ~/.hermes/skills/email/email-reader
 ```
 
-Skills that read mail depend on it through `deps.edn` (`:local/root "../../email/email-reader"`), so install it with any of them.
+Skills that move onto it declare it under **Requires** and depend on it through `deps.edn` (`:local/root "../../email/email-reader"`). Install it next to any skill that requires it.
 
 ## Configure
 

@@ -20,7 +20,7 @@ Only the skills listed above are published in this repository. Other local Herme
 
 ## Install a skill
 
-Clone this repository anywhere, then symlink each skill you want, and every skill it requires, into the same relative path under your active Hermes skills directory. The default skills directory is `~/.hermes/skills`. Skills share code through relative `:local/root` paths in `deps.edn`, so keep the repository's paths.
+Clone this repository anywhere, then symlink each skill you want, and every skill it requires, into the same relative path under your active Hermes skills directory. The default skills directory is `~/.hermes/skills`. Skills that require another skill share its code through relative `:local/root` paths in `deps.edn`, so keep the repository's paths.
 
 For example, on Linux or macOS:
 

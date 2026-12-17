@@ -1,6 +1,7 @@
 (ns email-reader.cli-flow-test
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [email-reader.fake-mail :as fake-mail]
             [email-reader.plugin.cli :as cli]
             [email-reader.workspace :as workspace]
@@ -15,6 +16,11 @@
   (PosixFilePermissions/toString (Files/getPosixFilePermissions (.toPath (io/file path))
                                                                 (make-array LinkOption 0))))
 
+(defn- set-permissions!
+  "Give a file exactly these POSIX permissions."
+  [path permission-string]
+  (Files/setPosixFilePermissions (.toPath (io/file path)) (PosixFilePermissions/fromString permission-string)))
+
 (defn- write-config!
   "Reader config for the workspace: a himalaya provider on the stand-in CLI and an MCP provider."
   [dir]
@@ -25,22 +31,40 @@
                  :staging-dir (str dir "/staging")}))
   (str (io/file dir "config.edn")))
 
-(defn- quietly
-  "Run a command, discarding its printed summary, and answer its result."
+(defn- printed
+  "Run a command and answer its result together with everything it printed."
   [command]
-  (binding [*out* (java.io.StringWriter.)]
-    (command)))
+  (let [out (java.io.StringWriter.)
+        result (binding [*out* out] (command))]
+    {:result result :printed (str out)}))
+
+(defn- stage-one-message!
+  "Stage one listed envelope and its read for the stand-in CLI."
+  [dir]
+  (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7"}] :errors [] :nextPage nil})
+  (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]
+                                        :date "2026-12-01T12:00:00Z" :text "Synthetic."}))
+
+(defn- refusal
+  "Run a command expected to fail and answer the failure message."
+  [command]
+  (try
+    (binding [*out* (java.io.StringWriter.)] (command))
+    ::answered
+    (catch clojure.lang.ExceptionInfo failure
+      (ex-message failure))))
 
 (defflow collect-writes-private-canonical-messages-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
-  (flow/flow "collect writes canonical messages to a private file and answers only counts"
+  (flow/flow "collect writes canonical messages to a private file and prints only counts"
              [dir (flow/get-state :workspace)
-              _ (flow/invoke #(fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7"}] :errors [] :nextPage nil}))
-              _ (flow/invoke #(fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]
-                                                                     :date "2026-12-01T12:00:00Z" :text "Synthetic."}))
-              summary (flow/invoke #(quietly (fn [] (cli/main! {:command :collect :config (write-config! dir)
-                                                                 :provider :proton :query-terms ["subject:nfe"]}))))]
+              _ (flow/invoke #(stage-one-message! dir))
+              {summary :result printed :printed}
+              (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                         :provider :proton :query-terms ["subject:nfe"]}))))]
              (match? {:provider :proton :messages 1 :gaps [] :resume nil :history-exhausted? true} summary)
+             (match? true (str/includes? printed ":messages 1"))
+             (match? false (or (str/includes? printed "shop@example.invalid") (str/includes? printed "Synthetic.")))
              (match? "rw-------" (flow/invoke #(permissions (:output summary))))
              (match? "rwx------" (flow/invoke #(permissions (str dir "/staging"))))
              (match? {:messages [{:provider "proton" :envelope-id "7" :text "Synthetic."}]
@@ -50,6 +74,16 @@
                       "message read --account proton --mailbox All Mail --json 7"]
                      (flow/invoke #(fake-mail/calls dir)))))
 
+(defflow collect-names-a-bare-output-inside-staging-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a bare output name is written inside the private staging directory"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(stage-one-message! dir))
+              {summary :result} (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                           :provider :proton :output "picked.json"}))))]
+             (match? (str dir "/staging/picked.json") (:output summary))
+             (match? "rw-------" (flow/invoke #(permissions (str dir "/staging/picked.json"))))))
+
 (defflow collect-consumes-staged-mcp-output-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "staged MCP output becomes canonical messages and the staged file is removed"
@@ -57,10 +91,9 @@
               :let [staged (str dir "/staged.json")]
               _ (flow/invoke #(do (spit staged (json/write-str {:pages [{:envelopes [{:id "3"}] :nextPage nil}]
                                                                  :reads [{:id "3" :from [{:email "shop@example.invalid"}]}]}))
-                                  (Files/setPosixFilePermissions (.toPath (io/file staged))
-                                                                 (PosixFilePermissions/fromString "rw-------"))))
-              summary (flow/invoke #(quietly (fn [] (cli/main! {:command :collect :config (write-config! dir)
-                                                                 :provider :assistant-mail :staged-file staged}))))]
+                                  (set-permissions! staged "rw-------")))
+              {summary :result} (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                           :provider :assistant-mail :staged-file staged}))))]
              (match? {:provider :assistant-mail :messages 1 :history-exhausted? true} summary)
              (match? false (flow/invoke #(.exists (io/file staged))))))
 
@@ -69,10 +102,25 @@
   (flow/flow "a shared staged file is refused as a search gap and still removed"
              [dir (flow/get-state :workspace)
               :let [staged (str dir "/staged.json")]
-              _ (flow/invoke #(spit staged (json/write-str {:pages [] :reads []})))
-              summary (flow/invoke #(quietly (fn [] (cli/main! {:command :collect :config (write-config! dir)
-                                                                 :provider :assistant-mail :staged-file staged}))))]
+              _ (flow/invoke #(do (spit staged (json/write-str {:pages [] :reads []}))
+                                  (set-permissions! staged "rw-r--r--")))
+              {summary :result} (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                           :provider :assistant-mail :staged-file staged}))))]
              (match? {:messages 0 :gaps [{:gap :search-failed :error "Staged mail file must be private"}]
                       :history-exhausted? false}
                      summary)
+             (match? false (flow/invoke #(.exists (io/file staged))))))
+
+(defflow collect-refuses-to-write-over-its-staged-input-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "an output that names the staged input is refused before writing, and the input is removed"
+             [dir (flow/get-state :workspace)
+              :let [staged (str dir "/staging/staged.json")]
+              _ (flow/invoke #(do (io/make-parents staged)
+                                  (spit staged (json/write-str {:pages [] :reads []}))
+                                  (set-permissions! staged "rw-------")))
+              failure (flow/invoke #(refusal (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                 :provider :assistant-mail :staged-file staged
+                                                                 :output "staged.json"}))))]
+             (match? "Output must differ from the staged file" failure)
              (match? false (flow/invoke #(.exists (io/file staged))))))

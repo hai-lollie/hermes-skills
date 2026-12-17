@@ -47,21 +47,36 @@
                        :page-token page-token
                        :after-envelope-id after-envelope-id})))
 
+(defn- output-path
+  "The absolute output file: relative names resolve inside the staging directory."
+  [directory output provider]
+  (let [target (or output (str (name provider) "-" (UUID/randomUUID) ".json"))]
+    (str (.normalize (.toAbsolutePath (.resolve (.toPath (io/file directory)) ^String target))))))
+
+(defn- same-file?
+  "True when two paths name the same file once made absolute."
+  [left right]
+  (and left right
+       (= (.normalize (.toAbsolutePath (.toPath (io/file left))))
+          (.normalize (.toAbsolutePath (.toPath (io/file right)))))))
+
 (defn- collect!
   "Write a collection to a private file and answer a content-free summary."
   [{:keys [provider staged-file output] :as options}]
   (try
     (let [settings (config/settings! (or (:config options) "config.edn"))
-          collected (collection settings options)
           directory (private-directory! (:staging-dir settings))
-          written (write-private! (or output (str directory "/" (name provider) "-" (UUID/randomUUID) ".json"))
-                                  (json/write-str collected))]
-      {:provider provider
-       :output written
-       :messages (count (:messages collected))
-       :gaps (:gaps collected)
-       :resume (:resume collected)
-       :history-exhausted? (:history-exhausted? collected)})
+          target (output-path directory output provider)]
+      (when (same-file? target staged-file)
+        (throw (ex-info "Output must differ from the staged file" {})))
+      (let [collected (collection settings options)
+            written (write-private! target (json/write-str collected))]
+        {:provider provider
+         :output written
+         :messages (count (:messages collected))
+         :gaps (:gaps collected)
+         :resume (:resume collected)
+         :history-exhausted? (:history-exhausted? collected)}))
     (finally
       (when staged-file
         (io/delete-file staged-file true)))))

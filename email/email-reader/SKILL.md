@@ -16,7 +16,7 @@ Provider-neutral, read-only mail access for other skills. Each provider is a con
 
 ## Install and configure
 
-Install this skill whenever you install a skill that requires it. They share code through `:local/root "../../email/email-reader"`, so it must sit at `email/email-reader` beside them under the skills directory.
+Skills that read mail are being migrated to this reader one by one. A migrated skill declares it under **Requires** in its README and depends on it through `:local/root "../../email/email-reader"`, so this skill must sit at `email/email-reader` beside it under the skills directory.
 
 1. `cp config.local.example.edn config.local.edn` in this directory, then keep only the providers the user has.
 2. For `:himalaya` providers, check the account names with `himalaya account list` and the mailbox with `himalaya mailbox list --account <name>`.
@@ -46,7 +46,7 @@ From a skill's Clojure code (the usual path):
                                          :max-envelopes 500 :max-pages 100}))
 ```
 
-`collect!` answers `{:messages [...] :gaps [...] :resume ... :history-exhausted? ...}`. To continue a capped collection, pass `:page` and `:after-envelope-id` from `:resume`. `email-reader.plugin.provider/attachment-bytes` reads one attachment by part ID.
+`collect!` answers `{:messages [...] :gaps [...] :resume ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token` and `:after-envelope-id` are option names (`:page-complete?` is informational). `email-reader.plugin.provider/attachment-bytes` reads one attachment by part ID.
 
 From the agent or a shell, run [command.md](command.md)'s `collect` command. It prints a summary and writes the collection to a private file.
 

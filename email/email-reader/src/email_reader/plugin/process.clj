@@ -3,6 +3,10 @@
             [clojure.string :as str])
   (:import [java.io File]))
 
+(def ^:private stop-grace-ms
+  "How long a timed-out process group may take to stop on TERM before it is killed."
+  1000)
+
 (defn- private-session
   "Start Linux commands in their own session so a timeout can stop the whole group."
   [argv]
@@ -11,12 +15,28 @@
     {:argv (into ["setsid"] argv) :group? true}
     {:argv argv :group? false}))
 
+(defn- signal-group!
+  "Send a signal to a process group and answer true when the group still had members."
+  [signal group-id]
+  (zero? (:exit (deref (process/process {:out :string :err :string} "kill" (str "-" signal) (str "-" group-id))
+                       1000 {:exit 1}))))
+
+(defn- stop-group!
+  "Ask the process group to stop, then kill whatever remains after a short grace period."
+  [group-id]
+  (when (signal-group! "TERM" group-id)
+    (let [grace-deadline (+ (System/nanoTime) (* stop-grace-ms 1000000))]
+      (loop []
+        (cond
+          (not (signal-group! "0" group-id)) nil
+          (< (System/nanoTime) grace-deadline) (do (Thread/sleep 50) (recur))
+          :else (signal-group! "KILL" group-id))))))
+
 (defn- stop-command!
   "Stop the command's process group and release its output readers."
   [child stdout stderr group-id]
   (when group-id
-    (deref (process/process {:out :string :err :string} "kill" "-TERM" (str "-" group-id))
-           1000 ::stopped))
+    (stop-group! group-id))
   (process/destroy-tree child {:force true})
   (.close (:out child))
   (.close (:err child))

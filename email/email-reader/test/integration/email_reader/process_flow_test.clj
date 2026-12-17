@@ -53,3 +53,17 @@
                                            (alive? pid)))]
              (match? {:message "Mail command timed out" :data {:timeout-ms 500}} failure)
              (match? false child-alive?)))
+
+(defflow timed-out-output-stops-a-term-ignoring-descendant-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a descendant that ignores TERM and holds the output pipe is killed after the grace period"
+             [workspace (flow/get-state :workspace)
+              :let [pid-file (str workspace "/stubborn.pid")]
+              failure (flow/invoke #(refusal ["sh" "-c" (str "sh -c 'trap \"\" TERM; echo $$ > " pid-file
+                                                             "; while :; do sleep 1; done' &")]
+                                             {:timeout-ms 1000}))
+              stubborn-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
+                                              (Thread/sleep 300)
+                                              (alive? pid)))]
+             (match? {:message "Mail command timed out"} failure)
+             (match? false stubborn-alive?)))

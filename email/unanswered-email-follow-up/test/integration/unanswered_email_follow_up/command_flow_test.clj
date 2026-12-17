@@ -1,22 +1,18 @@
 (ns unanswered-email-follow-up.command-flow-test
   (:require [clojure.string :as str]
+            [clojure.test :refer [use-fixtures]]
+            [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.cli :as cli]
             [unanswered-email-follow-up.plugin.follow-up-store :as store]
             [state-flow.api :as flow :refer [defflow]]
-            [state-flow.assertions.matcher-combinators :refer [match?]])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [state-flow.assertions.matcher-combinators :refer [match?]]))
 
-(defn- temporary-directory!
-  "Create an isolated integration workspace outside the skill tree."
-  []
-  (str (Files/createTempDirectory "unanswered-email-follow-up-integration" (make-array FileAttribute 0))))
+(use-fixtures :each fixture/delete-workspaces)
 
 (defflow provider-scan-report-and-acknowledgement-flow
-  (let [workspace (temporary-directory!)
+  (let [workspace (fixture/workspace! "unanswered-email-follow-up-integration")
         messages-directory (str workspace "/messages")
         state-file (str workspace "/follow-ups.edn")
-        providers-file (str workspace "/providers.edn")
         config-file (str workspace "/config.edn")
         project-directory (System/getProperty "user.dir")
         settings {:schedule {:timezone "America/Sao_Paulo" :weekdays [:monday :thursday] :times ["08:00"]}
@@ -37,10 +33,10 @@
                                                           "/test/fixtures/command-message-\""
                                                           "(first *command-line-args*) \".json\")))")
                                                      "{message-id}"]}]}]
-    (spit providers-file (pr-str provider-config))
     (spit config-file (pr-str settings))
+    (fixture/configure-mail! config-file provider-config)
     (flow/flow "a synthetic provider completes the follow-up reporting cycle"
-               (flow/invoke #(cli/main! {:command :fetch :config config-file :providers providers-file}))
+               (flow/invoke #(cli/main! {:command :fetch :config config-file}))
                (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-14T08:00:00Z"}))
                (match? 1 (count (get-in (store/read-state! state-file) [:pending :follow-up :candidates])))
                (match? 0 (count (.list (java.io.File. messages-directory))))
@@ -57,10 +53,10 @@
                                          :at "2026-12-14T08:05:00Z"}))
                (match? 0 (count (:pending (store/read-state! state-file))))
                (flow/invoke
-                #(spit providers-file
-                       (pr-str (assoc-in provider-config [:providers 0 :search-command]
-                                         ["bb" "-e" "(println \"[]\")"]))))
-               (flow/invoke #(cli/main! {:command :fetch :config config-file :providers providers-file}))
+                #(fixture/configure-mail! config-file
+                                          (assoc-in provider-config [:providers 0 :search-command]
+                                                    ["bb" "-e" "(println \"[]\")"])))
+               (flow/invoke #(cli/main! {:command :fetch :config config-file}))
                (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-15T08:00:00Z"}))
                (match? 0 (count (:pending (store/read-state! state-file))))
                [empty-output (flow/invoke #(with-out-str

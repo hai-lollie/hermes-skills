@@ -1,13 +1,15 @@
 (ns unanswered-email-follow-up.durability-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is use-fixtures]]
+            [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.follow-up-store :as store])
-  (:import [java.nio.file AtomicMoveNotSupportedException Files]
-           [java.nio.file.attribute FileAttribute]))
+  (:import [java.nio.file AtomicMoveNotSupportedException Files]))
+
+(use-fixtures :each fixture/delete-workspaces)
 
 (defn- temporary-directory!
-  "Create an isolated durability test workspace."
+  "Create an isolated test workspace that the fixture deletes afterwards."
   []
-  (str (Files/createTempDirectory "follow-up-durability-test" (make-array FileAttribute 0))))
+  (fixture/workspace! "follow-up-durability-test"))
 
 (deftest concurrent-state-updates-are-serialized-test
   (let [state-file (str (temporary-directory!) "/follow-ups.edn")

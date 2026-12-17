@@ -1,6 +1,5 @@
 (ns unanswered-email-follow-up.logic.mail
-  (:require [clojure.string :as str])
-  (:import [java.time Instant]))
+  (:require [clojure.string :as str]))
 
 (defn- normalized-headers
   "Keep only follow-up headers and normalize their names."
@@ -19,16 +18,6 @@
                                   "auto-submitted" "auto-submitted"}
                                  normalized)]
                   (when canonical [canonical header-value]))))
-        headers))
-
-(defn- header-value
-  "Find a provider header by case-insensitive keyword or string name."
-  [headers wanted]
-  (some (fn [[header-name value]]
-          (when (= wanted (str/lower-case (if (keyword? header-name)
-                                            (name header-name)
-                                            (str header-name))))
-            value))
         headers))
 
 (defn- message-body
@@ -74,45 +63,43 @@
       (contains? owned sender-email) :outgoing
       :else :incoming)))
 
-(defn- first-valid-timestamp
-  "Return the first value that parses as an Instant, or nil."
-  [values]
-  (some (fn [value]
-          (try
-            (when value
-              (Instant/parse value)
-              value)
-            (catch Exception _ nil)))
-        values))
+(defn follow-up-message
+  "Project a canonical email-reader message onto the follow-up detector's contract."
+  [message own-addresses]
+  {:provider (:provider message)
+   :mailbox (:mailbox message)
+   :envelope-id (:envelope-id message)
+   :message-id (:message-id message)
+   :thread-id (:thread-id message)
+   :references (:references message)
+   :in-reply-to (:in-reply-to message)
+   :sent-at (:sent-at message)
+   :direction (direction (:from message) own-addresses)
+   :from (:from message)
+   :to (:to message)
+   :cc (:cc message)
+   :subject (:subject message)
+   :headers (normalized-headers (:headers message))
+   :flags (:flags message)
+   :body (or (message-body message) "")})
 
-(defn rfc-message-id
-  "Select the first nonblank RFC Message-ID from camelCase or snake_case keys."
-  [record]
-  (some #(when (and (string? %) (not (str/blank? %))) %)
-        [(:messageId record) (:message-id record)]))
+(def ^:private gap-errors
+  "Public wording for reader gaps that carry no provider error text."
+  {:envelope-cap-reached "pagination cap reached"
+   :page-cap-reached "Provider pagination page cap reached"
+   :stop-anchor-missing "Incremental cursor not found within overlap"
+   :resume-anchor-missing "Resume anchor not found on its page"
+   :page-token-repeated "Provider pagination cursor repeated"
+   :pagination-unsupported "Provider pagination unsupported"
+   :envelope-unreadable "Envelope could not be listed"})
 
-(defn normalize-message
-  "Shape provider mail into the follow-up detector's normalized contract."
-  [provider envelope message own-addresses]
-  (let [sender (or (:from message) (:from envelope))
-        sender (if (sequential? sender) (first sender) sender)
-        headers (:headers message)]
-    {:provider (:id provider)
-     :mailbox (:mailbox provider)
-     :envelope-id (or (:id envelope) (:message-id envelope) (:id message))
-     :message-id (or (rfc-message-id message) (rfc-message-id envelope))
-     :thread-id (or (:threadId message) (:thread-id message)
-                    (:threadId envelope) (:thread-id envelope))
-     :references (or (:references message) (header-value headers "references"))
-     :in-reply-to (or (:inReplyTo message) (:in-reply-to message)
-                      (header-value headers "in-reply-to"))
-     :sent-at (first-valid-timestamp [(:date message) (:sent-at message)
-                                      (:date envelope) (:sent-at envelope)])
-     :direction (direction sender own-addresses)
-     :from sender
-     :to (or (:to message) [])
-     :cc (or (:cc message) [])
-     :subject (or (:subject message) (:subject envelope))
-     :headers (normalized-headers headers)
-     :flags (or (:flags message) (:flags envelope))
-     :body (or (message-body message) "")}))
+(defn coverage-error
+  "Turn one email-reader gap into a sanitized coverage error of this skill."
+  [{:keys [provider gap envelope-id error page-token-rejected?]}]
+  (let [read-gap? (contains? #{:message-unreadable :envelope-unreadable} gap)]
+    (cond-> {:provider provider
+             :phase (if read-gap? :read :search)
+             :gap gap
+             :error (redact-private-text (or error (gap-errors gap) (name gap)))}
+      read-gap? (assoc :envelope-id envelope-id)
+      (true? page-token-rejected?) (assoc :page-token-rejected? true))))

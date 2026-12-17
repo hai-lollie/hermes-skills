@@ -101,3 +101,46 @@
                       :errors [{:provider :proton :gap :message-unreadable :envelope-id "8"}]
                       :coverage [{:provider :proton :gap :envelope-cap-reached}]}
                      swept)))
+
+(defflow sweep-reports-pagination-failures-as-errors-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a provider that repeats a page token is an error, not a coverage note"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7"}] :errors [] :nextPage "1"})
+                                  (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]})))
+              swept (flow/invoke #(sweep/read-providers! {:reader-config (write-reader-config! dir)
+                                                          :providers [:proton] :query-terms [] :max-envelopes 10}
+                                                         {}))]
+             (match? {:errors [{:provider :proton :gap :page-token-repeated}] :coverage []} swept)))
+
+(defflow sweep-deletes-staged-mail-when-config-is-unreadable-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a malformed reader config is refused and the staged mail is still deleted"
+             [dir (flow/get-state :workspace)
+              :let [staged (str dir "/assistant.staged.json")
+                    broken-config (str dir "/broken.edn")]
+              _ (flow/invoke #(do (spit staged "{}") (spit broken-config "{:providers")))
+              failure (flow/invoke #(try
+                                      (sweep/read-providers! {:reader-config broken-config :providers []}
+                                                             {:provider :assistant :staged-file staged})
+                                      ::answered
+                                      (catch Exception _ ::refused)))]
+             (match? ::refused failure)
+             (match? false (flow/invoke #(.exists (io/file staged))))))
+
+(defflow sweep-reports-staged-mail-it-could-not-delete-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "staged mail left on disk is reported as an error"
+             [dir (flow/get-state :workspace)
+              :let [staging (str dir "/locked")
+                    staged (str staging "/assistant.staged.json")]
+              _ (flow/invoke #(do (io/make-parents staged)
+                                  (spit staged (json/write-str {:pages [{:envelopes [] :nextPage nil}] :reads []}))
+                                  (Files/setPosixFilePermissions (.toPath (io/file staged))
+                                                                 (PosixFilePermissions/fromString "rw-------"))
+                                  (Files/setPosixFilePermissions (.toPath (io/file staging))
+                                                                 (PosixFilePermissions/fromString "r-x------"))))
+              swept (flow/invoke #(sweep/read-providers! {:reader-config (write-reader-config! dir)
+                                                          :providers [] :query-terms [] :max-envelopes 10}
+                                                         {:provider :assistant :staged-file staged}))]
+             (match? {:errors [{:provider :assistant :gap :staged-file-kept}]} swept)))

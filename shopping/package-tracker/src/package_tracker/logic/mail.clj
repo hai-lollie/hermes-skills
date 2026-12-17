@@ -22,4 +22,6 @@
    :sent-at (:sent-at message)
    :from (:from message)
    :subject (:subject message)
-   :body (or (first (remove str/blank? [(:text message) (:body message) (html-body (:html message))])) "")})
+   :body (or (first (remove str/blank? [(:text message) (:body message)]))
+             (not-empty (html-body (:html message)))
+             "")})

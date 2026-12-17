@@ -101,7 +101,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 2. Check the printed summary:
    - `:errors` lists providers or messages that could not be read. Report them; never hide one.
    - `:coverage` notes caps, such as `:envelope-cap-reached` when more than `:max-envelopes` messages matched. They are normal and not failures.
-   - `:awaiting-staging` lists `:mcp` providers. For each, stage its mail with email-reader's [references/mcp-staging.md](../../email/email-reader/references/mcp-staging.md) using the same query and cap, then run `:fetch` again with `:provider` and `:staged-file`.
+   - `:awaiting-staging` lists `:mcp` providers. For each, follow steps 1 to 4 of email-reader's [references/mcp-staging.md](../../email/email-reader/references/mcp-staging.md) with the same query and cap, but skip its step 5: instead run this skill's `:fetch` with `:provider` and `:staged-file`, which reads and then deletes the file.
 3. Search hits are candidates only: IMAP text searches can return unrelated messages, and extraction reads the message itself.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.

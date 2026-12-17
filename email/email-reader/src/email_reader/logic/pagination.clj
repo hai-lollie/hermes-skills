@@ -11,8 +11,7 @@
     (>= pages max-pages) :page-cap-reached))
 
 (defn- resume-point
-  "Where a later walk continues after a cap, or nil when the walk cannot resume.
-  An unfinished page resumes after the last envelope kept from it."
+  "Where a later walk continues after a cap, or nil when it cannot resume."
   [stop page-token next-page page-fit? kept-envelopes]
   (when (#{:envelope-cap-reached :page-cap-reached} stop)
     (if page-fit?
@@ -35,8 +34,7 @@
    :history-exhausted? history-exhausted?})
 
 (defn walk
-  "Read pages from `page-at` (page token to page) within the limits, reporting every coverage gap.
-  Limits: :max-envelopes, :max-pages, :page-support?, and :page with :after-envelope-id to resume."
+  "Read pages from page-at within the limits, reporting every coverage gap."
   [{:keys [max-envelopes page after-envelope-id] :as limits} page-at]
   (loop [progress {:page-token page :pages 0 :seen-tokens #{page} :envelopes [] :gaps []}]
     (let [{:keys [page-token envelopes pages]} progress

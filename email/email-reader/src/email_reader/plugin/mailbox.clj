@@ -21,9 +21,7 @@
       {:gap {:gap :message-unreadable :envelope-id (:id envelope) :error (ex-message failure)}})))
 
 (defn collect!
-  "Read every message matching the query within the limits, as canonical messages with coverage gaps.
-  Options: :query-terms, :max-envelopes, :max-pages, and the :page and :after-envelope-id of a
-  previous :resume to continue a capped collection."
+  "Canonical messages matching the query within the limits, with coverage gaps."
   [mail descriptor {:keys [query-terms max-envelopes max-pages page after-envelope-id]}]
   (let [walked (pagination/walk {:max-envelopes max-envelopes
                                  :max-pages max-pages

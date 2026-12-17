@@ -64,8 +64,7 @@
                    search-command))))
 
 (defn command-provider
-  "A provider running argv templates with {mailbox}, {query-terms}, {query}, {sort}, {page},
-  {page-token} and {message-id} placeholders, never through a shell."
+  "A provider running filled argv templates, never through a shell."
   [{:keys [mailbox search-command read-command timeout-ms]} settings]
   (->CommandProvider mailbox search-command read-command
                      (or timeout-ms (get-in settings [:himalaya :timeout-ms]) 120000)))

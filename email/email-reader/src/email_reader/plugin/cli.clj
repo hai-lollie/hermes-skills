@@ -48,7 +48,7 @@
                        :after-envelope-id after-envelope-id})))
 
 (defn- collect!
-  "Write one provider's canonical messages to a private file and answer a content-free summary."
+  "Write a collection to a private file and answer a content-free summary."
   [{:keys [provider staged-file output] :as options}]
   (try
     (let [settings (config/settings! (or (:config options) "config.edn"))

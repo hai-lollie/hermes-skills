@@ -10,8 +10,7 @@
    :mcp staged/staged-provider})
 
 (defn mail-provider
-  "The provider a descriptor names, built by the constructor for its :type.
-  Callers inject their own provider types with {:provider-types {type constructor}} in settings."
+  "The provider for a descriptor, built by its :type; settings may add :provider-types."
   [descriptor settings]
   (let [constructors (merge provider-types (:provider-types settings))
         construct (get constructors (:type descriptor))]

@@ -21,7 +21,7 @@
       (str (System/getProperty "user.home") "/.hermes")))
 
 (defn settings!
-  "The reader settings: config.edn with its sibling config.local.edn merged in and ${HERMES_HOME} expanded."
+  "Reader settings: config.edn merged with config.local.edn, ${HERMES_HOME} expanded."
   ([config-file]
    (settings! config-file (hermes-home)))
   ([config-file home]

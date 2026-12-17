@@ -20,7 +20,7 @@
     (json/read-str (slurp staged-file) :key-fn keyword)))
 
 (defn- page-for-token
-  "The staged page a token names: the first page for nil, else the page after the one pointing to it."
+  "The staged page a token names; nil names the first page."
   [pages page-token]
   (if (nil? page-token)
     (first pages)

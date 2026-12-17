@@ -52,6 +52,15 @@ clojure -X:run :command :pending
 
 Entries remain pending until a successful delivery plugin write is acknowledged.
 
+## Confirm a user-reported delivery
+
+Match the exact durable shipment ID first. Use its tracking-code key when one exists, otherwise its exact merchant-and-order key. The confirmation survives later scans of older shipping mail and removes any obsolete pending reminder without creating a duplicate delivery card.
+
+```bash
+clojure -X:run :command :confirm-delivery \
+  :shipment-id '"order:amazon.com.br:701-0000000-0000001"'
+```
+
 ## Deliver pending reminders
 
 ```bash

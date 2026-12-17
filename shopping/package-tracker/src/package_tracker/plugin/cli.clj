@@ -45,6 +45,17 @@
     (print-edn! {:messages-read (count messages)
                  :pending (vec (vals (:pending state)))})))
 
+(defn- confirm-delivery!
+  "Persist a user-confirmed delivery for one exact shipment ID."
+  [options]
+  (let [state (store/read-state! (:state-file options))
+        next-state (tracking/confirm-delivery state (:shipment-id options)
+                                              (current-instant! options))]
+    (store/save-state! (:state-file options) (:tempfile options) next-state)
+    (print-edn! {:confirmed (:shipment-id options)
+                 :status (get-in next-state [:shipments (:shipment-id options) :shipment :status])
+                 :pending (count (:pending next-state))})))
+
 (defn- acknowledge-pulse!
   "Persist a successful Pulse acknowledgement for one shipment."
   [options]
@@ -95,7 +106,8 @@
       :fetch (fetch-mail! runtime)
       :scan (scan-mail! runtime locales)
       :pending (pending! runtime)
+      :confirm-delivery (confirm-delivery! runtime)
       :ack (acknowledge-pulse! runtime)
       :deliver (deliver-reminders! runtime plugin)
-      (throw (ex-info "Unknown command. Use schedules, fetch, scan, pending, ack or deliver."
+      (throw (ex-info "Unknown command. Use schedules, fetch, scan, pending, confirm-delivery, ack or deliver."
                       {:command command})))))

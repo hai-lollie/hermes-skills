@@ -151,3 +151,32 @@
         state (tracking/record-messages locales {} [message] "2026-12-14T12:00:00Z")]
     (is (match? {:pending {shipment-id {:what "Loja Exemplo order 10001: Produto Exemplo. Order confirmed."}}}
                 state))))
+
+(deftest user-confirmed-delivery-survives-repeated-shipped-mail-test
+  (let [shipment-id "tracking:AB123456789CD"
+        shipped (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+        confirmed (tracking/confirm-delivery shipped shipment-id "2026-12-17T12:00:00Z")
+        rescanned (tracking/record-messages locales confirmed [shipped-message] "2026-12-17T13:00:00Z")]
+    (is (match? {:shipments {shipment-id {:shipment {:status :delivered
+                                                     :estimated-delivery nil
+                                                     :status-source :user-confirmed
+                                                     :status-confirmed-at "2026-12-17T12:00:00Z"}}}
+                 :pending {}}
+                confirmed))
+    (is (= :delivered (get-in rescanned [:shipments shipment-id :shipment :status])))
+    (is (nil? (get-in rescanned [:shipments shipment-id :shipment :estimated-delivery])))
+    (is (empty? (:pending rescanned)))))
+
+(deftest confirm-delivery-refuses-an-unknown-shipment-test
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No shipment matches the supplied ID"
+                        (tracking/confirm-delivery {:shipments {}} "tracking:XX000000000XX" "2026-12-17T12:00:00Z"))))
+
+(deftest newer-mail-never-reopens-a-confirmed-delivery-test
+  (let [shipment-id "tracking:AB123456789CD"
+        confirmed (-> (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+                      (tracking/confirm-delivery shipment-id "2026-12-17T12:00:00Z"))
+        newer-shipped (assoc shipped-message :sent-at "2026-12-30T12:00:00Z")
+        rescanned (tracking/record-messages locales confirmed [newer-shipped] "2026-12-30T13:00:00Z")]
+    (is (match? {:status :delivered :estimated-delivery nil :status-source :user-confirmed}
+                (get-in rescanned [:shipments shipment-id :shipment])))
+    (is (empty? (:pending rescanned)))))

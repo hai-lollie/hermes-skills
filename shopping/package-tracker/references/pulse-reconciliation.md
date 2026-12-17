@@ -1,6 +1,6 @@
 # Pulse shipment reconciliation
 
-Use this procedure when a shipment's delivered status is confirmed and its Pulse item must be closed manually. Match the exact tracking code, never only the carrier name, because one carrier can have several open shipments.
+Use this procedure when a shipment's delivered status is confirmed and its Pulse item must be closed manually. Match the exact tracking code, never only the carrier name, because one carrier can have several open shipments. When the shipment has no tracking code, match its exact order ID and product name instead.
 
 ## 1. Read the Pulse feed
 

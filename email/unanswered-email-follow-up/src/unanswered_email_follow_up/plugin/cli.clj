@@ -111,6 +111,15 @@
        (= collection-id (:collection-id cursor-state))
        (backfill-complete? cursor-state provider-config)))
 
+(defn- backfill-collection?
+  "True when the collection is this configuration's persistent history, complete or not."
+  [cursor-state provider-config collection-id]
+  (boolean (and collection-id
+                (= collection-id (:collection-id cursor-state))
+                (= (provider-fingerprint provider-config) (:fingerprint cursor-state))
+                (seq (:providers provider-config))
+                (every? :pageable? (:providers provider-config)))))
+
 (declare append-new-messages!)
 
 (defn- validate-own-addresses!
@@ -420,26 +429,31 @@
                   notes (vec (mapcat :notes results))
                   backfill-done? (backfill-complete? next-cursor-state provider-config)
                   complete? (and backfill-done? (empty? unexpected-errors) (empty? notes))
-                  coverage-errors (if (or backfill-done? (seq unexpected-errors))
-                                    unexpected-errors
-                                    [{:provider :backfill :error "Backfill in progress"}])
+                  progress (mapv (fn [{:keys [id mailbox]}]
+                                   (let [cursor (get-in next-cursor-state [:cursors [id mailbox]])]
+                                     {:provider id
+                                      :processed-count (:processed-count cursor 0)
+                                      :complete? (true? (:complete? cursor))}))
+                                 (:providers provider-config))
                   fetched-at (current-instant! options)
-                  coverage {:complete? complete?
-                            :errors coverage-errors
-                            :notes notes
-                            :pending-providers []
-                            :provider-fingerprint fingerprint
-                            :collection-id collection-id
-                            :consumed? false
-                            :fetched-at fetched-at}]
+                  coverage (cond-> {:complete? complete?
+                                    :errors unexpected-errors
+                                    :notes notes
+                                    :pending-providers []
+                                    :provider-fingerprint fingerprint
+                                    :collection-id collection-id
+                                    :consumed? false
+                                    :fetched-at fetched-at}
+                             (not backfill-done?) (assoc :backfill progress))]
               (store/save-state! (:backfill-file options) next-cursor-state)
               (store/save-state! (:state-file options)
                                  (assoc (store/read-state! (:state-file options)) :coverage coverage))
               (print-edn! {:collection-id collection-id
                            :messages-staged (reduce + 0 (map :messages-staged results))
                            :complete? complete?
-                           :errors (mapv #(select-keys % [:provider :error]) coverage-errors)
+                           :errors (mapv #(select-keys % [:provider :error]) unexpected-errors)
                            :notes notes
+                           :backfill progress
                            :providers (mapv (fn [{:keys [cursor-key cursor messages-staged advanced?]}]
                                               {:provider (first cursor-key)
                                                :complete? (:complete? cursor)
@@ -483,7 +497,7 @@
             messages (if directory (store/read-messages! directory) [])
             cursor-state (when (:backfill-file options)
                            (cursor-state! (:backfill-file options) provider-config))
-            persistent? (persistent-backfill-collection? cursor-state provider-config collection-id)
+            persistent? (backfill-collection? cursor-state provider-config collection-id)
             fresh? (and collection-id (false? (:consumed? coverage)))
             effective-state (if fresh?
                               previous-state
@@ -495,17 +509,13 @@
                          (follow-up/candidates locales messages (current-instant! options)
                                                (select-keys options [:unanswered-after-days]))
                          [])
-            state (report/record-follow-ups effective-state candidates (current-instant! options))
+            state (report/record-follow-ups effective-state candidates (current-instant! options)
+                                            {:read-thread-ids (when fresh? (follow-up/read-thread-ids messages))})
             consumed-state (if persistent? state (assoc-in state [:coverage :consumed?] true))
             coverage-fingerprint (:provider-fingerprint coverage)]
         (when (and (:backfill-file options) coverage-fingerprint
                    (not (coverage-of-configuration? coverage provider-config cursor-state)))
           (throw (ex-info "Provider configuration changed; fetch a new collection before scan"
-                          {:collection-id collection-id})))
-        (when (and (:backfill-file options)
-                   (every? :pageable? (:providers provider-config))
-                   (not (backfill-complete? cursor-state provider-config)))
-          (throw (ex-info "Backfill incomplete; resume all providers before scan"
                           {:collection-id collection-id})))
         (store/save-state! (:state-file options) consumed-state)
         (when-not persistent?

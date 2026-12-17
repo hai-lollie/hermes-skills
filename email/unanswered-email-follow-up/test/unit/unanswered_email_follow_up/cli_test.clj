@@ -1661,3 +1661,26 @@
     (is (= "<newer@example.invalid>"
            (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
     (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))))
+
+(deftest failed-staging-with-a-kept-staged-file-reports-both-failures-test
+  (let [workspace (fixture/workspace! "follow-up-stage-cleanup-test")
+        config-file (str workspace "/config.edn")
+        staging-directory (java.io.File. workspace "staging")
+        staged-file (str staging-directory "/gmail.staged.json")]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file (str workspace "/follow-ups.edn")}))
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                          :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]})
+    (cli/main! {:command :fetch :config config-file})
+    (.mkdirs staging-directory)
+    (fixture/staged-file! staged-file {:pages [{:envelopes []}] :reads []})
+    (.setWritable staging-directory false false)
+    (let [failure (try
+                    (cli/main! {:command :stage :config config-file :provider-id :gmail
+                                :collection-id "stale-collection" :staged-file staged-file})
+                    nil
+                    (catch clojure.lang.ExceptionInfo failure failure))]
+      (is (= "Staged mail file kept after the command" (ex-message failure)))
+      (is (= {:staged-file-kept true} (ex-data failure)))
+      (is (= "Collection generation is stale or already consumed" (ex-message (ex-cause failure)))))
+    (.setWritable staging-directory true false)))

@@ -570,14 +570,29 @@
                        :collection-id (:collection-id coverage)
                        :errors (count (:errors staged))}))))))
 
+(defn- staged-file-kept!
+  "Delete the staged MCP file, answering the failure when it stays on disk."
+  [staged-file]
+  (try
+    (Files/deleteIfExists (.toPath (io/file (str staged-file))))
+    nil
+    (catch java.io.IOException failure
+      failure)))
+
 (defn- with-staged-file-cleanup!
   "Run a command, then delete the staged MCP file it was given, even after a failure."
   [{:keys [staged-file]} command!]
-  (try
-    (command!)
-    (finally
-      (when staged-file
-        (Files/deleteIfExists (.toPath (io/file (str staged-file))))))))
+  (let [outcome (try
+                  {:value (command!)}
+                  (catch Exception failure
+                    {:failure failure}))
+        kept (when staged-file (staged-file-kept! staged-file))]
+    (when (or kept (:failure outcome))
+      (throw (if kept
+               (ex-info "Staged mail file kept after the command" {:staged-file-kept true}
+                        (or (:failure outcome) kept))
+               (:failure outcome))))
+    (:value outcome)))
 
 (defn- record-coverage!
   "Resolve current-generation MCP coverage with sanitized errors."

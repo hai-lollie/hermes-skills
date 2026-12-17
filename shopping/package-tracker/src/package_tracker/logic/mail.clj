@@ -1,10 +1,6 @@
 (ns package-tracker.logic.mail
   (:require [clojure.string :as str]))
 
-(def ^:private error-gaps
-  "Coverage gaps that mean mail went unread, not just that a cap was reached."
-  #{:search-failed :message-unreadable :envelope-unreadable :providers-not-configured})
-
 (defn- html-body
   "Convert an HTML mail body into whitespace-normalized plain text."
   [html]
@@ -27,9 +23,3 @@
    :from (:from message)
    :subject (:subject message)
    :body (or (first (remove str/blank? [(:text message) (:body message) (html-body (:html message))])) "")})
-
-(defn sweep-outcome
-  "Split reader gaps into errors (unread mail) and coverage notes (caps)."
-  [gaps]
-  {:errors (filterv #(error-gaps (:gap %)) gaps)
-   :coverage (filterv #(not (error-gaps (:gap %))) gaps)})

@@ -3,6 +3,10 @@
             [email-reader.plugin.config :as config]
             [email-reader.plugin.mailbox :as mailbox]))
 
+(def ^:private error-gaps
+  "Gaps meaning mail went unread, as opposed to a cap that limited coverage."
+  #{:search-failed :message-unreadable :envelope-unreadable :providers-not-configured})
+
 (defn- provider-collection!
   "Collect one configured provider, isolating its failure as a search gap."
   [reader provider-id {:keys [query-terms max-envelopes max-pages]}]
@@ -31,14 +35,16 @@
       (io/delete-file staged-file true))))
 
 (defn read-providers!
-  "Canonical messages from the named providers, or one staged provider, with gaps."
+  "Messages from the named providers, or one staged provider, with errors and coverage."
   [{:keys [reader-config providers] :as search} {:keys [provider staged-file]}]
   (let [reader (config/settings! reader-config)
         provider-ids (if provider [provider] providers)
         attempts (cond
                    staged-file [(staged-attempt! reader provider staged-file search)]
                    (empty? provider-ids) [{:gaps [{:gap :providers-not-configured}]}]
-                   :else (mapv #(provider-attempt! reader % search) provider-ids))]
+                   :else (mapv #(provider-attempt! reader % search) provider-ids))
+        gaps (into [] (mapcat :gaps) attempts)]
     {:messages (into [] (mapcat :messages) attempts)
-     :gaps (into [] (mapcat :gaps) attempts)
+     :errors (filterv #(error-gaps (:gap %)) gaps)
+     :coverage (filterv #(not (error-gaps (:gap %))) gaps)
      :awaiting-staging (into [] (keep :awaiting) attempts)}))

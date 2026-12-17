@@ -37,7 +37,8 @@
                                                           :max-envelopes 10}
                                                          {}))]
              (match? {:messages [{:provider :proton :envelope-id "7" :text "Synthetic."}]
-                      :gaps [{:provider :missing :gap :search-failed :error "Mail provider is not configured"}]
+                      :errors [{:provider :missing :gap :search-failed :error "Mail provider is not configured"}]
+                      :coverage []
                       :awaiting-staging [:assistant]}
                      swept)
              (match? ["envelope search --account proton --mailbox All Mail --page-size 50 --sort newest-first --json -- date:3d"
@@ -51,7 +52,7 @@
               swept (flow/invoke #(sweep/read-providers! {:reader-config (write-reader-config! dir)
                                                           :providers [] :query-terms [] :max-envelopes 10}
                                                          {}))]
-             (match? {:messages [] :gaps [{:gap :providers-not-configured}] :awaiting-staging []} swept)))
+             (match? {:messages [] :errors [{:gap :providers-not-configured}] :coverage [] :awaiting-staging []} swept)))
 
 (defflow sweep-reads-one-staged-provider-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
@@ -65,7 +66,7 @@
               swept (flow/invoke #(sweep/read-providers! {:reader-config (write-reader-config! dir)
                                                           :providers [:proton] :query-terms [] :max-envelopes 10}
                                                          {:provider :assistant :staged-file staged}))]
-             (match? {:messages [{:provider :assistant :envelope-id "3"}] :gaps [] :awaiting-staging []} swept)
+             (match? {:messages [{:provider :assistant :envelope-id "3"}] :errors [] :coverage [] :awaiting-staging []} swept)
              (match? false (flow/invoke #(.exists (io/file staged))))
              (match? [] (flow/invoke #(fake-mail/calls dir)))))
 
@@ -81,6 +82,22 @@
                                                           :providers [] :query-terms [] :max-envelopes 10}
                                                          {:provider :assistant :staged-file staged}))]
              (match? {:messages []
-                      :gaps [{:provider :assistant :gap :search-failed :error "Staged mail file must be private"}]}
+                      :errors [{:provider :assistant :gap :search-failed :error "Staged mail file must be private"}]}
                      swept)
              (match? false (flow/invoke #(.exists (io/file staged))))))
+
+(defflow sweep-separates-caps-from-errors-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a reached cap is coverage, while unreadable mail is an error"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7"} {:id "8"} {:id "9"}]
+                                                                          :errors [] :nextPage "2"})
+                                  (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]})
+                                  (fake-mail/stage-reply! dir "read-8" {:id "other" :from [{:email "shop@example.invalid"}]})))
+              swept (flow/invoke #(sweep/read-providers! {:reader-config (write-reader-config! dir)
+                                                          :providers [:proton] :query-terms [] :max-envelopes 2}
+                                                         {}))]
+             (match? {:messages [{:envelope-id "7"}]
+                      :errors [{:provider :proton :gap :message-unreadable :envelope-id "8"}]
+                      :coverage [{:provider :proton :gap :envelope-cap-reached}]}
+                     swept)))

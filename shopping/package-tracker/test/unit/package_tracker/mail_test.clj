@@ -46,13 +46,3 @@
 (deftest tracker-message-identity-fallback-test
   (testing "a message without a Message-ID is identified by its provider envelope id"
     (is (= "41" (:message-id (mail/tracker-message (assoc canonical :message-id nil)))))))
-
-(deftest sweep-outcome-test
-  (testing "failed searches and unreadable mail are errors; caps are coverage notes"
-    (is (= {:errors [{:provider :gmail :gap :search-failed :error "Mail command timed out"}
-                     {:provider :proton :gap :message-unreadable :envelope-id "9" :error "Invalid mail message payload"}]
-            :coverage [{:provider :proton :gap :envelope-cap-reached}]}
-           (mail/sweep-outcome [{:provider :gmail :gap :search-failed :error "Mail command timed out"}
-                                {:provider :proton :gap :envelope-cap-reached}
-                                {:provider :proton :gap :message-unreadable :envelope-id "9"
-                                 :error "Invalid mail message payload"}])))))

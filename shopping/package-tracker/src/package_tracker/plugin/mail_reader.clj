@@ -8,6 +8,4 @@
   [{:keys [lookback-days query-terms] :as mail-settings} options]
   (let [swept (sweep/read-providers! (assoc mail-settings :query-terms (query/lookback-and-any-term lookback-days query-terms))
                                      options)]
-    (merge {:messages (mapv mail/tracker-message (:messages swept))
-            :awaiting-staging (:awaiting-staging swept)}
-           (mail/sweep-outcome (:gaps swept)))))
+    (assoc swept :messages (mapv mail/tracker-message (:messages swept)))))

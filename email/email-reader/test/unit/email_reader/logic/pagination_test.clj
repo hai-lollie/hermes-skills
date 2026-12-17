@@ -100,7 +100,7 @@
     (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
                 (pagination/walk (assoc limits :until-message-id "<a@example.invalid>")
                                  {nil {:envelopes (rfc-envelopes "a" "b") :next-page "2"}}))))
-  (testing "history that ends before the anchor reports it, since older mail may be unread"
+  (testing "history that ends before the anchor reports the vanished anchor after reading every envelope"
     (is (match? {:envelopes (rfc-envelopes "a" "b")
                  :gaps [{:gap :stop-anchor-missing :message-id "<z@example.invalid>"}]
                  :anchor-reached? false

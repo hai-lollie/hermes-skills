@@ -53,7 +53,7 @@ From a skill's Clojure code (the usual path):
 Options for consumers that keep their own cursor (see [command.md](command.md) for details):
 - `:sort` (`:newest-first` or `:oldest-first`).
 - `:after-message-id`: resume after an RFC Message-ID on the first page read.
-- `:until-message-id`: stop before an RFC Message-ID on any page, answering `:anchor-reached? true`, or a `:stop-anchor-missing` error gap when history ends first.
+- `:until-message-id`: stop before an RFC Message-ID on any page, answering `:anchor-reached? true`. When history ends first, a `:stop-anchor-missing` gap says the anchor is gone (deleted, moved, or outside the query window). Every listed message was still read, so nothing is lost, but some were processed before: deduplicate by Message-ID.
 - A `:search-failed` gap for a given `:page-token` carries `:page-token-rejected? true` when the provider refused the token itself, so the consumer can restart at page one.
 
 The consumer stores the anchors; the reader only honours them. `email-reader.plugin.provider/attachment-bytes` reads one attachment by part ID.

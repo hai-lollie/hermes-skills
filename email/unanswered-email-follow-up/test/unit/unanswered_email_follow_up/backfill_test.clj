@@ -191,3 +191,29 @@
     (is (= (assoc stored :fingerprint "unrelated")
            (backfill/adopt-legacy-fingerprint (assoc stored :fingerprint "unrelated") "current" "legacy")))
     (is (nil? (backfill/adopt-legacy-fingerprint nil "current" "legacy")))))
+
+(deftest unfinished-first-page-without-rfc-continuation-retains-checkpoint-test
+  (let [cursor (assoc (backfill/initial-cursor)
+                      :complete? true :phase :incremental
+                      :incremental-last-message-id "<anchor@example.invalid>"
+                      :incremental-updated-at "2026-12-12T00:00:00Z")]
+    (is (= cursor
+           (backfill/advance-incremental
+            cursor []
+            [{:error "pagination cap reached"}]
+            "2026-12-12T01:00:00Z"
+            {:next-page nil :page-complete? false})))))
+
+(deftest lost-continuation-anchor-restarts-the-incremental-pass-at-page-one-test
+  (let [cursor (assoc (backfill/initial-cursor)
+                      :complete? true :phase :incremental :processed-count 9
+                      :last-message-id "<backfill@example.invalid>"
+                      :incremental-last-message-id "<anchor@example.invalid>"
+                      :incremental-pending-message-id "<pending@example.invalid>"
+                      :incremental-pending-sent-at "2026-12-12T00:00:00Z"
+                      :incremental-continuation-message-id "<gone@example.invalid>"
+                      :incremental-continuation-sent-at "2026-12-11T00:00:00Z"
+                      :next-page "2" :page-complete? false)]
+    (is (= (dissoc cursor :incremental-continuation-message-id :incremental-continuation-sent-at
+                   :next-page :page-complete?)
+           (backfill/restart-incremental-pass cursor)))))

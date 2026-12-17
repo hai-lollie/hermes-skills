@@ -66,6 +66,12 @@
         (or history-exhausted? (nil? resume-page)) (dissoc :next-page :page-complete?)
         history-exhausted? (assoc :phase :incremental :complete? true)))))
 
+(defn restart-incremental-pass
+  "Forget a lost page continuation so the next pass starts at page one."
+  [cursor]
+  (dissoc cursor :incremental-continuation-message-id :incremental-continuation-sent-at
+          :next-page :page-complete?))
+
 (defn advance-incremental
   "Preserve the prior anchor during caps and advance separate page and RFC continuations."
   ([cursor messages errors updated-at]
@@ -91,7 +97,7 @@
                                   "Provider pagination page cap reached"}
                                 (:error %))
                     errors)) cursor
-       (and capped? resume-page (not (true? page-complete?))
+       (and capped? (false? page-complete?)
             (not continuation) (not prior-continuation)) cursor
        capped? (cond-> (assoc cursor :incremental-updated-at updated-at)
                  continuation (assoc :incremental-continuation-message-id (:message-id continuation)

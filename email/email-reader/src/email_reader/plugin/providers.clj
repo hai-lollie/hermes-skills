@@ -1,9 +1,11 @@
 (ns email-reader.plugin.providers
-  (:require [email-reader.plugin.himalaya :as himalaya]))
+  (:require [email-reader.plugin.command :as command]
+            [email-reader.plugin.himalaya :as himalaya]))
 
 (def provider-types
   "Constructors for each provider :type, each taking a descriptor and the reader settings."
-  {:himalaya himalaya/himalaya-provider})
+  {:himalaya himalaya/himalaya-provider
+   :command command/command-provider})
 
 (defn mail-provider
   "The provider a descriptor names, built by the constructor for its :type.

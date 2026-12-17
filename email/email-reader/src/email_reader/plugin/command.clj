@@ -1,0 +1,71 @@
+(ns email-reader.plugin.command
+  (:require [clojure.data.json :as json]
+            [clojure.string :as str]
+            [email-reader.logic.payload :as payload]
+            [email-reader.plugin.process :as process]
+            [email-reader.plugin.provider :as provider]))
+
+(def ^:private page-placeholders #{"{page}" "{page-token}"})
+
+(defn- option-flag?
+  "True when an argv entry names an option."
+  [argument]
+  (str/starts-with? (str argument) "-"))
+
+(defn- argv
+  "Fill each placeholder; a blank value drops its argument and the option flag before it."
+  [template values]
+  (let [template (vec template)
+        blank? (fn [argument] (and (contains? values argument) (str/blank? (str (get values argument)))))
+        dropped (into #{}
+                      (mapcat (fn [index]
+                                (if (and (pos? index) (option-flag? (nth template (dec index))))
+                                  [index (dec index)]
+                                  [index])))
+                      (filter #(blank? (nth template %)) (range (count template))))]
+    (into []
+          (keep-indexed (fn [index argument]
+                          (when-not (dropped index)
+                            (reduce (fn [filled [placeholder value]]
+                                      (str/replace filled placeholder (str value)))
+                                    argument
+                                    values))))
+          template)))
+
+(defn- command-json!
+  "Run one filled argv template and decode its JSON output."
+  [template values timeout-ms]
+  (json/read-str (process/command-output! (argv template values) {:timeout-ms timeout-ms})
+                 :key-fn keyword))
+
+(defrecord CommandProvider [mailbox search-command read-command timeout-ms]
+  provider/MailProvider
+  (envelope-page [_ query-terms page-token]
+    (payload/listing
+     (command-json! search-command
+                    {"{mailbox}" mailbox
+                     "{sort}" "newest-first"
+                     "{query-terms}" (str/join " " query-terms)
+                     "{query}" (json/write-str {:query-terms query-terms})
+                     "{page}" (or page-token "1")
+                     "{page-token}" page-token}
+                    timeout-ms)))
+  (read-message [_ envelope]
+    (payload/message-for-envelope
+     (command-json! read-command
+                    {"{mailbox}" mailbox
+                     "{message-id}" (or (:id envelope) (:messageId envelope) (:message-id envelope))}
+                    timeout-ms)
+     envelope))
+  (attachment-bytes [_ _ _]
+    (throw (ex-info "Mail provider cannot read attachments" {:provider-type :command})))
+  (page-support? [_]
+    (boolean (some #(some (fn [placeholder] (str/includes? (str %) placeholder)) page-placeholders)
+                   search-command))))
+
+(defn command-provider
+  "A provider running argv templates with {mailbox}, {query-terms}, {query}, {sort}, {page},
+  {page-token} and {message-id} placeholders, never through a shell."
+  [{:keys [mailbox search-command read-command timeout-ms]} settings]
+  (->CommandProvider mailbox search-command read-command
+                     (or timeout-ms (get-in settings [:himalaya :timeout-ms]) 120000)))

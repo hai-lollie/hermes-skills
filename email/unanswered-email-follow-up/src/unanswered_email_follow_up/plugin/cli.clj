@@ -153,11 +153,14 @@
   "Resume a newest-first search from a mailbox's incremental cursor."
   [search cursor]
   (let [page-token (present (:next-page cursor))
-        continuation (when-not (true? (:page-complete? cursor))
+        unfinished? (not (true? (:page-complete? cursor)))
+        after-envelope (when unfinished? (present (:incremental-continuation-envelope-id cursor)))
+        continuation (when (and unfinished? (not after-envelope))
                        (present (:incremental-continuation-message-id cursor)))
         last-read (present (:incremental-last-message-id cursor))]
     (cond-> search
       page-token (assoc :page-token page-token)
+      after-envelope (assoc :after-envelope-id after-envelope)
       continuation (assoc :after-message-id continuation)
       last-read (assoc :until-message-id last-read))))
 
@@ -165,17 +168,6 @@
   "True when a message has the RFC Message-ID and date a cursor anchor needs."
   [message]
   (boolean (and (present (:message-id message)) (:sent-at message))))
-
-(defn- lost-continuation
-  "Flag a capped unfinished page that has no RFC continuation to resume from."
-  [cursor {:keys [errors messages resume] :as reading}]
-  (if (and (some #(cap-gaps (:gap %)) errors)
-           (false? (:page-complete? resume))
-           (not (present (:incremental-continuation-message-id cursor)))
-           (not-any? rfc-anchorable? messages))
-    (update reading :errors conj {:provider (first (:cursor-key reading))
-                                  :error "Incremental capped page cannot advance RFC continuation"})
-    reading))
 
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
@@ -186,7 +178,8 @@
                 cursor)]
     (backfill/advance-incremental start messages errors fetched-at
                                   {:next-page (:page-token resume)
-                                   :page-complete? (:page-complete? resume)})))
+                                   :page-complete? (:page-complete? resume)
+                                   :after-envelope-id (:after-envelope-id resume)})))
 
 (defn- fetch-mail!
   "Stage a fresh collection with durable coverage and generation identity."
@@ -211,15 +204,13 @@
                            (comp (remove #(= :mcp (get-in % [:descriptor :type])))
                                  (map (fn [{:keys [descriptor] :as mailbox}]
                                         (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
-                                              cursor (get-in cursor-state [:cursors cursor-key])
-                                              reading (assoc (mail-reader/mailbox-mail!
-                                                              mailbox
-                                                              (cond-> search
-                                                                persistent? (incremental-search cursor))
-                                                              (:own-addresses provider-config))
-                                                             :cursor-key cursor-key)]
-                                          (cond->> reading
-                                            persistent? (lost-continuation cursor))))))
+                                              cursor (get-in cursor-state [:cursors cursor-key])]
+                                          (assoc (mail-reader/mailbox-mail!
+                                                  mailbox
+                                                  (cond-> search
+                                                    persistent? (incremental-search cursor))
+                                                  (:own-addresses provider-config))
+                                                 :cursor-key cursor-key)))))
                            (:mailboxes provider-config))
             messages (vec (mapcat :messages readings))
             mcp-providers (into [] (comp (filter #(= :mcp (:type %))) (map :id)) (:providers provider-config))

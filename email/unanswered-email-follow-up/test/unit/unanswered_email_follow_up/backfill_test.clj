@@ -195,7 +195,46 @@
                       :incremental-pending-sent-at "2026-12-12T00:00:00Z"
                       :incremental-continuation-message-id "<gone@example.invalid>"
                       :incremental-continuation-sent-at "2026-12-11T00:00:00Z"
+                      :incremental-continuation-envelope-id "gone"
                       :next-page "2" :page-complete? false)]
     (is (= (dissoc cursor :incremental-continuation-message-id :incremental-continuation-sent-at
-                   :next-page :page-complete?)
+                   :incremental-continuation-envelope-id :next-page :page-complete?)
            (backfill/restart-incremental-pass cursor)))))
+
+(deftest capped-page-continues-after-the-readers-last-envelope-test
+  (let [cursor (assoc (backfill/initial-cursor) :complete? true :phase :incremental
+                      :incremental-last-message-id "<anchor@example.invalid>")
+        capped (backfill/advance-incremental
+                cursor
+                [{:message-id "<page-one@example.invalid>" :sent-at "2026-12-12T00:00:00Z"}
+                 {:message-id nil :sent-at "2026-12-11T00:00:00Z"}]
+                [{:error "pagination cap reached"}]
+                "2026-12-12T01:00:00Z"
+                {:next-page "2" :page-complete? false :after-envelope-id "u"})]
+    (is (= {:incremental-last-message-id "<anchor@example.invalid>"
+            :incremental-pending-message-id "<page-one@example.invalid>"
+            :incremental-continuation-envelope-id "u"
+            :next-page "2" :page-complete? false}
+           (select-keys capped [:incremental-last-message-id :incremental-pending-message-id
+                                :incremental-continuation-envelope-id :next-page :page-complete?])))
+    (is (= {:next-page "3" :page-complete? true}
+           (select-keys (backfill/advance-incremental capped [] [{:error "pagination cap reached"}]
+                                                      "2026-12-12T02:00:00Z"
+                                                      {:next-page "3" :page-complete? true :after-envelope-id nil})
+                        [:next-page :page-complete? :incremental-continuation-envelope-id])))
+    (is (= {:incremental-last-message-id "<page-one@example.invalid>"}
+           (select-keys (backfill/advance-incremental capped [] [] "2026-12-12T02:00:00Z")
+                        [:incremental-last-message-id :incremental-continuation-envelope-id
+                         :next-page :page-complete?])))))
+
+(deftest capped-first-page-without-rfc-ids-continues-after-its-last-envelope-test
+  (let [cursor (assoc (backfill/initial-cursor) :complete? true :phase :incremental)
+        capped (backfill/advance-incremental
+                cursor
+                [{:message-id " " :sent-at "2026-12-12T00:00:00Z"}]
+                [{:error "pagination cap reached"}]
+                "2026-12-12T01:00:00Z"
+                {:next-page nil :page-complete? false :after-envelope-id " one "})]
+    (is (= (assoc cursor :incremental-updated-at "2026-12-12T01:00:00Z"
+                  :incremental-continuation-envelope-id "one" :page-complete? false)
+           capped))))

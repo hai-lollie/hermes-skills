@@ -47,13 +47,13 @@
   "Forget a lost page continuation so the next pass starts at page one."
   [cursor]
   (dissoc cursor :incremental-continuation-message-id :incremental-continuation-sent-at
-          :next-page :page-complete?))
+          :incremental-continuation-envelope-id :next-page :page-complete?))
 
 (defn advance-incremental
   "Preserve the prior anchor during caps and advance separate page and RFC continuations."
   ([cursor messages errors updated-at]
    (advance-incremental cursor messages errors updated-at {}))
-  ([cursor messages errors updated-at {:keys [next-page page-complete?]}]
+  ([cursor messages errors updated-at {:keys [next-page page-complete? after-envelope-id]}]
    (let [capped? (some #(contains? #{"incremental pagination cap reached"
                                      "pagination cap reached"
                                      "Provider pagination page cap reached"}
@@ -67,14 +67,16 @@
                      first)
          continuation (rfc-anchor messages)
          prior-continuation (some-> (:incremental-continuation-message-id cursor) str str/trim not-empty)
-         resume-page (some-> next-page str str/trim not-empty)]
+         resume-page (some-> next-page str str/trim not-empty)
+         resume-envelope (when (false? page-complete?)
+                           (some-> after-envelope-id str str/trim not-empty))]
      (cond
        (seq (remove #(contains? #{"incremental pagination cap reached"
                                   "pagination cap reached"
                                   "Provider pagination page cap reached"}
                                 (:error %))
                     errors)) cursor
-       (and capped? (false? page-complete?)
+       (and capped? (false? page-complete?) (not resume-envelope)
             (not continuation) (not prior-continuation)) cursor
        capped? (cond-> (assoc cursor :incremental-updated-at updated-at)
                  continuation (assoc :incremental-continuation-message-id (:message-id continuation)
@@ -82,7 +84,10 @@
                  (and newest (not (:incremental-pending-message-id cursor)))
                  (assoc :incremental-pending-message-id (:message-id newest)
                         :incremental-pending-sent-at (:sent-at newest))
-                 resume-page (assoc :next-page resume-page :page-complete? (true? page-complete?)))
+                 resume-page (assoc :next-page resume-page :page-complete? (true? page-complete?))
+                 resume-envelope (assoc :incremental-continuation-envelope-id resume-envelope
+                                        :page-complete? false)
+                 (not resume-envelope) (dissoc :incremental-continuation-envelope-id))
        :else (let [anchor (if-let [pending-id (:incremental-pending-message-id cursor)]
                             {:message-id pending-id :sent-at (:incremental-pending-sent-at cursor)}
                             newest)]
@@ -90,5 +95,6 @@
                  anchor (assoc :incremental-last-message-id (:message-id anchor)
                                :incremental-last-sent-at (:sent-at anchor))
                  true (dissoc :incremental-continuation-message-id :incremental-continuation-sent-at
+                              :incremental-continuation-envelope-id
                               :incremental-pending-message-id :incremental-pending-sent-at
                               :next-page :page-complete?)))))))

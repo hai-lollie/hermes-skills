@@ -1324,7 +1324,7 @@
            (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
     (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))))
 
-(deftest incremental-unfinished-page-without-rfc-evidence-reports-coverage-test
+(deftest incremental-unfinished-page-without-rfc-evidence-resumes-after-its-last-envelope-test
   (let [workspace (fixture/workspace! "follow-up-incremental-anchor-gap-test")
         config-file (str workspace "/config.edn")
         state-file (str workspace "/follow-ups.edn")
@@ -1335,7 +1335,7 @@
                          :providers [{:id :command-test :type :command :mailbox "All Mail"
                                       :max-envelopes 1
                                       :search-command ["bb" "-e"
-                                                       "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}],\\\"nextPage\\\":\\\"2\\\"}\")"
+                                                       "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}],\\\"nextPage\\\":null}\")"
                                                        "{page}"]
                                       :read-command ["bb" "-e"
                                                      "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
@@ -1350,11 +1350,17 @@
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key prior-cursor}})
     (cli/main! {:command :fetch :config config-file})
-    (is (= prior-cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
-    (let [coverage (:coverage (store/read-state! state-file))]
-      (is (false? (:complete? coverage)))
-      (is (some #(= "Incremental capped page cannot advance RFC continuation" (:error %))
-                (:errors coverage))))))
+    (is (= {:incremental-continuation-envelope-id "one" :page-complete? false}
+           (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
+                        [:incremental-continuation-envelope-id :page-complete? :next-page])))
+    (is (= ["pagination cap reached"]
+           (mapv :error (get-in (store/read-state! state-file) [:coverage :errors]))))
+    (cli/main! {:command :fetch :config config-file})
+    (is (= ["one" "two"]
+           (mapv :envelope-id (store/read-messages! (str workspace "/messages/synthetic-collection")))))
+    (is (= {} (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
+                           [:incremental-continuation-envelope-id :page-complete? :next-page])))
+    (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))))
 
 (deftest incremental-checkpoints-use-current-provider-page-metadata-test
   (let [workspace (fixture/workspace! "follow-up-provider-metadata-test")
@@ -1385,9 +1391,12 @@
     (let [cursors (:cursors (store/read-state! backfill-file))]
       (is (= {:next-page "a2" :page-complete? true}
              (select-keys (get cursors key-a) [:next-page :page-complete?])))
-      (is (= {:incremental-continuation-message-id "<b-one@example.invalid>"}
+      (is (= {:incremental-continuation-message-id "<b-one@example.invalid>"
+              :incremental-continuation-envelope-id "b-one"
+              :page-complete? false}
              (select-keys (get cursors key-b) [:next-page :page-complete?
-                                               :incremental-continuation-message-id]))))))
+                                               :incremental-continuation-message-id
+                                               :incremental-continuation-envelope-id]))))))
 
 (deftest incremental-overflow-checkpoints-newest-and-overlap-expiry-is-visible-test
   (let [workspace (fixture/workspace! "follow-up-incremental-resume-test")
@@ -1702,3 +1711,39 @@
       (is (= {:staged-file-kept true} (ex-data failure)))
       (is (= "Collection generation is stale or already consumed" (ex-message (ex-cause failure)))))
     (.setWritable staging-directory true false)))
+
+(deftest incremental-capped-page-resumes-after-an-envelope-without-rfc-id-test
+  (let [workspace (fixture/workspace! "follow-up-incremental-envelope-resume-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        backfill-file (str workspace "/backfill.edn")
+        cursor-key [:archive "All Mail"]
+        mailbox (assoc (scripted-mailbox workspace :archive
+                                         {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                                          "2" {:envelopes (into [{:id "u"}] (envelopes "v" "anchor"))}})
+                       :max-envelopes 3
+                       :read-command ["bb" "-e"
+                                      (str "(require '[clojure.data.json :as json]) (let [id (first *command-line-args*)] "
+                                           "(println (json/write-str (cond-> {:id id :date \"2026-12-01T00:00:00Z\" "
+                                           ":from {:email \"friend@example.invalid\"}} "
+                                           "(not= id \"u\") (assoc :messageId (str \"<\" id \"@example.invalid>\"))))))")
+                                      "{message-id}"])
+        provider-config {:own-addresses ["owner@example.invalid"] :providers [mailbox]}]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file :backfill-file backfill-file}))
+    (fixture/configure-mail! config-file provider-config)
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key (assoc (backfill/initial-cursor)
+                                                                  :complete? true :phase :incremental
+                                                                  :incremental-last-message-id "<anchor@example.invalid>")}})
+    (cli/main! {:command :fetch :config config-file})
+    (is (= {:next-page "2" :page-complete? false :incremental-continuation-envelope-id "u"}
+           (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
+                        [:next-page :page-complete? :incremental-continuation-envelope-id])))
+    (cli/main! {:command :fetch :config config-file})
+    (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))
+    (is (= ["a" "b" "u" "v"]
+           (mapv :envelope-id (store/read-messages! (str workspace "/messages/synthetic-collection")))))
+    (is (= "<a@example.invalid>"
+           (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))))

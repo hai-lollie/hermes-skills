@@ -10,4 +10,12 @@
  :locale-files ["src/newsletter_unsubscribe/en_us.edn"
                 "src/newsletter_unsubscribe/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/newsletter-unsubscribe/messages"
- :state-file "${HERMES_HOME}/newsletter-unsubscribe/campaigns.edn"}
+ :state-file "${HERMES_HOME}/newsletter-unsubscribe/campaigns.edn"
+ :mail {:reader-config "../email-reader/config.edn"
+        :providers []
+        :max-envelopes 500
+        :query-terms ["unsubscribe"
+                      "descadastrar"
+                      "cancelar inscrição"
+                      "cancelar assinatura"
+                      "sair da lista"]}}

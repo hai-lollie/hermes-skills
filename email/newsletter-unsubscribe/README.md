@@ -4,7 +4,7 @@ A public-safe Hermes skill that finds frequent newsletter senders with Clojure a
 
 ## What it does
 
-- Searches mail through credential-free MCP or external command descriptors
+- Searches Gmail, Proton Mail or any other mailbox read-only through the [Email Reader](../email-reader/README.md) skill
 - Detects newsletters from the same sender using the configured rolling frequency window
 - Extracts HTTPS unsubscribe links from standard headers, HTML anchors and nearby plain text
 - Injects English and Brazilian Portuguese patterns from `en_us.edn` and `pt_br.edn`
@@ -20,23 +20,30 @@ It does **not** unsubscribe, move mail, send mail or change flags during collect
 
 - Hermes Agent
 - Clojure CLI
-- Authenticated mail connectors or custom command providers
+- The [Email Reader](../email-reader/README.md) skill, installed at `email/email-reader` beside this skill, with at least one configured mail provider
 - Babashka for the integration fixture commands
 
 ## Install
 
-Clone or copy this directory into the active Hermes skills directory:
+Clone the repository and link this skill **and Email Reader** into the active Hermes skills directory, keeping their relative paths (this skill reads mail through `:local/root "../email-reader"`):
 
 ```bash
+git clone <repository-url> hermes-skills
+cd hermes-skills
+mkdir -p ~/.hermes/skills/email
+ln -s "$PWD/email/email-reader" ~/.hermes/skills/email/email-reader
+ln -s "$PWD/email/newsletter-unsubscribe" ~/.hermes/skills/email/newsletter-unsubscribe
 cd ~/.hermes/skills/email/newsletter-unsubscribe
 clojure -M:test
 ```
+
+If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path.
 
 For another Hermes profile, install under that profile's `$HERMES_HOME` instead. Ask Hermes to reload skills, then use `/newsletter-unsubscribe`.
 
 ## Configure
 
-`providers.edn` contains credential-free Gmail and Proton MCP descriptors. Authentication belongs to the connectors, never to this repository. `providers.command.example.edn` documents argv templates for custom providers; commands run directly without a shell.
+Mail providers are configured once, in Email Reader. This skill names the ones to read in the `:mail` section of `config.edn`; the public default reads none, so choose yours in the gitignored `config.local.edn` (`cp config.local.example.edn config.local.edn`, then for example `{:mail {:providers [:gmail :proton]}}`). `:mail` also holds the unsubscribe `:query-terms` and `:max-envelopes` per provider and sweep (500). Never add keys or passwords to this repository.
 
 `config.edn` defines the Monday 09:00 schedule in `America/Sao_Paulo`, locale files and runtime paths:
 

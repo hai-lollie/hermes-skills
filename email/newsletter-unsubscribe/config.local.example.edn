@@ -1,0 +1,1 @@
+{:mail {:providers [:gmail :proton]}}

@@ -12,20 +12,21 @@ clojure -X:run :command :schedules
 
 The default `:command` is `:scan`.
 
-## Fetch command-backed providers
+## Fetch mail
 
 ```bash
 clojure -X:run :command :fetch
 ```
 
-Use private provider and configuration overrides with EDN string values:
+Reads every provider in `:mail :providers` through email-reader, read-only, and replaces the normalized JSON in `messages-dir`. It prints `:messages-written`, `:errors`, `:coverage` and `:awaiting-staging`, never mail content.
+
+An `:mcp` provider listed in `:awaiting-staging` is read from a private file the agent staged (see email-reader's `references/mcp-staging.md`). Its messages are **added** after the files already in `messages-dir`:
 
 ```bash
-clojure -X:run :command :fetch :providers '"/path/to/providers.local.edn"'
-clojure -X:run :command :scan :config '"/path/to/config.local.edn"'
+clojure -X:run :command :fetch :provider :assistant-mail :staged-file '"/path/to/assistant-mail.staged.json"'
 ```
 
-MCP providers are read by the Hermes agent with the configured search and read tools. They are not subprocesses.
+The staged file is deleted after the run, whatever the outcome. Use another configuration with `:config '"/path/to/config.edn"'`; its sibling `config.local.edn` merges in.
 
 ## Scan normalized mail
 

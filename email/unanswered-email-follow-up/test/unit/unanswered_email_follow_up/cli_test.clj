@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is use-fixtures]]
             [unanswered-email-follow-up.logic.backfill :as backfill]
+            [unanswered-email-follow-up.logic.report :as report]
             [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.cli :as cli]
             [unanswered-email-follow-up.plugin.follow-up-store :as store]))
@@ -2006,3 +2007,21 @@
            (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
     (is (= {:complete? false :errors [] :notes [note]}
            (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))))
+
+(deftest partial-scan-drops-read-threads-and-carries-unread-candidates-test
+  (let [{:keys [state-file config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-partial-scan-test"
+                            {"1" {:envelopes (envelopes "quiet" "later") :nextPage "2"}
+                             "2" {:envelopes (envelopes "unread")}}
+                            2)
+        _ (backfill-run! mailbox)
+        earlier (report/record-follow-ups {} [{:thread-id "<quiet@example.invalid>" :subject "Read since"}
+                                              {:thread-id "<unread@example.invalid>" :subject "Not read yet"}]
+                                          "2026-12-14T08:00:00Z")
+        _ (store/save-state! state-file (merge (store/read-state! state-file)
+                                               (select-keys earlier [:pending :threads])))
+        _ (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-15T08:00:00Z"}))
+        follow-up (get-in (store/read-state! state-file) [:pending :follow-up])]
+    (is (true? (:partial-history? follow-up)))
+    (is (= [["Not read yet" true]] (mapv (juxt :subject :carried-over?) (:candidates follow-up))))
+    (is (= [{:provider :archive :processed-count 2 :complete? false}] (get-in follow-up [:coverage :backfill])))))

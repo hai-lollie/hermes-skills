@@ -85,6 +85,13 @@
                                      (provider-fingerprint provider-config)
                                      (legacy-provider-fingerprint provider-config)))
 
+(defn- coverage-of-configuration?
+  "True for coverage of this configuration, or legacy coverage of its adopted collection."
+  [{stored :provider-fingerprint collection-id :collection-id} provider-config cursor-state]
+  (or (= stored (provider-fingerprint provider-config))
+      (and (= stored (legacy-provider-fingerprint provider-config))
+           (= collection-id (:collection-id cursor-state)))))
+
 (defn- backfill-complete?
   "Return true when the current fingerprint has only completed page-capable mailboxes."
   [cursor-state provider-config]
@@ -484,7 +491,7 @@
             consumed-state (if persistent? state (assoc-in state [:coverage :consumed?] true))
             coverage-fingerprint (:provider-fingerprint coverage)]
         (when (and (:backfill-file options) coverage-fingerprint
-                   (not= (provider-fingerprint provider-config) coverage-fingerprint))
+                   (not (coverage-of-configuration? coverage provider-config cursor-state)))
           (throw (ex-info "Provider configuration changed; fetch a new collection before scan"
                           {:collection-id collection-id})))
         (when (and (:backfill-file options)

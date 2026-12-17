@@ -1902,3 +1902,36 @@
              (mapv (fn [{:keys [cursor]}] {:next-page (:next-page cursor) :complete? (:complete? cursor)})
                    runs)))
       (is (not-any? #(some #{empty-end-note} (:errors %)) runs)))))
+
+(deftest scan-accepts-legacy-coverage-only-for-the-adopted-collection-test
+  (let [workspace (fixture/workspace! "follow-up-legacy-coverage-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        backfill-file (str workspace "/backfill.edn")
+        provider-config {:own-addresses ["owner@example.invalid"]
+                         :providers [(scripted-mailbox workspace :archive {"1" {:envelopes []}})]}
+        _ (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                                     :state-file state-file :backfill-file backfill-file}))
+        _ (fixture/configure-mail! config-file provider-config)
+        legacy (cli/legacy-provider-fingerprint (fixture/mail-identity config-file))
+        collection-id (str "backfill-" legacy)
+        scan-with-coverage! (fn [coverage-fingerprint coverage-collection]
+                              (store/save-state! backfill-file
+                                                 {:version 1 :fingerprint legacy :collection-id collection-id
+                                                  :cursors {[:archive "All Mail"]
+                                                            (assoc (backfill/initial-cursor)
+                                                                   :phase :incremental :complete? true)}})
+                              (store/save-state! state-file
+                                                 {:coverage {:complete? true :errors [] :pending-providers []
+                                                             :provider-fingerprint coverage-fingerprint
+                                                             :collection-id coverage-collection :consumed? false
+                                                             :fetched-at "2026-12-01T00:00:00Z"}})
+                              (try
+                                (with-out-str (cli/main! {:command :scan :config config-file
+                                                          :at "2026-12-14T08:00:00Z"}))
+                                ::scanned
+                                (catch clojure.lang.ExceptionInfo failure (ex-message failure))))
+        configuration-changed "Provider configuration changed; fetch a new collection before scan"]
+    (is (= ::scanned (scan-with-coverage! legacy collection-id)))
+    (is (= configuration-changed (scan-with-coverage! legacy "another-collection")))
+    (is (= configuration-changed (scan-with-coverage! "unrelated-fingerprint" collection-id)))))

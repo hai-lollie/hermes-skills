@@ -16,10 +16,21 @@
       {:message (ex-message failure) :data (ex-data failure)})))
 
 (defn- alive?
-  "True while the process with this id still runs."
+  "True while the process with this id runs, counting an unreaped zombie as alive."
   [pid]
   (let [handle (ProcessHandle/of pid)]
     (and (.isPresent handle) (.isAlive (.get handle)))))
+
+(defn- outlives-the-wait?
+  "True when the process recorded in the PID file is still present after two seconds."
+  [pid-file]
+  (let [pid (parse-long (str/trim (slurp pid-file)))
+        deadline (+ (System/nanoTime) (* 2000 1000000))]
+    (loop []
+      (cond
+        (not (alive? pid)) false
+        (< (System/nanoTime) deadline) (do (Thread/sleep 20) (recur))
+        :else true))))
 
 (defflow finished-command-answers-standard-output-flow
   (flow/flow "a command that exits cleanly answers its standard output"
@@ -48,9 +59,7 @@
               :let [pid-file (str workspace "/child.pid")]
               failure (flow/invoke #(refusal ["sh" "-c" (str "sleep 30 & echo $! > " pid-file "; wait")]
                                              {:timeout-ms 500}))
-              child-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
-                                           (Thread/sleep 200)
-                                           (alive? pid)))]
+              child-alive? (flow/invoke #(outlives-the-wait? pid-file))]
              (match? {:message "Mail command timed out" :data {:timeout-ms 500}} failure)
              (match? false child-alive?)))
 
@@ -62,9 +71,7 @@
               failure (flow/invoke #(refusal ["sh" "-c" (str "sh -c 'trap \"\" TERM; echo $$ > " pid-file
                                                              "; while :; do sleep 1; done' &")]
                                              {:timeout-ms 1000}))
-              stubborn-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
-                                              (Thread/sleep 300)
-                                              (alive? pid)))]
+              stubborn-alive? (flow/invoke #(outlives-the-wait? pid-file))]
              (match? {:message "Mail command timed out"} failure)
              (match? false stubborn-alive?)))
 
@@ -75,9 +82,7 @@
               :let [pid-file (str workspace "/lingering.pid")]
               failure (flow/invoke #(refusal ["sh" "-c" (str "sleep 30 > /dev/null 2>&1 & echo $! > " pid-file)]
                                              {:timeout-ms 500}))
-              lingering-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
-                                               (Thread/sleep 200)
-                                               (alive? pid)))]
+              lingering-alive? (flow/invoke #(outlives-the-wait? pid-file))]
              (match? {:message "Mail command timed out" :data {:timeout-ms 500}} failure)
              (match? false lingering-alive?)))
 
@@ -90,8 +95,6 @@
                                                      (fn [& _] (throw (java.io.IOException. "kill unavailable")))}
                                       (fn [] (refusal ["sh" "-c" (str "sleep 30 & echo $! > " pid-file "; wait")]
                                                       {:timeout-ms 500}))))
-              child-alive? (flow/invoke #(let [pid (parse-long (str/trim (slurp pid-file)))]
-                                           (Thread/sleep 200)
-                                           (alive? pid)))]
+              child-alive? (flow/invoke #(outlives-the-wait? pid-file))]
              (match? {:message "Mail command timed out"} failure)
              (match? false child-alive?)))

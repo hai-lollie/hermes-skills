@@ -1,0 +1,92 @@
+(ns email-reader.logic.pagination-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [email-reader.logic.pagination :as pagination]
+            [matcher-combinators.test]))
+
+(def ^:private limits {:max-envelopes 500 :max-pages 100 :page-support? true})
+
+(defn- envelopes
+  "Synthetic envelopes with the given ids, in page order."
+  [& ids]
+  (mapv (fn [id] {:id id}) ids))
+
+(deftest walk-reads-every-page-test
+  (testing "pages are followed until the provider has no next page"
+    (is (match? {:envelopes (envelopes "a" "b" "c")
+                 :gaps []
+                 :resume nil
+                 :history-exhausted? true}
+                (pagination/walk limits {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+                                         "2" {:envelopes (envelopes "c") :next-page nil}})))))
+
+(deftest walk-starts-at-the-requested-page-test
+  (testing "a resumed walk begins at the given page token"
+    (is (match? {:envelopes (envelopes "e") :history-exhausted? true}
+                (pagination/walk (assoc limits :page "5") {"5" {:envelopes (envelopes "e")}})))))
+
+(deftest walk-envelope-cap-test
+  (testing "a cap inside a page keeps the partial page and resumes at that page"
+    (is (match? {:envelopes (envelopes "a" "b" "c")
+                 :gaps [{:gap :envelope-cap-reached}]
+                 :resume {:page-token "2" :page-complete? false}
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :max-envelopes 3)
+                                 {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+                                  "2" {:envelopes (envelopes "c" "d") :next-page "3"}}))))
+  (testing "a cap on a page boundary resumes at the next page"
+    (is (match? {:envelopes (envelopes "a" "b")
+                 :gaps [{:gap :envelope-cap-reached}]
+                 :resume {:page-token "2" :page-complete? true}
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :max-envelopes 2)
+                                 {nil {:envelopes (envelopes "a" "b") :next-page "2"}}))))
+  (testing "filling the cap on the last page is complete coverage"
+    (is (match? {:envelopes (envelopes "a" "b") :gaps [] :resume nil :history-exhausted? true}
+                (pagination/walk (assoc limits :max-envelopes 2)
+                                 {nil {:envelopes (envelopes "a" "b") :next-page nil}})))))
+
+(deftest walk-page-cap-test
+  (testing "the page cap stops the walk and resumes at the unread page"
+    (is (match? {:envelopes (envelopes "a" "b")
+                 :gaps [{:gap :page-cap-reached}]
+                 :resume {:page-token "3" :page-complete? true}
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :max-pages 2)
+                                 {nil {:envelopes (envelopes "a") :next-page "2"}
+                                  "2" {:envelopes (envelopes "b") :next-page "3"}})))))
+
+(deftest walk-repeated-page-token-test
+  (testing "a provider that loops back to a read page stops with a visible gap"
+    (is (match? {:envelopes (envelopes "a" "b")
+                 :gaps [{:gap :page-token-repeated}]
+                 :resume nil
+                 :history-exhausted? false}
+                (pagination/walk limits {nil {:envelopes (envelopes "a") :next-page "2"}
+                                         "2" {:envelopes (envelopes "b") :next-page "2"}})))))
+
+(deftest walk-unsupported-pagination-test
+  (testing "a provider without page support reads one page and reports the gap"
+    (is (match? {:envelopes (envelopes "a")
+                 :gaps [{:gap :pagination-unsupported}]
+                 :resume nil
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :page-support? false)
+                                 {nil {:envelopes (envelopes "a") :next-page "2"}})))))
+
+(deftest walk-search-failure-test
+  (testing "a failed page keeps earlier pages and reports the failure"
+    (is (match? {:envelopes (envelopes "a")
+                 :gaps [{:gap :search-failed :error "provider timed out"}]
+                 :resume nil
+                 :history-exhausted? false}
+                (pagination/walk limits {nil {:envelopes (envelopes "a") :next-page "2"}
+                                         "2" {:error "provider timed out"}})))))
+
+(deftest walk-keeps-page-gaps-test
+  (testing "envelopes a page could not list stay visible without stopping the walk"
+    (is (match? {:envelopes (envelopes "a" "b")
+                 :gaps [{:gap :envelope-unreadable :envelope-id "x"}]
+                 :history-exhausted? true}
+                (pagination/walk limits {nil {:envelopes (envelopes "a") :next-page "2"
+                                              :gaps [{:gap :envelope-unreadable :envelope-id "x"}]}
+                                         "2" {:envelopes (envelopes "b")}})))))

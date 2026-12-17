@@ -16,4 +16,6 @@
   :mutate {:extra-deps {clj-mutate/clj-mutate
                         {:git/url "https://github.com/unclebob/clj-mutate"
                          :git/sha "cea397da5b10b27372e36b6764728c952058e802"}}
-           :main-opts ["-m" "clj-mutate.core"]}}}
+           :main-opts ["-m" "clj-mutate.core"]}
+  :run {:exec-fn email-reader.plugin.cli/main!
+        :exec-args {:command :collect}}}}

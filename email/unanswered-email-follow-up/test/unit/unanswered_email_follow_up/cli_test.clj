@@ -1682,10 +1682,11 @@
     (cli/main! {:command :fetch :config config-file})
     (is (= (backfill/restart-incremental-pass cursor)
            (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
+    (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-pending-message-id])))
     (is (some #(= :resume-anchor-missing (:gap %))
               (get-in (store/read-state! state-file) [:coverage :errors])))
     (cli/main! {:command :fetch :config config-file})
-    (is (= "<newer@example.invalid>"
+    (is (= "<newest@example.invalid>"
            (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
     (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))))
 

@@ -51,10 +51,11 @@
     (assoc (initial-cursor) :restarted-after-empty-end? true)))
 
 (defn restart-incremental-pass
-  "Forget a lost page continuation so the next pass starts at page one."
+  "Forget a lost page continuation and pending checkpoint; restart the pass at page one."
   [cursor]
   (dissoc cursor :incremental-continuation-message-id :incremental-continuation-sent-at
-          :incremental-continuation-envelope-id :next-page :page-complete?))
+          :incremental-continuation-envelope-id :next-page :page-complete?
+          :incremental-pending-message-id :incremental-pending-sent-at))
 
 (defn advance-incremental
   "Preserve the prior anchor during caps and advance separate page and RFC continuations."

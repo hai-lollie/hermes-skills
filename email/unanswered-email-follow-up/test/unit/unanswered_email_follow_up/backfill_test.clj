@@ -198,7 +198,8 @@
                       :incremental-continuation-envelope-id "gone"
                       :next-page "2" :page-complete? false)]
     (is (= (dissoc cursor :incremental-continuation-message-id :incremental-continuation-sent-at
-                   :incremental-continuation-envelope-id :next-page :page-complete?)
+                   :incremental-continuation-envelope-id :next-page :page-complete?
+                   :incremental-pending-message-id :incremental-pending-sent-at)
            (backfill/restart-incremental-pass cursor)))))
 
 (deftest capped-page-continues-after-the-readers-last-envelope-test

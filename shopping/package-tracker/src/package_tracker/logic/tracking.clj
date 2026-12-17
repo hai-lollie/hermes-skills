@@ -4,7 +4,7 @@
             [tick.core :as t]))
 
 (def ^:private shipment-fields
-  [:merchant :order-id :carrier :tracking-code :status :estimated-delivery])
+  [:merchant :product-name :order-id :carrier :tracking-code :status :estimated-delivery])
 
 (def ^:private status-labels
   {:delivered "Delivered"
@@ -49,9 +49,10 @@
 
 (defn- pulse-text
   "Shape one shipment into a Pulse reminder of at most 300 characters."
-  [{:keys [merchant order-id carrier tracking-code status estimated-delivery]}]
+  [{:keys [merchant product-name order-id carrier tracking-code status estimated-delivery]}]
   (let [parcel-owner (str (or merchant "Package") (when order-id (str " order " order-id)))
-        details [(get status-labels status "Tracking update")
+        details [product-name
+                 (get status-labels status "Tracking update")
                  (when carrier (str "Carrier: " carrier))
                  (when tracking-code (str "Tracking: " tracking-code))
                  (when (and estimated-delivery (not= :delivered status))

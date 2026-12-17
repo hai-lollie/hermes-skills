@@ -8,6 +8,8 @@
  :carrier-patterns ["(?i)Shipping method\\s*[:#]?\\s*([^\\r\\n]+)"
                     "(?i)Carrier\\s*[:#]?\\s*([^\\r\\n]+)"
                     "(?i)\\b(FedEx|Global-e)\\s+tracking number\\b"]
+ :product-name-patterns ["(?im)^\\s*(?:Shipped(?:\\s+\\d+\\s+items?)?|Delivery attempt|Possible delivery problem)\\s*:\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
+                         "(?im)^\\s*Order summary\\s*\\r?\\n\\s*([^\\r\\n]+)"]
  :status-rules [{:status :delivered :patterns ["(?i)\\bdelivered\\b"]}
                 {:status :delivery-attempt :patterns ["(?i)delivery attempt"]}
                 {:status :out-for-delivery :patterns ["(?i)out for delivery"]}

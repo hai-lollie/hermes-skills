@@ -183,6 +183,28 @@
                            "Pedido feito Enviado Saiu para entrega Entregue Chega em 23 dezembro "
                            "Pedido nº 701-0000000-0000001")}))))
 
+(deftest product-names-come-from-shipment-subjects-and-order-summaries-test
+  (doseq [[subject body expected-product]
+          [["Enviado: \"Produto Exemplo\""
+            "Seu pacote foi enviado"
+            "Produto Exemplo"]
+           ["Shipped 2 items: Example Books"
+            "Your package was shipped"
+            "Example Books"]
+           ["Possível problema de entrega: Produto Exemplo"
+            "Problema na entrega. O pacote foi danificado e será devolvido."
+            "Produto Exemplo"]
+           ["O seu pedido foi confirmado (n.º 10001)"
+            "Pedido n.º 10001\nResumo do pedido\nProduto Exemplo\nEsse email foi enviado automaticamente."
+            "Produto Exemplo"]]]
+    (is (match? {:product-name expected-product}
+                (shipment/shipment-from-message locales
+                                                {:provider :test
+                                                 :message-id expected-product
+                                                 :subject subject
+                                                 :body body}))
+        (str "product name in " (pr-str subject)))))
+
 (deftest correios-return-to-sender-is-an-exception-test
   (let [sentence "Pacote: Objeto saiu para entrega ao remetente"]
     (is (= :exception

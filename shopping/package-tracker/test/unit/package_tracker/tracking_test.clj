@@ -89,7 +89,7 @@
                             "Pedido nº 701-0000000-0000001")}
         shipment-id "order:amazon.com.br:701-0000000-0000001"
         state (tracking/record-messages locales {} [message] "2026-12-15T12:00:00Z")]
-    (is (match? {:pending {shipment-id {:what "Amazon.com.br order 701-0000000-0000001: Shipped."}}}
+    (is (match? {:pending {shipment-id {:what "Amazon.com.br order 701-0000000-0000001: Produto Exemplo. Shipped."}}}
                 state))))
 
 (deftest portuguese-order-confirmation-creates-expected-pulse-text-test
@@ -104,5 +104,5 @@
                             "Esse email foi enviado como uma notificação desse site.")}
         shipment-id "order:loja exemplo:10001"
         state (tracking/record-messages locales {} [message] "2026-12-14T12:00:00Z")]
-    (is (match? {:pending {shipment-id {:what "Loja Exemplo order 10001: Order confirmed."}}}
+    (is (match? {:pending {shipment-id {:what "Loja Exemplo order 10001: Produto Exemplo. Order confirmed."}}}
                 state))))

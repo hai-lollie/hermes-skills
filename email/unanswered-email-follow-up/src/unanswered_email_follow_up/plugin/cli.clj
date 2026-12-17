@@ -326,15 +326,16 @@
       (let [collected (mail-reader/mailbox-mail! mailbox
                                                  (backfill-search options provider-config cursor)
                                                  (:own-addresses provider-config))
-            capped? (some #(cap-gaps (:gap %)) (:errors collected))
+            {blocking :errors notes :notes} (mail-content/coverage-notes (:errors collected))
+            capped? (some #(cap-gaps (:gap %)) blocking)
             anchor-gap? #(= :resume-anchor-missing (:gap %))
             empty-end? (and (present (:next-page cursor))
                             (:history-exhausted? collected)
                             (empty? (:messages collected))
-                            (every? anchor-gap? (:errors collected)))
+                            (every? anchor-gap? blocking))
             empty-end-restart (when empty-end? (backfill/restart-after-empty-end cursor))
             unexpected-errors (vec (remove #(or (cap-gaps (:gap %)) (and empty-end? (anchor-gap? %)))
-                                           (:errors collected)))
+                                           blocking))
             anchor-present? (some rfc-anchorable? (:messages collected))
             token-rejected? (and (present (:next-page cursor))
                                  (some :page-token-rejected? unexpected-errors))
@@ -377,7 +378,8 @@
          :cursor next-cursor
          :messages-staged staged
          :advanced? (not= cursor next-cursor)
-         :errors coverage-errors}))))
+         :errors coverage-errors
+         :notes notes}))))
 
 (defn- backfill-mail!
   "Process bounded mailbox chunks and atomically persist cursor coverage."
@@ -410,16 +412,16 @@
                                            :collection-id collection-id
                                            :cursors (merge (:cursors cursor-state) cursors))
                   unexpected-errors (vec (mapcat :errors results))
-                  complete? (and (backfill-complete? next-cursor-state provider-config)
-                                 (empty? unexpected-errors))
-                  coverage-errors (if complete?
-                                    []
-                                    (if (seq unexpected-errors)
-                                      unexpected-errors
-                                      [{:provider :backfill :error "Backfill in progress"}]))
+                  notes (vec (mapcat :notes results))
+                  backfill-done? (backfill-complete? next-cursor-state provider-config)
+                  complete? (and backfill-done? (empty? unexpected-errors) (empty? notes))
+                  coverage-errors (if (or backfill-done? (seq unexpected-errors))
+                                    unexpected-errors
+                                    [{:provider :backfill :error "Backfill in progress"}])
                   fetched-at (current-instant! options)
                   coverage {:complete? complete?
                             :errors coverage-errors
+                            :notes notes
                             :pending-providers []
                             :provider-fingerprint fingerprint
                             :collection-id collection-id
@@ -432,6 +434,7 @@
                            :messages-staged (reduce + 0 (map :messages-staged results))
                            :complete? complete?
                            :errors (mapv #(select-keys % [:provider :error]) coverage-errors)
+                           :notes notes
                            :providers (mapv (fn [{:keys [cursor-key cursor messages-staged advanced?]}]
                                               {:provider (first cursor-key)
                                                :complete? (:complete? cursor)

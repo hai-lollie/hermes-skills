@@ -1968,3 +1968,21 @@
            (select-keys (:coverage (store/read-state! (str (.getParent (java.io.File. config-file))
                                                            "/follow-ups.edn")))
                         [:pending-providers :complete? :errors])))))
+
+(deftest backfill-skips-an-undecodable-envelope-with-a-visible-note-test
+  (let [{:keys [state-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-undecodable-backfill-test"
+                            {"1" {:envelopes (envelopes "one" "two") :errors [{:id "undecodable"}] :nextPage "2"}
+                             "2" {:envelopes (envelopes "three")}}
+                            200)
+        run (atom nil)
+        printed (with-out-str (reset! run (backfill-run! mailbox)))
+        note {:provider :archive :note "Undecodable envelopes skipped" :count 1}]
+    (is (= {:complete? true :processed-count 3 :last-message-id "<three@example.invalid>"}
+           (select-keys (:cursor @run) [:complete? :processed-count :last-message-id])))
+    (is (= [] (:errors @run)))
+    (is (= ["one" "two" "three"] (staged-envelope-ids mailbox)))
+    (is (= [note] (:notes (read-string printed))))
+    (is (not (str/includes? printed "undecodable\"")))
+    (is (= {:complete? false :errors [] :notes [note]}
+           (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))))

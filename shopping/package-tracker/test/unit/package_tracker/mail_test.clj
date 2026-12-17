@@ -36,6 +36,8 @@
            (:body (mail/tracker-message
                    (assoc canonical :text nil
                           :html "<style>p{}</style><p>Saiu para&nbsp;entrega &amp; chega hoje</p><script>x()</script>"))))))
+  (testing "a blank text part does not hide the HTML body"
+    (is (= "Pedido enviado" (:body (mail/tracker-message (assoc canonical :text " " :html "<p>Pedido enviado</p>"))))))
   (testing "a plain fallback body is used before HTML"
     (is (= "Fallback body" (:body (mail/tracker-message (assoc canonical :text nil :body "Fallback body"))))))
   (testing "a message without any body keeps an empty one"

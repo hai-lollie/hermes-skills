@@ -3,7 +3,7 @@
 
 (def ^:private error-gaps
   "Coverage gaps that mean mail went unread, not just that a cap was reached."
-  #{:search-failed :message-unreadable :envelope-unreadable})
+  #{:search-failed :message-unreadable :envelope-unreadable :providers-not-configured})
 
 (defn- html-body
   "Convert an HTML mail body into whitespace-normalized plain text."
@@ -26,7 +26,7 @@
    :sent-at (:sent-at message)
    :from (:from message)
    :subject (:subject message)
-   :body (or (:text message) (:body message) (html-body (:html message)) "")})
+   :body (or (first (remove str/blank? [(:text message) (:body message) (html-body (:html message))])) "")})
 
 (defn- search-term
   "One query term, quoted as a phrase when it holds more than one word."

@@ -38,10 +38,11 @@
   "Read the configured providers, or one staged provider, as tracker messages."
   [mail-settings {:keys [provider staged-file]}]
   (let [reader (reader-config/settings! (:reader-config mail-settings))
-        attempts (if staged-file
-                   [(staged-attempt! reader provider staged-file mail-settings)]
-                   (mapv #(provider-attempt! reader % mail-settings)
-                         (if provider [provider] (:providers mail-settings))))]
+        provider-ids (if provider [provider] (:providers mail-settings))
+        attempts (cond
+                   staged-file [(staged-attempt! reader provider staged-file mail-settings)]
+                   (empty? provider-ids) [{:gaps [{:gap :providers-not-configured}]}]
+                   :else (mapv #(provider-attempt! reader % mail-settings) provider-ids))]
     (merge {:messages (into [] (mapcat :messages) attempts)
             :awaiting-staging (into [] (keep :awaiting) attempts)}
            (mail/sweep-outcome (into [] (mapcat :gaps) attempts)))))

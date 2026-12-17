@@ -145,3 +145,11 @@
              (match? {:messages-written 0 :errors [] :awaiting-staging [:assistant]} (:summary first-run))
              (match? {:messages-written 1 :errors [] :awaiting-staging []} (:summary staged-run))
              (match? false (flow/invoke #(.exists (io/file staged))))))
+
+(defflow fetch-without-providers-is-an-error-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "a sweep with no configured providers reports it instead of finishing silently"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:shop shop-provider} [])]
+              {:keys [summary]} (flow/invoke #(fetch! {:config config-file}))]
+             (match? {:messages-written 0 :errors [{:gap :providers-not-configured}]} summary)))

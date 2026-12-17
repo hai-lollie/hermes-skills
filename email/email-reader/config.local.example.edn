@@ -1,0 +1,16 @@
+{:providers {:proton {:type :himalaya
+                      :account "proton"
+                      :mailbox "All Mail"}
+             :gmail {:type :himalaya
+                     :account "gmail"
+                     :mailbox "[Gmail]/All Mail"}
+             :assistant-mail {:type :mcp
+                              :mailbox "All Mail"
+                              :search-tool "mcp__assistant_mail__envelope_search"
+                              :read-tool "mcp__assistant_mail__message_read"}
+             :archive-command {:type :command
+                               :mailbox "All Mail"
+                               :timeout-ms 120000
+                               :search-command ["mail-search" "--mailbox" "{mailbox}" "--query" "{query-terms}"
+                                                "--page" "{page}" "--json"]
+                               :read-command ["mail-read" "--mailbox" "{mailbox}" "--id" "{message-id}" "--json"]}}}

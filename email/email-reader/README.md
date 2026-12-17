@@ -53,6 +53,8 @@ cp config.local.example.edn config.local.edn
 
 `:staging-dir` (default `${HERMES_HOME}/email-reader/staging`) holds private collection files.
 
+`:retry` reruns a `:himalaya` or `:command` call whose command exits unsuccessfully, for example when Proton Bridge closes the IMAP connection during a long run of reads. The default `{:attempts 4 :base-delay-ms 2000 :max-delay-ms 30000}` waits 2 s, 4 s and 8 s between attempts, doubling each time up to the cap. Payload refusals and timeouts are not retried. A call still failing after the last attempt becomes a gap as before. `{:retry {:attempts 1}}` turns retries off.
+
 ## Usage
 
 ```bash

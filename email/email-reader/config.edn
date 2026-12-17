@@ -2,4 +2,7 @@
  :himalaya {:command "himalaya"
             :timeout-ms 120000
             :page-size 50}
- :staging-dir "${HERMES_HOME}/email-reader/staging"}
+ :staging-dir "${HERMES_HOME}/email-reader/staging"
+ :retry {:attempts 4
+         :base-delay-ms 2000
+         :max-delay-ms 30000}}

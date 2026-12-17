@@ -32,6 +32,8 @@ Provider types:
 
 Provider quirks: [references/gmail.md](references/gmail.md), [references/proton-mail.md](references/proton-mail.md).
 
+`:retry` in `config.edn` reruns failed `:himalaya` and `:command` calls with exponential backoff (4 attempts, 2/4/8 s waits, capped at 30 s by default). Only non-zero command exits are retried; payload refusals and timeouts are final. Lower the attempts in `config.local.edn` rather than adding sleeps around reads.
+
 ## Collect mail
 
 From a skill's Clojure code (the usual path):

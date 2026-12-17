@@ -26,7 +26,7 @@
   (or (nil? left) (nil? right) (= left right)))
 
 (defn message-for-envelope
-  "The read payload, refused unless it is the envelope's message and names a sender."
+  "The envelope's own message with a sender and string bodies, or a refusal."
   [payload envelope]
   (let [sender (message/first-present (:from payload) (:from envelope))
         sender-email (:email (if (sequential? sender) (first sender) sender))]
@@ -35,6 +35,7 @@
                    (same-or-unknown? (some-> (:id payload) str) (some-> (:id envelope) str))
                    (same-or-unknown? (rfc-message-id payload) (rfc-message-id envelope))
                    (string? sender-email)
-                   (not (str/blank? sender-email)))
+                   (not (str/blank? sender-email))
+                   (every? #(or (nil? %) (string? %)) ((juxt :text :html :body) payload)))
       (throw (ex-info "Invalid mail message payload" {:payload-type (type payload)})))
     payload))

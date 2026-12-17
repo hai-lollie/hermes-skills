@@ -52,7 +52,7 @@ For a consumer skill's sweep over several providers, use `email-reader.plugin.sw
 - It isolates each provider's failure as a `:search-failed` gap.
 - It lists `:mcp` providers under `:awaiting-staging` instead of reading them.
 - It reports an empty provider list as the `:providers-not-configured` error.
-- It deletes a staged file whatever the outcome, even when the reader config cannot be read, and reports `:staged-file-kept` if the file is still on disk.
+- It deletes a staged file whatever the outcome, even when the reader config cannot be read, and reports `:staged-file-kept` if the file is still on disk. When the sweep itself fails and the file is kept, it throws `Mail sweep failed` with those `:gaps` in its data and the original failure as its cause.
 
 `email-reader.logic.query/lookback-and-any-term` builds `["date:45d" "(a or \"b c\")"]` query terms.
 

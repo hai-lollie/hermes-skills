@@ -53,7 +53,9 @@
                       {:failure failure}))
         cleanup-gaps (when staged-file (staged-file-cleanup! provider staged-file))]
     (when-let [failure (:failure attempted)]
-      (throw failure))
+      (throw (if cleanup-gaps
+               (ex-info "Mail sweep failed" {:gaps cleanup-gaps} failure)
+               failure)))
     (let [attempts (:attempts attempted)
           gaps (into (into [] (mapcat :gaps) attempts) cleanup-gaps)]
       {:messages (into [] (mapcat :messages) attempts)

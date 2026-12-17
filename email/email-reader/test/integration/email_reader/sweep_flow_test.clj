@@ -144,3 +144,28 @@
                                                           :providers [] :query-terms [] :max-envelopes 10}
                                                          {:provider :assistant :staged-file staged}))]
              (match? {:errors [{:provider :assistant :gap :staged-file-kept}]} swept)))
+
+(defflow sweep-keeps-the-cleanup-warning-when-config-fails-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "an unreadable config and an undeletable staged file are both reported"
+             [dir (flow/get-state :workspace)
+              :let [staging (str dir "/locked")
+                    staged (str staging "/assistant.staged.json")
+                    broken-config (str dir "/broken.edn")]
+              _ (flow/invoke #(do (io/make-parents staged)
+                                  (spit staged "{}")
+                                  (spit broken-config "{:providers")
+                                  (Files/setPosixFilePermissions (.toPath (io/file staging))
+                                                                 (PosixFilePermissions/fromString "r-x------"))))
+              failure (flow/invoke #(try
+                                      (sweep/read-providers! {:reader-config broken-config :providers []}
+                                                             {:provider :assistant :staged-file staged})
+                                      nil
+                                      (catch clojure.lang.ExceptionInfo failure
+                                        {:message (ex-message failure)
+                                         :gaps (:gaps (ex-data failure))
+                                         :cause? (some? (ex-cause failure))})))]
+             (match? {:message "Mail sweep failed"
+                      :gaps [{:provider :assistant :gap :staged-file-kept}]
+                      :cause? true}
+                     failure)))

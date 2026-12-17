@@ -12,6 +12,15 @@
 
 (use-fixtures :once workspace/delete-workspaces-fixture)
 
+(deftest appended-messages-follow-every-numbered-file-test
+  (let [messages-directory (str (temporary-directory!) "/messages")]
+    (store/write-messages! messages-directory [{:id "first"}])
+    (spit (str messages-directory "/999999.json") "{\"id\":\"last-six-digit\"}")
+    (store/append-messages! messages-directory [{:id "seven-digit"}])
+    (store/append-messages! messages-directory [{:id "after-seven-digit"}])
+    (is (= #{"first" "last-six-digit" "seven-digit" "after-seven-digit"}
+           (set (map :id (store/read-messages! messages-directory)))))))
+
 (deftest concurrent-state-updates-are-serialized-test
   (let [state-file (str (temporary-directory!) "/campaigns.edn")
         update-state! (fn []

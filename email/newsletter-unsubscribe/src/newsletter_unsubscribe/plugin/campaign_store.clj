@@ -226,7 +226,7 @@
   "Add transient mail after the files already staged, as owner-only JSON files."
   [messages-directory messages]
   (ensure-directory! messages-directory)
-  (let [used (into #{} (keep #(some->> (.getName %) (re-matches #"(\d{6})\.json") second parse-long))
+  (let [used (into #{} (keep #(some->> (.getName %) (re-matches #"(\d{6,})\.json") second parse-long))
                    (.listFiles (io/file messages-directory)))
         first-free (if (seq used) (inc (apply max used)) 0)]
     (mapv (fn [index message]

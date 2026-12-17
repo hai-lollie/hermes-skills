@@ -3,7 +3,8 @@
             [clojure.string :as str]
             [email-reader.logic.payload :as payload]
             [email-reader.plugin.process :as process]
-            [email-reader.plugin.provider :as provider]))
+            [email-reader.plugin.provider :as provider]
+            [email-reader.plugin.retry :as retry]))
 
 (def ^:private page-placeholders #{"{page}" "{page-token}"})
 
@@ -31,12 +32,12 @@
           template)))
 
 (defn- command-json!
-  "Run one filled argv template and decode its JSON output."
-  [template values timeout-ms]
-  (json/read-str (process/command-output! (argv template values) {:timeout-ms timeout-ms})
+  "Run one filled argv template, retrying a failed run, and decode its JSON output."
+  [template values timeout-ms retry]
+  (json/read-str (retry/with-retry! retry #(process/command-output! (argv template values) {:timeout-ms timeout-ms}))
                  :key-fn keyword))
 
-(defrecord CommandProvider [mailbox search-command read-command timeout-ms]
+(defrecord CommandProvider [mailbox search-command read-command timeout-ms retry]
   provider/MailProvider
   (envelope-page [_ query-terms page-token]
     (payload/listing
@@ -47,13 +48,15 @@
                      "{query}" (json/write-str {:query-terms query-terms})
                      "{page}" (or page-token "1")
                      "{page-token}" page-token}
-                    timeout-ms)))
+                    timeout-ms
+                    retry)))
   (read-message [_ envelope]
     (payload/message-for-envelope
      (command-json! read-command
                     {"{mailbox}" mailbox
                      "{message-id}" (or (:id envelope) (:messageId envelope) (:message-id envelope))}
-                    timeout-ms)
+                    timeout-ms
+                    retry)
      envelope))
   (attachment-bytes [_ _ _]
     (throw (ex-info "Mail provider cannot read attachments" {:provider-type :command})))
@@ -65,4 +68,5 @@
   "A provider running filled argv templates, never through a shell."
   [{:keys [mailbox search-command read-command timeout-ms]} settings]
   (->CommandProvider mailbox search-command read-command
-                     (or timeout-ms (get-in settings [:himalaya :timeout-ms]) 120000)))
+                     (or timeout-ms (get-in settings [:himalaya :timeout-ms]) 120000)
+                     (:retry settings)))

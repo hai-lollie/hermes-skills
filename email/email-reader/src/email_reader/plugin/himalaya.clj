@@ -2,7 +2,8 @@
   (:require [clojure.data.json :as json]
             [email-reader.logic.payload :as payload]
             [email-reader.plugin.process :as process]
-            [email-reader.plugin.provider :as provider])
+            [email-reader.plugin.provider :as provider]
+            [email-reader.plugin.retry :as retry])
   (:import [java.util Base64]))
 
 (def ^:private partial-listing-exit
@@ -11,9 +12,10 @@
 
 (defn- himalaya-json!
   "Run one read-only himalaya subcommand for the account and decode its JSON output."
-  [{:keys [command timeout-ms]} subcommand arguments accepted-exits]
-  (json/read-str (process/command-output! (into [command] (concat subcommand arguments))
-                                          {:timeout-ms timeout-ms :accepted-exits accepted-exits})
+  [{:keys [command timeout-ms retry]} subcommand arguments accepted-exits]
+  (json/read-str (retry/with-retry! retry
+                   #(process/command-output! (into [command] (concat subcommand arguments))
+                                             {:timeout-ms timeout-ms :accepted-exits accepted-exits}))
                  :key-fn keyword))
 
 (defrecord HimalayaProvider [account mailbox cli]
@@ -41,6 +43,6 @@
   (page-support? [_] true))
 
 (defn himalaya-provider
-  "A provider reading one himalaya account and mailbox with the shared CLI settings."
+  "A provider for one himalaya account and mailbox, with shared CLI and retry settings."
   [{:keys [account mailbox]} settings]
-  (->HimalayaProvider account mailbox (:himalaya settings)))
+  (->HimalayaProvider account mailbox (assoc (:himalaya settings) :retry (:retry settings))))

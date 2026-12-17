@@ -562,14 +562,28 @@
                        :collection-id (:collection-id coverage)
                        :errors (count (:errors staged))}))))))
 
+(defn- delete-staged-file!
+  "Delete the staged MCP file if it is still on disk."
+  [staged-file]
+  (Files/deleteIfExists (.toPath (io/file (str staged-file)))))
+
 (defn- staged-file-kept!
   "Delete the staged MCP file, answering the failure when it stays on disk."
   [staged-file]
   (try
-    (Files/deleteIfExists (.toPath (io/file (str staged-file))))
+    (delete-staged-file! staged-file)
     nil
     (catch java.io.IOException failure
       failure)))
+
+(defn- kept-staged-file-failure
+  "The failure reporting a kept staged file, caused by the command's own failure if any."
+  [command-failure kept]
+  (let [failure (ex-info "Staged mail file kept after the command" {:staged-file-kept true}
+                         (or command-failure kept))]
+    (when command-failure
+      (.addSuppressed failure kept))
+    failure))
 
 (defn- with-staged-file-cleanup!
   "Run a command, then delete the staged MCP file it was given, even after a failure."
@@ -581,8 +595,7 @@
         kept (when staged-file (staged-file-kept! staged-file))]
     (when (or kept (:failure outcome))
       (throw (if kept
-               (ex-info "Staged mail file kept after the command" {:staged-file-kept true}
-                        (or (:failure outcome) kept))
+               (kept-staged-file-failure (:failure outcome) kept)
                (:failure outcome))))
     (:value outcome)))
 
@@ -626,33 +639,37 @@
   [settings]
   (print-edn! (schedule/cron-schedules (:schedule settings))))
 
-(defn main!
+(defn- run-command!
   "Load config and locales, then execute one follow-up command."
   [{:keys [command] :as options}]
-  (with-staged-file-cleanup!
-    options
-    (fn []
-      (let [settings (config/load-config! (or (:config options) "config.edn"))
-            locales (config/load-locales! settings)
-            runtime (runtime-options settings options)]
-        (case command
-          :schedules (schedules! settings)
-          :backfill (backfill-mail! runtime)
-          :backfill-status (backfill-status! runtime)
-          :stage (if (:staged-file runtime)
-                   (stage-mail! runtime)
-                   (throw (ex-info "Staging requires :staged-file" {:provider-id (:provider-id runtime)})))
-          :fetch (let [provider-config (mail-configuration! runtime)]
-                   (if (and (:backfill-file runtime)
-                            (every? :pageable? (:providers provider-config))
-                            (not (backfill-complete? (cursor-state! (:backfill-file runtime) provider-config)
-                                                     provider-config)))
-                     (backfill-mail! runtime)
-                     (fetch-mail! runtime)))
-          :record-coverage (record-coverage! runtime)
-          :scan (scan-mail! runtime locales)
-          :pending (pending! runtime)
-          :deliver (deliver-report! runtime)
-          :ack (acknowledge-report! runtime)
-          (throw (ex-info "Unknown command. Use schedules, backfill, backfill-status, stage, fetch, record-coverage, scan, pending, deliver or ack."
-                          {:command command})))))))
+  (let [settings (config/load-config! (or (:config options) "config.edn"))
+        locales (config/load-locales! settings)
+        runtime (runtime-options settings options)]
+    (case command
+      :schedules (schedules! settings)
+      :backfill (backfill-mail! runtime)
+      :backfill-status (backfill-status! runtime)
+      :stage (if (:staged-file runtime)
+               (stage-mail! runtime)
+               (throw (ex-info "Staging requires :staged-file" {:provider-id (:provider-id runtime)})))
+      :fetch (let [provider-config (mail-configuration! runtime)]
+               (if (and (:backfill-file runtime)
+                        (every? :pageable? (:providers provider-config))
+                        (not (backfill-complete? (cursor-state! (:backfill-file runtime) provider-config)
+                                                 provider-config)))
+                 (backfill-mail! runtime)
+                 (fetch-mail! runtime)))
+      :record-coverage (record-coverage! runtime)
+      :scan (scan-mail! runtime locales)
+      :pending (pending! runtime)
+      :deliver (deliver-report! runtime)
+      :ack (acknowledge-report! runtime)
+      (throw (ex-info "Unknown command. Use schedules, backfill, backfill-status, stage, fetch, record-coverage, scan, pending, deliver or ack."
+                      {:command command})))))
+
+(defn main!
+  "Execute one follow-up command; :stage also owns and deletes its staged MCP file."
+  [{:keys [command] :as options}]
+  (if (= :stage command)
+    (with-staged-file-cleanup! options #(run-command! options))
+    (run-command! options)))

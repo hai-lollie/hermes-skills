@@ -1689,28 +1689,59 @@
            (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
     (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))))
 
-(deftest failed-staging-with-a-kept-staged-file-reports-both-failures-test
-  (let [workspace (fixture/workspace! "follow-up-stage-cleanup-test")
+(defn- staged-mcp-collection!
+  "Fetch a collection awaiting one MCP provider and stage its file; answer the paths."
+  [prefix]
+  (let [workspace (fixture/workspace! prefix)
         config-file (str workspace "/config.edn")
-        staging-directory (java.io.File. workspace "staging")
-        staged-file (str staging-directory "/gmail.staged.json")]
+        state-file (str workspace "/follow-ups.edn")
+        staged-file (str workspace "/gmail.staged.json")]
     (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
-                               :state-file (str workspace "/follow-ups.edn")}))
+                               :state-file state-file}))
     (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                           :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]})
     (cli/main! {:command :fetch :config config-file})
-    (.mkdirs staging-directory)
     (fixture/staged-file! staged-file {:pages [{:envelopes []}] :reads []})
-    (.setWritable staging-directory false false)
-    (let [failure (try
-                    (cli/main! {:command :stage :config config-file :provider-id :gmail
-                                :collection-id "stale-collection" :staged-file staged-file})
-                    nil
-                    (catch clojure.lang.ExceptionInfo failure failure))]
-      (is (= "Staged mail file kept after the command" (ex-message failure)))
-      (is (= {:staged-file-kept true} (ex-data failure)))
-      (is (= "Collection generation is stale or already consumed" (ex-message (ex-cause failure)))))
-    (.setWritable staging-directory true false)))
+    {:config-file config-file :staged-file staged-file
+     :collection-id (get-in (store/read-state! state-file) [:coverage :collection-id])}))
+
+(defn- stage-failure
+  "Run :stage while deleting the staged file fails, and answer the thrown failure."
+  [options deletion-failure]
+  (with-redefs [cli/delete-staged-file! (fn [_] (throw deletion-failure))]
+    (try
+      (cli/main! (assoc options :command :stage :provider-id :gmail))
+      nil
+      (catch clojure.lang.ExceptionInfo failure failure))))
+
+(deftest failed-staging-with-a-kept-staged-file-reports-both-failures-test
+  (let [{:keys [config-file staged-file]} (staged-mcp-collection! "follow-up-stage-cleanup-test")
+        deletion-failure (java.io.IOException. "synthetic deletion failure")
+        failure (stage-failure {:config config-file :collection-id "stale-collection" :staged-file staged-file}
+                               deletion-failure)]
+    (is (= "Staged mail file kept after the command" (ex-message failure)))
+    (is (= {:staged-file-kept true} (ex-data failure)))
+    (is (= "Collection generation is stale or already consumed" (ex-message (ex-cause failure))))
+    (is (= [deletion-failure] (vec (.getSuppressed failure))))))
+
+(deftest kept-staged-file-after-a-successful-stage-is-the-cause-test
+  (let [{:keys [config-file staged-file collection-id]} (staged-mcp-collection! "follow-up-stage-kept-test")
+        deletion-failure (java.io.IOException. "synthetic deletion failure")
+        failure (stage-failure {:config config-file :collection-id collection-id :staged-file staged-file}
+                               deletion-failure)]
+    (is (= "Staged mail file kept after the command" (ex-message failure)))
+    (is (identical? deletion-failure (ex-cause failure)))
+    (is (empty? (.getSuppressed failure)))))
+
+(deftest only-stage-owns-the-staged-file-test
+  (let [{:keys [config-file staged-file]} (staged-mcp-collection! "follow-up-stage-ownership-test")]
+    (cli/main! {:command :pending :config config-file :staged-file staged-file})
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown command"
+                          (cli/main! {:command :unknown :config config-file :staged-file staged-file})))
+    (is (.exists (java.io.File. staged-file)))
+    (is (thrown? Exception (cli/main! {:command :stage :config (str config-file ".missing")
+                                       :provider-id :gmail :collection-id "any" :staged-file staged-file})))
+    (is (false? (.exists (java.io.File. staged-file))))))
 
 (deftest incremental-capped-page-resumes-after-an-envelope-without-rfc-id-test
   (let [workspace (fixture/workspace! "follow-up-incremental-envelope-resume-test")

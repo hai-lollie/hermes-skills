@@ -92,6 +92,20 @@
     (is (match? {:pending {shipment-id {:what "Amazon.com.br order 701-0000000-0000001: Produto Exemplo. Shipped."}}}
                 state))))
 
+(deftest damaged-marketplace-parcel-creates-precise-pulse-text-test
+  (let [message {:provider :proton
+                 :message-id "synthetic-damaged-marketplace-parcel"
+                 :subject "Possível problema de entrega: Produto Exemplo"
+                 :sent-at "2026-12-16T21:00:00Z"
+                 :from {:name "Amazon.com.br" :email "order-update@amazon.com.br"}
+                 :body (str "O pacote foi danificado e será devolvido. "
+                            "Pedido nº 701-0000000-0000001 "
+                            "Código de rastreamento: SKAMZUS0000000000")}
+        shipment-id "tracking:SKAMZUS0000000000"
+        state (tracking/record-messages locales {} [message] "2026-12-16T22:00:00Z")]
+    (is (match? {:pending {shipment-id {:what "Amazon.com.br order 701-0000000-0000001: Produto Exemplo. Damaged, returning to sender. Tracking: SKAMZUS0000000000."}}}
+                state))))
+
 (deftest portuguese-order-confirmation-creates-expected-pulse-text-test
   (let [message {:provider :proton
                  :message-id "synthetic-store-confirmation"

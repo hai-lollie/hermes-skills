@@ -158,7 +158,9 @@
   (doseq [[sentence expected-status]
           [["Your package was delivered" :delivered]
            ["Saiu para entrega" :out-for-delivery]
-           ["Delivery exception: delayed" :exception]
+           ["Delivery exception: delayed" :delayed]
+           ["Entrega do pacote atrasada" :delayed]
+           ["Delivery exception: address problem" :exception]
            ["Shipping label created" :label-created]
            ["Seu pedido foi enviado" :shipped]
            ["Objeto entregue" :delivered]]]
@@ -205,16 +207,27 @@
                                                  :body body}))
         (str "product name in " (pr-str subject)))))
 
-(deftest correios-return-to-sender-is-an-exception-test
+(deftest damaged-parcels-returning-to-sender-have-a-specific-status-test
+  (doseq [sentence ["O pacote foi danificado e será devolvido"
+                    "The package was damaged and will be returned"]]
+    (is (= :damaged-return
+           (:status (shipment/shipment-from-message locales
+                                                    {:provider :test
+                                                     :message-id sentence
+                                                     :subject sentence
+                                                     :body sentence})))
+        (pr-str sentence))))
+
+(deftest correios-return-to-sender-has-a-specific-status-test
   (let [sentence "Pacote: Objeto saiu para entrega ao remetente"]
-    (is (= :exception
+    (is (= :return-to-sender
            (:status (shipment/shipment-from-message
                      locales
                      {:subject sentence :body sentence :message-id sentence}))))))
 
-(deftest correios-unanswered-delivery-is-a-delivery-attempt-test
+(deftest correios-unanswered-delivery-is-a-recipient-unavailable-test
   (let [sentence "Pacote: Objeto não entregue - carteiro não atendido"]
-    (is (= :delivery-attempt
+    (is (= :recipient-unavailable
            (:status (shipment/shipment-from-message
                      locales
                      {:subject sentence :body sentence :message-id sentence}))))))

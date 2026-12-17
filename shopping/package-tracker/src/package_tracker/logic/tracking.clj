@@ -9,7 +9,11 @@
 (def ^:private status-labels
   {:delivered "Delivered"
    :delivery-attempt "Delivery attempted"
+   :recipient-unavailable "Delivery attempted, recipient unavailable"
    :out-for-delivery "Out for delivery"
+   :damaged-return "Damaged, returning to sender"
+   :return-to-sender "Returning to sender"
+   :delayed "Delivery delayed"
    :exception "Delivery exception"
    :in-transit "In transit"
    :label-created "Shipping label created"

@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.himalaya-recovery-flow-test
-  (:require [clojure.test :refer [use-fixtures]]
+  (:require [clojure.java.shell :as shell]
+            [clojure.test :refer [deftest is use-fixtures]]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]]
             [unanswered-email-follow-up.logic.backfill :as backfill]
@@ -8,6 +9,17 @@
             [unanswered-email-follow-up.plugin.follow-up-store :as store]))
 
 (use-fixtures :each fixture/delete-workspaces)
+
+(deftest restaged-successful-reply-exits-zero-test
+  (let [workspace (fixture/workspace! "follow-up-fake-himalaya-test")
+        himalaya (fixture/fake-himalaya! workspace)
+        search! #(:exit (shell/sh himalaya "envelope" "search" "--page-token" "2"))]
+    (fixture/himalaya-reply! workspace "search-2" {:envelopes [] :code "page-token-invalid"} 1)
+    (is (= 1 (search!)))
+    (fixture/himalaya-reply! workspace "search-2" {:envelopes [] :nextPage nil})
+    (is (= 0 (search!)))
+    (fixture/himalaya-reply! workspace "search-2" {:envelopes [] :code "page-token-invalid"} 1)
+    (is (= 1 (search!)))))
 
 (def ^:private cursor-key
   "The cursor key of the stand-in himalaya mailbox."

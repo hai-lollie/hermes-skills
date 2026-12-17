@@ -113,13 +113,15 @@
     (str command)))
 
 (defn himalaya-reply!
-  "Stage the JSON the stand-in himalaya prints for one call, optionally with an exit status."
+  "Stage the JSON the stand-in himalaya prints for one call, and the exit status it returns."
   ([workspace call-name payload]
    (himalaya-reply! workspace call-name payload 0))
   ([workspace call-name payload exit-status]
-   (spit (io/file workspace (str call-name ".json")) (json/write-str payload))
-   (when-not (zero? exit-status)
-     (spit (io/file workspace (str call-name ".exit")) (str exit-status)))))
+   (let [exit-file (io/file workspace (str call-name ".exit"))]
+     (spit (io/file workspace (str call-name ".json")) (json/write-str payload))
+     (if (zero? exit-status)
+       (io/delete-file exit-file true)
+       (spit exit-file (str exit-status))))))
 
 (defn himalaya-calls
   "The argv lines the stand-in himalaya received, in order."

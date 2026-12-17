@@ -17,6 +17,12 @@
   (is (= "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
          (:backfill-file (read-string (slurp "config.edn"))))))
 
+(deftest default-budgets-finish-backfill-in-large-chunks-and-keep-incremental-under-its-cap-test
+  (let [settings (read-string (slurp "config.edn"))]
+    (is (= {:backfill-chunk-size 1000 :incremental-overlap-days 7 :max-envelopes 2000}
+           (assoc (select-keys settings [:backfill-chunk-size :incremental-overlap-days])
+                  :max-envelopes (get-in settings [:mail :max-envelopes]))))))
+
 (deftest private-local-config-merges-over-public-mail-settings-test
   (let [workspace (java.nio.file.Files/createTempDirectory
                    "follow-up-config-merge-" (make-array java.nio.file.attribute.FileAttribute 0))

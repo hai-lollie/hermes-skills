@@ -7,12 +7,12 @@
  :messages-dir "${HERMES_HOME}/unanswered-email-follow-up/messages"
  :state-file "${HERMES_HOME}/unanswered-email-follow-up/follow-ups.edn"
  :backfill-file "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
- :backfill-chunk-size 200
- :incremental-overlap-days 30
+ :backfill-chunk-size 1000
+ :incremental-overlap-days 7
  :own-addresses []
  :mail {:reader-config "../email-reader/config.edn"
         :providers []
         :lookback-days 90
-        :max-envelopes 500
+        :max-envelopes 2000
         :max-pages 100
         :query-terms []}}

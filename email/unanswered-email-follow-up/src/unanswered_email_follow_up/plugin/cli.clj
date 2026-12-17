@@ -15,7 +15,7 @@
 
 (def ^:private default-mail-limits
   "Envelope and page budgets for one fetch when config.edn names none."
-  {:max-envelopes 500 :max-pages 100})
+  {:max-envelopes 2000 :max-pages 100})
 
 (def ^:private cap-gaps
   "Reader gaps that mean a budget ran out, which later runs resume from."
@@ -323,7 +323,7 @@
                  (present (:last-message-id cursor)))]
     (cond-> {:query-terms (:query-terms provider-config)
              :sort :oldest-first
-             :max-envelopes (or (:backfill-chunk-size options) 200)
+             :max-envelopes (or (:backfill-chunk-size options) 1000)
              :max-pages (get-in options [:mail :max-pages])}
       page-token (assoc :page-token page-token)
       anchor (assoc :after-message-id anchor))))

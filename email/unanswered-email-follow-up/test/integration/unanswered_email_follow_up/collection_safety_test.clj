@@ -28,13 +28,13 @@
                   :search-command ["bb" "-e" (str "(println " (pr-str search-payload) ")")]
                   :read-command ["bb" "-e" (str "(println " (pr-str read-payload) ")")]}]
     (spit config-file (pr-str settings))
-    (fixture/configure-mail! config-file {:own-addresses ["owner@example.com"] :providers [provider]})
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"] :providers [provider]})
     {:config config-file}))
 
 (defflow cache-write-failure-leaves-incomplete-coverage-flow
   (let [workspace (workspace!)
         {:keys [config]} (write-configuration! workspace "[{\"id\":\"one\"}]"
-                                                         "{\"id\":\"one\",\"from\":{\"email\":\"friend@example.com\"}}")
+                                                         "{\"id\":\"one\",\"from\":{\"email\":\"friend@example.invalid\"}}")
         state-file (str workspace "/follow-ups.edn")]
     (flow/flow "a cache replacement failure cannot leave stale complete coverage"
                (flow/invoke #(cli/main! {:command :fetch :config config}))
@@ -51,7 +51,7 @@
 
 (defflow consumed-collection-preserves-report-until-a-fresh-empty-fetch-flow
   (let [workspace (workspace!)
-        message "{\"id\":\"one\",\"date\":\"2026-12-01T12:00:00Z\",\"subject\":\"Report question\",\"from\":{\"email\":\"friend@example.com\"},\"text\":\"Could you send the report?\"}"
+        message "{\"id\":\"one\",\"date\":\"2026-12-01T12:00:00Z\",\"subject\":\"Report question\",\"from\":{\"email\":\"friend@example.invalid\"},\"text\":\"Could you send the report?\"}"
         {:keys [config]} (write-configuration! workspace "[{\"id\":\"one\"}]" message)
         state-file (str workspace "/follow-ups.edn")]
     (flow/flow "a consumed collection cannot silently clear an unacknowledged report"
@@ -62,7 +62,7 @@
                (match? 1 (count (get-in (store/read-state! state-file) [:pending :follow-up :candidates])))
                (match? false (get-in (store/read-state! state-file) [:coverage :complete?]))
                (flow/invoke #(fixture/configure-mail! config
-                                                      {:own-addresses ["owner@example.com"]
+                                                      {:own-addresses ["owner@example.invalid"]
                                                        :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                                     :search-command ["bb" "-e" "(println \"[]\")"]
                                                                     :read-command ["bb" "-e" "(println \"null\")"]}]}))
@@ -86,13 +86,13 @@
                  :messageId "<incoming@example.invalid>"
                  :date "2026-12-01T12:00:00Z"
                  :subject "Report question"
-                 :from {:email "friend@example.com"}
+                 :from {:email "friend@example.invalid"}
                  :text "Could you send the report?"}]
     (fixture/staged-file! message-file (staged-pages [message]))
     (fixture/staged-file! stale-file (staged-pages [message]))
     (flow/flow "stale MCP files cannot contaminate a newer collection"
                (flow/invoke #(fixture/configure-mail! config
-                                                      {:own-addresses ["owner@example.com"]
+                                                      {:own-addresses ["owner@example.invalid"]
                                                        :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]}))
                (flow/invoke #(cli/main! {:command :fetch :config config}))
                [first-id (flow/invoke #(get-in (store/read-state! state-file) [:coverage :collection-id]))]
@@ -122,11 +122,11 @@
         state-file (str workspace "/follow-ups.edn")
         gmail-file (str workspace "/gmail.json")
         proton-file (str workspace "/proton.json")
-        gmail {:id "1" :messageId "gmail" :date "2026-12-01T12:00:00Z" :from {:email "friend@example.com"}}
-        proton {:id "1" :messageId "proton" :date "2026-12-01T12:00:00Z" :from {:email "friend@example.com"}}]
+        gmail {:id "1" :messageId "gmail" :date "2026-12-01T12:00:00Z" :from {:email "friend@example.invalid"}}
+        proton {:id "1" :messageId "proton" :date "2026-12-01T12:00:00Z" :from {:email "friend@example.invalid"}}]
     (flow/flow "provider appends preserve earlier messages and retry deduplicates"
                (flow/invoke #(fixture/configure-mail! config
-                                                      {:own-addresses ["owner@example.com"]
+                                                      {:own-addresses ["owner@example.invalid"]
                                                        :providers [{:id :gmail :type :mcp :mailbox "All Mail"}
                                                                    {:id :proton :type :mcp :mailbox "Archive"}]}))
                (flow/invoke #(cli/main! {:command :fetch :config config}))

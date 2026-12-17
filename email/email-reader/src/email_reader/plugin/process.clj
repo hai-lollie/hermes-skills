@@ -24,9 +24,9 @@
 
 (defn- group-probe!
   "Whether the process group still has members: :present, :absent or :unanswered."
-  [group-id]
+  [group-id wait-ms]
   (let [probe (process/process {:out :string :err :string} "/usr/bin/kill" "-0" "--" (str "-" group-id))
-        result (deref probe 1000 nil)]
+        result (deref probe wait-ms nil)]
     (cond
       (nil? result) (do (process/destroy-tree probe) :unanswered)
       (zero? (:exit result)) :present
@@ -39,18 +39,21 @@
     (let [grace-deadline (+ (System/nanoTime) (* stop-grace-ms 1000000))]
       (loop []
         (cond
-          (= :absent (group-probe! group-id)) nil
+          (= :absent (group-probe! group-id 1000)) nil
           (< (System/nanoTime) grace-deadline) (do (Thread/sleep 50) (recur))
           :else (signal-group! "KILL" group-id))))))
 
 (defn- group-finished?
-  "Wait until the group is confirmed empty, answering false if the deadline passes first."
+  "Wait until the group is confirmed empty within the deadline, else answer false."
   [group-id deadline]
-  (loop []
-    (cond
-      (= :absent (group-probe! group-id)) true
-      (< (System/nanoTime) deadline) (do (Thread/sleep 50) (recur))
-      :else false)))
+  (let [remaining-ms #(long (/ (- deadline (System/nanoTime)) 1000000))]
+    (loop []
+      (let [budget (remaining-ms)]
+        (cond
+          (<= budget 0) false
+          (and (= :absent (group-probe! group-id (min 1000 budget))) (pos? (remaining-ms))) true
+          (pos? (remaining-ms)) (do (Thread/sleep (max 1 (min 50 (remaining-ms)))) (recur))
+          :else false)))))
 
 (defn- stop-command!
   "Stop the command's process group and release its output readers."

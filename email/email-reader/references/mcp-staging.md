@@ -19,4 +19,4 @@ Use an `:mcp` provider only for an account reachable solely through MCP tools. I
 
 ## Resuming a capped MCP run
 
-The staged file is gone after each run, so a resume needs a new one. Stage the search pages again in order, starting from the first page and continuing past the page named by `:resume`'s `:page-token` until the next batch of N envelopes is covered. Stage the reads for that batch. Then run the command with the same N plus `:page-token` and `:after-envelope-id` copied from `:resume`.
+The staged file is gone after each run, so a resume needs a new one. Stage the search pages again in order, starting from the first page and continuing past the page named by `:resume`'s `:page-token` until the next batch of N envelopes is covered. Stage the reads for that batch. Then run the command with the same N plus `:page-token` and `:after-envelope-id` copied from `:resume`, each quoted as an EDN string for the shell (`:page-token '"2"'`).

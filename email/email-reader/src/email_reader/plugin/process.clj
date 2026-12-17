@@ -19,7 +19,7 @@
 (defn- signal-group!
   "Send a signal to a process group and answer true when the group still had members."
   [signal group-id]
-  (zero? (:exit (deref (process/process {:out :string :err :string} "/usr/bin/kill" (str "-" signal) (str "-" group-id))
+  (zero? (:exit (deref (process/process {:out :string :err :string} "/usr/bin/kill" (str "-" signal) "--" (str "-" group-id))
                        1000 {:exit 1}))))
 
 (defn- stop-group!

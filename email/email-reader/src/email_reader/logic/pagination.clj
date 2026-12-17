@@ -1,9 +1,10 @@
-(ns email-reader.logic.pagination)
+(ns email-reader.logic.pagination
+  (:require [email-reader.logic.message :as message]))
 
 (defn- envelope-identity
   "The identity a resume anchor uses: the provider id, else the RFC Message-ID."
   [envelope]
-  (some envelope [:id :messageId :message-id]))
+  (message/first-present (:id envelope) (:messageId envelope) (:message-id envelope)))
 
 (defn- page-stop
   "The gap that ends the walk after this page, or nil when the next page should be read."
@@ -16,14 +17,25 @@
     capped? :envelope-cap-reached
     (>= pages max-pages) :page-cap-reached))
 
+(defn- anchor-for
+  "The resume anchor naming the last kept envelope, or the gap explaining why none can."
+  [kept-envelopes page-envelopes]
+  (let [anchor (envelope-identity (peek kept-envelopes))]
+    (cond
+      (nil? anchor) {:gap :resume-anchor-unavailable}
+      (< 1 (count (filter #(= anchor (envelope-identity %)) page-envelopes))) {:gap :resume-anchor-ambiguous}
+      :else {:anchor anchor})))
+
 (defn- resume-point
-  "Where a later walk continues after a cap, or nil when it cannot resume."
-  [stop page-token next-page page-fit? kept-envelopes]
-  (when (#{:envelope-cap-reached :page-cap-reached} stop)
-    (if page-fit?
-      {:page-token next-page :page-complete? true}
-      (when-let [anchor (envelope-identity (peek kept-envelopes))]
-        {:page-token page-token :page-complete? false :after-envelope-id anchor}))))
+  "Where a later walk continues after a cap and any gap preventing it."
+  [stop page-token next-page page-fit? kept-envelopes page-envelopes]
+  (cond
+    (not (#{:envelope-cap-reached :page-cap-reached} stop)) {}
+    page-fit? {:resume {:page-token next-page :page-complete? true :after-envelope-id nil}}
+    :else (let [{:keys [anchor gap]} (anchor-for kept-envelopes page-envelopes)]
+            (if anchor
+              {:resume {:page-token page-token :page-complete? false :after-envelope-id anchor}}
+              {:gap gap}))))
 
 (defn- after-anchor
   "The envelopes after the anchor, or all of them with a gap when the anchor is gone."
@@ -50,11 +62,10 @@
 
 (defn- stopped
   "The account of a walk stopped by a gap, noting when a capped page cannot be resumed."
-  [kept stop current-token next-page page-fit?]
-  (let [resume (resume-point stop current-token next-page page-fit? (:envelopes kept))]
-    (coverage (update kept :gaps into (cond-> [{:gap stop}]
-                                        (and (not page-fit?) (nil? resume))
-                                        (conj {:gap :resume-anchor-unavailable})))
+  [kept stop current-token next-page page-fit? page-envelopes]
+  (let [{:keys [resume gap]} (resume-point stop current-token next-page page-fit?
+                                           (:envelopes kept) page-envelopes)]
+    (coverage (update kept :gaps into (cond-> [{:gap stop}] gap (conj {:gap gap})))
               resume
               false)))
 
@@ -83,7 +94,7 @@
                 kept (update read-progress :envelopes into (take remaining page-envelopes))
                 stop (page-stop limits read-progress next-page capped? page-fit?)]
             (cond
-              stop (stopped kept stop current-token next-page page-fit?)
+              stop (stopped kept stop current-token next-page page-fit? page-envelopes)
               (nil? next-page) (coverage kept nil true)
               :else (recur (-> kept
                                (assoc :page-token next-page)

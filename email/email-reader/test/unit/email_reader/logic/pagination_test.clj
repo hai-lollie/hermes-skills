@@ -117,6 +117,27 @@
                 (pagination/walk (assoc limits :max-envelopes 1)
                                  {nil {:envelopes [{:subject "no identity"} {:id "b"}]}})))))
 
+(deftest walk-resume-identity-test
+  (testing "a resume that moves to the next page clears the earlier anchor"
+    (let [pages {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+                 "2" {:envelopes (envelopes "c" "d") :next-page nil}}
+          first-walk (pagination/walk (assoc limits :max-envelopes 1 :after-envelope-id "a") pages)]
+      (is (= {:page-token "2" :page-complete? true :after-envelope-id nil} (:resume first-walk)))
+      (is (match? {:envelopes (envelopes "c" "d") :gaps [] :history-exhausted? true}
+                  (pagination/walk (merge (assoc limits :after-envelope-id "a") (:resume first-walk)) pages)))))
+  (testing "a blank provider id falls back to the Message-ID"
+    (is (match? {:resume {:after-envelope-id "<a@example.invalid>"}}
+                (pagination/walk (assoc limits :max-envelopes 1)
+                                 {nil {:envelopes [{:id "" :messageId "<a@example.invalid>"}
+                                                   {:id "" :messageId "<b@example.invalid>"}]}}))))
+  (testing "an anchor shared by two envelopes of the page cannot resume"
+    (is (match? {:gaps [{:gap :envelope-cap-reached} {:gap :resume-anchor-ambiguous}]
+                 :resume nil}
+                (pagination/walk (assoc limits :max-envelopes 1)
+                                 {nil {:envelopes [{:messageId "<same@example.invalid>"}
+                                                   {:messageId "<same@example.invalid>"}
+                                                   {:messageId "<c@example.invalid>"}]}})))))
+
 (deftest walk-page-cap-test
   (testing "the page cap stops the walk and resumes at the unread page"
     (is (match? {:envelopes (envelopes "a" "b")

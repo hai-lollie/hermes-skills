@@ -41,16 +41,18 @@
                            "Here is the report.")]]
     (is (empty? (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
 
-(deftest read-thread-ids-name-every-thread-a-candidate-could-come-from-test
-  (let [question (message "question" nil :incoming "2026-12-01T12:00:00Z" "Could you send the report?")
-        reply (assoc (message "reply" nil :incoming "2026-12-02T12:00:00Z" "Could you also check?")
-                     :references ["question"])
-        native (message "native" "thread-9" :incoming "2026-12-03T12:00:00Z" "Could you call me?")
-        candidate-ids (set (map :thread-id (follow-up/candidates locales [question reply native]
-                                                                 "2026-12-14T12:00:00Z")))]
-    (is (= #{"question" "thread-9"} (follow-up/read-thread-ids [question reply native])))
-    (is (every? (follow-up/read-thread-ids [question reply native]) candidate-ids))
-    (is (= #{} (follow-up/read-thread-ids [])))))
+(deftest read-evidence-names-each-read-message-and-candidates-carry-their-latest-test
+  (let [question (assoc (message "<question@example.invalid>" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                                 "Could you send the report?")
+                        :provider "proton" :mailbox "All Mail" :envelope-id "7")
+        no-rfc (assoc (message " " "thread-2" :incoming "2026-12-02T12:00:00Z" "Could you call me?")
+                      :provider "proton" :mailbox "All Mail" :envelope-id "8")]
+    (is (= #{[:rfc "<question@example.invalid>"] [:envelope "proton" "All Mail" "8"]}
+           (follow-up/read-evidence [question no-rfc])))
+    (is (= #{} (follow-up/read-evidence [])))
+    (is (= #{[:rfc "<question@example.invalid>"] [:envelope "proton" "All Mail" "8"]}
+           (set (map :latest-evidence (follow-up/candidates locales [question no-rfc]
+                                                            "2026-12-14T12:00:00Z")))))))
 
 (deftest incoming-response-to-an-earlier-outgoing-message-counts-test
   (let [messages [(message "outgoing" "thread-1" :outgoing "2026-12-01T12:00:00Z"

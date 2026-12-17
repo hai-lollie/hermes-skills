@@ -228,6 +228,13 @@
       (subs context (- (count context) 2000))
       context)))
 
+(defn- message-evidence
+  "Identify a read message by its RFC Message-ID, else by its scoped envelope."
+  [{:keys [message-id provider mailbox envelope-id]}]
+  (if (and (string? message-id) (not (str/blank? message-id)))
+    [:rfc message-id]
+    [:envelope provider mailbox envelope-id]))
+
 (defn- candidate
   "Shape one thread's latest incoming request as a follow-up candidate."
   [locale-rules message]
@@ -238,6 +245,7 @@
      :reply-context (bounded-context (:body message))
      :language locale
      :reply-suggestion reply-suggestion
+     :latest-evidence (message-evidence message)
      :latest-message message}))
 
 (defn- best-locale
@@ -279,7 +287,7 @@
           (sort-by sent-at)
           vec))))
 
-(defn read-thread-ids
-  "The thread identity each read message would give a candidate whose latest it is."
+(defn read-evidence
+  "The evidence of every read message, to test whether a candidate's latest was read."
   [messages]
-  (set (map thread-identity messages)))
+  (set (map message-evidence messages)))

@@ -114,9 +114,9 @@
     (is (str/includes? output "redacted-email"))))
 
 (defn- thread-candidate
-  "The shared candidate moved to another thread."
+  "The shared candidate moved to another thread, with its latest message as evidence."
   [thread-id subject]
-  (assoc candidate :thread-id thread-id :subject subject))
+  (assoc candidate :thread-id thread-id :subject subject :latest-evidence [:rfc (str "<" thread-id ">")]))
 
 (def ^:private partial-coverage
   "Coverage of a backfill still in progress, with one skipped envelope and no failures."
@@ -125,21 +125,49 @@
    :backfill [{:provider :proton :processed-count 1000 :complete? false}
               {:provider :gmail :processed-count 382 :complete? true}]})
 
-(deftest partial-history-refreshes-read-threads-and-carries-unread-ones-test
-  (let [reported (report/record-follow-ups {} [(thread-candidate "thread-answered" "Answered later")
-                                               (thread-candidate "thread-unread" "Not read yet")]
+(deftest partial-history-drops-or-replaces-only-candidates-whose-latest-message-was-read-test
+  (let [reported (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
+                                           [(thread-candidate "thread-answered" "Answered later")
+                                            (thread-candidate "thread-unread" "Not read yet")
+                                            (thread-candidate "thread-older-read" "Latest not read")]
                                            "2026-12-14T08:00:00Z")
-        partial (report/record-follow-ups (assoc reported :coverage partial-coverage)
-                                          [(thread-candidate "thread-fresh" "Found in history")]
+        older (assoc (thread-candidate "thread-older-read" "Older question")
+                     :latest-evidence [:rfc "<older@example.invalid>"])
+        partial (report/record-follow-ups (assoc reported :coverage (assoc partial-coverage
+                                                                           :provider-fingerprint "config-a"))
+                                          [(thread-candidate "thread-fresh" "Found in history") older]
                                           "2026-12-15T08:00:00Z"
-                                          {:read-thread-ids #{"thread-answered" "thread-fresh"}})
+                                          {:read-evidence #{[:rfc "<thread-answered>"] [:rfc "<thread-fresh>"]
+                                                            [:rfc "<older@example.invalid>"]}})
         follow-up (get-in partial [:pending :follow-up])]
-    (is (= [["Found in history" nil] ["Not read yet" true]]
+    (is (= [["Found in history" nil] ["Not read yet" true] ["Latest not read" true]]
            (mapv (juxt :subject :carried-over?) (:candidates follow-up))))
-    (is (= {:report-id "2026-12-15T08:00:00Z" :created-at "2026-12-15T08:00:00Z"
-            :partial-history? true :coverage partial-coverage}
-           (select-keys follow-up [:report-id :created-at :partial-history? :coverage])))
-    (is (= 2 (count (:threads partial))))))
+    (is (= {:report-id "2026-12-15T08:00:00Z" :created-at "2026-12-15T08:00:00Z" :partial-history? true}
+           (select-keys follow-up [:report-id :created-at :partial-history?])))
+    (is (= #{"config-a"} (set (map :provider-fingerprint (:candidates follow-up)))))
+    (is (= 3 (count (:threads partial))))))
+
+(deftest partial-history-carries-only-candidates-of-the-same-configuration-test
+  (let [reported (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
+                                           [(thread-candidate "thread-removed" "Removed provider")]
+                                           "2026-12-14T08:00:00Z")
+        carried (fn [fingerprint]
+                  (get-in (report/record-follow-ups (assoc reported :coverage (assoc partial-coverage
+                                                                                     :provider-fingerprint fingerprint))
+                                                    [] "2026-12-15T08:00:00Z" {:read-evidence #{}})
+                          [:pending :follow-up :candidates]))]
+    (is (= ["Removed provider"] (mapv :subject (carried "config-a"))))
+    (is (= [] (carried "config-b")))
+    (is (= [] (carried nil)))))
+
+(deftest public-report-omits-private-evidence-and-configuration-test
+  (let [state (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
+                                        [(thread-candidate "thread-1" "Report question")]
+                                        "2026-12-14T08:00:00Z")
+        output (pr-str (report/public-report (:pending state)))]
+    (is (= [:rfc "<thread-1>"] (get-in state [:pending :follow-up :candidates 0 :latest-evidence])))
+    (is (not (str/includes? output "latest-evidence")))
+    (is (not (str/includes? output "config-a")))))
 
 (deftest partial-history-without-candidates-still-reports-its-progress-test
   (let [state (report/record-follow-ups {:coverage partial-coverage} [] "2026-12-15T08:00:00Z")]

@@ -510,7 +510,7 @@
                                                (select-keys options [:unanswered-after-days]))
                          [])
             state (report/record-follow-ups effective-state candidates (current-instant! options)
-                                            {:read-thread-ids (when fresh? (follow-up/read-thread-ids messages))})
+                                            {:read-evidence (when fresh? (follow-up/read-evidence messages))})
             consumed-state (if persistent? state (assoc-in state [:coverage :consumed?] true))
             coverage-fingerprint (:provider-fingerprint coverage)]
         (when (and (:backfill-file options) coverage-fingerprint

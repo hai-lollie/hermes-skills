@@ -4,7 +4,8 @@
            [java.util UUID]))
 
 (def ^:private candidate-fields
-  [:thread-id :subject :summary :reply-context :language :reply-suggestion :carried-over?])
+  [:thread-id :subject :summary :reply-context :language :reply-suggestion :carried-over?
+   :latest-evidence :provider-fingerprint])
 
 (defn- public-thread-id
   "Derive or preserve an opaque stable thread identity without addresses."
@@ -26,7 +27,7 @@
   "Redact public content and keep drafting context in private state."
   [candidate]
   (-> (snapshot candidate)
-      (dissoc :reply-context)
+      (dissoc :reply-context :latest-evidence :provider-fingerprint)
       (update :subject mail/redact-private-text)
       (update :summary mail/redact-private-text)))
 
@@ -53,33 +54,34 @@
     pending))
 
 (defn- partial-history-candidates
-  "Fresh candidates plus earlier ones whose latest message the partial history never read."
-  [earlier-candidates fresh-snapshots read-thread-ids]
-  (let [read-threads (into (set (map :thread-id fresh-snapshots))
-                           (map public-thread-id)
-                           read-thread-ids)]
-    (into fresh-snapshots
-          (comp (map snapshot)
-                (remove #(contains? read-threads (:thread-id %)))
-                (map #(assoc % :carried-over? true)))
-          earlier-candidates)))
+  "Fresh candidates plus same-configuration earlier ones whose latest message stays unread."
+  [earlier-candidates fresh-snapshots read-evidence fingerprint]
+  (let [unread (into []
+                     (comp (map snapshot)
+                           (filter #(= fingerprint (:provider-fingerprint %)))
+                           (remove #(contains? read-evidence (:latest-evidence %)))
+                           (map #(assoc % :carried-over? true)))
+                     earlier-candidates)
+        held-threads (set (map :thread-id unread))]
+    (into (vec (remove #(contains? held-threads (:thread-id %)) fresh-snapshots)) unread)))
 
 (defn record-follow-ups
   "Refresh complete or partial-history results; preserve candidates across coverage gaps."
   ([state candidates scanned-at]
    (record-follow-ups state candidates scanned-at {}))
-  ([state candidates scanned-at {:keys [read-thread-ids]}]
+  ([state candidates scanned-at {:keys [read-evidence]}]
    (let [coverage (:coverage state)
+         fingerprint (:provider-fingerprint coverage)
          incomplete? (false? (:complete? coverage))
          partial-history? (and incomplete? (empty? (:errors coverage)))
          failed? (and incomplete? (not partial-history?))
          existing-report (get-in state [:pending :follow-up])
+         fresh (mapv #(assoc (snapshot %) :provider-fingerprint fingerprint) candidates)
          snapshots (cond
                      failed? (mapv snapshot (:candidates existing-report))
-                     partial-history? (partial-history-candidates (:candidates existing-report)
-                                                                  (mapv snapshot candidates)
-                                                                  read-thread-ids)
-                     :else (mapv snapshot candidates))
+                     partial-history? (partial-history-candidates (:candidates existing-report) fresh
+                                                                  (set read-evidence) fingerprint)
+                     :else fresh)
          threads (into {} (map (fn [candidate] [(:thread-id candidate) candidate]) snapshots))
          next-report (cond
                        failed? (if existing-report

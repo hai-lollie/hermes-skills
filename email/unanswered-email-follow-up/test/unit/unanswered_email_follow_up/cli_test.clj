@@ -2015,8 +2015,12 @@
                              "2" {:envelopes (envelopes "unread")}}
                             2)
         _ (backfill-run! mailbox)
-        earlier (report/record-follow-ups {} [{:thread-id "<quiet@example.invalid>" :subject "Read since"}
-                                              {:thread-id "<unread@example.invalid>" :subject "Not read yet"}]
+        fingerprint (get-in (store/read-state! state-file) [:coverage :provider-fingerprint])
+        earlier (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint fingerprint}}
+                                          [{:thread-id "<quiet@example.invalid>" :subject "Read since"
+                                            :latest-evidence [:rfc "<quiet@example.invalid>"]}
+                                           {:thread-id "<unread@example.invalid>" :subject "Not read yet"
+                                            :latest-evidence [:rfc "<unread@example.invalid>"]}]
                                           "2026-12-14T08:00:00Z")
         _ (store/save-state! state-file (merge (store/read-state! state-file)
                                                (select-keys earlier [:pending :threads])))

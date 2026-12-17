@@ -58,3 +58,17 @@
     (is (= {:provider :gmail :phase :search :gap gap :error error}
            (mail/coverage-error {:provider :gmail :gap gap :message-id "<private@example.invalid>"}))
         (str gap))))
+
+(deftest undecodable-envelopes-become-notes-and-other-gaps-stay-blocking-test
+  (let [skipped (fn [provider envelope-id]
+                  {:provider provider :phase :read :gap :envelope-unreadable :envelope-id envelope-id
+                   :error "Envelope could not be listed"})
+        unreadable {:provider :proton :phase :read :gap :message-unreadable :envelope-id "9"
+                    :error "Mail command failed"}
+        failed-search {:provider :gmail :phase :search :gap :search-failed :error "Mail command failed"}]
+    (is (= {:errors [unreadable failed-search]
+            :notes [{:provider :proton :note "Undecodable envelopes skipped" :count 2}
+                    {:provider :gmail :note "Undecodable envelopes skipped" :count 1}]}
+           (mail/coverage-notes [(skipped :proton "1") unreadable (skipped :gmail "2")
+                                 failed-search (skipped :proton "3")])))
+    (is (= {:errors [] :notes []} (mail/coverage-notes [])))))

@@ -103,3 +103,12 @@
              :error (redact-private-text (or error (gap-errors gap) (name gap)))}
       read-gap? (assoc :envelope-id envelope-id)
       (true? page-token-rejected?) (assoc :page-token-rejected? true))))
+
+(defn coverage-notes
+  "Split blocking coverage errors from per-provider notes counting skipped envelopes."
+  [errors]
+  (let [skipped? #(= :envelope-unreadable (:gap %))]
+    {:errors (vec (remove skipped? errors))
+     :notes (mapv (fn [[provider skipped]]
+                    {:provider provider :note "Undecodable envelopes skipped" :count (count skipped)})
+                  (group-by :provider (filter skipped? errors)))}))

@@ -36,7 +36,8 @@
 
 (defn- collection
   "Collect from the configured provider, staging the agent's MCP file into its descriptor."
-  [settings {:keys [provider staged-file query-terms sort max-envelopes max-pages page-token after-envelope-id]}]
+  [settings {:keys [provider staged-file query-terms sort max-envelopes max-pages page-token
+                    after-envelope-id after-message-id]}]
   (let [settings (cond-> settings
                    staged-file (assoc-in [:providers provider :staged-file] staged-file))
         {:keys [descriptor] :as configured} (config/configured-provider settings provider)]
@@ -46,7 +47,8 @@
                        :max-envelopes (or max-envelopes 500)
                        :max-pages (or max-pages 100)
                        :page-token page-token
-                       :after-envelope-id after-envelope-id})))
+                       :after-envelope-id after-envelope-id
+                       :after-message-id after-message-id})))
 
 (defn- output-path
   "The absolute output file: relative names resolve inside the staging directory."

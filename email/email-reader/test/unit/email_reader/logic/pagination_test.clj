@@ -65,6 +65,27 @@
                 (pagination/walk (assoc limits :after-envelope-id "gone")
                                  {nil {:envelopes (envelopes "x" "y") :next-page nil}})))))
 
+(defn- rfc-envelopes
+  "Synthetic envelopes with provider ids and RFC Message-IDs, in page order."
+  [& ids]
+  (mapv (fn [id] {:id id :messageId (str "<" id "@example.invalid>")}) ids))
+
+(deftest walk-resumes-after-an-rfc-message-id-test
+  (testing "a walk resumed after a Message-ID skips that envelope and every one before it"
+    (is (match? {:envelopes (rfc-envelopes "c" "d") :gaps [] :history-exhausted? true}
+                (pagination/walk (assoc limits :page-token "4" :after-message-id "<b@example.invalid>")
+                                 {"4" {:envelopes (rfc-envelopes "a" "b" "c" "d") :next-page nil}}))))
+  (testing "the Message-ID anchor never matches a provider id"
+    (is (match? {:envelopes (rfc-envelopes "a" "b")
+                 :gaps [{:gap :resume-anchor-missing :message-id "b"}]}
+                (pagination/walk (assoc limits :after-message-id "b")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page nil}}))))
+  (testing "a zero budget echoes the Message-ID anchor it was given"
+    (is (match? {:envelopes []
+                 :resume {:page-token "4" :page-complete? false :after-message-id "<b@example.invalid>"}}
+                (pagination/walk (assoc limits :page-token "4" :after-message-id "<b@example.invalid>" :max-envelopes 0)
+                                 {})))))
+
 (deftest walk-cap-on-a-page-boundary-keeps-terminal-gaps-test
   (testing "a filled page whose next token repeats reports the repetition, not a resume"
     (is (match? {:envelopes (envelopes "a" "b")

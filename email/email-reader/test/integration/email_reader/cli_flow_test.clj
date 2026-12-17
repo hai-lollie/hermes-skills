@@ -85,6 +85,19 @@
              (match? "envelope search --account proton --mailbox All Mail --page-size 50 --sort oldest-first --json -- subject:nfe"
                      (flow/invoke #(first (fake-mail/calls dir))))))
 
+(defflow collect-resumes-after-a-message-id-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "collect passes :after-message-id to the walk"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "6" :messageId "<six@example.invalid>"}
+                                                                                     {:id "7" :messageId "<seven@example.invalid>"}]
+                                                                          :errors [] :nextPage nil})
+                                  (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]})))
+              {summary :result} (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                          :provider :proton
+                                                                          :after-message-id "<six@example.invalid>"}))))]
+             (match? {:messages 1 :gaps []} summary)))
+
 (defflow collect-names-a-bare-output-inside-staging-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a bare output name is written inside the private staging directory"

@@ -88,3 +88,14 @@
               _ (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :sort :oldest-first
                                                                   :max-envelopes 10 :max-pages 10}))]
              (match? [[[] nil :oldest-first]] (flow/invoke #(deref (:searched mail))))))
+
+(defflow collect-resumes-after-a-message-id-flow
+  (flow/flow "a collection resumed after a Message-ID reads only the envelopes after it"
+             [:let [mail (scripted {"4" {:envelopes [{:id "1" :messageId "<one@example.invalid>"}
+                                                     {:id "2" :messageId "<two@example.invalid>"}]
+                                         :next-page nil :gaps []}}
+                                   {"2" (read-of "2")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :page-token "4"
+                                                                          :after-message-id "<one@example.invalid>"
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? {:messages [{:envelope-id "2"}] :gaps []} collected)))

@@ -22,12 +22,13 @@
 
 (defn collect!
   "Canonical messages matching the query within the limits, with coverage gaps."
-  [mail descriptor {:keys [query-terms sort max-envelopes max-pages page-token after-envelope-id]
+  [mail descriptor {:keys [query-terms sort max-envelopes max-pages page-token after-envelope-id after-message-id]
                     :or {sort :newest-first}}]
   (let [walked (pagination/walk {:max-envelopes max-envelopes
                                  :max-pages max-pages
                                  :page-token page-token
                                  :after-envelope-id after-envelope-id
+                                 :after-message-id after-message-id
                                  :page-support? (provider/page-support? mail)}
                                 (page-at mail query-terms sort))
         attempts (mapv #(message-attempt mail descriptor %) (:envelopes walked))]

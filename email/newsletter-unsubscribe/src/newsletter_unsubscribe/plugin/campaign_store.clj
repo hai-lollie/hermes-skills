@@ -222,6 +222,21 @@
         (range)
         messages))
 
+(defn append-messages!
+  "Add transient mail after the files already staged, as owner-only JSON files."
+  [messages-directory messages]
+  (ensure-directory! messages-directory)
+  (let [used (into #{} (keep #(some->> (.getName %) (re-matches #"(\d{6})\.json") second parse-long))
+                   (.listFiles (io/file messages-directory)))
+        first-free (if (seq used) (inc (apply max used)) 0)]
+    (mapv (fn [index message]
+            (let [message-file (io/file messages-directory (format "%06d.json" index))]
+              (spit message-file (json/write-str message))
+              (owner-only! message-file false)
+              message-file))
+          (iterate inc first-free)
+          messages)))
+
 (defn delete-messages!
   "Delete only temporary JSON messages from the runtime directory."
   [messages-directory]

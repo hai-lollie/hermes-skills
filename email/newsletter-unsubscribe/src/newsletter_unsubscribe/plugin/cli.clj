@@ -4,16 +4,16 @@
             [newsletter-unsubscribe.logic.schedule :as schedule]
             [newsletter-unsubscribe.plugin.campaign-store :as store]
             [newsletter-unsubscribe.plugin.config :as config]
-            [newsletter-unsubscribe.plugin.mail-provider :as mail]
+            [newsletter-unsubscribe.plugin.mail-reader :as mail-reader]
             [tick.core :as t]))
 
 (defn- runtime-options
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
-  (merge {:providers "providers.edn"}
-         (select-keys settings [:messages-dir :state-file :lookback-days :frequency-window-days
-                                :minimum-messages-per-window :excluded-senders :onboarding-window-days])
-         (select-keys options [:messages-dir :providers :at :campaign-id :report-id :action :verification-method])))
+  (merge (select-keys settings [:messages-dir :state-file :lookback-days :frequency-window-days
+                                :minimum-messages-per-window :excluded-senders :onboarding-window-days :mail])
+         (select-keys options [:messages-dir :provider :staged-file :at :campaign-id :report-id :action
+                               :verification-method])))
 
 (defn- current-instant!
   "Use the requested instant or read the current clock once."
@@ -26,21 +26,19 @@
   (println (pr-str value)))
 
 (defn- fetch-mail!
-  "Fetch command-backed providers and write normalized runtime mail."
+  "Read mail through email-reader and write normalized runtime mail; staged mail is added."
   [options]
   (store/with-state-lock!
     (:state-file options)
     (fn []
-      (let [provider-config (store/read-edn! (:providers options))
-            search-query (merge (select-keys provider-config [:query-terms])
-                                (select-keys options [:lookback-days]))
-            providers (mail/command-providers! (:providers provider-config))
-            collected (mail/collect-mail! providers search-query)]
-        (store/write-messages! (:messages-dir options) (:messages collected))
-        (print-edn! {:messages-written (count (:messages collected))
-                     :errors (:errors collected)
-                     :mcp-providers (mapv :id (filter #(= :mcp (:type %))
-                                                      (:providers provider-config)))})))))
+      (let [fetched (mail-reader/fetch-mail! (:lookback-days options) (:mail options)
+                                             (select-keys options [:provider :staged-file]))
+            write-messages! (if (:staged-file options) store/append-messages! store/write-messages!)]
+        (write-messages! (:messages-dir options) (:messages fetched))
+        (print-edn! {:messages-written (count (:messages fetched))
+                     :errors (:errors fetched)
+                     :coverage (:coverage fetched)
+                     :awaiting-staging (:awaiting-staging fetched)})))))
 
 (defn- scan-mail!
   "Scan runtime mail and atomically save campaign and outbox state."

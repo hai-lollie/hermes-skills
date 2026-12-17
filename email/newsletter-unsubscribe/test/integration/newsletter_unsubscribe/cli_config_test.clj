@@ -1,43 +1,46 @@
 (ns newsletter-unsubscribe.cli-config-test
   (:require [clojure.edn :as edn]
-            [clojure.test :refer [deftest is]]
+            [clojure.java.io :as io]
+            [clojure.test :refer [deftest is use-fixtures]]
             [newsletter-unsubscribe.logic.report :as report]
             [newsletter-unsubscribe.plugin.campaign-store :as store]
-            [newsletter-unsubscribe.plugin.cli :as cli])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [newsletter-unsubscribe.plugin.cli :as cli]
+            [newsletter-unsubscribe.workspace :as workspace]))
 
-(deftest effective-config-lookback-drives-command-search-test
-  (let [workspace (str (Files/createTempDirectory "newsletter-cli-config-test" (make-array FileAttribute 0)))
+(use-fixtures :once workspace/delete-workspaces-fixture)
+
+(deftest effective-config-lookback-drives-reader-search-test
+  (let [workspace (workspace/workspace! "newsletter-cli-config-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
-        search-code (str "(require '[clojure.data.json :as json]) "
-                         "(let [query (json/read-str (first *command-line-args*) :key-fn keyword)] "
-                         "(println (if (= 60 (:lookback-days query)) "
-                         "\"[{\\\"id\\\":\\\"one\\\"}]\" \"[]\")))")
-        providers {:lookback-days 28
-                   :query-terms []
-                   :providers [{:id :command-test
-                                :type :command
-                                :mailbox "All Mail"
-                                :search-command ["bb" "-e" search-code "{query}"]
-                                :read-command ["bb" "-e" "(println \"{\\\"id\\\":\\\"one\\\"}\")"]}]}
+        reader-config (str workspace "/reader/config.edn")
+        search-code (str "(println (if (clojure.string/includes? (first *command-line-args*) \"date:60d\") "
+                         "\"[{\\\"id\\\":\\\"one\\\"}]\" \"[]\"))")
+        reader {:providers {:command-test {:type :command
+                                           :mailbox "All Mail"
+                                           :timeout-ms 20000
+                                           :search-command ["bb" "-e" search-code "{query-terms}" "{page}"]
+                                           :read-command ["bb" "-e" "(println \"{\\\"id\\\":\\\"one\\\",\\\"from\\\":{\\\"email\\\":\\\"news@example.com\\\"}}\")"]}}
+                :staging-dir (str workspace "/staging")}
         settings {:lookback-days 60
                   :frequency-window-days 7
                   :minimum-messages-per-window 2
                   :locale-files []
                   :messages-dir (str workspace "/messages")
-                  :state-file (str workspace "/campaigns.edn")}]
+                  :state-file (str workspace "/campaigns.edn")
+                  :mail {:reader-config reader-config
+                         :providers [:command-test]
+                         :query-terms ["unsubscribe"]
+                         :max-envelopes 500}}]
+    (io/make-parents reader-config)
+    (spit reader-config (pr-str reader))
     (spit config-file (pr-str settings))
-    (spit providers-file (pr-str providers))
-    (is (= {:messages-written 1 :errors [] :mcp-providers []}
+    (is (= {:messages-written 1 :errors [] :coverage [] :awaiting-staging []}
            (edn/read-string
             (with-out-str
-              (cli/main! {:command :fetch :config config-file :providers providers-file})))))))
+              (cli/main! {:command :fetch :config config-file})))))))
 
 (deftest shipped-excluded-notification-senders-reach-scan-test
-  (let [workspace (str (Files/createTempDirectory "newsletter-cli-exclusions-test"
-                                                  (make-array FileAttribute 0)))
+  (let [workspace (workspace/workspace! "newsletter-cli-exclusions-test")
         project-directory (System/getProperty "user.dir")
         shipped-settings (edn/read-string (slurp "config.edn"))
         config-file (str workspace "/config.edn")
@@ -72,8 +75,7 @@
                  (vals (:campaigns (store/read-state! state-file))))))))
 
 (deftest shipped-onboarding-rules-reach-scan-test
-  (let [workspace (str (Files/createTempDirectory "newsletter-cli-onboarding-test"
-                                                  (make-array FileAttribute 0)))
+  (let [workspace (workspace/workspace! "newsletter-cli-onboarding-test")
         project-directory (System/getProperty "user.dir")
         shipped-settings (edn/read-string (slurp "config.edn"))
         config-file (str workspace "/config.edn")
@@ -108,7 +110,7 @@
     (is (empty? (:campaigns (store/read-state! state-file))))))
 
 (deftest verified-reply-option-reaches-campaign-resolution-test
-  (let [workspace (str (Files/createTempDirectory "newsletter-cli-reply-test" (make-array FileAttribute 0)))
+  (let [workspace (workspace/workspace! "newsletter-cli-reply-test")
         config-file (str workspace "/config.edn")
         state-file (str workspace "/campaigns.edn")
         settings {:locale-files []

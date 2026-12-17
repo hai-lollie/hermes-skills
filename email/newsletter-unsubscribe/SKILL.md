@@ -11,6 +11,10 @@ Find senders using the configured lookback and rolling frequency window, then pr
 
 `:excluded-senders` skips exact canonical sender addresses, including notification streams that carry unsubscribe wording but are not newsletters. `:onboarding-window-days 14` suppresses the bounded sequence started by a localized Welcome or Get Started subject while leaving later newsletters eligible. Locale maps define the onboarding subject patterns; extend personal exclusions through private configuration overrides.
 
+## Requires
+
+The [`email-reader`](../email-reader/SKILL.md) skill, installed at `email/email-reader` beside this skill. Load it together with this skill. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md. `:mail` in `config.edn` names the email-reader provider IDs to read (set them in the gitignored `config.local.edn`), the unsubscribe `:query-terms`, and `:max-envelopes` per provider (500).
+
 ## Safety and privacy
 
 - Collection is read-only. Never mark seen, move, delete, flag or answer mail during a scan.
@@ -25,40 +29,9 @@ Find senders using the configured lookback and rolling frequency window, then pr
 
 Read [command.md](command.md) before running commands. Run them from the skill directory.
 
-1. Read `providers.edn`, using a private override when configured.
-2. Fetch every `:command` provider with the documented `:fetch` command.
-3. For every `:mcp` provider, call its configured search and read tools.
-   - Build the date filter from configured `:lookback-days` and search with `query: ["date:<lookback-days>d", "(unsubscribe or descadastrar or \"cancelar inscrição\" or \"cancelar assinatura\" or \"sair da lista\")"]`, `sort: "newest-first"`, `page-size: 50`.
-   - Follow `nextPage` until exhausted, up to 500 envelopes per provider. If the cap is reached or a provider fails, report the coverage gap rather than claiming a complete sweep.
-   - Treat hits as candidates only. Read each selected message immediately without changing flags.
-   - Never reuse numeric IMAP IDs across sweeps or separate searches. Persist the RFC `messageId` when available.
-   - Secure the staging directory before writing any body. Use a restrictive creation-time mask and create each file empty with its final permissions:
-
-     ```bash
-     umask 077
-     install -d -m 0700 /path/to/messages-dir
-     install -m 0600 /dev/null /path/to/messages-dir/000000.json
-     ```
-
-     Only then write the normalized JSON into that file. `000000.json` is only an example when unused. List existing JSON files first, choose the first unused six-digit name, and never truncate or replace command-provider files already staged by `:fetch`. Subsequent files use the next unused deterministic name. Do not rely on `chmod` after content is written.
-
-   - Write one JSON object per message into the configured `messages-dir`:
-
-     ```json
-     {
-       "provider": "gmail",
-       "mailbox": "[Gmail]/All Mail",
-       "envelope-id": "stable provider envelope ID",
-       "message-id": "stable RFC message ID or null",
-       "sent-at": "ISO-8601 date",
-       "subject": "message subject",
-       "from": {"name": "sender name or null", "email": "sender@example.invalid"},
-       "headers": {"list-unsubscribe": "<https://example.invalid/leave>"},
-       "body": "decoded text or HTML source"
-     }
-     ```
-
-   - Omit recipients, raw headers, attachments and unrelated headers. The scan deduplicates repeated message IDs before measuring frequency.
+1. Run the documented `:fetch` command. It searches every configured provider through email-reader, read-only, for mail from the last `:lookback-days` matching any unsubscribe term, newest first, up to `:max-envelopes` per provider. It writes owner-only normalized JSON into `messages-dir` (identities, sender, subject, list headers, body; never recipients or raw headers).
+2. Check the printed summary. Any entry in `:errors` (unread mail) or `:coverage` (a cap was reached) means the sweep is incomplete: report it rather than claiming a complete sweep.
+3. For every provider in `:awaiting-staging` (an `:mcp` provider), stage its mail with email-reader's [references/mcp-staging.md](../email-reader/references/mcp-staging.md) using the same query and cap, then run `:fetch` with `:provider` and `:staged-file`; its messages are added to the ones already fetched. Treat search hits as candidates only; the scan reads each message.
 4. Run the documented `:scan` command. It removes normalized JSON only after the locked, fsynced atomic state write succeeds; it never deletes source email.
 5. Run `:deliver`. It prints the report without clearing the outbox. Return the report text as the regular cron chat response. Every campaign includes a durable opaque ID and every matched email appears under its sender.
 6. Finish `[SILENT]` when no report or coverage failure exists. Do not run `:ack` merely because printing succeeded, and never perform an action in this scheduled run. An unacknowledged report and its campaign snapshots remain unchanged across later scans.
@@ -71,7 +44,7 @@ When the user replies in the attached report chat, their reply confirms delivery
 
 1. Run the documented `:schedules` command.
 2. List existing newsletter jobs with `cronjob_manage(action="list")`. Edit matching jobs rather than duplicating them.
-3. Create exactly one enabled job per returned schedule with `skills: ["newsletter-unsubscribe"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
+3. Create exactly one enabled job per returned schedule with `skills: ["email-reader", "newsletter-unsubscribe"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
 4. Use this prompt:
 
    > Run one newsletter-unsubscribe sweep exactly as defined in the loaded skill. Use read-only mail access. Return the generated approval report, or [SILENT] when there are no findings. Never unsubscribe, move or delete mail in this scheduled run.

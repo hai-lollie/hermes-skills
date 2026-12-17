@@ -101,7 +101,16 @@
     (is (match? {:envelopes (rfc-envelopes "b") :gaps [] :anchor-reached? true}
                 (pagination/walk (assoc limits :after-message-id "<a@example.invalid>"
                                         :until-message-id "<c@example.invalid>")
-                                 {nil {:envelopes (rfc-envelopes "a" "b" "c") :next-page "2"}})))))
+                                 {nil {:envelopes (rfc-envelopes "a" "b" "c") :next-page "2"}}))))
+  (testing "a stop Message-ID repeated after the resume anchor still stops at its first, earlier occurrence"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-envelope-id "2" :until-message-id "<s@example.invalid>")
+                                 {nil {:envelopes [{:id "1" :messageId "<s@example.invalid>"}
+                                                   {:id "2" :messageId "<a@example.invalid>"}
+                                                   {:id "3" :messageId "<b@example.invalid>"}
+                                                   {:id "4" :messageId "<s@example.invalid>"}
+                                                   {:id "5" :messageId "<c@example.invalid>"}]
+                                       :next-page "2"}})))))
 
 (deftest walk-stops-before-an-rfc-message-id-test
   (testing "a newest-first walk stops at the last processed message on any page, without a gap"
@@ -254,10 +263,13 @@
   (testing "stderr naming a bad, invalid, expired or rejected page token is a rejection"
     (is (true? (pagination/page-token-rejected? "Error: invalid page token")))
     (is (true? (pagination/page-token-rejected? "the page token was rejected by the server")))
-    (is (true? (pagination/page-token-rejected? "EXPIRED TOKEN"))))
+    (is (true? (pagination/page-token-rejected? "EXPIRED PAGE TOKEN")))
+    (is (true? (pagination/page-token-rejected? "page token is invalid"))))
   (testing "outages and other failures are not rejections"
     (is (false? (pagination/page-token-rejected? "IMAP server closed the connection")))
     (is (false? (pagination/page-token-rejected? "token refresh failed")))
+    (is (false? (pagination/page-token-rejected? "Error: expired token for account")))
+    (is (false? (pagination/page-token-rejected? "invalid token")))
     (is (false? (pagination/page-token-rejected? nil)))))
 
 (deftest walk-keeps-page-token-rejection-evidence-test

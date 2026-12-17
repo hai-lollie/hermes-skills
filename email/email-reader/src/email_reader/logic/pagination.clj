@@ -13,7 +13,7 @@
 
 (def ^:private token-rejection
   "Stderr wording that names a refused page token, as opposed to an outage."
-  #"(?i)\b(?:(?:bad|invalid|expired|rejected)\s+(?:page\s+)?token|(?:page\s+)?token\s+(?:was\s+)?(?:rejected|expired|invalid))\b")
+  #"(?i)\b(?:(?:bad|invalid|expired|rejected)\s+page\s+token|page\s+token\s+(?:(?:was|is|has\s+been)\s+)?(?:rejected|expired|invalid))\b")
 
 (defn page-token-rejected?
   "True when a failed command's stderr says it refused the page token."
@@ -69,11 +69,13 @@
 (defn- before-stop
   "The resumed envelopes before the stop anchor, and whether the listed page held it."
   [listed-envelopes resumed-envelopes until-message-id]
-  (let [stop? #(= until-message-id (rfc-identity %))]
+  (let [stop? #(= until-message-id (rfc-identity %))
+        first-stop (when until-message-id (first (keep-indexed #(when (stop? %2) %1) listed-envelopes)))
+        resume-boundary (- (count listed-envelopes) (count resumed-envelopes))]
     (cond
-      (or (nil? until-message-id) (not-any? stop? listed-envelopes)) {:envelopes resumed-envelopes :reached? false}
-      (some stop? resumed-envelopes) {:envelopes (vec (take-while (complement stop?) resumed-envelopes)) :reached? true}
-      :else {:envelopes [] :reached? true})))
+      (nil? first-stop) {:envelopes resumed-envelopes :reached? false}
+      (< first-stop resume-boundary) {:envelopes [] :reached? true}
+      :else {:envelopes (subvec (vec listed-envelopes) resume-boundary first-stop) :reached? true})))
 
 (defn- coverage
   "The walk's final account: envelopes read, visible gaps, and how to resume."

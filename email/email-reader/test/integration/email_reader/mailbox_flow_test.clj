@@ -111,3 +111,21 @@
                                                                           :max-envelopes 10 :max-pages 10}))]
              (match? {:messages [{:envelope-id "9"}] :gaps [] :anchor-reached? true} collected)
              (match? [[[] nil :newest-first]] (flow/invoke #(deref (:searched mail))))))
+
+(def ^:private rejected-token
+  "The failure a provider raises when it refuses a page token."
+  (ex-info "Mail command failed" {:exit 1 :stderr "Error: invalid page token"}))
+
+(defflow collect-flags-a-rejected-page-token-flow
+  (flow/flow "a later page refused for its token is flagged, so the consumer can restart at page one"
+             [:let [mail (scripted {"5" rejected-token} {})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :page-token "5"
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? {:gaps [{:gap :search-failed :page-token-rejected? true}]} collected)))
+
+(defflow collect-never-flags-the-first-page-flow
+  (flow/flow "the same stderr on the first page is an ordinary failure: there was no token to reject"
+             [:let [mail (scripted {nil rejected-token} {})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms []
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? false (contains? (first (:gaps collected)) :page-token-rejected?))))

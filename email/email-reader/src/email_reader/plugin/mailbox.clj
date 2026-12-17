@@ -10,7 +10,9 @@
     (try
       (provider/envelope-page mail query-terms page-token sort)
       (catch Exception failure
-        {:error (ex-message failure)}))))
+        (cond-> {:error (ex-message failure)}
+          (and page-token (pagination/page-token-rejected? (:stderr (ex-data failure))))
+          (assoc :page-token-rejected? true))))))
 
 (defn- message-attempt
   "One envelope's canonical message, or the gap explaining why it could not be read."

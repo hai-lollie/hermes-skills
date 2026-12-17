@@ -11,6 +11,15 @@
   [envelope]
   (message/first-present (:messageId envelope) (:message-id envelope)))
 
+(def ^:private token-rejection
+  "Stderr wording that names a refused page token, as opposed to an outage."
+  #"(?i)\b(?:(?:bad|invalid|expired|rejected)\s+(?:page\s+)?token|(?:page\s+)?token\s+(?:was\s+)?(?:rejected|expired|invalid))\b")
+
+(defn page-token-rejected?
+  "True when a failed command's stderr says it refused the page token."
+  [stderr]
+  (boolean (and (string? stderr) (re-find token-rejection stderr))))
+
 (defn- page-stop
   "The gap that ends the walk after this page, or nil when the next page should be read."
   [{:keys [max-pages page-support?]} {:keys [pages seen-tokens]} next-page capped? page-fit?]
@@ -108,12 +117,16 @@
     :else
     (loop [progress {:page-token page-token :pages 0 :seen-tokens #{page-token} :envelopes [] :gaps []}]
       (let [{:keys [envelopes pages] current-token :page-token} progress
-            {listed :envelopes listed-next :next-page error :error page-gaps :gaps} (page-at current-token)
+            {listed :envelopes listed-next :next-page error :error page-gaps :gaps
+             rejected? :page-token-rejected?} (page-at current-token)
             listed-progress (-> progress
                                 (update :pages inc)
                                 (update :gaps into page-gaps))]
         (if error
-          (coverage (update listed-progress :gaps conj {:gap :search-failed :error error}) nil false)
+          (coverage (update listed-progress :gaps conj (cond-> {:gap :search-failed :error error}
+                                                         rejected? (assoc :page-token-rejected? true)))
+                    nil
+                    false)
           (let [{resumed-envelopes :envelopes anchor-gaps :gaps} (if (zero? pages)
                                                                    (first-page-envelopes listed limits)
                                                                    {:envelopes listed :gaps []})

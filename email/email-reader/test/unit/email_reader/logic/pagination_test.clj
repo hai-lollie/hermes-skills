@@ -232,3 +232,20 @@
                 (pagination/walk limits {nil {:envelopes (envelopes "a") :next-page "2"
                                               :gaps [{:gap :envelope-unreadable :envelope-id "x"}]}
                                          "2" {:envelopes (envelopes "b")}})))))
+
+(deftest page-token-rejected-test
+  (testing "stderr naming a bad, invalid, expired or rejected page token is a rejection"
+    (is (true? (pagination/page-token-rejected? "Error: invalid page token")))
+    (is (true? (pagination/page-token-rejected? "the page token was rejected by the server")))
+    (is (true? (pagination/page-token-rejected? "EXPIRED TOKEN"))))
+  (testing "outages and other failures are not rejections"
+    (is (false? (pagination/page-token-rejected? "IMAP server closed the connection")))
+    (is (false? (pagination/page-token-rejected? "token refresh failed")))
+    (is (false? (pagination/page-token-rejected? nil)))))
+
+(deftest walk-keeps-page-token-rejection-evidence-test
+  (testing "a failed page carrying rejection evidence keeps it in its gap"
+    (is (match? {:envelopes []
+                 :gaps [{:gap :search-failed :error "Mail command failed" :page-token-rejected? true}]}
+                (pagination/walk (assoc limits :page-token "5")
+                                 {"5" {:error "Mail command failed" :page-token-rejected? true}})))))

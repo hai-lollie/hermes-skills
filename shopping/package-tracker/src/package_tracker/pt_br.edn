@@ -5,8 +5,8 @@
                      "(?i)\\bpedido\\s+([A-Z][A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
  :carrier-patterns ["(?i)\\bTransporte via\\s*[:#]?\\s*([^\\r\\n]+)"
                     "(?i)\\bTransportadora\\b\\s*[:#]\\s*([^\\r\\n]+)"]
- :product-name-patterns ["(?im)^\\s*(?:Enviado|Tentativa de entrega|Possível problema de entrega|Problema na entrega)\\s*:\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
-                         "(?im)^\\s*Resumo do pedido\\s*\\r?\\n\\s*([^\\r\\n]+)"]
+ :product-name-patterns ["(?im)^\\s*(?:Enviado|Tentativa de entrega|Possível problema de entrega|Problema na entrega)\\s*:(?!\\s*\\\"?Seu (?:pacote|pedido) foi enviad[oa]\\b)\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
+                         "(?im)^\\s*Resumo do pedido\\s*\\r?\\n(?!\\s*Esse email\\b)\\s*([^\\r\\n]+)"]
  :status-rules [{:status :damaged-return :patterns ["(?i)\\bpacote\\b[^\\r\\n.]*\\bdanificad[oa]\\b[^\\r\\n.]*\\bdevolvid[oa]\\b"]}
                 {:status :recipient-unavailable :patterns ["(?i)carteiro\\s+não\\s+atendido\\b"]}
                 {:status :delivery-attempt :patterns ["(?i)não\\s+(?:foi\\s+)?entregue\\b"]}

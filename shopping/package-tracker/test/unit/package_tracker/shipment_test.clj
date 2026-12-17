@@ -207,6 +207,20 @@
                                                  :body body}))
         (str "product name in " (pr-str subject)))))
 
+(deftest shipping-status-and-footer-text-are-not-product-names-test
+  (doseq [[subject body]
+          [["Shipped: Your package was shipped"
+            "Your package was shipped"]
+           ["O seu pedido foi confirmado (n.º 10001)"
+            "Pedido n.º 10001\nResumo do pedido\nEsse email foi enviado automaticamente."]]]
+    (is (nil? (:product-name
+               (shipment/shipment-from-message locales
+                                               {:provider :test
+                                                :message-id subject
+                                                :subject subject
+                                                :body body})))
+        (pr-str subject))))
+
 (deftest damaged-parcels-returning-to-sender-have-a-specific-status-test
   (doseq [sentence ["O pacote foi danificado e será devolvido"
                     "The package was damaged and will be returned"]]

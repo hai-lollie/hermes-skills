@@ -8,6 +8,12 @@ Load this guide only when the Conduit plugin is present and `conduit_pulse_add` 
 - `hermes conduit-push pulse status` should report `Pulse: on` and a configured home chat.
 - If the tool is unavailable or Pulse is off, use [scheduler-chat.md](scheduler-chat.md). Do not leave reminders stranded or acknowledge an unsuccessful Pulse write.
 
+## Card content
+
+- `:what` includes the extracted product name before the status when the message identifies one. Long names are shortened so the order, exception and tracking code remain visible.
+- Damaged returns, returns to sender, recipient-unavailable attempts and delays use specific labels instead of a generic delivery exception. A damaged or returned parcel does not keep a stale estimated-delivery `:when`.
+- Product names and precise statuses participate in the shipment fingerprint. The first scan after upgrading can therefore create one refreshed card for an affected existing shipment, while later identical sweeps remain deduplicated.
+
 ## Deliver pending updates
 
 1. For each `:pending` entry, call `conduit_pulse_add` with `:what`.

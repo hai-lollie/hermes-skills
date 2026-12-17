@@ -13,7 +13,7 @@ This repository is a **Hermes skill**: a reusable operating procedure plus a Clo
 - Searches Gmail and Proton Mail through read-only MCP descriptors
 - Supports custom external command providers
 - Injects English and Portuguese rules from EDN files
-- Extracts merchant, order, carrier, tracking code, status and estimated delivery
+- Extracts merchant, product name, order, carrier, tracking code, precise delivery status and estimated delivery
 - Deduplicates shipments across providers and repeated runs
 - Keeps a persistent outbox until the configured delivery adapter confirms each reminder
 - Runs on fixed daily schedules without noisy unchanged reports
@@ -78,6 +78,8 @@ Delivery uses Clojure `defprotocol` and `defrecord` behind `DeliveryPlugin`:
 - **SchedulerChatPlugin (`default-scheduler`)** is the default when Conduit is absent or Pulse is off. Pending updates appear in the scheduler's regular chat, with no Conduit dependency.
 
 `main!` selects Conduit only when its Pulse effect is injected, otherwise it injects the scheduler implementation. A custom plugin can be supplied with `:delivery-plugin`.
+
+Pulse text names the product when the mail identifies one and distinguishes damaged returns, returns to sender, recipient-unavailable attempts and delays. Long product names are shortened before they can hide the exception or tracking code, and returned parcels do not retain stale delivery estimates.
 
 For Conduit response fields, read `references/pulse.md`. For the regular-chat fallback, read `references/scheduler-chat.md`.
 

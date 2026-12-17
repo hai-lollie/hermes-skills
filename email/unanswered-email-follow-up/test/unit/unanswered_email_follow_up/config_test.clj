@@ -71,8 +71,9 @@
     (is (string? backfill-section))
     (is (not (str/includes? (str mcp-section) ":backfill")))
     (is (str/includes? (str mcp-section) ":staged-file"))
-    (is (str/includes? (str backfill-section) "`:scan` is refused"))
-    (is (str/includes? (str backfill-section) "until every configured mailbox is complete"))))
+    (is (str/includes? (str backfill-section) "`:scan` reports the history read so far"))
+    (is (str/includes? (str backfill-section) ":partial-history? true"))
+    (is (str/includes? (str backfill-section) "Undecodable envelopes skipped"))))
 
 (deftest lifecycle-example-includes-synthetic-fingerprint-and-collection-test
   (let [example (read-string (slurp "backfill-cursors.example.edn"))]

@@ -1986,3 +1986,23 @@
     (is (not (str/includes? printed "undecodable\"")))
     (is (= {:complete? false :errors [] :notes [note]}
            (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))))
+
+(deftest incremental-fetch-skips-an-undecodable-envelope-with-a-visible-note-test
+  (let [{:keys [state-file backfill-file config-file provider-config]}
+        (empty-end-mailbox! "follow-up-undecodable-incremental-test"
+                            {"1" {:envelopes (envelopes "new" "anchor") :errors [{:id "undecodable"}]}}
+                            200)
+        cursor-key [:archive "All Mail"]
+        note {:provider :archive :note "Undecodable envelopes skipped" :count 1}]
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key (assoc (backfill/initial-cursor)
+                                                                  :phase :incremental :complete? true
+                                                                  :incremental-last-message-id "<anchor@example.invalid>")}})
+    (let [printed (with-out-str (cli/main! {:command :fetch :config config-file}))]
+      (is (= [note] (:notes (read-string printed))))
+      (is (= [] (:errors (read-string printed)))))
+    (is (= "<new@example.invalid>"
+           (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
+    (is (= {:complete? false :errors [] :notes [note]}
+           (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))))

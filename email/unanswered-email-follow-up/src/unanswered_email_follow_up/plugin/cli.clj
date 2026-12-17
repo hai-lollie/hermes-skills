@@ -211,15 +211,18 @@
                            (comp (remove #(= :mcp (get-in % [:descriptor :type])))
                                  (map (fn [{:keys [descriptor] :as mailbox}]
                                         (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
-                                              cursor (get-in cursor-state [:cursors cursor-key])]
-                                          (assoc (mail-reader/mailbox-mail!
-                                                  mailbox
-                                                  (cond-> search
-                                                    persistent? (incremental-search cursor))
-                                                  (:own-addresses provider-config))
-                                                 :cursor-key cursor-key)))))
+                                              cursor (get-in cursor-state [:cursors cursor-key])
+                                              reading (mail-reader/mailbox-mail!
+                                                       mailbox
+                                                       (cond-> search
+                                                         persistent? (incremental-search cursor))
+                                                       (:own-addresses provider-config))]
+                                          (merge reading
+                                                 (mail-content/coverage-notes (:errors reading))
+                                                 {:cursor-key cursor-key})))))
                            (:mailboxes provider-config))
             messages (vec (mapcat :messages readings))
+            notes (vec (mapcat :notes readings))
             mcp-providers (into [] (comp (filter #(= :mcp (:type %))) (map :id)) (:providers provider-config))
             coverage-errors (vec (concat (mapcat :errors readings)
                                          (map (fn [provider-id]
@@ -247,8 +250,9 @@
           (store/reclaim-collections! (:messages-dir options) collection-id false))
         (store/save-state! (:state-file options)
                            (assoc (store/read-state! (:state-file options))
-                                  :coverage {:complete? (empty? coverage-errors)
+                                  :coverage {:complete? (and (empty? coverage-errors) (empty? notes))
                                              :errors coverage-errors
+                                             :notes notes
                                              :pending-providers mcp-providers
                                              :provider-fingerprint (provider-fingerprint provider-config)
                                              :collection-id collection-id :consumed? false
@@ -268,6 +272,7 @@
                              cursors))))))
         (print-edn! {:messages-written @messages-written
                      :errors (mapv #(select-keys % [:provider :error]) coverage-errors)
+                     :notes notes
                      :mcp-providers mcp-providers
                      :collection-id collection-id})))))
 

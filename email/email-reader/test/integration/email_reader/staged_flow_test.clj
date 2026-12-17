@@ -69,3 +69,29 @@
               failure (flow/invoke #(refusal (fn [] (provider/envelope-page
                                                      (staged-provider (stage! dir "rw-r--r--")) [] nil :newest-first))))]
              (match? "Staged mail file must be private" failure)))
+
+(defflow staged-file-is-read-once-per-provider-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "one provider reads and checks its staged file once, then answers pages and reads from it"
+             [dir (flow/get-state :workspace)
+              :let [staged-file (stage! dir "rw-------")
+                    mail (staged-provider staged-file)]
+              first-page (flow/invoke #(provider/envelope-page mail [] nil :newest-first))
+              _ (flow/invoke #(spit staged-file "no longer the staged mail"))
+              second-page (flow/invoke #(provider/envelope-page mail [] "2" :newest-first))
+              message (flow/invoke #(provider/read-message mail {:id "1"}))]
+             (match? {:envelopes [{:id "1"} {:id "2"}]} first-page)
+             (match? {:envelopes [{:id "3"}]} second-page)
+             (match? {:id "1" :text "One."} message)))
+
+(defflow staged-reads-answer-the-first-read-of-an-envelope-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "when an envelope was read twice, the first staged read answers it"
+             [dir (flow/get-state :workspace)
+              :let [file (io/file dir "repeated.json")
+                    _ (spit file (json/write-str (update staged-mail :reads conj
+                                                         {:id "1" :from [{:email "shop@example.invalid"}]
+                                                          :text "Again."})))
+                    _ (Files/setPosixFilePermissions (.toPath file) (PosixFilePermissions/fromString "rw-------"))]
+              message (flow/invoke #(provider/read-message (staged-provider (str file)) {:id "1"}))]
+             (match? {:id "1" :text "One."} message)))

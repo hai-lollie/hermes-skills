@@ -19,6 +19,16 @@
       (throw (ex-info "Staged mail file must be private" {})))
     (json/read-str (slurp staged-file) :key-fn keyword)))
 
+(defn- staged-snapshot!
+  "The staged search pages and the message reads indexed by envelope ID, first read first."
+  [staged-file]
+  (let [{:keys [pages reads]} (staged-mail! staged-file)]
+    {:pages pages
+     :reads (reduce (fn [indexed message]
+                      (update indexed (str (:id message)) #(or % message)))
+                    {}
+                    reads)}))
+
 (defn- page-for-token
   "The staged page a token names; nil names the first page."
   [pages page-token]
@@ -27,16 +37,15 @@
     (some (fn [[earlier later]] (when (= page-token (str (:nextPage earlier))) later))
           (partition 2 1 pages))))
 
-(defrecord StagedProvider [staged-file]
+(defrecord StagedProvider [staged-file snapshot]
   provider/MailProvider
   (envelope-page [_ _ page-token _]
-    (let [page (page-for-token (:pages (staged-mail! staged-file)) page-token)]
+    (let [page (page-for-token (:pages @snapshot) page-token)]
       (when-not page
         (throw (ex-info "Staged page missing" {:page-token page-token})))
       (payload/listing page)))
   (read-message [_ envelope]
-    (let [message (some #(when (= (str (:id %)) (str (:id envelope))) %)
-                        (:reads (staged-mail! staged-file)))]
+    (let [message (get (:reads @snapshot) (str (:id envelope)))]
       (when-not message
         (throw (ex-info "Staged message missing" {:envelope-id (:id envelope)})))
       (payload/message-for-envelope message envelope)))
@@ -45,6 +54,6 @@
   (page-support? [_] true))
 
 (defn staged-provider
-  "A provider reading the search pages and message reads the agent staged from MCP tools."
+  "A provider reading, once, the search pages and message reads staged from MCP tools."
   [{:keys [staged-file]} _settings]
-  (->StagedProvider staged-file))
+  (->StagedProvider staged-file (delay (staged-snapshot! staged-file))))

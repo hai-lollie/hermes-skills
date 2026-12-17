@@ -1,11 +1,10 @@
 (ns nfe-archiver.download-redirect-test
   (:require [clojure.test :refer [deftest is]]
-            [nfe-archiver.plugin.download :as download])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [nfe-archiver.plugin.download :as download]
+            [nfe-archiver.workspace :as workspace]))
 
 (deftest private-address-is-rejected-on-a-later-redirect-test
-  (let [workspace (str (Files/createTempDirectory "nfe-redirect" (make-array FileAttribute 0)))
+  (let [workspace (workspace/workspace! "nfe-redirect")
         requests (atom [])
         redirect {:status 302
                   :url "https://example.com/start"

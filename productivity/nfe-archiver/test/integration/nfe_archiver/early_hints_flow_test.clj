@@ -1,13 +1,13 @@
 (ns nfe-archiver.early-hints-flow-test
   (:require [clojure.test :refer [deftest is]]
-            [nfe-archiver.plugin.download :as download])
+            [nfe-archiver.plugin.download :as download]
+            [nfe-archiver.workspace :as workspace])
   (:import [java.net ServerSocket]
-           [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file Files]))
 
 (deftest early-hints-before-final-response-are-accepted-test
   (let [server (ServerSocket. 0)
-        workspace (str (Files/createTempDirectory "nfe-early-hints" (make-array FileAttribute 0)))
+        workspace (workspace/workspace! "nfe-early-hints")
         destination (str workspace "/invoice.pdf")
         body (.getBytes "%PDF-1.7 hints")
         responder (Thread.

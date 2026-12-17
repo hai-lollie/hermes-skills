@@ -8,7 +8,7 @@
             [nfe-archiver.logic.mail-message :as mail-message]
             [nfe-archiver.plugin.destination :as destination]
             [nfe-archiver.plugin.download :as download]
-            [nfe-archiver.plugin.himalaya :as himalaya]
+            [nfe-archiver.plugin.mail-reader :as mail-reader]
             [nfe-archiver.plugin.pdf :as pdf]
             [nfe-archiver.plugin.state-store :as store])
   (:import [java.nio.charset StandardCharsets]
@@ -30,14 +30,28 @@
                   local-value))
               public-settings local-settings))
 
+(defn- beside-config
+  "A path relative to the config file's directory, or the path itself when absolute."
+  [config-file path]
+  (if (.isAbsolute (io/file path))
+    path
+    (str (.normalize (.toPath (io/file (.getParentFile (.getAbsoluteFile config-file)) path))))))
+
 (defn- load-settings!
   "Load public settings and an optional config.local.edn override."
   [config-path]
   (let [config-file (io/file config-path)
-        local-file (io/file (.getParentFile config-file) "config.local.edn")
+        local-file (io/file (.getParentFile (.getAbsoluteFile config-file)) "config.local.edn")
         public-settings (edn/read-string (slurp config-file))
-        local-settings (when (.exists local-file) (edn/read-string (slurp local-file)))]
-    (expand-runtime-paths (merge-settings public-settings local-settings))))
+        local-settings (when (.exists local-file) (edn/read-string (slurp local-file)))
+        settings (expand-runtime-paths (merge-settings public-settings local-settings))]
+    (cond-> settings
+      (get-in settings [:mail :reader-config])
+      (update-in [:mail :reader-config] #(beside-config config-file %)))))
+
+(def ^:private default-max-envelopes
+  "Messages read per provider and query when config.edn sets no cap."
+  5000)
 
 (defn- message-directory
   "Return a stable private runtime directory for one message."
@@ -57,14 +71,14 @@
 
 (defn- attachment-files!
   "Download attached PDFs into the message's private runtime directory."
-  [provider settings message]
+  [settings {:keys [message] :as candidate}]
   (let [attempts (mapv (fn [attachment]
                          (try
                            (let [destination (download-path! settings message
                                                              (str "attachment-" (:id attachment)))]
                              {:path (:path (download/save-pdf!
                                             destination
-                                            ((:attachment-bytes! provider) message attachment)))})
+                                            (mail-reader/attachment-bytes! candidate attachment)))})
                            (catch Exception _
                              {:error {:message-id (:message-id message)
                                       :reason :attachment-failed}})))
@@ -117,9 +131,9 @@
        :error {:message-id (:message-id message) :reason :invalid-pdf}})))
 
 (defn- message-files!
-  "Collect attached and direct-link PDFs for one message."
-  [provider settings message]
-  (let [attachments (attachment-files! provider settings message)
+  "Collect attached and direct-link PDFs for one candidate message."
+  [settings {:keys [message] :as candidate}]
+  (let [attachments (attachment-files! settings candidate)
         links (link-files! settings message)]
     {:message message
      :paths (into (:paths attachments) (:paths links))
@@ -152,12 +166,13 @@
 (defn- archive-mail!
   "Collect fiscal PDFs and persist the pending browser-upload plan."
   [options settings]
-  (let [provider (or (:provider options)
-                     (himalaya/himalaya-provider! (get-in settings [:mail :account])
-                                                  (get-in settings [:mail :mailbox])))
+  (let [mail-providers (or (:mail-providers options)
+                           (mail-reader/configured-providers! (:mail settings)))
         handler (destination/destination-handler settings options)
-        collected (himalaya/collect-candidates! provider (get-in settings [:mail :queries]))
-        collected-files (mapv #(message-files! provider settings %) (:messages collected))
+        collected (mail-reader/fiscal-candidates! mail-providers
+                                                  (get-in settings [:mail :queries])
+                                                  (or (get-in settings [:mail :max-envelopes]) default-max-envelopes))
+        collected-files (mapv #(message-files! settings %) (:candidates collected))
         outcomes (vec (mapcat (fn [{:keys [message paths]}]
                                 (mapv #(archive-file-safely! settings handler message %) paths))
                               collected-files))
@@ -179,7 +194,8 @@
                       next-state)))
           summary {:pending (count (:pending state))
                    :challenges (count challenges)
-                   :errors errors}]
+                   :errors errors
+                   :coverage (:coverage collected)}]
       (println (pr-str summary))
       summary)))
 

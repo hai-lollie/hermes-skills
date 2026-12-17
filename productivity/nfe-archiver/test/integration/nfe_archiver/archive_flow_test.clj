@@ -3,10 +3,11 @@
             [matcher-combinators.matchers :as matchers]
             [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.plugin.state-store :as store]
+            [nfe-archiver.scripted-mail :as scripted-mail]
+            [nfe-archiver.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]
            [org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream]
            [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]))
 
@@ -41,16 +42,17 @@
 
 (defflow attachment-to-pending-upload-and-verified-archive-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-archive" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-archive")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  envelope {:id "1"}
                  message {:messageId "rfc-1"
                           :subject "Seu pedido de Mop Shark Steam Vapor foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf" :filename "invoice.pdf"}]}
-                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
-                           :read! (fn [_envelope] message)
-                           :attachment-bytes! (fn [_message _attachment]
-                                                (Files/readAllBytes (.toPath (io/file source-pdf))))}
+                 provider (scripted-mail/mail-provider
+                            {:envelopes [envelope]
+                             :read (fn [_envelope] message)
+                             :attachment (fn [_message _attachment]
+                                                (Files/readAllBytes (.toPath (io/file source-pdf))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "77_NFe"}
                            :runtime-dir workspace
@@ -63,8 +65,8 @@
              [provider (flow/get-state :provider)
               settings (flow/get-state :settings)
               state-file (flow/return (:state-file settings))
-              first-run (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
-              second-run (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              first-run (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
+              second-run (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending 1 :challenges 0 :errors []} first-run)
              (match? {:pending 1 :challenges 0 :errors []} second-run)
@@ -89,7 +91,7 @@
                                                 [:pending "00000000000000000000000000000000000000000000" :remote-path]))
               truthy-ack (flow/invoke #(try
                                          (cli/main! {:command :ack
-                                                     :provider provider
+                                                     :mail-providers [provider]
                                                      :settings settings
                                                      :fiscal-id "00000000000000000000000000000000000000000000"
                                                      :destination-confirmed true
@@ -107,7 +109,7 @@
                                           :local-exists (.exists (io/file local-path))}))
               missing-time (flow/invoke #(try
                                            (cli/main! {:command :ack
-                                                       :provider provider
+                                                       :mail-providers [provider]
                                                        :settings settings
                                                        :fiscal-id "00000000000000000000000000000000000000000000"
                                                        :destination-confirmed true
@@ -116,7 +118,7 @@
                                              (ex-data exception))))
               rejected (flow/invoke #(try
                                        (cli/main! {:command :ack
-                                                   :provider provider
+                                                   :mail-providers [provider]
                                                    :settings settings
                                                    :fiscal-id "00000000000000000000000000000000000000000000"
                                                    :sha256 fingerprint
@@ -126,7 +128,7 @@
                                        (catch clojure.lang.ExceptionInfo exception
                                          (ex-data exception))))
               acknowledged (flow/invoke #(cli/main! {:command :ack
-                                                     :provider provider
+                                                     :mail-providers [provider]
                                                      :settings settings
                                                      :fiscal-id "00000000000000000000000000000000000000000000"
                                                      :sha256 fingerprint
@@ -149,7 +151,7 @@
 
 (defflow two-messages-keep-their-own-friendly-names-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-multi-archive" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-multi-archive")
                  first-pdf (write-shopping-pdf! (str workspace "/first.pdf"))
                  second-pdf (write-shopping-pdf! (str workspace "/second.pdf")
                                                  "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0001")
@@ -160,11 +162,12 @@
                            "2" {:messageId "rfc-2"
                                 :subject "Other Shop foi faturado"
                                 :parts [{:id "6" :role "attachment" :mime "application/pdf"}]}}
-                 provider {:search! (fn [_query _page-token] {:envelopes envelopes :nextPage nil})
-                           :read! (fn [envelope] (get messages (:id envelope)))
-                           :attachment-bytes! (fn [message _attachment]
+                 provider (scripted-mail/mail-provider
+                            {:envelopes envelopes
+                             :read (fn [envelope] (get messages (:id envelope)))
+                             :attachment (fn [message _attachment]
                                                 (Files/readAllBytes
-                                                 (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))}
+                                                 (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "77_NFe"}
                            :runtime-dir workspace
@@ -178,7 +181,7 @@
              [provider (flow/get-state :provider)
               settings (flow/get-state :settings)
               state-file (flow/return (:state-file settings))
-              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "MopShark"}
                                 "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
@@ -186,7 +189,7 @@
 
 (defflow local-config-preserves-nested-public-settings-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-config-merge" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-config-merge")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  config-path (str workspace "/config.edn")
                  public-config {:mail {:queries ["nfe"]}
@@ -200,10 +203,11 @@
                  message {:messageId "rfc-config"
                           :subject "Mop Shark foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
-                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
-                           :read! (fn [_envelope] message)
-                           :attachment-bytes! (fn [_message _attachment]
-                                                (Files/readAllBytes (.toPath (io/file source-pdf))))}]
+                 provider (scripted-mail/mail-provider
+                            {:envelopes [envelope]
+                             :read (fn [_envelope] message)
+                             :attachment (fn [_message _attachment]
+                                                (Files/readAllBytes (.toPath (io/file source-pdf))))})]
              (spit config-path (pr-str public-config))
              (spit (str workspace "/config.local.edn")
                    (pr-str {:destination {:override true}
@@ -213,7 +217,7 @@
              [workspace (flow/get-state :workspace)
               config-path (flow/get-state :config-path)
               provider (flow/get-state :provider)
-              _ (flow/invoke #(cli/main! {:command :archive :provider provider :config config-path}))
+              _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :config config-path}))
               state (flow/invoke #(store/read-state! (str workspace "/archive.edn")))]
              (match? {:pending {"00000000000000000000000000000000000000000000"
                                 {:friendly-name "MopShark"
@@ -223,7 +227,7 @@
 
 (defflow revised-attachment-never-overwrites-a-pending-download-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-versioned" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-versioned")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  first-bytes (Files/readAllBytes (.toPath (io/file source-pdf)))
                  second-bytes (byte-array (concat (seq first-bytes) [10]))
@@ -232,9 +236,10 @@
                  message {:messageId "rfc-versioned"
                           :subject "Mop Shark foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
-                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
-                           :read! (fn [_envelope] message)
-                           :attachment-bytes! (fn [_message _attachment] @attachment-bytes)}
+                 provider (scripted-mail/mail-provider
+                            {:envelopes [envelope]
+                             :read (fn [_envelope] message)
+                             :attachment (fn [_message _attachment] @attachment-bytes)})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "77_NFe"}
                            :runtime-dir workspace
@@ -251,11 +256,11 @@
               provider (flow/get-state :provider)
               settings (flow/get-state :settings)
               state-file (flow/return (:state-file settings))
-              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               first-path (flow/invoke #(get-in (store/read-state! state-file)
                                                [:pending "00000000000000000000000000000000000000000000" :local-path]))
               _ (flow/invoke #(reset! attachment-bytes second-bytes))
-              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               second-path (flow/invoke #(get-in (store/read-state! state-file)
                                                 [:pending "00000000000000000000000000000000000000000000" :local-path]))]
              (match? {:distinct-paths true
@@ -267,16 +272,17 @@
 
 (defflow injected-destination-delivers-and-verifies-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-injected" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-injected")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  envelope {:id "1"}
                  message {:messageId "rfc-1"
                           :subject "Mop Shark foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
-                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
-                           :read! (fn [_envelope] message)
-                           :attachment-bytes! (fn [_message _attachment]
-                                                (Files/readAllBytes (.toPath (io/file source-pdf))))}
+                 provider (scripted-mail/mail-provider
+                            {:envelopes [envelope]
+                             :read (fn [_envelope] message)
+                             :attachment (fn [_message _attachment]
+                                                (Files/readAllBytes (.toPath (io/file source-pdf))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :injected :root "InjectedRoot"}
                            :runtime-dir workspace
@@ -289,7 +295,7 @@
              [provider (flow/get-state :provider)
               settings (flow/get-state :settings)
               state-file (flow/return (:state-file settings))
-              _ (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               upload-calls (flow/invoke #(atom 0))
               verify-calls (flow/invoke #(atom 0))
               verification-clock (flow/invoke #(atom 0))
@@ -298,7 +304,7 @@
               invalid-time-delivery (flow/invoke
                                      #(try
                                         (cli/main! {:command :deliver
-                                                    :provider provider
+                                                    :mail-providers [provider]
                                                     :settings settings
                                                     :verified-at "not-a-time"
                                                     :upload! (fn [_document]
@@ -310,7 +316,7 @@
               rejected-delivery (flow/invoke
                                  #(try
                                     (cli/main! {:command :deliver
-                                                :provider provider
+                                                :mail-providers [provider]
                                                 :settings settings
                                                 :verified-at "2026-12-14T17:58:00-03:00"
                                                 :verification-time! (fn []
@@ -333,7 +339,7 @@
                                       :local-exists (.exists (io/file local-path))}))
               delivered (flow/invoke #(cli/main!
                                        {:command :deliver
-                                        :provider provider
+                                        :mail-providers [provider]
                                         :settings settings
                                         :verified-at "2026-12-14T18:00:00-03:00"
                                         :verification-time! (fn [] "2026-12-14T18:01:00-03:00")
@@ -361,7 +367,7 @@
 
 (defflow malformed-pdf-does-not-poison-a-valid-sibling-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-poison" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-poison")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  envelope {:id "1"}
                  message {:messageId "rfc-1"
@@ -369,13 +375,14 @@
                           :parts [{:id "good" :role "attachment" :mime "application/pdf"}
                                   {:id "bad" :role "attachment" :mime "application/pdf"}
                                   {:id "failed" :role "attachment" :mime "application/pdf"}]}
-                 provider {:search! (fn [_query _page-token] {:envelopes [envelope] :nextPage nil})
-                           :read! (fn [_envelope] message)
-                           :attachment-bytes! (fn [_message attachment]
+                 provider (scripted-mail/mail-provider
+                            {:envelopes [envelope]
+                             :read (fn [_envelope] message)
+                             :attachment (fn [_message attachment]
                                                 (case (:id attachment)
                                                   "bad" (.getBytes "not a pdf" java.nio.charset.StandardCharsets/UTF_8)
                                                   "failed" (throw (ex-info "provider unavailable" {:provider :test}))
-                                                  (Files/readAllBytes (.toPath (io/file source-pdf)))))}
+                                                  (Files/readAllBytes (.toPath (io/file source-pdf)))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "77_NFe"}
                            :runtime-dir workspace
@@ -388,7 +395,7 @@
              [provider (flow/get-state :provider)
               settings (flow/get-state :settings)
               state-file (flow/return (:state-file settings))
-              summary (flow/invoke #(cli/main! {:command :archive :provider provider :settings settings}))
+              summary (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending 1 :challenges 0
                       :errors (matchers/in-any-order
@@ -401,7 +408,7 @@
 
 (defflow acknowledgement-rejects-a-different-pending-fingerprint-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-ack-version" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-ack-version")
                  old-path (str workspace "/old.pdf")
                  new-path (str workspace "/new.pdf")
                  state-file (str workspace "/archive.edn")
@@ -439,7 +446,7 @@
 
 (defflow acknowledgement-rejects-a-different-pending-destination-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-ack-destination" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-ack-destination")
                  local-path (str workspace "/invoice.pdf")
                  state-file (str workspace "/archive.edn")
                  settings {:destination {:type :proton-drive :root "77_NFe"}
@@ -478,7 +485,7 @@
 
 (defflow delivery-continues-after-one-verification-failure-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-delivery-recovery" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-delivery-recovery")
                  io-path (str workspace "/io.pdf")
                  bad-path (str workspace "/bad.pdf")
                  good-path (str workspace "/good.pdf")
@@ -531,7 +538,7 @@
 
 (defflow committed-acknowledgement-survives-plan-write-failure-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-plan-failure" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-plan-failure")
                  local-path (str workspace "/invoice.pdf")
                  state-file (str workspace "/archive.edn")
                  settings {:destination {:type :injected :root "77_NFe"}
@@ -565,7 +572,7 @@
 
 (defflow proton-actions-never-acknowledge-pending-outcomes-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-proton-actions" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-proton-actions")
                  state-file (str workspace "/archive.edn")
                  documents (mapv (fn [fiscal-id]
                                    (let [local-path (str workspace "/" fiscal-id ".pdf")]

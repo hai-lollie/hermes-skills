@@ -1,17 +1,16 @@
 (ns nfe-archiver.proxy-flow-test
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]])
+            [clojure.test :refer [deftest is]]
+            [nfe-archiver.workspace :as workspace])
   (:import [com.sun.net.httpserver HttpServer]
            [java.net InetSocketAddress]
-           [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]
            [java.util.concurrent TimeUnit]))
 
 (deftest pinned-download-does-not-inherit-ambient-proxy-test
   (let [proxy-requests (atom 0)
         proxy (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
-        workspace (str (Files/createTempDirectory "nfe-proxy" (make-array FileAttribute 0)))
+        workspace (workspace/workspace! "nfe-proxy")
         proxy-url (str "http://127.0.0.1:" (.getPort (.getAddress proxy)))]
     (.createContext proxy "/"
                     (reify com.sun.net.httpserver.HttpHandler

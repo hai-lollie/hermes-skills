@@ -2,15 +2,16 @@
   (:require [clojure.java.io :as io]
             [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.plugin.state-store :as store]
+            [nfe-archiver.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
+           [java.nio.file.attribute PosixFilePermissions]))
 
 (defn- pending-ack-fixture!
   "Create one pending document with a configurable plan destination."
   [prefix plan-directory?]
-  (let [workspace (str (Files/createTempDirectory prefix (make-array FileAttribute 0)))
+  (let [workspace (workspace/workspace! prefix)
         parent (if plan-directory? workspace (str workspace "/pdf"))
         local-path (str parent "/invoice.pdf")
         state-file (str workspace "/archive.edn")
@@ -77,7 +78,7 @@
 
 (defflow cleanup-failure-does-not-stop-the-delivery-batch-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "nfe-cleanup-batch" (make-array FileAttribute 0)))
+           (let [workspace (workspace/workspace! "nfe-cleanup-batch")
                  blocked-path (str workspace "/blocked/invoice.pdf")
                  good-path (str workspace "/good.pdf")
                  state-file (str workspace "/archive.edn")

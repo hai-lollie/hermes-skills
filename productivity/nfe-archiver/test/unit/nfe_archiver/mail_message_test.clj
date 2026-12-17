@@ -47,3 +47,44 @@
   (let [document {:fiscal-id "12345678901234567890123456789012345678901234"}]
     (is (= "NFe-12345678"
            (:friendly-name (mail-message/name-fiscal-document document {} {}))))))
+
+(def ^:private canonical
+  {:provider :proton
+   :mailbox "All Mail"
+   :envelope-id "41"
+   :message-id "<synthetic-invoice@example.invalid>"
+   :thread-id nil
+   :sent-at "2026-12-07T10:00:00Z"
+   :from {:name "Loja Exemplo" :email "loja@example.invalid"}
+   :to [{:email "owner@example.invalid"}]
+   :cc []
+   :subject "Sua nota fiscal"
+   :headers {"list-id" "<loja.example.invalid>"}
+   :text "Segue a nota."
+   :html "<p>Segue a nota.</p>"
+   :body nil
+   :parts [{:id "5" :role "attachment" :mime "application/pdf" :filename "nfe.pdf" :size 10}]})
+
+(deftest fiscal-message-keeps-archive-fields-test
+  (is (= {:provider :proton
+          :envelope-id "41"
+          :message-id "<synthetic-invoice@example.invalid>"
+          :sent-at "2026-12-07T10:00:00Z"
+          :from {:name "Loja Exemplo" :email "loja@example.invalid"}
+          :subject "Sua nota fiscal"
+          :text "Segue a nota."
+          :html "<p>Segue a nota.</p>"
+          :parts [{:id "5" :role "attachment" :mime "application/pdf" :filename "nfe.pdf" :size 10}]}
+         (mail-message/fiscal-message canonical))))
+
+(deftest fiscal-message-identity-fallback-test
+  (is (= "proton:41" (:message-id (mail-message/fiscal-message (assoc canonical :message-id nil)))))
+  (is (not= (:message-id (mail-message/fiscal-message (assoc canonical :message-id nil :provider :a/x)))
+            (:message-id (mail-message/fiscal-message (assoc canonical :message-id nil :provider :b/x))))))
+
+(deftest fiscal-candidate-test
+  (is (true? (mail-message/fiscal-candidate? (mail-message/fiscal-message canonical))))
+  (is (true? (mail-message/fiscal-candidate?
+              {:parts [] :text "Nota https://nfe.sf.prefeitura.sp.gov.br/nfe.aspx?ccm=1&nf=2&cod=X"})))
+  (is (false? (mail-message/fiscal-candidate?
+               {:parts [{:id "2" :role "inline" :mime "application/pdf"}] :text "Newsletter"}))))

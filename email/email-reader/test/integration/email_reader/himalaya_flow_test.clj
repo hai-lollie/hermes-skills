@@ -96,3 +96,64 @@
              (match? "%PDF-" content)
              (match? ["attachment download --account proton --mailbox All Mail --stdout --json 7 2"]
                      (flow/invoke #(fake-mail/calls dir)))))
+
+(defn- retrying-proton!
+  "A himalaya provider retrying a failed command, up to three attempts, with 1 ms waits."
+  [workspace]
+  (providers/mail-provider descriptor {:himalaya {:command (fake-mail/fake-mail-command! workspace)
+                                                 :timeout-ms 10000
+                                                 :page-size 50}
+                                      :retry {:attempts 3 :base-delay-ms 1 :max-delay-ms 1}}))
+
+(def ^:private seven
+  "A synthetic message read for envelope 7."
+  {:id "7" :messageId "<seven@example.invalid>" :from [{:email "shop@example.invalid"}] :text "Synthetic body."})
+
+(defflow read-message-retries-a-dropped-connection-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a read that fails twice is retried and answers the message on the third attempt"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "read-7" seven)
+                                  (fake-mail/stage-failures! dir "read-7" 2)))
+              message (flow/invoke #(provider/read-message (retrying-proton! dir) {:id "7"}))]
+             (match? {:id "7" :text "Synthetic body."} message)
+             (match? 3 (flow/invoke #(count (fake-mail/calls dir))))))
+
+(defflow read-message-gives-up-after-the-last-attempt-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a read still failing on the last attempt is reported as a failed command"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "read-7" seven)
+                                  (fake-mail/stage-failures! dir "read-7" 5)))
+              failure (flow/invoke #(refusal (fn [] (provider/read-message (retrying-proton! dir) {:id "7"}))))]
+             (match? "Mail command failed" failure)
+             (match? 3 (flow/invoke #(count (fake-mail/calls dir))))))
+
+(defflow envelope-page-retries-a-dropped-connection-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a search that fails once is retried"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7"}] :errors [] :nextPage nil})
+                                  (fake-mail/stage-failures! dir "search-1" 1)))
+              page (flow/invoke #(provider/envelope-page (retrying-proton! dir) ["subject:nfe"] nil))]
+             (match? {:envelopes [{:id "7"}]} page)
+             (match? 2 (flow/invoke #(count (fake-mail/calls dir))))))
+
+(defflow refused-payloads-are-not-retried-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a payload refusal is final, because asking again answers the same payload"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "search-1" {:unexpected true}))
+              failure (flow/invoke #(refusal (fn [] (provider/envelope-page (retrying-proton! dir) [] nil))))]
+             (match? "Invalid mail search payload" failure)
+             (match? 1 (flow/invoke #(count (fake-mail/calls dir))))))
+
+(defflow no-retry-policy-means-one-attempt-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "without :retry settings a failed command is reported after one attempt"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "read-7" seven)
+                                  (fake-mail/stage-failures! dir "read-7" 1)))
+              failure (flow/invoke #(refusal (fn [] (provider/read-message (proton! dir) {:id "7"}))))]
+             (match? "Mail command failed" failure)
+             (match? 1 (flow/invoke #(count (fake-mail/calls dir))))))

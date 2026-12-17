@@ -15,6 +15,10 @@
              "  message) for arg in \"$@\"; do reply=\"read-$arg\"; done ;;"
              "  attachment) reply=attachment ;;"
              "esac"
+             "if [ -f \"$here/$reply.failures\" ] && [ \"$(cat \"$here/$reply.failures\")\" -gt 0 ]; then"
+             "  echo $(( $(cat \"$here/$reply.failures\") - 1 )) > \"$here/$reply.failures\""
+             "  echo 'IMAP server closed the connection' >&2; exit 1"
+             "fi"
              "cat \"$here/$reply.json\""
              "[ -f \"$here/$reply.exit\" ] && exit \"$(cat \"$here/$reply.exit\")\""
              "exit 0"
@@ -36,6 +40,11 @@
    (spit (io/file workspace (str call-name ".json")) (json/write-str payload))
    (when-not (zero? exit-status)
      (spit (io/file workspace (str call-name ".exit")) (str exit-status)))))
+
+(defn stage-failures!
+  "Make the stand-in fail the named call this many times before answering it."
+  [workspace call-name failures]
+  (spit (io/file workspace (str call-name ".failures")) (str failures)))
 
 (defn calls
   "The argv lines the stand-in received, in order."

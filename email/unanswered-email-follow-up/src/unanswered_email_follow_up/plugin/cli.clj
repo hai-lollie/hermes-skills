@@ -539,6 +539,9 @@
           (throw (ex-info "Unknown MCP provider" {:provider-id provider-id})))
         (when-not (= :mcp (:type descriptor))
           (throw (ex-info "MCP staging requires :type :mcp" {:provider-id provider-id})))
+        (when-not (some #{provider-id} (:pending-providers coverage))
+          (throw (ex-info "Provider is not pending coverage acknowledgement"
+                          {:provider-id provider-id})))
         (let [staged (mail-reader/staged-mail! (:mail options) provider-id (:staged-file options)
                                                (:own-addresses options))
               directory (collection-directory options (:collection-id coverage))

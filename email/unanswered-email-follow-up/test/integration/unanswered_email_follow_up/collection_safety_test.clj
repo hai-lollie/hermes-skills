@@ -116,7 +116,7 @@
                (match? false (.exists (java.io.File. (str workspace "/messages") current-id)))
                (match? false (.exists (java.io.File. message-file))))))
 
-(defflow stage-appends-providers-and-deduplicates-retry-flow
+(defflow stage-appends-providers-and-refuses-unassigned-ones-flow
   (let [workspace (workspace!)
         {:keys [config]} (write-configuration! workspace "[]" "null")
         state-file (str workspace "/follow-ups.edn")
@@ -124,7 +124,7 @@
         proton-file (str workspace "/proton.json")
         gmail {:id "1" :messageId "gmail" :date "2026-12-01T12:00:00Z" :from {:email "friend@example.invalid"}}
         proton {:id "1" :messageId "proton" :date "2026-12-01T12:00:00Z" :from {:email "friend@example.invalid"}}]
-    (flow/flow "provider appends preserve earlier messages and retry deduplicates"
+    (flow/flow "provider appends preserve earlier messages; a provider no longer pending is refused"
                (flow/invoke #(fixture/configure-mail! config
                                                       {:own-addresses ["owner@example.invalid"]
                                                        :providers [{:id :gmail :type :mcp :mailbox "All Mail"}
@@ -139,11 +139,17 @@
                (flow/invoke #(fixture/staged-file! proton-file (staged-pages [proton])))
                (flow/invoke #(cli/main! {:command :stage :config config :provider-id :proton
                                          :collection-id collection-id :staged-file proton-file}))
-               (flow/invoke #(fixture/staged-file! proton-file (staged-pages [proton])))
-               (flow/invoke #(cli/main! {:command :stage :config config :provider-id :proton
-                                         :collection-id collection-id :staged-file proton-file}))
-               (match? {:complete? true :pending-providers []}
-                       (get-in (store/read-state! state-file) [:coverage]))
+               [coverage (flow/invoke #(get-in (store/read-state! state-file) [:coverage]))]
+               (match? {:complete? true :pending-providers []} coverage)
+               (flow/invoke #(fixture/staged-file! gmail-file (staged-pages [(assoc gmail :messageId "late")])))
+               [refusal (flow/invoke #(try
+                                        (cli/main! {:command :stage :config config :provider-id :gmail
+                                                    :collection-id collection-id :staged-file gmail-file})
+                                        ::staged
+                                        (catch clojure.lang.ExceptionInfo failure (ex-message failure))))]
+               (match? "Provider is not pending coverage acknowledgement" refusal)
+               (match? false (.exists (java.io.File. gmail-file)))
+               (match? coverage (flow/invoke #(get-in (store/read-state! state-file) [:coverage])))
                (match? ["gmail" "proton"]
                        (mapv :message-id
                              (store/read-messages! (java.io.File. (str workspace "/messages") collection-id)))))))

@@ -21,7 +21,7 @@ Options:
 - `:output`: a target file. Relative paths resolve against `:staging-dir`, so a bare name lands inside it, while `..` can point outside it. The default is a new file in `:staging-dir`. It must differ from `:staged-file`, and it is always created owner-only.
 - `:config`: another `config.edn` (default `config.edn`; its sibling `config.local.edn` merges in).
 
-The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`, `:resume`, `:anchor-reached?` and `:history-exhausted?`. The output file is JSON: `{"messages": [...], "gaps": [...], "resume": ..., "anchor-reached?": ..., "history-exhausted?": ...}`. A `:search-failed` gap on a later page (a `:page-token` was given) carries `:page-token-rejected? true` when the command's stderr names a bad, invalid, expired or rejected token, rather than an outage.
+The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`, `:resume`, `:anchor-reached?` and `:history-exhausted?`. The output file is JSON: `{"messages": [...], "gaps": [...], "resume": ..., "anchor-reached?": ..., "history-exhausted?": ...}`. A `:search-failed` gap on a later page (a `:page-token` was given) carries `:page-token-rejected? true` when the command's stderr says the *page token* is bad, invalid, expired or rejected, rather than an outage or an expired account token.
 
 ## Test, lint and mutate
 

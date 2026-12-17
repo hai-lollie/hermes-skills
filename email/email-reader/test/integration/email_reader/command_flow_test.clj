@@ -41,6 +41,22 @@
              (match? ["envelope search --mailbox All Mail --sort newest-first --terms subject:nfe date:30d --query {\"query-terms\":[\"subject:nfe\",\"date:30d\"]} --page-token 2"]
                      (flow/invoke #(fake-mail/calls dir)))))
 
+(defflow command-read-retries-a-failed-command-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a command read that fails once is retried under the reader's retry settings"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]})
+                                  (fake-mail/stage-failures! dir "read-7" 1)))
+              :let [cli (fake-mail/fake-mail-command! dir)
+                    mail (providers/mail-provider {:id :archive-command :type :command :mailbox "All Mail"
+                                                   :timeout-ms 10000
+                                                   :search-command [cli "envelope" "search"]
+                                                   :read-command [cli "message" "read" "{message-id}"]}
+                                                  {:retry {:attempts 2 :base-delay-ms 1 :max-delay-ms 1}})]
+              message (flow/invoke #(provider/read-message mail {:id "7"}))]
+             (match? {:id "7"} message)
+             (match? 2 (flow/invoke #(count (fake-mail/calls dir))))))
+
 (defflow command-search-first-page-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "the first page numbers itself 1, and blank values drop their option"

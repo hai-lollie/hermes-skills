@@ -6,8 +6,8 @@
 
 (defrecord ScriptedMailbox [pages reads searched]
   provider/MailProvider
-  (envelope-page [_ query-terms page-token]
-    (swap! searched conj [query-terms page-token])
+  (envelope-page [_ query-terms page-token sort]
+    (swap! searched conj [query-terms page-token sort])
     (let [page (get pages page-token)]
       (if (instance? Exception page) (throw page) page)))
   (read-message [_ envelope]
@@ -41,7 +41,8 @@
                       :resume nil
                       :history-exhausted? true}
                      collected)
-             (match? [[["subject:nfe"] nil] [["subject:nfe"] "2"]] (flow/invoke #(deref (:searched mail))))))
+             (match? [[["subject:nfe"] nil :newest-first] [["subject:nfe"] "2" :newest-first]]
+                     (flow/invoke #(deref (:searched mail))))))
 
 (defflow collect-keeps-unreadable-messages-visible-flow
   (flow/flow "a failed read is a gap for its envelope and the other messages still arrive"
@@ -79,3 +80,11 @@
                       :resume {:page-token "4" :page-complete? false :after-envelope-id "7"}
                       :history-exhausted? false}
                      collected)))
+
+(defflow collect-asks-for-the-requested-sort-flow
+  (flow/flow "an oldest-first collection asks every page in that order"
+             [:let [mail (scripted {nil {:envelopes [{:id "1"}] :next-page nil :gaps []}}
+                                   {"1" (read-of "1")})]
+              _ (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :sort :oldest-first
+                                                                  :max-envelopes 10 :max-pages 10}))]
+             (match? [[[] nil :oldest-first]] (flow/invoke #(deref (:searched mail))))))

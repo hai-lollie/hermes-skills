@@ -39,11 +39,11 @@
 
 (defrecord CommandProvider [mailbox search-command read-command timeout-ms retry]
   provider/MailProvider
-  (envelope-page [_ query-terms page-token]
+  (envelope-page [_ query-terms page-token sort]
     (payload/listing
      (command-json! search-command
                     {"{mailbox}" mailbox
-                     "{sort}" "newest-first"
+                     "{sort}" (name sort)
                      "{query-terms}" (str/join " " query-terms)
                      "{query}" (json/write-str {:query-terms query-terms})
                      "{page}" (or page-token "1")

@@ -29,7 +29,7 @@
 
 (defrecord StagedProvider [staged-file]
   provider/MailProvider
-  (envelope-page [_ _ page-token]
+  (envelope-page [_ _ page-token _]
     (let [page (page-for-token (:pages (staged-mail! staged-file)) page-token)]
       (when-not page
         (throw (ex-info "Staged page missing" {:page-token page-token})))

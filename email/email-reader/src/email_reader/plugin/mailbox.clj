@@ -5,10 +5,10 @@
 
 (defn- page-at
   "A page lookup for the walk that turns a failed search into a reported error."
-  [mail query-terms]
+  [mail query-terms sort]
   (fn [page-token]
     (try
-      (provider/envelope-page mail query-terms page-token)
+      (provider/envelope-page mail query-terms page-token sort)
       (catch Exception failure
         {:error (ex-message failure)}))))
 
@@ -22,13 +22,14 @@
 
 (defn collect!
   "Canonical messages matching the query within the limits, with coverage gaps."
-  [mail descriptor {:keys [query-terms max-envelopes max-pages page-token after-envelope-id]}]
+  [mail descriptor {:keys [query-terms sort max-envelopes max-pages page-token after-envelope-id]
+                    :or {sort :newest-first}}]
   (let [walked (pagination/walk {:max-envelopes max-envelopes
                                  :max-pages max-pages
                                  :page-token page-token
                                  :after-envelope-id after-envelope-id
                                  :page-support? (provider/page-support? mail)}
-                                (page-at mail query-terms))
+                                (page-at mail query-terms sort))
         attempts (mapv #(message-attempt mail descriptor %) (:envelopes walked))]
     {:messages (into [] (keep :message) attempts)
      :gaps (mapv #(assoc % :provider (:id descriptor))

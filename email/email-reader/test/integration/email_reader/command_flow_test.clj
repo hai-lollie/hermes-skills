@@ -35,7 +35,7 @@
               :let [mail (command-provider! dir ["envelope" "search" "--mailbox" "{mailbox}" "--sort" "{sort}"
                                                  "--terms" "{query-terms}" "--query" "{query}"
                                                  "--page-token" "{page-token}"])]
-              page (flow/invoke #(provider/envelope-page mail ["subject:nfe" "date:30d"] "2"))]
+              page (flow/invoke #(provider/envelope-page mail ["subject:nfe" "date:30d"] "2" :newest-first))]
              (match? {:envelopes [{:id "9"}] :next-page "3" :gaps []} page)
              (match? true (provider/page-support? mail))
              (match? ["envelope search --mailbox All Mail --sort newest-first --terms subject:nfe date:30d --query {\"query-terms\":[\"subject:nfe\",\"date:30d\"]} --page-token 2"]
@@ -64,7 +64,7 @@
               _ (flow/invoke #(fake-mail/stage-reply! dir "search-1" [{:id "1"}]))
               :let [mail (command-provider! dir ["envelope" "search" "--terms" "{query-terms}"
                                                  "--cursor" "{page-token}" "--page-token" "{page}"])]
-              page (flow/invoke #(provider/envelope-page mail [] nil))]
+              page (flow/invoke #(provider/envelope-page mail [] nil :newest-first))]
              (match? {:envelopes [{:id "1"}] :next-page nil} page)
              (match? ["envelope search --page-token 1"] (flow/invoke #(fake-mail/calls dir)))))
 
@@ -75,7 +75,7 @@
               _ (flow/invoke #(fake-mail/stage-reply! dir "search-2" []))
               :let [mail (command-provider! dir ["envelope" "search" "--terms" "{query-terms}"
                                                  "--page-token" "{page}"])]
-              _ (flow/invoke #(provider/envelope-page mail ["subject:{page}"] "2"))]
+              _ (flow/invoke #(provider/envelope-page mail ["subject:{page}"] "2" :newest-first))]
              (match? ["envelope search --terms subject:{page} --page-token 2"]
                      (flow/invoke #(fake-mail/calls dir)))))
 

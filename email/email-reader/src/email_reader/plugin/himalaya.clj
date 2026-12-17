@@ -20,11 +20,11 @@
 
 (defrecord HimalayaProvider [account mailbox cli]
   provider/MailProvider
-  (envelope-page [_ query-terms page-token]
+  (envelope-page [_ query-terms page-token sort]
     (payload/listing
      (himalaya-json! cli ["envelope" "search"]
                      (concat ["--account" account "--mailbox" mailbox
-                              "--page-size" (str (:page-size cli)) "--sort" "newest-first" "--json"]
+                              "--page-size" (str (:page-size cli)) "--sort" (name sort) "--json"]
                              (when page-token ["--page-token" page-token])
                              ["--"] query-terms)
                      #{0 partial-listing-exit})))

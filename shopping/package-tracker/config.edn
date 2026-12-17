@@ -4,4 +4,20 @@
                 "src/package_tracker/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/package-tracker/messages"
  :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
- :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"}
+ :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"
+ :mail {:reader-config "../../email/email-reader/config.edn"
+        :providers []
+        :lookback-days 45
+        :max-envelopes 50
+        :query-terms ["tracking"
+                      "rastreio"
+                      "rastreamento"
+                      "shipped"
+                      "shipping confirmation"
+                      "out for delivery"
+                      "estimated delivery"
+                      "order confirmed"
+                      "pedido confirmado"
+                      "pedido enviado"
+                      "saiu para entrega"
+                      "previsão de entrega"]}}

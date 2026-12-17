@@ -1,55 +1,147 @@
 (ns package-tracker.command-flow-test
-  (:require [package-tracker.plugin.cli :as cli]
+  (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [package-tracker.plugin.cli :as cli]
             [package-tracker.plugin.tracking-store :as store]
+            [package-tracker.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute PosixFilePermissions]))
 
-(defn- temporary-directory!
-  "Create an isolated integration workspace outside the skill tree."
+(defn- workspace-state!
+  "Flow state holding a fresh integration workspace outside the skill tree."
   []
-  (str (Files/createTempDirectory "package-tracker-integration" (make-array FileAttribute 0))))
+  {:workspace (workspace/workspace! "package-tracker-integration")})
 
-(defflow command-provider-scan-and-pulse-acknowledgement-flow
-  (flow/flow "a command provider completes a deduplicated tracking cycle"
-             (let [workspace (temporary-directory!)
-                   messages-directory (str workspace "/messages")
-                   state-file (str workspace "/tracking.edn")
-                   tempfile (str workspace "/tracking.edn.tmp")
-                   providers-file (str workspace "/providers.edn")
-                   config-file (str workspace "/config.edn")
-                   project-directory (System/getProperty "user.dir")
-                   locale-files [(str project-directory "/src/package_tracker/en_us.edn")
-                                 (str project-directory "/src/package_tracker/pt_br.edn")]
-                   settings {:schedule {:timezone "America/Sao_Paulo" :times ["03:00"]}
-                             :locale-files locale-files
-                             :messages-dir messages-directory
-                             :state-file state-file
-                             :tempfile tempfile}
-                   provider-config {:providers [{:id :command-test
-                                                 :type :command
-                                                 :mailbox "All Mail"
-                                                 :search-command ["bb" "-e"
-                                                                  (str "(println (slurp \"" project-directory
-                                                                       "/test/fixtures/command-search.json\"))")]
-                                                 :read-command ["bb" "-e"
-                                                                (str "(println (slurp \"" project-directory
-                                                                     "/test/fixtures/command-message.json\"))")
-                                                                "{message-id}"]}]}
-                   shipment-id "tracking:AB123456789CD"]
-               (spit providers-file (pr-str provider-config))
-               (spit config-file (pr-str settings))
-               (cli/main! {:command :fetch :config config-file :providers providers-file})
-               (cli/main! {:command :scan :config config-file :at "2026-12-12T12:00:00Z"})
-               (match? 1 (count (:pending (store/read-state! state-file))))
-               (match? 0 (count (.list (java.io.File. messages-directory))))
-               (cli/main! {:command :ack :config config-file :shipment-id shipment-id
-                          :pulse-id "pulse-integration-1" :comes-at "2026-12-15"
-                          :at "2026-12-12T12:01:00Z"})
-               (match? {:shipments {shipment-id {:last-pulse {:id "pulse-integration-1"}}}
-                        :pending {}}
-                       (store/read-state! state-file))
-               (cli/main! {:command :fetch :config config-file :providers providers-file})
-               (cli/main! {:command :scan :config config-file :at "2026-12-12T15:00:00Z"})
-               (match? {} (:pending (store/read-state! state-file))))))
+(defn- cleanup-workspace!
+  "Delete the flow's workspace."
+  [{:keys [workspace]}]
+  (workspace/delete-workspace! workspace))
+
+(defn- fixture-command
+  "A command printing one fixture file, ignoring the arguments the reader appends."
+  [fixture & arguments]
+  (into ["bb" "-e" (str "(println (slurp \"" (System/getProperty "user.dir") "/test/fixtures/" fixture "\"))")]
+        arguments))
+
+(def ^:private shop-provider
+  {:type :command
+   :mailbox "All Mail"
+   :timeout-ms 20000
+   :search-command (fixture-command "command-search.json" "{query-terms}" "{page}")
+   :read-command (fixture-command "command-message.json" "{message-id}")})
+
+(def ^:private failing-provider
+  {:type :command
+   :mailbox "All Mail"
+   :timeout-ms 20000
+   :search-command ["bb" "-e" "(System/exit 4)"]
+   :read-command ["bb" "-e" "(System/exit 4)"]})
+
+(defn- write-workspace!
+  "Write tracker and reader config for the workspace and answer the tracker config file."
+  [workspace reader-providers tracker-providers]
+  (let [project-directory (System/getProperty "user.dir")
+        reader-config (str workspace "/reader/config.edn")
+        config-file (str workspace "/config.edn")]
+    (io/make-parents reader-config)
+    (spit reader-config (pr-str {:providers reader-providers
+                                 :himalaya {:command "himalaya" :timeout-ms 10000 :page-size 50}
+                                 :staging-dir (str workspace "/staging")}))
+    (spit config-file (pr-str {:schedule {:timezone "America/Sao_Paulo" :times ["03:00"]}
+                               :locale-files [(str project-directory "/src/package_tracker/en_us.edn")
+                                              (str project-directory "/src/package_tracker/pt_br.edn")]
+                               :messages-dir (str workspace "/messages")
+                               :state-file (str workspace "/tracking.edn")
+                               :tempfile (str workspace "/tracking.edn.tmp")
+                               :mail {:reader-config reader-config
+                                      :providers tracker-providers
+                                      :lookback-days 45
+                                      :query-terms ["tracking" "pedido enviado"]
+                                      :max-envelopes 50}}))
+    config-file))
+
+(defn- fetch!
+  "Run the fetch command and answer its printed summary and raw output."
+  [options]
+  (let [out (java.io.StringWriter.)]
+    (binding [*out* out]
+      (cli/main! (assoc options :command :fetch)))
+    {:summary (edn/read-string (str out)) :printed (str out)}))
+
+(defn- written-messages
+  "The normalized mail files fetch wrote, decoded."
+  [workspace]
+  (mapv #(json/read-str (slurp %) :key-fn keyword)
+        (filter #(.isFile %) (file-seq (io/file workspace "messages")))))
+
+(defflow reader-mail-scan-and-pulse-acknowledgement-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "mail read through email-reader completes a deduplicated tracking cycle"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:shop shop-provider} [:shop])
+                    state-file (str workspace "/tracking.edn")
+                    shipment-id "tracking:AB123456789CD"]
+              _ (flow/invoke #(fetch! {:config config-file}))
+              _ (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T12:00:00Z"}))]
+             (match? 1 (flow/invoke #(count (:pending (store/read-state! state-file)))))
+             (match? 0 (flow/invoke #(count (.list (io/file workspace "messages")))))
+             (flow/invoke #(cli/main! {:command :ack :config config-file :shipment-id shipment-id
+                                       :pulse-id "pulse-integration-1" :comes-at "2026-12-15"
+                                       :at "2026-12-12T12:01:00Z"}))
+             (match? {:shipments {shipment-id {:last-pulse {:id "pulse-integration-1"}}}
+                      :pending {}}
+                     (flow/invoke #(store/read-state! state-file)))
+             (flow/invoke #(fetch! {:config config-file}))
+             (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T15:00:00Z"}))
+             (match? {} (flow/invoke #(:pending (store/read-state! state-file))))))
+
+(defflow fetch-writes-only-tracking-fields-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "fetch writes normalized mail and prints counts only"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:shop shop-provider} [:shop])]
+              {:keys [summary printed]} (flow/invoke #(fetch! {:config config-file}))]
+             (match? {:messages-written 1 :errors [] :coverage [] :awaiting-staging []} summary)
+             (match? false (str/includes? printed "Tracking number"))
+             (match? [{:provider "shop"
+                       :mailbox "All Mail"
+                       :message-id "rfc-command-1"
+                       :sent-at "2026-12-12T09:00:00Z"
+                       :from {:name "Bookstore" :email "orders@example.test"}
+                       :subject "Bookstore: Shipping Confirmation"
+                       :body "Your order shipped. Tracking number: AB123456789CD. Order Number: B-1001. Estimated delivery: December 15, 2026"}]
+                     (flow/invoke #(written-messages workspace)))))
+
+(defflow failing-provider-does-not-hide-others-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "a provider that fails is an error and the other providers still deliver mail"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:broken failing-provider :shop shop-provider}
+                                                  [:broken :shop :unconfigured])]
+              {:keys [summary]} (flow/invoke #(fetch! {:config config-file}))]
+             (match? {:messages-written 1
+                      :errors [{:provider :broken :gap :search-failed :error "Mail command failed"}
+                               {:provider :unconfigured :gap :search-failed
+                                :error "Mail provider is not configured"}]}
+                     summary)))
+
+(defflow mcp-provider-waits-for-staged-mail-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "an MCP provider is listed for staging, then read from its private staged file"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:assistant {:type :mcp :mailbox "All Mail"}} [:assistant])
+                    staged (str workspace "/assistant.staged.json")]
+              first-run (flow/invoke #(fetch! {:config config-file}))
+              _ (flow/invoke #(do (spit staged (json/write-str
+                                                {:pages [(json/read-str (slurp "test/fixtures/command-search.json"))]
+                                                 :reads [(json/read-str (slurp "test/fixtures/command-message.json"))]}))
+                                  (Files/setPosixFilePermissions (.toPath (io/file staged))
+                                                                 (PosixFilePermissions/fromString "rw-------"))))
+              staged-run (flow/invoke #(fetch! {:config config-file :provider :assistant :staged-file staged}))]
+             (match? {:messages-written 0 :errors [] :awaiting-staging [:assistant]} (:summary first-run))
+             (match? {:messages-written 1 :errors [] :awaiting-staging []} (:summary staged-run))
+             (match? false (flow/invoke #(.exists (io/file staged))))))

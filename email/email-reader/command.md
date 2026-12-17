@@ -12,7 +12,7 @@ Options:
 
 - `:provider`: a provider ID from the merged config (required).
 - `:query-terms`: himalaya query terms, passed after `--` (default none).
-- `:sort`: `:newest-first` (default) or `:oldest-first`.
+- `:sort`: `:newest-first` (default) or `:oldest-first`. A staged `:mcp` provider ignores it and keeps the staged page order, so stage the pages in the order you need (see [references/mcp-staging.md](references/mcp-staging.md)).
 - `:max-envelopes` (default 500) and `:max-pages` (default 100).
 - `:page-token` and `:after-envelope-id`: copy them from the `:resume` of a capped run, unchanged, as EDN strings quoted for the shell: `:page-token '"2"' :after-envelope-id '"4242"'`. Unquoted, `"2"` reaches the CLI as the number 2. Omit an option whose value is nil. An `:mcp` provider needs a new staged file for the resumed run (see [references/mcp-staging.md](references/mcp-staging.md)).
 - `:after-message-id`: resume after the envelope whose RFC Message-ID matches, checked on the first page read (use with `:page-token`). Unlike `:after-envelope-id`, it never matches a provider ID, so it survives mailbox renumbering. Quote it as EDN for the shell: `:after-message-id '"<id@example.invalid>"'`.

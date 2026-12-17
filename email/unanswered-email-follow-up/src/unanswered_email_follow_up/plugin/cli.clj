@@ -320,14 +320,22 @@
                                                  (backfill-search options provider-config cursor)
                                                  (:own-addresses provider-config))
             capped? (some #(cap-gaps (:gap %)) (:errors collected))
-            unexpected-errors (vec (remove #(cap-gaps (:gap %)) (:errors collected)))
+            anchor-gap? #(= :resume-anchor-missing (:gap %))
+            empty-end? (and (present (:next-page cursor))
+                            (:history-exhausted? collected)
+                            (empty? (:messages collected))
+                            (every? anchor-gap? (:errors collected)))
+            empty-end-restart (when empty-end? (backfill/restart-after-empty-end cursor))
+            unexpected-errors (vec (remove #(or (cap-gaps (:gap %)) (and empty-end? (anchor-gap? %)))
+                                           (:errors collected)))
             anchor-present? (some rfc-anchorable? (:messages collected))
             token-rejected? (and (present (:next-page cursor))
                                  (some :page-token-rejected? unexpected-errors))
-            anchor-lost? (some #(= :resume-anchor-missing (:gap %)) unexpected-errors)
+            anchor-lost? (some anchor-gap? unexpected-errors)
             blank-page-token? (and (contains? cursor :next-page)
                                    (nil? (present (:next-page cursor))))
             cursor-for-advance (cond
+                                 empty-end-restart empty-end-restart
                                  (or token-rejected? anchor-lost?) (backfill/initial-cursor)
                                  blank-page-token? (dissoc cursor :next-page :page-complete?)
                                  :else cursor)
@@ -335,6 +343,9 @@
                                     (empty? (:messages collected))
                                     (present (get-in collected [:resume :page-token])))
             coverage-errors (cond-> unexpected-errors
+                              empty-end-restart
+                              (conj {:provider provider-id
+                                     :error "Backfill page token past the end; restarting at page one once"})
                               token-rejected?
                               (conj {:provider provider-id
                                      :error "Provider page token failed; falling back to page one"})

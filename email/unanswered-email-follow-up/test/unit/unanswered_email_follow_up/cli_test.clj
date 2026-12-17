@@ -1778,3 +1778,97 @@
            (mapv :envelope-id (store/read-messages! (str workspace "/messages/synthetic-collection")))))
     (is (= "<a@example.invalid>"
            (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))))
+
+(def ^:private empty-end-note
+  "The coverage note of a backfill restarted because its stored page token found no mail."
+  "Backfill page token past the end; restarting at page one once")
+
+(defn- empty-end-mailbox!
+  "A backfill workspace whose scripted mailbox serves the given pages; answer its paths."
+  [prefix pages chunk-size]
+  (let [workspace (fixture/workspace! prefix)
+        config-file (str workspace "/config.edn")
+        provider-config {:own-addresses ["owner@example.invalid"]
+                         :providers [(scripted-mailbox workspace :archive pages)]}]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file (str workspace "/follow-ups.edn")
+                               :backfill-file (str workspace "/backfill.edn")
+                               :backfill-chunk-size chunk-size}))
+    (fixture/configure-mail! config-file provider-config)
+    {:workspace workspace :config-file config-file :provider-config provider-config
+     :state-file (str workspace "/follow-ups.edn") :backfill-file (str workspace "/backfill.edn")}))
+
+(defn- backfill-run!
+  "Run one backfill chunk and answer the archive cursor and the coverage error texts."
+  [{:keys [config-file state-file backfill-file]}]
+  (cli/main! {:command :backfill :config config-file})
+  {:cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])
+   :errors (mapv :error (get-in (store/read-state! state-file) [:coverage :errors]))})
+
+(defn- staged-envelope-ids
+  "The envelope IDs staged in the backfill collection, in staging order."
+  [{:keys [workspace backfill-file]}]
+  (mapv :envelope-id (store/read-messages! (str workspace "/messages/"
+                                                (:collection-id (store/read-state! backfill-file))))))
+
+(deftest past-the-end-token-restarts-backfill-and-finds-shifted-mail-test
+  (let [{:keys [backfill-file provider-config] :as mailbox}
+        (empty-end-mailbox! "follow-up-empty-end-shift-test"
+                            {"1" {:envelopes (envelopes "one" "two") :nextPage "2"}
+                             "2" {:envelopes (envelopes "three" "shifted")}
+                             "3" {:envelopes []}}
+                            200)]
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {[:archive "All Mail"]
+                                                (assoc (backfill/initial-cursor) :processed-count 4
+                                                       :last-message-id "<four@example.invalid>"
+                                                       :next-page "3" :page-complete? true)}})
+    (is (= {:cursor (assoc (backfill/initial-cursor) :restarted-after-empty-end? true)
+            :errors [empty-end-note]}
+           (backfill-run! mailbox)))
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= {:complete? true :processed-count 4 :last-message-id "<shifted@example.invalid>"}
+             (select-keys cursor [:complete? :processed-count :last-message-id :restarted-after-empty-end?])))
+      (is (= [] errors)))
+    (is (= ["one" "two" "three" "shifted"] (staged-envelope-ids mailbox)))))
+
+(deftest chunk-ending-on-the-last-full-page-completes-after-one-extra-pass-test
+  (let [mailbox (empty-end-mailbox! "follow-up-empty-end-boundary-test"
+                                    {"1" {:envelopes (envelopes "one" "two") :nextPage "2"}
+                                     "2" {:envelopes []}}
+                                    2)
+        runs (vec (repeatedly 6 #(backfill-run! mailbox)))]
+    (is (= [{:next-page "2" :restarted? false :complete? false}
+            {:next-page nil :restarted? true :complete? false}
+            {:next-page "2" :restarted? true :complete? false}
+            {:next-page nil :restarted? false :complete? true}
+            {:next-page nil :restarted? false :complete? true}
+            {:next-page nil :restarted? false :complete? true}]
+           (mapv (fn [{:keys [cursor]}]
+                   {:next-page (:next-page cursor)
+                    :restarted? (true? (:restarted-after-empty-end? cursor))
+                    :complete? (:complete? cursor)})
+                 runs)))
+    (is (= 1 (count (filter #(some #{empty-end-note} (:errors %)) runs))))
+    (is (= [] (:errors (peek runs))))
+    (is (= ["one" "two"] (staged-envelope-ids mailbox)))))
+
+(deftest empty-page-after-an-in-page-anchor-restarts-once-like-a-past-the-end-token-test
+  (let [{:keys [backfill-file provider-config] :as mailbox}
+        (empty-end-mailbox! "follow-up-empty-end-anchor-test" {"2" {:envelopes []}} 200)
+        save-cursor! (fn [cursor]
+                       (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                                         :fingerprint (cli/provider-fingerprint provider-config)
+                                                         :cursors {[:archive "All Mail"] cursor}}))
+        resumed (assoc (backfill/initial-cursor) :processed-count 2
+                       :last-message-id "<two@example.invalid>" :next-page "2" :page-complete? false)]
+    (save-cursor! resumed)
+    (is (= {:cursor (assoc (backfill/initial-cursor) :restarted-after-empty-end? true)
+            :errors [empty-end-note]}
+           (backfill-run! mailbox)))
+    (save-cursor! (assoc resumed :restarted-after-empty-end? true))
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= {:complete? true :processed-count 2 :last-message-id "<two@example.invalid>"}
+             (select-keys cursor [:complete? :processed-count :last-message-id :restarted-after-empty-end?])))
+      (is (= [] errors)))))

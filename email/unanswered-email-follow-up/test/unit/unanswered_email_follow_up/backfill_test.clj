@@ -238,3 +238,23 @@
     (is (= (assoc cursor :incremental-updated-at "2026-12-12T01:00:00Z"
                   :incremental-continuation-envelope-id "one" :page-complete? false)
            capped))))
+
+(deftest empty-end-restarts-a-backfill-only-once-test
+  (let [resumed (assoc (backfill/initial-cursor) :processed-count 4
+                       :last-message-id "<four@example.invalid>" :next-page "3" :page-complete? true)
+        restarted (backfill/restart-after-empty-end resumed)]
+    (is (= (assoc (backfill/initial-cursor) :restarted-after-empty-end? true) restarted))
+    (is (nil? (backfill/restart-after-empty-end (assoc restarted :next-page "3" :page-complete? true))))))
+
+(deftest completed-backfill-forgets-its-empty-end-restart-test
+  (let [restarted (backfill/restart-after-empty-end (backfill/initial-cursor))
+        chunk [{:message-id "<one@example.invalid>" :sent-at "2020-01-01T00:00:00Z"}]]
+    (is (true? (:restarted-after-empty-end?
+                (backfill/advance-cursor restarted chunk {:history-exhausted? false :errors []
+                                                          :next-page "2" :page-complete? true
+                                                          :updated-at "2026-12-15T23:00:00Z"}))))
+    (is (= {:phase :incremental :complete? true :processed-count 1
+            :last-message-id "<one@example.invalid>" :last-sent-at "2020-01-01T00:00:00Z"
+            :updated-at "2026-12-15T23:00:00Z"}
+           (backfill/advance-cursor restarted chunk {:history-exhausted? true :errors []
+                                                     :updated-at "2026-12-15T23:00:00Z"})))))

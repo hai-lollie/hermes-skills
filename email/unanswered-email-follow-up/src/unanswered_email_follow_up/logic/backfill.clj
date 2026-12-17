@@ -41,7 +41,14 @@
         (and resume-page (not history-exhausted?)) (assoc :next-page resume-page
                                                           :page-complete? (true? page-complete?))
         (or history-exhausted? (nil? resume-page)) (dissoc :next-page :page-complete?)
-        history-exhausted? (assoc :phase :incremental :complete? true)))))
+        history-exhausted? (-> (assoc :phase :incremental :complete? true)
+                               (dissoc :restarted-after-empty-end?))))))
+
+(defn restart-after-empty-end
+  "Restart a backfill at page one once; nil when it already restarted for an empty end."
+  [cursor]
+  (when-not (:restarted-after-empty-end? cursor)
+    (assoc (initial-cursor) :restarted-after-empty-end? true)))
 
 (defn restart-incremental-pass
   "Forget a lost page continuation so the next pass starts at page one."

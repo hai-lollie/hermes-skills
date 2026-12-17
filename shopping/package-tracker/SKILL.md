@@ -66,7 +66,7 @@ When a shipment is known only by a payment sender such as PayPal:
 
 ## Reconcile a confirmed delivery
 
-When delivery is confirmed, record the shipment status. If Conduit Pulse is available, load [references/pulse.md](references/pulse.md) for its conditional reconciliation procedure. Without Conduit, do not attempt Pulse reads, closures or acknowledgements.
+When delivery is confirmed, record it with the `:confirm-delivery` command in [command.md](command.md), using the exact tracking-code shipment key or, when no tracking code exists, the exact merchant-and-order key. If Conduit Pulse is available, load [references/pulse.md](references/pulse.md) for its conditional reconciliation procedure. Without Conduit, do not attempt Pulse reads, closures or acknowledgements.
 
 ## Configuration
 

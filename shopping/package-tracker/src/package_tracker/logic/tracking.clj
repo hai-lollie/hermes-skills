@@ -44,12 +44,16 @@
     epoch))
 
 (defn- latest-parcel
-  "Merge parcel evidence while preserving values from the newest mail."
+  "Merge parcel evidence without overriding a user-confirmed delivery."
   [existing incoming]
   (let [[earlier later] (if (pos? (compare (sent-at-instant existing) (sent-at-instant incoming)))
                           [incoming existing]
-                          [existing incoming])]
-    (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) earlier later)))
+                          [existing incoming])
+        merged (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) earlier later)]
+    (if (and (= :delivered (:status existing))
+             (= :user-confirmed (:status-source existing)))
+      (assoc merged :status :delivered :estimated-delivery nil)
+      merged)))
 
 (def ^:private pulse-product-name-limit 80)
 
@@ -135,6 +139,24 @@
               tracking-state))
           (assoc (or state {}) :version 1)
           messages))
+
+(defn confirm-delivery
+  "Record a user-confirmed delivery and suppress its obsolete reminder."
+  [state parcel-id confirmed-at]
+  (let [existing (get-in state [:shipments parcel-id])]
+    (when-not existing
+      (throw (ex-info "No shipment matches the supplied ID" {:shipment-id parcel-id})))
+    (let [confirmed (assoc (:shipment existing)
+                           :status :delivered
+                           :estimated-delivery nil
+                           :status-source :user-confirmed
+                           :status-confirmed-at confirmed-at)
+          fingerprint (select-keys confirmed shipment-fields)]
+      (-> state
+          (assoc-in [:shipments parcel-id :shipment] confirmed)
+          (assoc-in [:shipments parcel-id :fingerprint] fingerprint)
+          (assoc-in [:shipments parcel-id :last-notified-fingerprint] fingerprint)
+          (update :pending dissoc parcel-id)))))
 
 (defn acknowledge-pulse
   "Mark a pending shipment fingerprint as accepted by Pulse."

@@ -99,6 +99,47 @@
              (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T15:00:00Z"}))
              (match? {} (flow/invoke #(:pending (store/read-state! state-file))))))
 
+(defflow confirm-delivery-survives-a-rescan-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "a user-confirmed delivery clears its reminder and stays delivered when old mail is scanned again"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:shop shop-provider} [:shop])
+                    state-file (str workspace "/tracking.edn")
+                    shipment-id "tracking:AB123456789CD"]
+              _ (flow/invoke #(fetch! {:config config-file}))
+              _ (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T12:00:00Z"}))
+              printed (flow/invoke #(with-out-str
+                                      (cli/main! {:command :confirm-delivery :config config-file
+                                                  :shipment-id shipment-id :at "2026-12-13T09:00:00Z"})))]
+             (match? {:confirmed shipment-id :status :delivered :pending 0} (edn/read-string printed))
+             (match? {:shipments {shipment-id {:shipment {:status :delivered
+                                                          :status-source :user-confirmed
+                                                          :status-confirmed-at "2026-12-13T09:00:00Z"}}}
+                      :pending {}}
+                     (flow/invoke #(store/read-state! state-file)))
+             (flow/invoke #(fetch! {:config config-file}))
+             (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-13T10:00:00Z"}))
+             (match? {:shipments {shipment-id {:shipment {:status :delivered :status-source :user-confirmed}}}
+                      :pending {}}
+                     (flow/invoke #(store/read-state! state-file)))))
+
+(defflow confirm-delivery-refuses-an-unknown-shipment-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "confirming a shipment that is not tracked fails and leaves state untouched"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:shop shop-provider} [:shop])
+                    state-file (str workspace "/tracking.edn")]
+              _ (flow/invoke #(fetch! {:config config-file}))
+              _ (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T12:00:00Z"}))
+              before (flow/invoke #(store/read-state! state-file))
+              failure (flow/invoke #(try
+                                      (with-out-str (cli/main! {:command :confirm-delivery :config config-file
+                                                                :shipment-id "tracking:XX000000000XX"}))
+                                      nil
+                                      (catch clojure.lang.ExceptionInfo failure (ex-message failure))))]
+             (match? "No shipment matches the supplied ID" failure)
+             (match? before (flow/invoke #(store/read-state! state-file)))))
+
 (defflow fetch-writes-only-tracking-fields-flow
   {:init workspace-state! :cleanup cleanup-workspace!}
   (flow/flow "fetch writes normalized mail and prints counts only"

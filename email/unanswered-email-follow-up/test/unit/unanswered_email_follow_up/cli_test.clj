@@ -1,119 +1,114 @@
 (ns unanswered-email-follow-up.cli-test
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is use-fixtures]]
             [unanswered-email-follow-up.logic.backfill :as backfill]
+            [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.cli :as cli]
-            [unanswered-email-follow-up.plugin.follow-up-store :as store])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [unanswered-email-follow-up.plugin.follow-up-store :as store]))
+
+(use-fixtures :each fixture/delete-workspaces)
 
 (deftest empty-own-addresses-fails-closed-before-fetch-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-cli-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-cli-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         settings {:locale-files []
                   :messages-dir (str workspace "/messages")
                   :state-file (str workspace "/follow-ups.edn")}]
     (spit config-file (pr-str settings))
-    (spit providers-file (pr-str {:own-addresses [] :providers []}))
+    (fixture/configure-mail! config-file {:own-addresses [] :providers []})
     (is (thrown? clojure.lang.ExceptionInfo
-                 (cli/main! {:command :fetch :config config-file :providers providers-file})))))
+                 (cli/main! {:command :fetch :config config-file})))))
 
 (deftest whitespace-own-addresses-fail-closed-before-fetch-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-cli-blank-owner-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-cli-blank-owner-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         settings {:locale-files []
                   :messages-dir (str workspace "/messages")
                   :state-file (str workspace "/follow-ups.edn")}]
     (spit config-file (pr-str settings))
-    (spit providers-file (pr-str {:own-addresses ["   "] :providers []}))
+    (fixture/configure-mail! config-file {:own-addresses ["   "] :providers []})
     (is (thrown? clojure.lang.ExceptionInfo
-                 (cli/main! {:command :fetch :config config-file :providers providers-file})))))
+                 (cli/main! {:command :fetch :config config-file})))))
 
 (deftest empty-providers-fail-fetch-and-scan-without-clearing-reports-test
   (doseq [command [:fetch :scan]]
-    (let [workspace (str (Files/createTempDirectory "follow-up-empty-providers-test" (make-array FileAttribute 0)))
+    (let [workspace (fixture/workspace! "follow-up-empty-providers-test")
           config-file (str workspace "/config.edn")
-          providers-file (str workspace "/providers.edn")
           state-file (str workspace "/follow-ups.edn")
           previous-state {:pending {:follow-up {:report-id "prior-report" :candidates [{:thread-id "prior"}]}}}]
       (spit config-file (pr-str {:locale-files []
                                  :messages-dir (str workspace "/messages")
                                  :state-file state-file
                                  :backfill-file (str workspace "/backfill.edn")}))
-      (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"] :providers []}))
+      (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"] :providers []})
       (store/save-state! state-file previous-state)
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"at least one provider"
-                            (cli/main! {:command command :config config-file :providers providers-file}))
+                            (cli/main! {:command command :config config-file}))
           (str command))
       (is (= previous-state (store/read-state! state-file)) (str command)))))
 
 (deftest unknown-provider-types-fail-fetch-and-scan-explicitly-test
   (doseq [command [:fetch :scan]]
-    (let [workspace (str (Files/createTempDirectory "follow-up-unknown-provider-test" (make-array FileAttribute 0)))
+    (let [workspace (fixture/workspace! "follow-up-unknown-provider-test")
           config-file (str workspace "/config.edn")
-          providers-file (str workspace "/providers.edn")
           state-file (str workspace "/follow-ups.edn")
           previous-state {:pending {:follow-up {:report-id "prior-report" :candidates [{:thread-id "prior"}]}}}]
       (spit config-file (pr-str {:locale-files []
                                  :messages-dir (str workspace "/messages")
                                  :state-file state-file
                                  :backfill-file (str workspace "/backfill.edn")}))
-      (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
-                                    :providers [{:id :mystery :type :smtp :mailbox "All Mail"}]}))
+      (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                    :providers [{:id :mystery :type :smtp :mailbox "All Mail"}]})
       (store/save-state! state-file previous-state)
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown provider type"
-                            (cli/main! {:command command :config config-file :providers providers-file}))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Unknown mail provider type"
+                            (cli/main! {:command command :config config-file}))
           (str command))
       (is (= previous-state (store/read-state! state-file)) (str command)))))
 
 (deftest mcp-staging-rejects-command-provider-descriptors-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-stage-type-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-stage-type-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
-        messages-file (str workspace "/messages.json")]
+        staged-file (str workspace "/staged.json")]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e" "(println \"[]\")"]
-                                               :read-command ["bb" "-e" "(println \"null\")"]}]}))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
-    (spit messages-file "[]")
+                                               :read-command ["bb" "-e" "(println \"null\")"]}]})
+    (cli/main! {:command :fetch :config config-file})
+    (fixture/staged-file! staged-file {:pages [{:envelopes []}] :reads []})
     (is (thrown-with-msg?
          clojure.lang.ExceptionInfo #"MCP staging requires :type :mcp"
-         (cli/main! {:command :stage :config config-file :providers providers-file
+         (cli/main! {:command :stage :config config-file
                      :provider-id :command-test
                      :collection-id (get-in (store/read-state! state-file) [:coverage :collection-id])
-                     :messages-file messages-file})))))
+                     :staged-file staged-file})))
+    (is (false? (.exists (java.io.File. staged-file))))))
 
 (deftest duplicate-provider-ids-fail-fetch-and-scan-test
   (doseq [command [:fetch :scan]]
-    (let [workspace (str (Files/createTempDirectory "follow-up-duplicate-provider-test" (make-array FileAttribute 0)))
+    (let [workspace (fixture/workspace! "follow-up-duplicate-provider-test")
           config-file (str workspace "/config.edn")
-          providers-file (str workspace "/providers.edn")
           state-file (str workspace "/follow-ups.edn")
           previous-state {:pending {:follow-up {:report-id "prior-report" :candidates []}}}]
       (spit config-file (pr-str {:locale-files []
                                  :messages-dir (str workspace "/messages")
                                  :state-file state-file}))
-      (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+      (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                     :providers [{:id :same :type :mcp :mailbox "One"}
-                                                {:id :same :type :mcp :mailbox "Two"}]}))
+                                                {:id :same :type :mcp :mailbox "Two"}]})
       (store/save-state! state-file previous-state)
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Duplicate provider ID"
-                            (cli/main! {:command command :config config-file :providers providers-file}))
+                            (cli/main! {:command command :config config-file}))
           (str command))
       (is (= previous-state (store/read-state! state-file)) (str command)))))
 
 (deftest mcp-provider-requires-explicit-coverage-acknowledgement-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mcp-coverage-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mcp-coverage-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         settings {:locale-files []
                   :messages-dir (str workspace "/messages")
@@ -121,8 +116,8 @@
         provider-config {:own-addresses ["owner@example.com"]
                          :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]}]
     (spit config-file (pr-str settings))
-    (spit providers-file (pr-str provider-config))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (fixture/configure-mail! config-file provider-config)
+    (cli/main! {:command :fetch :config config-file})
     (is (false? (:complete? (:coverage (store/read-state! state-file)))))
     (is (= [:gmail] (:pending-providers (:coverage (store/read-state! state-file)))))
     (cli/main! {:command :record-coverage :config config-file :provider-id :gmail
@@ -130,7 +125,7 @@
                 :errors []})
     (is (true? (:complete? (:coverage (store/read-state! state-file)))))
     (is (empty? (:pending-providers (:coverage (store/read-state! state-file)))))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (cli/main! {:command :record-coverage :config config-file :provider-id :gmail
                 :collection-id (:collection-id (:coverage (store/read-state! state-file)))
                 :errors [{:error "page cap for recipient@example.com"}]})
@@ -140,46 +135,44 @@
       (is (not (re-find #"recipient@example.com" (pr-str coverage)))))))
 
 (deftest record-coverage-preserves-fingerprint-for-later-scan-guard-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-coverage-fingerprint-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-coverage-fingerprint-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         write-provider! (fn [provider-id]
-                          (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
-                                                        :providers [{:id provider-id :type :mcp :mailbox "All Mail"}]})))]
+                          (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                                        :providers [{:id provider-id :type :mcp :mailbox "All Mail"}]}))]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file (str workspace "/backfill.edn")}))
     (write-provider! :gmail)
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [coverage (:coverage (store/read-state! state-file))
           fingerprint-before (:provider-fingerprint coverage)]
       (is (string? fingerprint-before))
-      (cli/main! {:command :record-coverage :config config-file :providers providers-file
+      (cli/main! {:command :record-coverage :config config-file
                   :provider-id :gmail :collection-id (:collection-id coverage) :errors []})
       (is (= fingerprint-before
              (:provider-fingerprint (:coverage (store/read-state! state-file))))))
     (let [scan-output (read-string (with-out-str
-                                     (cli/main! {:command :scan :config config-file :providers providers-file})))]
+                                     (cli/main! {:command :scan :config config-file})))]
       (is (true? (:fresh-collection scan-output))))
     (write-provider! :proton)
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Provider configuration changed"
-                          (cli/main! {:command :scan :config config-file :providers providers-file})))))
+                          (cli/main! {:command :scan :config config-file})))))
 
 (deftest stale-collection-coverage-is-rejected-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-generation-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-generation-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         settings {:locale-files [] :messages-dir (str workspace "/messages") :state-file state-file}
         provider-config {:own-addresses ["owner@example.com"]
                          :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]}]
     (spit config-file (pr-str settings))
-    (spit providers-file (pr-str provider-config))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (fixture/configure-mail! config-file provider-config)
+    (cli/main! {:command :fetch :config config-file})
     (let [first-id (:collection-id (:coverage (store/read-state! state-file)))]
-      (cli/main! {:command :fetch :config config-file :providers providers-file})
+      (cli/main! {:command :fetch :config config-file})
       (let [current-id (:collection-id (:coverage (store/read-state! state-file)))]
         (is (string? current-id))
         (is (not= first-id current-id))
@@ -191,9 +184,8 @@
         (is (true? (:complete? (:coverage (store/read-state! state-file)))))))))
 
 (deftest mcp-only-providers-retain-legacy-fetch-and-reject-explicit-backfill-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mcp-backfill-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mcp-backfill-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         settings {:locale-files []
@@ -201,44 +193,42 @@
                   :state-file state-file
                   :backfill-file backfill-file}]
     (spit config-file (pr-str settings))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
-                                  :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]}))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                  :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]})
+    (cli/main! {:command :fetch :config config-file})
     (is (= [:gmail] (:pending-providers (:coverage (store/read-state! state-file)))))
     (is (false? (:complete? (:coverage (store/read-state! state-file)))))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"command providers"
-                          (cli/main! {:command :backfill :config config-file :providers providers-file})))))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"page-capable providers"
+                          (cli/main! {:command :backfill :config config-file})))))
 
 (deftest mixed-providers-reject-backfill-and-use-legacy-fetch-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mixed-provider-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mixed-provider-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e" "(println \"[]\")"]
                                                :read-command ["bb" "-e" "(println \"null\")"]}
-                                              {:id :gmail :type :mcp :mailbox "All Mail"}]}))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"mixed command and MCP"
-                          (cli/main! {:command :backfill :config config-file :providers providers-file})))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+                                              {:id :gmail :type :mcp :mailbox "All Mail"}]})
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"page-capable providers"
+                          (cli/main! {:command :backfill :config config-file})))
+    (cli/main! {:command :fetch :config config-file})
     (let [coverage (:coverage (store/read-state! state-file))]
       (is (= [:gmail] (:pending-providers coverage)))
       (is (false? (:complete? coverage)))
       (is (not (.exists (java.io.File. backfill-file))))
-      (cli/main! {:command :record-coverage :config config-file :providers providers-file
+      (cli/main! {:command :record-coverage :config config-file
                   :provider-id :gmail :collection-id (:collection-id coverage) :errors []})
       (is (true? (:complete? (:coverage (store/read-state! state-file))))))))
 
 (deftest mixed-disposable-fetch-does-not-use-incremental-cursor-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mixed-cursor-isolation-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mixed-cursor-isolation-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         page-file (str workspace "/page")
         provider-config {:own-addresses ["owner@example.invalid"]
@@ -253,7 +243,7 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
@@ -262,13 +252,13 @@
                                          :complete? true :phase :incremental
                                          :incremental-last-message-id "<anchor@example.invalid>"
                                          :next-page "saved-page" :page-complete? true)}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (= "1" (slurp page-file)))
     (is (not-any? #(str/includes? (:error %) "Incremental cursor not found")
                   (get-in (store/read-state! (str workspace "/follow-ups.edn")) [:coverage :errors])))))
 
 (deftest backfill-status-uses-opaque-stable-cursor-ids-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-status-privacy-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-status-privacy-test")
         config-file (str workspace "/config.edn")
         backfill-file (str workspace "/backfill.edn")
         provider-id "owner@example.invalid"
@@ -294,35 +284,33 @@
       (is (not (str/includes? first-output mailbox))))))
 
 (deftest new-command-mailbox-requires-its-own-backfill-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-new-backfill-provider-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-new-backfill-provider-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         collection-id "synthetic-collection"
         descriptor (fn [provider-id mailbox]
                      {:id provider-id :type :command :mailbox mailbox
-                      :search-command ["bb" "-e" "(println \"[]\")"]
+                      :search-command ["bb" "-e" "(println \"[]\")" "{page}"]
                       :read-command ["bb" "-e" "(println \"null\")"]})]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [(descriptor :existing "All Mail")
-                                              (descriptor :new-provider "Archive")]}))
+                                              (descriptor :new-provider "Archive")]})
     (store/save-state! backfill-file
                        {:collection-id collection-id
-                        :fingerprint (cli/provider-fingerprint (read-string (slurp providers-file)))
+                        :fingerprint (cli/provider-fingerprint (fixture/mail-identity config-file))
                         :cursors {[:existing "All Mail"]
                                   (assoc (backfill/initial-cursor) :complete? true :phase :incremental)}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (true? (get-in (store/read-state! backfill-file)
                        [:cursors [:new-provider "Archive"] :complete?])))))
 
 (deftest stale-removed-provider-cursor-does-not-force-transient-cleanup-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-stale-cursor-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-stale-cursor-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         collection-id "synthetic-collection"
@@ -331,13 +319,13 @@
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :current :type :command :mailbox "All Mail"
-                                               :search-command ["bb" "-e" "(println \"[]\")"]
-                                               :read-command ["bb" "-e" "(println \"null\")"]}]}))
+                                               :search-command ["bb" "-e" "(println \"[]\")" "{page}"]
+                                               :read-command ["bb" "-e" "(println \"null\")"]}]})
     (store/save-state! backfill-file
                        {:collection-id collection-id
-                        :fingerprint (cli/provider-fingerprint (read-string (slurp providers-file)))
+                        :fingerprint (cli/provider-fingerprint (fixture/mail-identity config-file))
                         :cursors {[:current "All Mail"]
                                   (assoc (backfill/initial-cursor) :complete? true :phase :incremental)
                                   [:removed "Old Mailbox"]
@@ -348,29 +336,28 @@
     (store/save-state! state-file
                        {:coverage {:complete? true :errors [] :pending-providers []
                                    :collection-id collection-id :consumed? false}})
-    (cli/main! {:command :scan :config config-file :providers providers-file})
+    (cli/main! {:command :scan :config config-file})
     (is (false? (get-in (store/read-state! state-file) [:coverage :consumed?])))
     (is (= 1 (count (store/read-messages! collection-directory))))))
 
 (deftest missing-cursor-fingerprint-starts-a-new-isolated-lifecycle-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-missing-fingerprint-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-missing-fingerprint-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:current "All Mail"]]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :current :type :command :mailbox "All Mail"
-                                               :search-command ["bb" "-e" "(println \"[]\")"]
-                                               :read-command ["bb" "-e" "(println \"null\")"]}]}))
+                                               :search-command ["bb" "-e" "(println \"[]\")" "{page}"]
+                                               :read-command ["bb" "-e" "(println \"null\")"]}]})
     (store/save-state! backfill-file
                        {:collection-id "legacy-collection"
                         :cursors {cursor-key (assoc (backfill/initial-cursor)
                                                     :complete? true :phase :incremental)}})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (let [state (store/read-state! backfill-file)]
       (is (string? (:fingerprint state)))
       (is (not= "legacy-collection" (:collection-id state)))
@@ -390,25 +377,24 @@
            {:initial-descriptors [{:id :current :mailbox "Current"}]
             :changed-descriptors [{:id :current :mailbox "Current"}]
             :initial-terms ["-is:draft"] :changed-terms []}]]
-    (let [workspace (str (Files/createTempDirectory "follow-up-fingerprint-test" (make-array FileAttribute 0)))
+    (let [workspace (fixture/workspace! "follow-up-fingerprint-test")
           config-file (str workspace "/config.edn")
-          providers-file (str workspace "/providers.edn")
           backfill-file (str workspace "/backfill.edn")
           state-file (str workspace "/follow-ups.edn")
           descriptor (fn [{:keys [id mailbox]}]
                        {:id id :type :command :mailbox mailbox
-                        :search-command ["bb" "-e" "(println \"[]\")"]
+                        :search-command ["bb" "-e" "(println \"[]\")" "{page}"]
                         :read-command ["bb" "-e" "(println \"null\")"]})
           write-providers! (fn [descriptors query-terms]
-                             (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+                             (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                                            :query-terms query-terms
-                                                           :providers (mapv descriptor descriptors)})))]
+                                                           :providers (mapv descriptor descriptors)}))]
       (spit config-file (pr-str {:locale-files []
                                  :messages-dir (str workspace "/messages")
                                  :state-file state-file
                                  :backfill-file backfill-file}))
       (write-providers! initial-descriptors initial-terms)
-      (cli/main! {:command :backfill :config config-file :providers providers-file})
+      (cli/main! {:command :backfill :config config-file})
       (let [old-state (store/read-state! backfill-file)
             old-collection-id (:collection-id old-state)
             old-directory (str workspace "/messages/" old-collection-id)]
@@ -416,67 +402,65 @@
                                [{:provider :old :mailbox "Old" :envelope-id "old"
                                  :message-id "<same@example.invalid>" :sent-at "2026-12-01T00:00:00Z"}])
         (write-providers! changed-descriptors changed-terms)
-        (cli/main! {:command :fetch :config config-file :providers providers-file})
+        (cli/main! {:command :fetch :config config-file})
         (let [new-state (store/read-state! backfill-file)
               new-directory (str workspace "/messages/" (:collection-id new-state))]
           (is (not= old-collection-id (:collection-id new-state)))
           (is (not= (:fingerprint old-state) (:fingerprint new-state)))
           (is (= (set (map (juxt :id :mailbox) changed-descriptors))
                  (set (keys (:cursors new-state)))))
-          (cli/main! {:command :scan :config config-file :providers providers-file})
+          (cli/main! {:command :scan :config config-file})
           (is (empty? (store/read-messages! new-directory)))
           (is (= 1 (count (store/read-messages! old-directory)))))))))
 
 (deftest normalized-own-address-changes-control-fingerprint-lifecycle-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-owner-fingerprint-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-owner-fingerprint-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         write-providers! (fn [own-addresses]
-                           (spit providers-file (pr-str {:own-addresses own-addresses
+                           (fixture/configure-mail! config-file {:own-addresses own-addresses
                                                          :providers [{:id :current :type :command :mailbox "All Mail"
-                                                                      :search-command ["bb" "-e" "(println \"[]\")"]
-                                                                      :read-command ["bb" "-e" "(println \"null\")"]}]})))]
+                                                                      :search-command ["bb" "-e" "(println \"[]\")" "{page}"]
+                                                                      :read-command ["bb" "-e" "(println \"null\")"]}]}))]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
     (write-providers! [" B@example.invalid " "a@example.invalid"])
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (let [original (store/read-state! backfill-file)]
       (write-providers! ["a@example.invalid" "b@example.invalid"])
-      (cli/main! {:command :fetch :config config-file :providers providers-file})
+      (cli/main! {:command :fetch :config config-file})
       (is (= (:collection-id original)
              (:collection-id (store/read-state! backfill-file))))
       (write-providers! ["different@example.invalid"])
-      (cli/main! {:command :fetch :config config-file :providers providers-file})
+      (cli/main! {:command :fetch :config config-file})
       (let [changed (store/read-state! backfill-file)]
         (is (not= (:fingerprint original) (:fingerprint changed)))
         (is (not= (:collection-id original) (:collection-id changed)))))))
 
 (deftest provider-mode-change-keeps-backfill-cursors-and-uses-disposable-fetch-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mode-fingerprint-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mode-fingerprint-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         state-file (str workspace "/follow-ups.edn")]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :account :type :command :mailbox "All Mail"
-                                               :search-command ["bb" "-e" "(println \"[]\")"]
-                                               :read-command ["bb" "-e" "(println \"null\")"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                               :search-command ["bb" "-e" "(println \"[]\")" "{page}"]
+                                               :read-command ["bb" "-e" "(println \"null\")"]}]})
+    (cli/main! {:command :backfill :config config-file})
     (let [old-state (store/read-state! backfill-file)
           old-directory (str workspace "/messages/" (:collection-id old-state))]
       (store/write-messages! old-directory
                              [{:provider :account :mailbox "All Mail" :envelope-id "old"
                                :message-id "<old@example.invalid>" :sent-at "2026-12-01T00:00:00Z"}])
-      (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
-                                    :providers [{:id :account :type :mcp :mailbox "All Mail"}]}))
-      (cli/main! {:command :fetch :config config-file :providers providers-file})
+      (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                    :providers [{:id :account :type :mcp :mailbox "All Mail"}]})
+      (cli/main! {:command :fetch :config config-file})
       (let [coverage (:coverage (store/read-state! state-file))]
         (is (not= (:collection-id old-state) (:collection-id coverage)))
         (is (= (:fingerprint old-state) (:provider-fingerprint coverage)))
@@ -486,25 +470,23 @@
 
 (deftest backfill-paths-fail-closed-on-blank-own-addresses-test
   (doseq [command [:backfill :fetch]]
-    (let [workspace (str (Files/createTempDirectory "follow-up-backfill-owner-test" (make-array FileAttribute 0)))
-          config-file (str workspace "/config.edn")
-          providers-file (str workspace "/providers.edn")]
+    (let [workspace (fixture/workspace! "follow-up-backfill-owner-test")
+          config-file (str workspace "/config.edn")]
       (spit config-file (pr-str {:locale-files []
                                  :messages-dir (str workspace "/messages")
                                  :state-file (str workspace "/follow-ups.edn")
                                  :backfill-file (str workspace "/backfill.edn")}))
-      (spit providers-file (pr-str {:own-addresses ["   "]
+      (fixture/configure-mail! config-file {:own-addresses ["   "]
                                     :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                  :search-command ["bb" "-e" "(println \"[]\")"]
-                                                 :read-command ["bb" "-e" "(println \"null\")"]}]}))
+                                                 :read-command ["bb" "-e" "(println \"null\")"]}]})
       (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Configure own-addresses"
-                            (cli/main! {:command command :config config-file :providers providers-file}))
+                            (cli/main! {:command command :config config-file}))
           (str command)))))
 
 (deftest capped-id-less-chunk-reports-coverage-without-advancing-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-id-less-cap-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-id-less-cap-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]]
@@ -513,22 +495,21 @@
                                :state-file state-file
                                :backfill-file backfill-file
                                :backfill-chunk-size 1}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e"
-                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}]}\")"]
+                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}]}\")" "{page}"]
                                                :read-command ["bb" "-e"
-                                                              "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                                              "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]})
+    (cli/main! {:command :backfill :config config-file})
     (is (zero? (get-in (store/read-state! backfill-file)
                        [:cursors cursor-key :processed-count])))
     (is (some #(str/includes? (:error %) "cannot advance RFC anchor")
               (get-in (store/read-state! state-file) [:coverage :errors])))))
 
 (deftest capped-backfill-uses-envelope-rfc-id-when-payload-is-blank-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-envelope-anchor-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-envelope-anchor-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]]
     (spit config-file (pr-str {:locale-files []
@@ -536,13 +517,13 @@
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file
                                :backfill-chunk-size 1}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e"
-                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<envelope@example.invalid>\\\"},{\\\"id\\\":\\\"two\\\",\\\"messageId\\\":\\\"<two@example.invalid>\\\"}]}\")"]
+                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<envelope@example.invalid>\\\"},{\\\"id\\\":\\\"two\\\",\\\"messageId\\\":\\\"<two@example.invalid>\\\"}]}\")" "{page}"]
                                                :read-command ["bb" "-e"
-                                                              "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                                              "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]})
+    (cli/main! {:command :backfill :config config-file})
     (is (= {:processed-count 1 :last-message-id "<envelope@example.invalid>"}
            (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
                         [:processed-count :last-message-id])))
@@ -551,9 +532,8 @@
                           [:coverage :errors])))))
 
 (deftest backfill-page-cap-is-resumable-progress-across-multiple-pages-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-backfill-page-cap-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-backfill-page-cap-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]]
     (spit config-file (pr-str {:locale-files []
@@ -561,7 +541,7 @@
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file
                                :backfill-chunk-size 1}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :max-pages 1
                                                :search-command ["bb" "-e"
@@ -569,21 +549,20 @@
                                                                 "{page}"]
                                                :read-command ["bb" "-e"
                                                               "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<\" id \"@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
-                                                              "{message-id}"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                                              "{message-id}"]}]})
+    (cli/main! {:command :backfill :config config-file})
     (is (= {:processed-count 1 :last-message-id "<one@example.invalid>" :complete? false :next-page "2"}
            (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
                         [:processed-count :last-message-id :complete? :next-page])))
 
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (= {:processed-count 2 :last-message-id "<two@example.invalid>" :complete? true}
            (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
                         [:processed-count :last-message-id :complete?])))))
 
 (deftest oversized-page-cap-uses-within-page-rfc-before-next-page-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-within-page-resume-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-within-page-resume-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
         collection-directory (fn []
@@ -594,7 +573,7 @@
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file
                                :backfill-chunk-size 2}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :max-pages 1
                                                :search-command ["bb" "-e"
@@ -602,21 +581,21 @@
                                                                 "{page}"]
                                                :read-command ["bb" "-e"
                                                               "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<\" id \"@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
-                                                              "{message-id}"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                                              "{message-id}"]}]})
+    (cli/main! {:command :backfill :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= 2 (:processed-count cursor)))
       (is (= "<two@example.invalid>" (:last-message-id cursor)))
-      (is (= "1" (:next-page cursor)))
-      (is (false? (:page-complete? cursor))))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+      (is (nil? (:next-page cursor)))
+      (is (nil? (:page-complete? cursor))))
+    (cli/main! {:command :backfill :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= 3 (:processed-count cursor)))
       (is (= "<three@example.invalid>" (:last-message-id cursor)))
       (is (= "2" (:next-page cursor)))
       (is (true? (:page-complete? cursor)))
       (is (= ["one" "two" "three"] (mapv :envelope-id (store/read-messages! (collection-directory))))))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (= ["one" "two" "three" "four"]
            (mapv :envelope-id (store/read-messages! (collection-directory)))))
     (is (= {:processed-count 4 :complete? true}
@@ -625,9 +604,8 @@
     (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))))
 
 (deftest oversized-nonfirst-page-retains-current-page-token-until-complete-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-cross-page-resume-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-cross-page-resume-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
         envelope-json (fn [id]
@@ -640,8 +618,7 @@
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file
                                :backfill-chunk-size 2}))
-    (spit providers-file
-          (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                    :providers [{:id :command-test :type :command :mailbox "All Mail"
                                 :max-pages 1
                                 :search-command ["bb" "-e"
@@ -651,15 +628,15 @@
                                                  "{page}"]
                                 :read-command ["bb" "-e"
                                                "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<\" id \"@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
-                                               "{message-id}"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                               "{message-id}"]}]})
+    (cli/main! {:command :backfill :config config-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (= 3 (get-in (store/read-state! backfill-file) [:cursors cursor-key :processed-count])))
     (is (= "2" (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (= 5 (get-in (store/read-state! backfill-file) [:cursors cursor-key :processed-count])))
     (is (= "2" (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (let [state (store/read-state! backfill-file)
           messages (store/read-messages! (str workspace "/messages/" (:collection-id state)))]
       (is (= ["1" "2" "3" "4" "5" "6"] (mapv :envelope-id messages)))
@@ -667,37 +644,35 @@
       (is (true? (get-in state [:cursors cursor-key :complete?]))))))
 
 (deftest initially-empty-page-one-advances-token-without-rfc-anchor-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-empty-page-one-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-empty-page-one-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :max-pages 1
                                                :search-command ["bb" "-e"
                                                                 "(println (if (= \"1\" (first *command-line-args*)) \"{\\\"envelopes\\\":[],\\\"nextPage\\\":\\\"2\\\"}\" \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<one@example.invalid>\\\"}]}\"))"
                                                                 "{page}"]
                                                :read-command ["bb" "-e"
-                                                              "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<one@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                                              "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<one@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]})
+    (cli/main! {:command :backfill :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (zero? (:processed-count cursor)))
       (is (nil? (:last-message-id cursor)))
       (is (= "2" (:next-page cursor)))
       (is (true? (:page-complete? cursor))))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (= 1 (:processed-count (get-in (store/read-state! backfill-file) [:cursors cursor-key]))))))
 
 (deftest zero-after-filter-page-preserves-rfc-anchor-and-page-progress-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-zero-after-filter-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-zero-after-filter-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
         provider-config {:own-addresses ["owner@example.invalid"]
@@ -715,28 +690,27 @@
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file
                                :backfill-chunk-size 2}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key (assoc (backfill/initial-cursor)
                                                     :last-message-id "<one@example.invalid>"
                                                     :next-page "2" :page-complete? false)}})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (zero? (:processed-count cursor)))
       (is (= "<one@example.invalid>" (:last-message-id cursor)))
       (is (= "3" (:next-page cursor)))
       (is (true? (:page-complete? cursor))))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (= ["two"] (mapv :envelope-id
                          (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
 (deftest provider-rejected-page-token-reports-coverage-and-falls-back-to-page-one-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-invalid-page-token-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-invalid-page-token-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
@@ -751,7 +725,7 @@
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
@@ -760,7 +734,7 @@
                                                     :last-message-id "<unreachable@example.invalid>"
                                                     :incremental-continuation-message-id "<stale@example.invalid>"
                                                     :next-page "invalid" :page-complete? true)}})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (some #(= :search (:phase %)) (get-in (store/read-state! state-file) [:coverage :errors])))
     (is (some #(str/includes? (:error %) "page token failed; falling back to page one")
               (get-in (store/read-state! state-file) [:coverage :errors])))
@@ -769,29 +743,28 @@
     (is (zero? (get-in (store/read-state! backfill-file) [:cursors cursor-key :processed-count])))
     (is (nil? (get-in (store/read-state! backfill-file)
                       [:cursors cursor-key :incremental-continuation-message-id])))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (= ["one"] (mapv :envelope-id
                          (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
 (deftest incremental-token-rejection-resets-full-cursor-lifecycle-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-incremental-token-rejection-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-incremental-token-rejection-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
         provider-config {:own-addresses ["owner@example.invalid"]
                          :providers [{:id :command-test :type :command :mailbox "All Mail"
                                       :search-command ["bb" "-e"
-                                                       "(when (= \"invalid\" (first *command-line-args*)) (throw (ex-info \"bad token\" {}))) (println \"[]\")"
+                                                       "(when (= \"invalid\" (first *command-line-args*)) (throw (ex-info \"bad page token\" {}))) (println \"[]\")"
                                                        "{page}"]
                                       :read-command ["bb" "-e" "(println \"null\")"]}]}]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
@@ -800,20 +773,19 @@
                                                     :next-page "invalid" :page-complete? true
                                                     :incremental-last-message-id "<unreachable@example.invalid>"
                                                     :incremental-continuation-message-id "<stale@example.invalid>")}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (nil? (:next-page cursor)))
       (is (nil? (:incremental-last-message-id cursor)))
       (is (nil? (:incremental-continuation-message-id cursor)))
       (is (false? (:complete? cursor))))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))))
 
 (deftest transient-later-page-failure-preserves-history-and-cursor-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-transient-search-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-transient-search-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         collection-id "synthetic-collection"
@@ -835,7 +807,7 @@
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id collection-id
                         :fingerprint (cli/provider-fingerprint provider-config)
@@ -844,7 +816,7 @@
                            [{:provider :command-test :mailbox "All Mail" :envelope-id "old"
                              :message-id "<old@example.invalid>" :thread-id "thread-old"
                              :sent-at "2026-12-01T00:00:00Z"}])
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (= prior-cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
     (is (= #{"old" "new"}
            (set (map :envelope-id (store/read-messages! collection-directory)))))
@@ -854,9 +826,8 @@
       (is (not (str/includes? (pr-str coverage) "recipient@example.invalid"))))))
 
 (deftest blank-stored-page-token-recovers-with-explicit-coverage-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-blank-token-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-blank-token-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
@@ -871,24 +842,23 @@
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key (assoc (backfill/initial-cursor) :next-page "   " :page-complete? false)}})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (some #(= "Blank provider page token; recovered at page one" (:error %))
               (get-in (store/read-state! state-file) [:coverage :errors])))
     (is (false? (get-in (store/read-state! state-file) [:coverage :complete?])))
     (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (= 1 (count (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
 (deftest cap-plus-envelope-read-failure-preserves-page-token-for-retry-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-read-token-retry-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-read-token-retry-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         repaired-file (str workspace "/read-repaired")
         cursor-key [:command-test "All Mail"]
@@ -909,7 +879,7 @@
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file
                                :backfill-chunk-size 2}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
@@ -921,7 +891,7 @@
     (store/write-messages! (str workspace "/messages/synthetic-collection")
                            [{:provider :command-test :mailbox "All Mail" :envelope-id "one"
                              :message-id "<one@example.invalid>" :sent-at "2026-12-01T00:00:00Z"}])
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= 1 (:processed-count cursor)))
       (is (= "<one@example.invalid>" (:last-message-id cursor)))
@@ -931,17 +901,16 @@
     (is (some #(= :read (:phase %))
               (get-in (store/read-state! (str workspace "/follow-ups.edn")) [:coverage :errors])))
     (spit repaired-file "ready")
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (= ["one" "two" "three" "four"]
            (mapv :envelope-id
                  (store/read-messages! (str workspace "/messages/synthetic-collection")))))
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))))
 
 (deftest rfc-only-envelope-read-failure-preserves-current-page-token-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-rfc-only-read-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-rfc-only-read-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         repaired-file (str workspace "/read-repaired")
@@ -963,50 +932,48 @@
                                :state-file state-file
                                :backfill-file backfill-file
                                :backfill-chunk-size 1}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key (assoc (backfill/initial-cursor)
                                                     :next-page "1" :page-complete? false
                                                     :incremental-continuation-message-id "<sentinel@example.invalid>")}})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (some #(= :read (:phase %)) (get-in (store/read-state! state-file) [:coverage :errors])))
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= "1" (:next-page cursor)))
       (is (= "<sentinel@example.invalid>" (:incremental-continuation-message-id cursor))))
     (spit repaired-file "ready")
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (= ["<rfc-only@example.invalid>" "<two@example.invalid>"]
            (mapv :message-id (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
 (deftest backfill-preserves-configured-query-terms-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-backfill-query-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-backfill-query-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         query-file (str workspace "/query.edn")]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file (str workspace "/backfill.edn")}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :query-terms ["-is:draft" "subject:diploma"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e"
                                                                 (str "(spit " (pr-str query-file)
                                                                      " (pr-str *command-line-args*)) (println \"[]\")")
                                                                 "--query" "{query-terms}" "--page" "{page}"]
-                                               :read-command ["bb" "-e" "(println \"null\")"]}]}))
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+                                               :read-command ["bb" "-e" "(println \"null\")"]}]})
+    (cli/main! {:command :backfill :config config-file})
     (is (= ["--query" "-is:draft subject:diploma" "--page" "1"]
            (read-string (slurp query-file))))))
 
 (deftest incremental-dedup-prefers-stable-rfc-message-id-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-rfc-dedup-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-rfc-dedup-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         collection-id "synthetic-collection"
         collection-directory (str workspace "/messages/" collection-id)
@@ -1015,15 +982,15 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e"
-                                                                "(println \"[{\\\"id\\\":\\\"new-envelope\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"}]\")"]
+                                                                "(println \"[{\\\"id\\\":\\\"new-envelope\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"}]\")" "{page}"]
                                                :read-command ["bb" "-e"
-                                                              "(println \"{\\\"id\\\":\\\"new-envelope\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"},\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\"}\")"]}]}))
+                                                              "(println \"{\\\"id\\\":\\\"new-envelope\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"},\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\"}\")"]}]})
     (store/save-state! backfill-file
                        {:collection-id collection-id
-                        :fingerprint (cli/provider-fingerprint (read-string (slurp providers-file)))
+                        :fingerprint (cli/provider-fingerprint (fixture/mail-identity config-file))
                         :cursors {cursor-key (assoc (backfill/initial-cursor)
                                                     :complete? true :phase :incremental)}})
     (store/write-messages! collection-directory
@@ -1031,20 +998,19 @@
                              :envelope-id "old-envelope" :message-id "<same@example.invalid>"
                              :thread-id "old-thread" :sent-at "2026-12-01T00:00:00Z"
                              :subject "Synthetic"}])
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (= 1 (count (store/read-messages! collection-directory))))
     (is (= ["old-envelope"] (mapv :envelope-id (store/read-messages! collection-directory))))))
 
 (deftest persistent-fetch-reports-deduplicated-append-count-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-append-count-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-append-count-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
         provider-config {:own-addresses ["owner@example.invalid"]
                          :providers [{:id :command-test :type :command :mailbox "All Mail"
                                       :search-command ["bb" "-e"
-                                                       "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"},{\\\"id\\\":\\\"two\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"}]}\")"]
+                                                       "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"},{\\\"id\\\":\\\"two\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"}]}\")" "{page}"]
                                       :read-command ["bb" "-e"
                                                      "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
                                                      "{message-id}"]}]}]
@@ -1052,26 +1018,25 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key (assoc (backfill/initial-cursor) :complete? true :phase :incremental)}})
     (let [output (read-string (with-out-str
-                                (cli/main! {:command :fetch :config config-file :providers providers-file})))]
+                                (cli/main! {:command :fetch :config config-file})))]
       (is (= 1 (:messages-written output))))
     (is (= 1 (count (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
 (deftest persistent-id-less-messages-retain-distinct-envelope-identities-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-id-less-identity-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-id-less-identity-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
         provider-config {:own-addresses ["owner@example.invalid"]
                          :providers [{:id :command-test :type :command :mailbox "All Mail"
                                       :search-command ["bb" "-e"
-                                                       "(println \"[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}]\")"]
+                                                       "(println \"[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}]\")" "{page}"]
                                       :read-command ["bb" "-e"
                                                      "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
                                                      "{message-id}"]}]}]
@@ -1079,19 +1044,18 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key (assoc (backfill/initial-cursor) :complete? true :phase :incremental)}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (= ["one" "two"]
            (mapv :envelope-id (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
 (deftest repeated-rfc-ids-within-one-provider-result-are-deduplicated-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-provider-dedup-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-provider-dedup-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         collection-id "synthetic-collection"
         collection-directory (str workspace "/messages/" collection-id)]
@@ -1099,51 +1063,54 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e"
-                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"},{\\\"id\\\":\\\"two\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"}]}\")"]
+                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"},{\\\"id\\\":\\\"two\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\"}]}\")" "{page}"]
                                                :read-command ["bb" "-e"
                                                               "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<same@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
-                                                              "{message-id}"]}]}))
+                                                              "{message-id}"]}]})
     (store/save-state! backfill-file
                        {:collection-id collection-id
-                        :fingerprint (cli/provider-fingerprint (read-string (slurp providers-file)))
+                        :fingerprint (cli/provider-fingerprint (fixture/mail-identity config-file))
                         :cursors {}})
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (is (= 1 (count (store/read-messages! collection-directory))))))
 
 (deftest repeated-rfc-ids-within-one-mcp-staging-array-are-deduplicated-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mcp-dedup-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mcp-dedup-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
-        messages-file (str workspace "/mcp-messages.json")]
+        staged-file (str workspace "/mcp-messages.json")]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
-                                  :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]}))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                  :providers [{:id :gmail :type :mcp :mailbox "All Mail"}]})
+    (cli/main! {:command :fetch :config config-file})
     (let [coverage (:coverage (store/read-state! state-file))
           collection-directory (str workspace "/messages/" (:collection-id coverage))]
-      (spit messages-file
-            "[{\"id\":\"one\",\"messageId\":\"<same@example.invalid>\",\"date\":\"2026-12-01T00:00:00Z\",\"from\":{\"email\":\"friend@example.invalid\"}},{\"id\":\"two\",\"messageId\":\"<same@example.invalid>\",\"date\":\"2026-12-01T00:00:00Z\",\"from\":{\"email\":\"friend@example.invalid\"}}]")
-      (cli/main! {:command :stage :config config-file :providers providers-file
+      (fixture/staged-file! staged-file
+                            {:pages [{:envelopes [{:id "one" :messageId "<same@example.invalid>"}
+                                                  {:id "two" :messageId "<same@example.invalid>"}]}]
+                             :reads (mapv (fn [id] {:id id :messageId "<same@example.invalid>"
+                                                    :date "2026-12-01T00:00:00Z"
+                                                    :from {:email "friend@example.invalid"}})
+                                          ["one" "two"])})
+      (cli/main! {:command :stage :config config-file
                   :provider-id :gmail :collection-id (:collection-id coverage)
-                  :messages-file messages-file})
+                  :staged-file staged-file})
       (is (= 1 (count (store/read-messages! collection-directory))))
       (is (= ["one"] (mapv :envelope-id (store/read-messages! collection-directory)))))))
 
 (deftest persistent-rfc-dedup-is-scoped-to-provider-and-mailbox-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-provider-rfc-scope-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-provider-rfc-scope-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         descriptor (fn [provider-id mailbox]
                      {:id provider-id :type :command :mailbox mailbox
                       :search-command ["bb" "-e"
-                                       "(require '[clojure.data.json :as json]) (println (json/write-str {:envelopes [{:id \"shared\" :messageId \"<same@example.invalid>\"}]}))"]
+                                       "(require '[clojure.data.json :as json]) (println (json/write-str {:envelopes [{:id \"shared\" :messageId \"<same@example.invalid>\"}]}))" "{page}"]
                       :read-command ["bb" "-e"
                                      "(require '[clojure.data.json :as json]) (let [[mailbox id] *command-line-args*] (println (json/write-str {:id id :messageId \"<same@example.invalid>\" :threadId (str \"thread-\" mailbox) :date \"2026-12-01T00:00:00Z\" :from {:email \"friend@example.invalid\"}})))"
                                      "{mailbox}" "{message-id}"]})
@@ -1154,22 +1121,21 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {[:provider-a "A"] initial-complete
                                   [:provider-b "B"] initial-complete}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [messages (store/read-messages! (str workspace "/messages/synthetic-collection"))]
       (is (= 2 (count messages)))
       (is (= #{["provider-a" "A" "thread-A"] ["provider-b" "B" "thread-B"]}
              (set (map (juxt :provider :mailbox :thread-id) messages)))))))
 
 (deftest mcp-rfc-dedup-is-scoped-to-provider-and-mailbox-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mcp-rfc-scope-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mcp-rfc-scope-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         provider-config {:own-addresses ["owner@example.invalid"]
                          :providers [{:id :provider-a :type :mcp :mailbox "A"}
@@ -1177,18 +1143,19 @@
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file}))
-    (spit providers-file (pr-str provider-config))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (fixture/configure-mail! config-file provider-config)
+    (cli/main! {:command :fetch :config config-file})
     (let [coverage (:coverage (store/read-state! state-file))
           stage! (fn [provider-id thread-id]
-                   (let [messages-file (str workspace "/" (name provider-id) ".json")]
-                     (spit messages-file
-                           (json/write-str [{:id (name provider-id) :messageId "<same@example.invalid>"
-                                             :threadId thread-id :date "2026-12-01T00:00:00Z"
-                                             :from {:email "friend@example.invalid"}}]))
-                     (cli/main! {:command :stage :config config-file :providers providers-file
+                   (let [staged-file (str workspace "/" (name provider-id) ".json")]
+                     (fixture/staged-file! staged-file
+                                           {:pages [{:envelopes [{:id "1" :messageId "<same@example.invalid>"}]}]
+                                            :reads [{:id "1" :messageId "<same@example.invalid>"
+                                                     :threadId thread-id :date "2026-12-01T00:00:00Z"
+                                                     :from {:email "friend@example.invalid"}}]})
+                     (cli/main! {:command :stage :config config-file
                                  :provider-id provider-id :collection-id (:collection-id coverage)
-                                 :messages-file messages-file})))]
+                                 :staged-file staged-file})))]
       (stage! :provider-a "thread-A")
       (stage! :provider-b "thread-B")
       (let [messages (store/read-messages! (str workspace "/messages/" (:collection-id coverage)))]
@@ -1197,9 +1164,8 @@
                (set (map (juxt :provider :mailbox :thread-id) messages))))))))
 
 (deftest incremental-checkpoints-match-provider-and-mailbox-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-mailbox-checkpoint-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-mailbox-checkpoint-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         collection-id "synthetic-collection"
         descriptor (fn [mailbox]
@@ -1208,7 +1174,7 @@
                                        (str "(println (if (= \"A\" (first *command-line-args*)) "
                                             "\"[{\\\"id\\\":\\\"a\\\",\\\"messageId\\\":\\\"<a@example.invalid>\\\"}]\" "
                                             "\"[{\\\"id\\\":\\\"b\\\",\\\"messageId\\\":\\\"<b@example.invalid>\\\"}]\"))")
-                                       "{mailbox}"]
+                                       "{mailbox}" "{page}"]
                       :read-command ["bb" "-e"
                                      (str "(println (if (= \"A\" (first *command-line-args*)) "
                                           "\"{\\\"id\\\":\\\"a\\\",\\\"messageId\\\":\\\"<a@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\" "
@@ -1219,24 +1185,23 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
-                                  :providers [(descriptor "A") (descriptor "B")]}))
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                  :providers [(descriptor "A") (descriptor "B")]})
     (store/save-state! backfill-file
                        {:collection-id collection-id
-                        :fingerprint (cli/provider-fingerprint (read-string (slurp providers-file)))
+                        :fingerprint (cli/provider-fingerprint (fixture/mail-identity config-file))
                         :cursors {[:provider-a "A"] initial-complete
                                   [:provider-b "B"] initial-complete}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursors (:cursors (store/read-state! backfill-file))]
       (is (= "<a@example.invalid>"
              (get-in cursors [[:provider-a "A"] :incremental-last-message-id])))
       (is (= "<b@example.invalid>"
              (get-in cursors [[:provider-b "B"] :incremental-last-message-id]))))))
 
-(deftest legacy-json-query-does-not-leak-cross-provider-cursors-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-query-privacy-test" (make-array FileAttribute 0)))
+(deftest json-query-placeholder-carries-only-query-terms-test
+  (let [workspace (fixture/workspace! "follow-up-query-privacy-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         query-files (mapv #(str workspace "/query-" % ".edn") ["a" "b"])
         descriptors (mapv (fn [provider-id query-file]
@@ -1244,7 +1209,7 @@
                              :search-command ["bb" "-e"
                                               (str "(spit " (pr-str query-file)
                                                    " (pr-str *command-line-args*)) (println \"[]\")")
-                                              "--json" "{query}"]
+                                              "--json" "{query}" "{page}"]
                              :read-command ["bb" "-e" "(println \"null\")"]})
                           [:provider-a :provider-b] query-files)
         provider-config {:own-addresses ["owner@example.invalid"] :query-terms ["-is:draft"]
@@ -1258,28 +1223,24 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors (into {} (map (fn [descriptor]
                                                  [[(:id descriptor) (:mailbox descriptor)] (cursor (:id descriptor))])
                                                descriptors))})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (doseq [query-file query-files]
       (let [captured (read-string (slurp query-file))
             captured-query (json/read-str (second captured) :key-fn keyword)]
-        (is (= ["--json" 2] [(first captured) (count captured)]))
-        (is (= {:query-terms ["-is:draft"]
-                :own-addresses ["owner@example.invalid"]
-                :lookback-days nil
-                :sort-order "newest-first"}
-               captured-query))))))
+        (is (= ["--json" "1"] [(first captured) (last captured)]))
+        (is (= {:query-terms ["-is:draft"]} captured-query))
+        (is (not (str/includes? (second captured) "example.invalid")))))))
 
 (deftest empty-backfill-supports-generic-oversized-incremental-continuation-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-empty-incremental-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-empty-incremental-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         search-file (str workspace "/search.json")
         cursor-key [:command-test "All Mail"]]
@@ -1287,26 +1248,26 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :max-envelopes 2
                                                :search-command ["bb" "-e"
-                                                                (str "(println (slurp " (pr-str search-file) "))")]
+                                                                (str "(println (slurp " (pr-str search-file) "))") "{page}"]
                                                :read-command ["bb" "-e"
                                                               "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<\" id \"@example.invalid>\\\",\\\"date\\\":\\\"2026-12-10T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
-                                                              "{message-id}"]}]}))
+                                                              "{message-id}"]}]})
     (spit search-file "[]")
-    (cli/main! {:command :backfill :config config-file :providers providers-file})
+    (cli/main! {:command :backfill :config config-file})
     (spit search-file
           (json/write-str {:envelopes (mapv (fn [id] {:id id :messageId (str "<" id "@example.invalid>")})
                                             ["new-three" "new-two" "new-one"])}))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (nil? (:incremental-last-message-id cursor)))
       (is (= "<new-two@example.invalid>" (:incremental-continuation-message-id cursor)))
       (is (= 2 (count (store/read-messages! (str workspace "/messages/"
                                                  (:collection-id (store/read-state! backfill-file))))))))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= "<new-three@example.invalid>" (:incremental-last-message-id cursor)))
       (is (nil? (:incremental-continuation-message-id cursor)))
@@ -1314,9 +1275,8 @@
                                                  (:collection-id (store/read-state! backfill-file))))))))))
 
 (deftest incremental-filtered-empty-page-advances-token-without-rfc-anchor-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-incremental-empty-page-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-incremental-empty-page-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
         provider-config {:own-addresses ["owner@example.invalid"]
@@ -1331,25 +1291,24 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key (assoc (backfill/initial-cursor) :complete? true :phase :incremental)}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (nil? (:incremental-last-message-id cursor)))
       (is (= "2" (:next-page cursor)))
       (is (true? (:page-complete? cursor))))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (= "<one@example.invalid>"
            (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
     (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))))
 
 (deftest incremental-unfinished-page-without-rfc-evidence-reports-coverage-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-incremental-anchor-gap-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-incremental-anchor-gap-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         cursor-key [:command-test "All Mail"]
@@ -1367,12 +1326,12 @@
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key prior-cursor}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (= prior-cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
     (let [coverage (:coverage (store/read-state! state-file))]
       (is (false? (:complete? coverage)))
@@ -1380,9 +1339,8 @@
                 (:errors coverage))))))
 
 (deftest incremental-checkpoints-use-current-provider-page-metadata-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-provider-metadata-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-provider-metadata-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         key-a [:provider-a "A"]
         key-b [:provider-b "B"]
@@ -1399,23 +1357,23 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {key-a (assoc (backfill/initial-cursor) :complete? true :phase :incremental)
                                   key-b (assoc (backfill/initial-cursor) :complete? true :phase :incremental)}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursors (:cursors (store/read-state! backfill-file))]
       (is (= {:next-page "a2" :page-complete? true}
              (select-keys (get cursors key-a) [:next-page :page-complete?])))
-      (is (= {:next-page "1" :page-complete? false}
-             (select-keys (get cursors key-b) [:next-page :page-complete?]))))))
+      (is (= {:incremental-continuation-message-id "<b-one@example.invalid>"}
+             (select-keys (get cursors key-b) [:next-page :page-complete?
+                                               :incremental-continuation-message-id]))))))
 
 (deftest incremental-overflow-checkpoints-newest-and-overlap-expiry-is-visible-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-incremental-resume-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-incremental-resume-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         search-file (str workspace "/search.json")
@@ -1436,7 +1394,7 @@
                                :state-file state-file
                                :backfill-file backfill-file
                                :incremental-overlap-days 30}))
-    (spit providers-file (pr-str {:own-addresses ["owner@example.invalid"]
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :max-envelopes 2
                                                :max-pages 1
@@ -1446,10 +1404,10 @@
                                                                 "{page}"]
                                                :read-command ["bb" "-e"
                                                               "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<\" id \"@example.invalid>\\\",\\\"date\\\":\\\"2026-12-10T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
-                                                              "{message-id}"]}]}))
+                                                              "{message-id}"]}]})
     (store/save-state! backfill-file
                        {:collection-id collection-id
-                        :fingerprint (cli/provider-fingerprint (read-string (slurp providers-file)))
+                        :fingerprint (cli/provider-fingerprint (fixture/mail-identity config-file))
                         :cursors {cursor-key (assoc (backfill/initial-cursor)
                                                     :complete? true :phase :incremental
                                                     :incremental-last-message-id "<anchor@example.invalid>")}})
@@ -1457,8 +1415,8 @@
                        {:coverage {:complete? true :errors [] :pending-providers []
                                    :collection-id collection-id :consumed? false}})
     (write-pages! [["new-two" "new-one"] ["anchor" "older"]])
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
-    (is (some #(str/includes? (:error %) "incremental pagination cap reached")
+    (cli/main! {:command :fetch :config config-file})
+    (is (some #(str/includes? (:error %) "pagination cap reached")
               (get-in (store/read-state! state-file) [:coverage :errors])))
     (is (= "<anchor@example.invalid>"
            (get-in (store/read-state! backfill-file)
@@ -1468,7 +1426,7 @@
                    [:cursors cursor-key :incremental-continuation-message-id])))
     (spit (str search-file "2.json")
           (json/write-str {:envelopes (mapv envelope ["new-three" "old"])}))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (is (some #(str/includes? (:error %) "Incremental cursor not found within overlap")
               (get-in (store/read-state! state-file) [:coverage :errors])))
     (is (= "<anchor@example.invalid>"
@@ -1479,9 +1437,8 @@
                    [:cursors cursor-key :incremental-continuation-message-id])))))
 
 (deftest capped-page-with-failed-read-preserves-retry-position-and-eventually-succeeds-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-cap-read-retry-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-cap-read-retry-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         state-file (str workspace "/follow-ups.edn")
         backfill-file (str workspace "/backfill.edn")
         read-repaired-file (str workspace "/read-repaired")
@@ -1508,20 +1465,20 @@
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file
                        {:collection-id collection-id
                         :fingerprint (cli/provider-fingerprint provider-config)
                         :cursors {cursor-key (assoc (backfill/initial-cursor)
                                                     :complete? true :phase :incremental
                                                     :incremental-last-message-id "<anchor@example.invalid>")}})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= "<anchor@example.invalid>" (:incremental-last-message-id cursor)))
       (is (nil? (:incremental-continuation-message-id cursor))))
     (spit read-repaired-file "ready")
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= 2 (count (store/read-messages! (str workspace "/messages/" collection-id)))))
       (is (= "<bad@example.invalid>" (:incremental-last-message-id cursor)))
@@ -1544,9 +1501,8 @@
            (cli/legacy-provider-fingerprint (mail-identity :himalaya))))))
 
 (deftest legacy-command-fingerprint-migrates-cursors-instead-of-restarting-test
-  (let [workspace (str (Files/createTempDirectory "follow-up-cursor-migration-test" (make-array FileAttribute 0)))
+  (let [workspace (fixture/workspace! "follow-up-cursor-migration-test")
         config-file (str workspace "/config.edn")
-        providers-file (str workspace "/providers.edn")
         backfill-file (str workspace "/backfill.edn")
         page-json (fn [ids next-page]
                     (json/write-str (cond-> {:envelopes (mapv (fn [id] {:id id :messageId (str "<" id "@example.invalid>")})
@@ -1583,9 +1539,9 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/follow-ups.edn")
                                :backfill-file backfill-file}))
-    (spit providers-file (pr-str provider-config))
+    (fixture/configure-mail! config-file provider-config)
     (store/save-state! backfill-file stored)
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [migrated (store/read-state! backfill-file)]
       (is (= (cli/provider-fingerprint provider-config) (:fingerprint migrated)))
       (is (= (:collection-id stored) (:collection-id migrated)))
@@ -1594,10 +1550,114 @@
       (is (= {:processed-count 2 :complete? true :last-message-id "<second@example.invalid>"}
              (select-keys (get-in migrated [:cursors [:backfill-test "All Mail"]])
                           [:processed-count :complete? :last-message-id]))))
-    (cli/main! {:command :fetch :config config-file :providers providers-file})
+    (cli/main! {:command :fetch :config config-file})
     (let [continued (store/read-state! backfill-file)]
       (is (= (:collection-id stored) (:collection-id continued)))
       (is (= "<new@example.invalid>"
              (get-in continued [:cursors [:incremental-test "[Mail]/All Mail"] :incremental-last-message-id])))
       (is (= ["second" "new" "first"]
              (mapv :envelope-id (store/read-messages! (str workspace "/messages/" (:collection-id stored)))))))))
+
+(defn- scripted-mailbox
+  "A synthetic command mailbox whose search prints the page named by its page token."
+  [workspace provider-id pages]
+  (doseq [[token payload] pages]
+    (spit (str workspace "/" (name provider-id) "-page-" token ".json") (json/write-str payload)))
+  {:id provider-id :type :command :mailbox "All Mail"
+   :search-command ["bb" "-e"
+                    (str "(let [f (str " (pr-str (str workspace "/" (name provider-id) "-page-"))
+                         " (first *command-line-args*) \".json\")] "
+                         "(if (.exists (java.io.File. f)) (println (slurp f)) "
+                         "(do (binding [*out* *err*] (println \"connection reset by peer\")) (System/exit 3))))")
+                    "{page}"]
+   :read-command ["bb" "-e"
+                  (str "(require '[clojure.data.json :as json]) (let [id (first *command-line-args*)] "
+                       "(println (json/write-str {:id id :messageId (str \"<\" id \"@example.invalid>\") "
+                       ":date \"2026-12-01T00:00:00Z\" :from {:email \"friend@example.invalid\"}})))")
+                  "{message-id}"]})
+
+(defn- envelopes
+  "Synthetic search envelopes with RFC Message-IDs derived from their IDs."
+  [& ids]
+  (mapv (fn [id] {:id id :messageId (str "<" id "@example.invalid>")}) ids))
+
+(deftest backfill-outage-on-a-stored-page-token-keeps-the-cursor-test
+  (let [workspace (fixture/workspace! "follow-up-backfill-outage-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        backfill-file (str workspace "/backfill.edn")
+        cursor-key [:archive "All Mail"]
+        provider-config {:own-addresses ["owner@example.invalid"]
+                         :providers [(scripted-mailbox workspace :archive {"1" {:envelopes (envelopes "one")}})]}
+        cursor (assoc (backfill/initial-cursor) :processed-count 4
+                      :last-message-id "<four@example.invalid>" :next-page "5" :page-complete? true)]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file :backfill-file backfill-file}))
+    (fixture/configure-mail! config-file provider-config)
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key cursor}})
+    (cli/main! {:command :backfill :config config-file})
+    (is (= cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
+    (is (= [[:archive :search :search-failed]]
+           (mapv (juxt :provider :phase :gap) (get-in (store/read-state! state-file) [:coverage :errors]))))))
+
+(deftest backfill-anchor-missing-from-its-page-restarts-at-page-one-test
+  (let [workspace (fixture/workspace! "follow-up-backfill-anchor-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        backfill-file (str workspace "/backfill.edn")
+        cursor-key [:archive "All Mail"]
+        provider-config {:own-addresses ["owner@example.invalid"]
+                         :providers [(scripted-mailbox workspace :archive
+                                                       {"1" {:envelopes (envelopes "one" "two") :nextPage "2"}
+                                                        "2" {:envelopes (envelopes "three")}})]}]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file :backfill-file backfill-file}))
+    (fixture/configure-mail! config-file provider-config)
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key (assoc (backfill/initial-cursor) :processed-count 2
+                                                                  :last-message-id "<deleted@example.invalid>"
+                                                                  :next-page "2" :page-complete? false)}})
+    (cli/main! {:command :backfill :config config-file})
+    (is (= (backfill/initial-cursor) (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
+    (is (some #(= "Backfill anchor missing; restarting at page one" (:error %))
+              (get-in (store/read-state! state-file) [:coverage :errors])))
+    (cli/main! {:command :backfill :config config-file})
+    (is (= {:complete? true :processed-count 3 :last-message-id "<three@example.invalid>"}
+           (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
+                        [:complete? :processed-count :last-message-id])))
+    (is (= ["three" "one" "two"]
+           (mapv :envelope-id (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
+
+(deftest incremental-continuation-missing-from-its-page-restarts-the-pass-test
+  (let [workspace (fixture/workspace! "follow-up-incremental-anchor-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        backfill-file (str workspace "/backfill.edn")
+        cursor-key [:archive "All Mail"]
+        provider-config {:own-addresses ["owner@example.invalid"]
+                         :providers [(scripted-mailbox workspace :archive
+                                                       {"1" {:envelopes (envelopes "newest" "newer" "anchor")}})]}
+        cursor (assoc (backfill/initial-cursor) :complete? true :phase :incremental
+                      :incremental-last-message-id "<anchor@example.invalid>"
+                      :incremental-pending-message-id "<newer@example.invalid>"
+                      :incremental-pending-sent-at "2026-12-01T00:00:00Z"
+                      :incremental-continuation-message-id "<vanished@example.invalid>"
+                      :incremental-continuation-sent-at "2026-12-01T00:00:00Z")]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file :backfill-file backfill-file}))
+    (fixture/configure-mail! config-file provider-config)
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key cursor}})
+    (cli/main! {:command :fetch :config config-file})
+    (is (= (backfill/restart-incremental-pass cursor)
+           (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
+    (is (some #(= :resume-anchor-missing (:gap %))
+              (get-in (store/read-state! state-file) [:coverage :errors])))
+    (cli/main! {:command :fetch :config config-file})
+    (is (= "<newer@example.invalid>"
+           (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
+    (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))))

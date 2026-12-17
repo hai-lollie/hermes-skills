@@ -1,8 +1,9 @@
 (ns unanswered-email-follow-up.mail-fixture
-  (:require [clojure.edn :as edn]
+  (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 (def ^:private created-workspaces
   "Temporary directories created by the running tests, deleted after each test."
@@ -61,3 +62,24 @@
                (some :max-pages providers) (assoc :max-pages (some :max-pages providers))
                (some :max-envelopes providers) (assoc :max-envelopes (some :max-envelopes providers)))]
     (spit config-file (pr-str (assoc settings :mail mail :own-addresses (vec own-addresses))))))
+
+(defn mail-identity
+  "The configured mailboxes, query terms and own addresses that a fingerprint covers."
+  [config-file]
+  (let [settings (edn/read-string (slurp config-file))
+        reader (edn/read-string (slurp (get-in settings [:mail :reader-config])))]
+    {:providers (mapv (fn [provider-id]
+                        (assoc (get-in reader [:providers provider-id]) :id provider-id))
+                      (get-in settings [:mail :providers]))
+     :query-terms (get-in settings [:mail :query-terms])
+     :own-addresses (:own-addresses settings)}))
+
+(defn staged-file!
+  "Write a private staged MCP file holding the given search pages and message reads."
+  [path staged]
+  (let [file (io/file path)]
+    (io/delete-file file true)
+    (Files/createFile (.toPath file)
+                      (into-array FileAttribute [(PosixFilePermissions/asFileAttribute
+                                                  (PosixFilePermissions/fromString "rw-------"))]))
+    (spit file (json/write-str staged))))

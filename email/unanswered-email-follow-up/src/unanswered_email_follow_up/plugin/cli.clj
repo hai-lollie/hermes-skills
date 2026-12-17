@@ -1,5 +1,5 @@
 (ns unanswered-email-follow-up.plugin.cli
-  (:require [clojure.data.json :as json]
+  (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [unanswered-email-follow-up.logic.backfill :as backfill]
             [unanswered-email-follow-up.logic.follow-up :as follow-up]
@@ -8,17 +8,27 @@
             [unanswered-email-follow-up.logic.schedule :as schedule]
             [unanswered-email-follow-up.plugin.config :as config]
             [unanswered-email-follow-up.plugin.follow-up-store :as store]
-            [unanswered-email-follow-up.plugin.mail-provider :as mail]
+            [unanswered-email-follow-up.plugin.mail-reader :as mail-reader]
             [tick.core :as t])
-  (:import [java.util UUID]))
+  (:import [java.nio.file Files]
+           [java.util UUID]))
+
+(def ^:private default-mail-limits
+  "Envelope and page budgets for one fetch when config.edn names none."
+  {:max-envelopes 500 :max-pages 100})
+
+(def ^:private cap-gaps
+  "Reader gaps that mean a budget ran out, which later runs resume from."
+  #{:envelope-cap-reached :page-cap-reached})
 
 (defn- runtime-options
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
-  (merge {:providers "providers.edn"}
-         (select-keys settings [:messages-dir :state-file :unanswered-after-days
+  (merge (select-keys settings [:messages-dir :state-file :unanswered-after-days :own-addresses
                                 :backfill-file :backfill-chunk-size :incremental-overlap-days])
-         (select-keys options [:messages-dir :providers :at :report-id :provider-id :collection-id :errors :messages-file])))
+         {:mail (merge default-mail-limits (:mail settings))
+          :config (or (:config options) "config.edn")}
+         (select-keys options [:messages-dir :at :report-id :provider-id :collection-id :errors :staged-file])))
 
 (defn- current-instant!
   "Use the requested instant or read the current clock once."
@@ -76,13 +86,13 @@
                                      (legacy-provider-fingerprint provider-config)))
 
 (defn- backfill-complete?
-  "Return true when the current fingerprint has only completed command mailboxes."
+  "Return true when the current fingerprint has only completed page-capable mailboxes."
   [cursor-state provider-config]
   (let [provider-descriptors (:providers provider-config)
         fingerprint (provider-fingerprint provider-config)]
     (and (= fingerprint (:fingerprint cursor-state))
          (seq provider-descriptors)
-         (every? #(= :command (:type %)) provider-descriptors)
+         (every? :pageable? provider-descriptors)
          (every? (fn [{:keys [id mailbox]}]
                    (true? (get-in cursor-state [:cursors [id mailbox] :complete?])))
                  provider-descriptors))))
@@ -97,28 +107,88 @@
 (declare append-new-messages!)
 
 (defn- validate-own-addresses!
-  "Reject provider configurations without a nonblank own address."
-  [provider-config providers-file]
+  "Reject configurations without a nonblank own address."
+  [options]
   (when (not-any? #(and (string? %) (not (str/blank? %)))
-                  (:own-addresses provider-config))
+                  (:own-addresses options))
     (throw (ex-info "Configure own-addresses before fetching follow-up mail"
-                    {:providers-file providers-file}))))
+                    {:config (:config options)}))))
 
-(defn- validate-providers!
-  "Require supported provider types and globally unique provider IDs."
-  [provider-config providers-file]
-  (let [providers (:providers provider-config)]
-    (when (empty? providers)
+(defn- validate-provider-ids!
+  "Require at least one configured provider and globally unique provider IDs."
+  [options]
+  (let [provider-ids (get-in options [:mail :providers])]
+    (when (empty? provider-ids)
       (throw (ex-info "Configure at least one provider before fetching or scanning"
-                      {:providers-file providers-file})))
-    (doseq [provider providers]
-      (when-not (contains? #{:command :mcp} (:type provider))
-        (throw (ex-info "Unknown provider type"
-                        {:type (:type provider) :providers-file providers-file}))))
-    (doseq [[provider-id descriptors] (group-by :id providers)
-            :when (< 1 (count descriptors))]
+                      {:config (:config options)})))
+    (doseq [[provider-id occurrences] (frequencies provider-ids)
+            :when (< 1 occurrences)]
       (throw (ex-info "Duplicate provider ID"
-                      {:provider-id provider-id :providers-file providers-file})))))
+                      {:provider-id provider-id :config (:config options)})))))
+
+(defn- mail-configuration!
+  "Resolve the configured mailboxes with the query terms and own addresses they cover."
+  [options]
+  (validate-provider-ids! options)
+  (let [mailboxes (mail-reader/mail-providers! (:mail options))]
+    {:mailboxes mailboxes
+     :providers (mapv :descriptor mailboxes)
+     :query-terms (vec (get-in options [:mail :query-terms]))
+     :lookback-days (get-in options [:mail :lookback-days])
+     :own-addresses (:own-addresses options)}))
+
+(defn- present
+  "The trimmed text of a stored value, or nil when it is blank."
+  [value]
+  (some-> value str str/trim not-empty))
+
+(defn- search-terms
+  "Query terms limited to the last days, when a day count applies."
+  [days query-terms]
+  (cond-> []
+    days (conj (str "date:" days "d"))
+    true (into query-terms)))
+
+(defn- incremental-search
+  "Resume a newest-first search from a mailbox's incremental cursor."
+  [search cursor]
+  (let [page-token (present (:next-page cursor))
+        continuation (when-not (true? (:page-complete? cursor))
+                       (present (:incremental-continuation-message-id cursor)))
+        last-read (present (:incremental-last-message-id cursor))]
+    (cond-> search
+      page-token (assoc :page-token page-token)
+      continuation (assoc :after-message-id continuation)
+      last-read (assoc :until-message-id last-read))))
+
+(defn- rfc-anchorable?
+  "True when a message has the RFC Message-ID and date a cursor anchor needs."
+  [message]
+  (boolean (and (present (:message-id message)) (:sent-at message))))
+
+(defn- lost-continuation
+  "Flag a capped unfinished page that has no RFC continuation to resume from."
+  [cursor {:keys [errors messages resume] :as reading}]
+  (if (and (some #(cap-gaps (:gap %)) errors)
+           (false? (:page-complete? resume))
+           (not (present (:incremental-continuation-message-id cursor)))
+           (not-any? rfc-anchorable? messages))
+    (update reading :errors conj {:provider (first (:cursor-key reading))
+                                  :error "Incremental capped page cannot advance RFC continuation"})
+    reading))
+
+(defn- incremental-checkpoint
+  "Advance one mailbox's incremental cursor, restarting a refused or lost position."
+  [cursor {:keys [messages errors resume]} fetched-at]
+  (let [start (cond
+                (and (present (:next-page cursor)) (some :page-token-rejected? errors))
+                (backfill/initial-cursor)
+                (some #(= :resume-anchor-missing (:gap %)) errors)
+                (backfill/restart-incremental-pass cursor)
+                :else cursor)]
+    (backfill/advance-incremental start messages errors fetched-at
+                                  {:next-page (:page-token resume)
+                                   :page-complete? (:page-complete? resume)})))
 
 (defn- fetch-mail!
   "Stage a fresh collection with durable coverage and generation identity."
@@ -126,116 +196,84 @@
   (store/with-state-lock!
     (:state-file options)
     (fn []
-      (let [provider-config (store/read-edn! (:providers options))]
-        (validate-own-addresses! provider-config (:providers options))
-        (validate-providers! provider-config (:providers options))
-        (let [cursor-state (when (:backfill-file options)
-                             (cursor-state! (:backfill-file options) provider-config))
-              persistent? (persistent-backfill-collection? cursor-state provider-config
-                                                           (:collection-id cursor-state))
-              collection-id (if persistent? (:collection-id cursor-state) (str (UUID/randomUUID)))
-              search-query (cond-> (select-keys provider-config [:lookback-days :query-terms :own-addresses])
-                             persistent? (assoc :lookback-days
-                                                (or (:incremental-overlap-days options)
-                                                    (:lookback-days provider-config))
-                                                :sort-order "newest-first"))
-              providers (mapv (fn [descriptor]
-                                (cond-> descriptor
-                                  persistent? (assoc :incremental-cursor
-                                                     (get-in cursor-state [:cursors [(:id descriptor) (:mailbox descriptor)]]))))
-                              (mail/command-providers! (:providers provider-config)))
-              raw-collected (mail/collect-mail! providers search-query)
-              continuation-gaps
-              (when persistent?
-                (into []
-                      (keep (fn [descriptor]
-                              (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
-                                    cursor (get-in cursor-state [:cursors cursor-key])
-                                    metadata (get-in raw-collected [:search-metadata cursor-key])
-                                    provider-messages (filter #(and (= (:id descriptor) (:provider %))
-                                                                    (= (:mailbox descriptor) (:mailbox %)))
-                                                              (:messages raw-collected))
-                                    provider-errors (filter #(= (:id descriptor) (:provider %))
-                                                            (:errors raw-collected))
-                                    capped? (some #(contains? #{"incremental pagination cap reached"
-                                                                "pagination cap reached"
-                                                                "Provider pagination page cap reached"}
-                                                              (:error %))
-                                                  provider-errors)
-                                    continuation? (or (some-> (:incremental-continuation-message-id cursor)
-                                                              str str/trim not-empty)
-                                                      (some #(and (string? (:message-id %))
-                                                                  (not (str/blank? (:message-id %)))
-                                                                  (:sent-at %))
-                                                            provider-messages))]
-                                (when (and capped? (:next-page metadata)
-                                           (false? (:page-complete? metadata)) (not continuation?))
-                                  {:provider (:id descriptor)
-                                   :error "Incremental capped page cannot advance RFC continuation"}))))
-                      (:providers provider-config)))
-              collected (update raw-collected :errors #(vec (concat % continuation-gaps)))
-              mcp-providers (mapv :id (filter #(= :mcp (:type %)) (:providers provider-config)))
-              coverage-errors (vec (concat (:errors collected)
-                                           (map (fn [provider-id]
-                                                  {:provider provider-id
-                                                   :error "MCP coverage acknowledgement required"})
-                                                mcp-providers)))
-              fetched-at (current-instant! options)
-              messages-written (volatile! nil)
-              staging-errors (if (seq coverage-errors)
-                               coverage-errors
-                               [{:provider :collection :error "Collection staging in progress"}])]
-          (store/save-state! (:state-file options)
-                             (assoc (store/read-state! (:state-file options))
-                                    :coverage {:complete? false :errors staging-errors
-                                               :pending-providers mcp-providers
-                                               :provider-fingerprint (provider-fingerprint provider-config)
-                                               :collection-id collection-id :consumed? false
-                                               :fetched-at fetched-at}))
-          (if persistent?
-            (vreset! messages-written (append-new-messages! options collection-id (:messages collected)))
-            (do
-              (store/write-messages! (collection-directory options collection-id) (:messages collected))
-              (vreset! messages-written (count (:messages collected)))))
-          (when-not persistent?
-            (store/reclaim-collections! (:messages-dir options) collection-id false))
-          (store/save-state! (:state-file options)
-                             (assoc (store/read-state! (:state-file options))
-                                    :coverage {:complete? (empty? coverage-errors)
-                                               :errors coverage-errors
-                                               :pending-providers mcp-providers
-                                               :provider-fingerprint (provider-fingerprint provider-config)
-                                               :collection-id collection-id :consumed? false
-                                               :fetched-at fetched-at}))
-          (when persistent?
+      (validate-own-addresses! options)
+      (let [provider-config (mail-configuration! options)
+            cursor-state (when (:backfill-file options)
+                           (cursor-state! (:backfill-file options) provider-config))
+            persistent? (persistent-backfill-collection? cursor-state provider-config
+                                                         (:collection-id cursor-state))
+            collection-id (if persistent? (:collection-id cursor-state) (str (UUID/randomUUID)))
+            days (if persistent?
+                   (or (:incremental-overlap-days options) (:lookback-days provider-config))
+                   (:lookback-days provider-config))
+            search (merge (select-keys (:mail options) [:max-envelopes :max-pages])
+                          {:query-terms (search-terms days (:query-terms provider-config))
+                           :sort :newest-first})
+            readings (into []
+                           (comp (remove #(= :mcp (get-in % [:descriptor :type])))
+                                 (map (fn [{:keys [descriptor] :as mailbox}]
+                                        (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
+                                              cursor (get-in cursor-state [:cursors cursor-key])
+                                              reading (assoc (mail-reader/mailbox-mail!
+                                                              mailbox
+                                                              (cond-> search
+                                                                persistent? (incremental-search cursor))
+                                                              (:own-addresses provider-config))
+                                                             :cursor-key cursor-key)]
+                                          (cond->> reading
+                                            persistent? (lost-continuation cursor))))))
+                           (:mailboxes provider-config))
+            messages (vec (mapcat :messages readings))
+            mcp-providers (into [] (comp (filter #(= :mcp (:type %))) (map :id)) (:providers provider-config))
+            coverage-errors (vec (concat (mapcat :errors readings)
+                                         (map (fn [provider-id]
+                                                {:provider provider-id
+                                                 :error "MCP mail awaiting staging"})
+                                              mcp-providers)))
+            fetched-at (current-instant! options)
+            messages-written (volatile! nil)
+            staging-errors (if (seq coverage-errors)
+                             coverage-errors
+                             [{:provider :collection :error "Collection staging in progress"}])]
+        (store/save-state! (:state-file options)
+                           (assoc (store/read-state! (:state-file options))
+                                  :coverage {:complete? false :errors staging-errors
+                                             :pending-providers mcp-providers
+                                             :provider-fingerprint (provider-fingerprint provider-config)
+                                             :collection-id collection-id :consumed? false
+                                             :fetched-at fetched-at}))
+        (if persistent?
+          (vreset! messages-written (append-new-messages! options collection-id messages))
+          (do
+            (store/write-messages! (collection-directory options collection-id) messages)
+            (vreset! messages-written (count messages))))
+        (when-not persistent?
+          (store/reclaim-collections! (:messages-dir options) collection-id false))
+        (store/save-state! (:state-file options)
+                           (assoc (store/read-state! (:state-file options))
+                                  :coverage {:complete? (empty? coverage-errors)
+                                             :errors coverage-errors
+                                             :pending-providers mcp-providers
+                                             :provider-fingerprint (provider-fingerprint provider-config)
+                                             :collection-id collection-id :consumed? false
+                                             :fetched-at fetched-at}))
+        (when persistent?
+          (let [readings-by-key (into {} (map (juxt :cursor-key identity)) readings)]
             (store/save-state!
              (:backfill-file options)
              (update cursor-state :cursors
                      (fn [cursors]
                        (into {}
                              (map (fn [[cursor-key cursor]]
-                                    (let [provider-messages (filter #(and (= (first cursor-key) (:provider %))
-                                                                          (= (second cursor-key) (:mailbox %)))
-                                                                    (:messages collected))
-                                          checkpoint-errors (filter #(= (first cursor-key) (:provider %))
-                                                                    (:errors collected))
-                                          token-rejected? (and (not (str/blank? (str (:next-page cursor))))
-                                                               (some #(and (= :search (:phase %))
-                                                                           (true? (:page-token-rejected? %)))
-                                                                     checkpoint-errors))
-                                          cursor-for-checkpoint (if token-rejected?
-                                                                  (backfill/initial-cursor)
-                                                                  cursor)]
-                                      [cursor-key
-                                       (backfill/advance-incremental
-                                        cursor-for-checkpoint provider-messages checkpoint-errors fetched-at
-                                        (select-keys (get-in collected [:search-metadata cursor-key])
-                                                     [:next-page :page-complete?]))]))
-                                  cursors))))))
-          (print-edn! {:messages-written @messages-written
-                       :errors (mapv #(select-keys % [:provider :error]) coverage-errors)
-                       :mcp-providers mcp-providers
-                       :collection-id collection-id}))))))
+                                    [cursor-key
+                                     (if-let [reading (readings-by-key cursor-key)]
+                                       (incremental-checkpoint cursor reading fetched-at)
+                                       cursor)]))
+                             cursors))))))
+        (print-edn! {:messages-written @messages-written
+                     :errors (mapv #(select-keys % [:provider :error]) coverage-errors)
+                     :mcp-providers mcp-providers
+                     :collection-id collection-id})))))
 
 (defn- message-identity
   "Identify one normalized message within its provider and mailbox."
@@ -267,66 +305,65 @@
     (store/append-messages! directory new-messages)
     (count new-messages)))
 
-(defn- backfill-query
-  "Build one bounded oldest-first query from a provider cursor."
+(defn- backfill-search
+  "Build one bounded oldest-first search from a mailbox's backfill cursor."
   [options provider-config cursor]
-  {:query-terms (:query-terms provider-config)
-   :sort-order "oldest-first"
-   :own-addresses (:own-addresses provider-config)
-   :resume-after-message-id (when-not (and (:next-page cursor) (:page-complete? cursor))
-                              (:last-message-id cursor))
-   :page (:next-page cursor)
-   :max-envelopes (or (:backfill-chunk-size options) 200)})
+  (let [page-token (present (:next-page cursor))
+        anchor (when-not (and page-token (true? (:page-complete? cursor)))
+                 (present (:last-message-id cursor)))]
+    (cond-> {:query-terms (:query-terms provider-config)
+             :sort :oldest-first
+             :max-envelopes (or (:backfill-chunk-size options) 200)
+             :max-pages (get-in options [:mail :max-pages])}
+      page-token (assoc :page-token page-token)
+      anchor (assoc :after-message-id anchor))))
 
 (defn- provider-backfill!
-  "Stage one provider chunk and advance only when every read succeeds."
-  [options provider-config collection-id descriptor]
-  (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
+  "Stage one mailbox chunk and advance only when every read succeeds."
+  [options provider-config collection-id {:keys [descriptor] :as mailbox}]
+  (let [provider-id (:id descriptor)
+        cursor-key [provider-id (:mailbox descriptor)]
         cursor (get-in options [:cursor-state :cursors cursor-key]
                        (backfill/initial-cursor))]
     (if (:complete? cursor)
       {:cursor-key cursor-key :cursor cursor :messages-staged 0 :errors []}
-      (let [collected (mail/collect-mail! [descriptor]
-                                          (backfill-query options provider-config cursor))
-            capped? (some #(contains? #{"pagination cap reached" "Provider pagination page cap reached"}
-                                      (:error %))
-                          (:errors collected))
-            unexpected-errors (vec (remove #(contains? #{"pagination cap reached" "Provider pagination page cap reached"}
-                                                       (:error %))
-                                           (:errors collected)))
-            anchor-present? (some #(and (string? (:message-id %))
-                                        (not (str/blank? (:message-id %)))
-                                        (:sent-at %))
-                                  (:messages collected))
-            page-token-failed? (and (not (str/blank? (str (:next-page cursor))))
-                                    (some #(= :search (:phase %)) unexpected-errors))
+      (let [collected (mail-reader/mailbox-mail! mailbox
+                                                 (backfill-search options provider-config cursor)
+                                                 (:own-addresses provider-config))
+            capped? (some #(cap-gaps (:gap %)) (:errors collected))
+            unexpected-errors (vec (remove #(cap-gaps (:gap %)) (:errors collected)))
+            anchor-present? (some rfc-anchorable? (:messages collected))
+            token-rejected? (and (present (:next-page cursor))
+                                 (some :page-token-rejected? unexpected-errors))
+            anchor-lost? (some #(= :resume-anchor-missing (:gap %)) unexpected-errors)
             blank-page-token? (and (contains? cursor :next-page)
-                                   (str/blank? (str (:next-page cursor))))
+                                   (nil? (present (:next-page cursor))))
             cursor-for-advance (cond
-                                 page-token-failed? (backfill/initial-cursor)
+                                 (or token-rejected? anchor-lost?) (backfill/initial-cursor)
                                  blank-page-token? (dissoc cursor :next-page :page-complete?)
                                  :else cursor)
             zero-after-filter? (and capped?
                                     (empty? (:messages collected))
-                                    (or (nil? (:last-message-id cursor))
-                                        (true? (:anchor-found? collected)))
-                                    (not (str/blank? (str (:next-page collected)))))
+                                    (present (get-in collected [:resume :page-token])))
             coverage-errors (cond-> unexpected-errors
-                              page-token-failed?
-                              (conj {:provider (:id descriptor)
+                              token-rejected?
+                              (conj {:provider provider-id
                                      :error "Provider page token failed; falling back to page one"})
+                              anchor-lost?
+                              (conj {:provider provider-id
+                                     :error "Backfill anchor missing; restarting at page one"})
                               blank-page-token?
-                              (conj {:provider (:id descriptor)
+                              (conj {:provider provider-id
                                      :error "Blank provider page token; recovered at page one"})
                               (and capped? (not anchor-present?) (not zero-after-filter?))
-                              (conj {:provider (:id descriptor)
+                              (conj {:provider provider-id
                                      :error "Backfill capped chunk cannot advance RFC anchor"}))
             staged (append-new-messages! options collection-id (:messages collected))
             next-cursor (backfill/advance-cursor
                          cursor-for-advance (:messages collected)
-                         {:history-exhausted? (true? (:history-exhausted? collected))
-                          :next-page (:next-page collected)
-                          :page-complete? (:page-complete? collected)
+                         {:history-exhausted? (:history-exhausted? collected)
+                          :next-page (get-in collected [:resume :page-token])
+                          :page-complete? (get-in collected [:resume :page-complete?])
                           :errors coverage-errors
                           :updated-at (current-instant! options)})]
         {:cursor-key cursor-key
@@ -336,7 +373,7 @@
          :errors coverage-errors}))))
 
 (defn- backfill-mail!
-  "Process bounded provider chunks and atomically persist cursor coverage."
+  "Process bounded mailbox chunks and atomically persist cursor coverage."
   [options]
   (store/with-state-lock!
     (:state-file options)
@@ -344,29 +381,22 @@
       (store/with-state-lock!
         (:backfill-file options)
         (fn []
-          (let [provider-config (store/read-edn! (:providers options))
-                _ (do
-                    (validate-own-addresses! provider-config (:providers options))
-                    (validate-providers! provider-config (:providers options)))
+          (validate-own-addresses! options)
+          (let [provider-config (mail-configuration! options)
                 fingerprint (provider-fingerprint provider-config)
                 cursor-state (let [stored-state (cursor-state! (:backfill-file options) provider-config)]
                                (if (= fingerprint (:fingerprint stored-state))
-                                 (assoc stored-state :fingerprint fingerprint)
+                                 stored-state
                                  {:version 1 :fingerprint fingerprint
                                   :collection-id (str "backfill-" fingerprint)
                                   :cursors {}}))
                 collection-id (or (:collection-id cursor-state) (str "backfill-" fingerprint))
-                providers (mail/command-providers! (:providers provider-config))
                 worker-options (assoc options :cursor-state cursor-state)]
-            (when (and (seq providers)
-                       (some #(= :mcp (:type %)) (:providers provider-config)))
-              (throw (ex-info "Backfill does not support mixed command and MCP providers; use fetch and stage"
-                              {:providers-file (:providers options)})))
-            (when (empty? providers)
-              (throw (ex-info "Backfill requires command providers; MCP providers use fetch and stage"
-                              {:providers-file (:providers options)})))
+            (when-not (every? :pageable? (:providers provider-config))
+              (throw (ex-info "Backfill requires page-capable providers; MCP providers use fetch and stage"
+                              {:config (:config options)})))
             (let [results (mapv #(provider-backfill! worker-options provider-config collection-id %)
-                                providers)
+                                (:mailboxes provider-config))
                   cursors (into {} (map (juxt :cursor-key :cursor) results))
                   next-cursor-state (assoc cursor-state
                                            :version 1
@@ -430,16 +460,15 @@
   (store/with-state-lock!
     (:state-file options)
     (fn []
-      (let [previous-state (store/read-state! (:state-file options))
+      (let [provider-config (mail-configuration! options)
+            previous-state (store/read-state! (:state-file options))
             coverage (:coverage previous-state)
             collection-id (:collection-id coverage)
             directory (when collection-id (collection-directory options collection-id))
             messages (if directory (store/read-messages! directory) [])
             cursor-state (when (:backfill-file options)
-                           (cursor-state! (:backfill-file options) (store/read-edn! (:providers options))))
-            persistent? (persistent-backfill-collection? cursor-state
-                                                         (store/read-edn! (:providers options))
-                                                         collection-id)
+                           (cursor-state! (:backfill-file options) provider-config))
+            persistent? (persistent-backfill-collection? cursor-state provider-config collection-id)
             fresh? (and collection-id (false? (:consumed? coverage)))
             effective-state (if fresh?
                               previous-state
@@ -452,20 +481,15 @@
                                                (select-keys options [:unanswered-after-days]))
                          [])
             state (report/record-follow-ups effective-state candidates (current-instant! options))
-            consumed-state (if persistent? state (assoc-in state [:coverage :consumed?] true))]
-        (validate-providers! (store/read-edn! (:providers options)) (:providers options))
-        (let [current-fingerprint (provider-fingerprint (store/read-edn! (:providers options)))
-              coverage-fingerprint (:provider-fingerprint coverage)]
-          (when (and (:backfill-file options) coverage-fingerprint
-                     (not= current-fingerprint coverage-fingerprint))
-            (throw (ex-info "Provider configuration changed; fetch a new collection before scan"
-                            {:collection-id collection-id}))))
+            consumed-state (if persistent? state (assoc-in state [:coverage :consumed?] true))
+            coverage-fingerprint (:provider-fingerprint coverage)]
+        (when (and (:backfill-file options) coverage-fingerprint
+                   (not= (provider-fingerprint provider-config) coverage-fingerprint))
+          (throw (ex-info "Provider configuration changed; fetch a new collection before scan"
+                          {:collection-id collection-id})))
         (when (and (:backfill-file options)
-                   (let [descriptors (:providers (store/read-edn! (:providers options)))]
-                     (and (seq descriptors)
-                          (every? #(= :command (:type %)) descriptors)))
-                   (not (backfill-complete? cursor-state
-                                            (store/read-edn! (:providers options)))))
+                   (every? :pageable? (:providers provider-config))
+                   (not (backfill-complete? cursor-state provider-config)))
           (throw (ex-info "Backfill incomplete; resume all providers before scan"
                           {:collection-id collection-id})))
         (store/save-state! (:state-file options) consumed-state)
@@ -508,40 +532,52 @@
         (print-edn! {:acknowledged (boolean pending-report)})))))
 
 (defn- stage-mail!
-  "Normalize, append, and clean private MCP input under the state lock."
+  "Read one staged MCP provider into the current collection and record its coverage."
   [options]
   (store/with-state-lock!
     (:state-file options)
     (fn []
-      (try
-        (let [state (store/read-state! (:state-file options))
-              coverage (:coverage state)
-              provider-config (store/read-edn! (:providers options))
-              provider-id (:provider-id options)
-              provider (some #(when (= provider-id (:id %)) %) (:providers provider-config))]
-          (when (or (not= (:collection-id options) (:collection-id coverage))
-                    (:consumed? coverage))
-            (throw (ex-info "Collection generation is stale or already consumed"
-                            {:collection-id (:collection-id options)})))
-          (when-not provider
-            (throw (ex-info "Unknown MCP provider" {:provider-id provider-id})))
-          (when-not (= :mcp (:type provider))
-            (throw (ex-info "MCP staging requires :type :mcp" {:provider-id provider-id})))
-          (let [messages (json/read-str (slurp (:messages-file options)) :key-fn keyword)]
-            (when-not (and (vector? messages) (every? map? messages))
-              (throw (ex-info "MCP staging requires a JSON array of message objects" {})))
-            (let [directory (collection-directory options (:collection-id coverage))
-                  normalized (mapv #(mail-content/normalize-message provider {} %
-                                                                    (:own-addresses provider-config))
-                                   messages)
-                  existing-identities (set (map message-identity (store/read-messages! directory)))
-                  new-messages (new-message-batch existing-identities normalized)]
-              (store/append-messages! directory new-messages)
-              (print-edn! {:messages-staged (count new-messages)
-                           :collection-id (:collection-id coverage)}))))
-        (finally
-          (java.nio.file.Files/deleteIfExists
-           (.toPath (java.io.File. (:messages-file options)))))))))
+      (let [state (store/read-state! (:state-file options))
+            coverage (:coverage state)
+            provider-id (:provider-id options)
+            descriptor (some #(when (= provider-id (:id %)) %)
+                             (:providers (mail-configuration! options)))]
+        (when (or (not= (:collection-id options) (:collection-id coverage))
+                  (:consumed? coverage))
+          (throw (ex-info "Collection generation is stale or already consumed"
+                          {:collection-id (:collection-id options)})))
+        (when-not descriptor
+          (throw (ex-info "Unknown MCP provider" {:provider-id provider-id})))
+        (when-not (= :mcp (:type descriptor))
+          (throw (ex-info "MCP staging requires :type :mcp" {:provider-id provider-id})))
+        (let [staged (mail-reader/staged-mail! (:mail options) provider-id (:staged-file options)
+                                               (:own-addresses options))
+              directory (collection-directory options (:collection-id coverage))
+              existing-identities (set (map message-identity (store/read-messages! directory)))
+              new-messages (new-message-batch existing-identities (:messages staged))
+              remaining-pending (vec (remove #{provider-id} (:pending-providers coverage)))
+              errors (vec (concat (remove #(= provider-id (:provider %)) (:errors coverage))
+                                  (:errors staged)))]
+          (store/append-messages! directory new-messages)
+          (store/save-state! (:state-file options)
+                             (assoc state :coverage
+                                    (assoc coverage
+                                           :complete? (and (empty? remaining-pending) (empty? errors))
+                                           :errors errors
+                                           :pending-providers remaining-pending
+                                           :fetched-at (current-instant! options))))
+          (print-edn! {:messages-staged (count new-messages)
+                       :collection-id (:collection-id coverage)
+                       :errors (count (:errors staged))}))))))
+
+(defn- with-staged-file-cleanup!
+  "Run a command, then delete the staged MCP file it was given, even after a failure."
+  [{:keys [staged-file]} command!]
+  (try
+    (command!)
+    (finally
+      (when staged-file
+        (Files/deleteIfExists (.toPath (io/file (str staged-file))))))))
 
 (defn- record-coverage!
   "Resolve current-generation MCP coverage with sanitized errors."
@@ -586,27 +622,30 @@
 (defn main!
   "Load config and locales, then execute one follow-up command."
   [{:keys [command] :as options}]
-  (let [settings (config/load-config! (or (:config options) "config.edn"))
-        locales (config/load-locales! settings)
-        runtime (runtime-options settings options)]
-    (case command
-      :schedules (schedules! settings)
-      :backfill (backfill-mail! runtime)
-      :backfill-status (backfill-status! runtime)
-      :stage (stage-mail! runtime)
-      :fetch (if (and (:backfill-file runtime)
-                      (let [descriptors (:providers (store/read-edn! (:providers runtime)))]
-                        (and (seq descriptors)
-                             (every? #(= :command (:type %)) descriptors)))
-                      (not (backfill-complete? (cursor-state! (:backfill-file runtime)
-                                                              (store/read-edn! (:providers runtime)))
-                                               (store/read-edn! (:providers runtime)))))
-               (backfill-mail! runtime)
-               (fetch-mail! runtime))
-      :record-coverage (record-coverage! runtime)
-      :scan (scan-mail! runtime locales)
-      :pending (pending! runtime)
-      :deliver (deliver-report! runtime)
-      :ack (acknowledge-report! runtime)
-      (throw (ex-info "Unknown command. Use schedules, backfill, backfill-status, stage, fetch, record-coverage, scan, pending, deliver or ack."
-                      {:command command})))))
+  (with-staged-file-cleanup!
+    options
+    (fn []
+      (let [settings (config/load-config! (or (:config options) "config.edn"))
+            locales (config/load-locales! settings)
+            runtime (runtime-options settings options)]
+        (case command
+          :schedules (schedules! settings)
+          :backfill (backfill-mail! runtime)
+          :backfill-status (backfill-status! runtime)
+          :stage (if (:staged-file runtime)
+                   (stage-mail! runtime)
+                   (throw (ex-info "Staging requires :staged-file" {:provider-id (:provider-id runtime)})))
+          :fetch (let [provider-config (mail-configuration! runtime)]
+                   (if (and (:backfill-file runtime)
+                            (every? :pageable? (:providers provider-config))
+                            (not (backfill-complete? (cursor-state! (:backfill-file runtime) provider-config)
+                                                     provider-config)))
+                     (backfill-mail! runtime)
+                     (fetch-mail! runtime)))
+          :record-coverage (record-coverage! runtime)
+          :scan (scan-mail! runtime locales)
+          :pending (pending! runtime)
+          :deliver (deliver-report! runtime)
+          :ack (acknowledge-report! runtime)
+          (throw (ex-info "Unknown command. Use schedules, backfill, backfill-status, stage, fetch, record-coverage, scan, pending, deliver or ack."
+                          {:command command})))))))

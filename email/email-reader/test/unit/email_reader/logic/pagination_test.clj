@@ -86,6 +86,34 @@
                 (pagination/walk (assoc limits :page-token "4" :after-message-id "<b@example.invalid>" :max-envelopes 0)
                                  {})))))
 
+(deftest walk-stops-before-an-rfc-message-id-test
+  (testing "a newest-first walk stops at the last processed message on any page, without a gap"
+    (is (match? {:envelopes (rfc-envelopes "a" "b" "c")
+                 :gaps []
+                 :resume nil
+                 :anchor-reached? true
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :until-message-id "<d@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page "2"}
+                                  "2" {:envelopes (rfc-envelopes "c" "d" "e") :next-page "3"}}))))
+  (testing "an anchor at the top of the first page means nothing new"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :until-message-id "<a@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page "2"}}))))
+  (testing "history that ends before the anchor reports it, since older mail may be unread"
+    (is (match? {:envelopes (rfc-envelopes "a" "b")
+                 :gaps [{:gap :stop-anchor-missing :message-id "<z@example.invalid>"}]
+                 :anchor-reached? false
+                 :history-exhausted? true}
+                (pagination/walk (assoc limits :until-message-id "<z@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page nil}}))))
+  (testing "a cap before the anchor stops as a cap, with the anchor not yet reached"
+    (is (match? {:envelopes (rfc-envelopes "a")
+                 :gaps [{:gap :envelope-cap-reached}]
+                 :anchor-reached? false}
+                (pagination/walk (assoc limits :until-message-id "<c@example.invalid>" :max-envelopes 1)
+                                 {nil {:envelopes (rfc-envelopes "a" "b" "c") :next-page nil}})))))
+
 (deftest walk-cap-on-a-page-boundary-keeps-terminal-gaps-test
   (testing "a filled page whose next token repeats reports the repetition, not a resume"
     (is (match? {:envelopes (envelopes "a" "b")

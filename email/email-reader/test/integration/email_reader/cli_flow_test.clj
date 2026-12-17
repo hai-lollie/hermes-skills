@@ -98,6 +98,19 @@
                                                                           :after-message-id "<six@example.invalid>"}))))]
              (match? {:messages 1 :gaps []} summary)))
 
+(defflow collect-stops-before-a-message-id-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "collect passes :until-message-id and reports the anchor reached"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7" :messageId "<seven@example.invalid>"}
+                                                                                     {:id "6" :messageId "<six@example.invalid>"}]
+                                                                          :errors [] :nextPage "2"})
+                                  (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]})))
+              {summary :result} (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                          :provider :proton
+                                                                          :until-message-id "<six@example.invalid>"}))))]
+             (match? {:messages 1 :gaps [] :anchor-reached? true} summary)))
+
 (defflow collect-names-a-bare-output-inside-staging-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a bare output name is written inside the private staging directory"

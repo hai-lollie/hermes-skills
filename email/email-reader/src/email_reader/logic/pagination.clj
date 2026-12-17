@@ -57,13 +57,29 @@
     after-message-id (after-anchor listed rfc-identity :message-id after-message-id)
     :else {:envelopes listed :gaps []}))
 
+(defn- before-stop
+  "The page's envelopes up to the stop anchor, and whether the anchor was on this page."
+  [page-envelopes until-message-id]
+  (if (and until-message-id (some #(= until-message-id (rfc-identity %)) page-envelopes))
+    {:envelopes (vec (take-while #(not= until-message-id (rfc-identity %)) page-envelopes)) :reached? true}
+    {:envelopes page-envelopes :reached? false}))
+
 (defn- coverage
   "The walk's final account: envelopes read, visible gaps, and how to resume."
   [{:keys [envelopes gaps]} resume history-exhausted?]
   {:envelopes envelopes
    :gaps gaps
    :resume resume
+   :anchor-reached? false
    :history-exhausted? history-exhausted?})
+
+(defn- exhausted
+  "The account of a walk that read all history, noting a stop anchor it never met."
+  [kept until-message-id]
+  (coverage (cond-> kept
+              until-message-id (update :gaps conj {:gap :stop-anchor-missing :message-id until-message-id}))
+            nil
+            true))
 
 (defn- without-budget
   "A walk allowed nothing: no lookup, the budget's gap, and the resume point it was given."
@@ -85,22 +101,24 @@
 
 (defn walk
   "Read pages from page-at within the limits, reporting every coverage gap."
-  [{:keys [max-envelopes max-pages page-token] :as limits} page-at]
+  [{:keys [max-envelopes max-pages page-token until-message-id] :as limits} page-at]
   (cond
     (< max-pages 1) (without-budget :page-cap-reached limits)
     (< max-envelopes 1) (without-budget :envelope-cap-reached limits)
     :else
     (loop [progress {:page-token page-token :pages 0 :seen-tokens #{page-token} :envelopes [] :gaps []}]
       (let [{:keys [envelopes pages] current-token :page-token} progress
-            {listed :envelopes next-page :next-page error :error page-gaps :gaps} (page-at current-token)
+            {listed :envelopes listed-next :next-page error :error page-gaps :gaps} (page-at current-token)
             listed-progress (-> progress
                                 (update :pages inc)
                                 (update :gaps into page-gaps))]
         (if error
           (coverage (update listed-progress :gaps conj {:gap :search-failed :error error}) nil false)
-          (let [{page-envelopes :envelopes anchor-gaps :gaps} (if (zero? pages)
-                                                                (first-page-envelopes listed limits)
-                                                                {:envelopes listed :gaps []})
+          (let [{resumed-envelopes :envelopes anchor-gaps :gaps} (if (zero? pages)
+                                                                   (first-page-envelopes listed limits)
+                                                                   {:envelopes listed :gaps []})
+                {page-envelopes :envelopes reached? :reached?} (before-stop resumed-envelopes until-message-id)
+                next-page (when-not reached? listed-next)
                 read-progress (update listed-progress :gaps into anchor-gaps)
                 remaining (- max-envelopes (count envelopes))
                 page-fit? (<= (count page-envelopes) remaining)
@@ -109,7 +127,8 @@
                 stop (page-stop limits read-progress next-page capped? page-fit?)]
             (cond
               stop (stopped kept stop current-token next-page page-fit? page-envelopes)
-              (nil? next-page) (coverage kept nil true)
+              reached? (assoc (coverage kept nil false) :anchor-reached? true)
+              (nil? next-page) (exhausted kept until-message-id)
               :else (recur (-> kept
                                (assoc :page-token next-page)
                                (update :seen-tokens conj next-page))))))))))

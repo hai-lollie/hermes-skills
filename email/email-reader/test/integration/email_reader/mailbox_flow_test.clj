@@ -99,3 +99,15 @@
                                                                           :after-message-id "<one@example.invalid>"
                                                                           :max-envelopes 10 :max-pages 10}))]
              (match? {:messages [{:envelope-id "2"}] :gaps []} collected)))
+
+(defflow collect-stops-before-the-last-processed-message-flow
+  (flow/flow "an incremental collection reads only the mail newer than its stop anchor"
+             [:let [mail (scripted {nil {:envelopes [{:id "9" :messageId "<nine@example.invalid>"}
+                                                     {:id "8" :messageId "<eight@example.invalid>"}]
+                                         :next-page "2" :gaps []}}
+                                   {"9" (read-of "9")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms []
+                                                                          :until-message-id "<eight@example.invalid>"
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? {:messages [{:envelope-id "9"}] :gaps [] :anchor-reached? true} collected)
+             (match? [[[] nil :newest-first]] (flow/invoke #(deref (:searched mail))))))

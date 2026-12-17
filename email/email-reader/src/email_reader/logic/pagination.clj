@@ -67,11 +67,13 @@
     :else {:envelopes listed :gaps []}))
 
 (defn- before-stop
-  "The page's envelopes up to the stop anchor, and whether the anchor was on this page."
-  [page-envelopes until-message-id]
-  (if (and until-message-id (some #(= until-message-id (rfc-identity %)) page-envelopes))
-    {:envelopes (vec (take-while #(not= until-message-id (rfc-identity %)) page-envelopes)) :reached? true}
-    {:envelopes page-envelopes :reached? false}))
+  "The resumed envelopes before the stop anchor, and whether the listed page held it."
+  [listed-envelopes resumed-envelopes until-message-id]
+  (let [stop? #(= until-message-id (rfc-identity %))]
+    (cond
+      (or (nil? until-message-id) (not-any? stop? listed-envelopes)) {:envelopes resumed-envelopes :reached? false}
+      (some stop? resumed-envelopes) {:envelopes (vec (take-while (complement stop?) resumed-envelopes)) :reached? true}
+      :else {:envelopes [] :reached? true})))
 
 (defn- coverage
   "The walk's final account: envelopes read, visible gaps, and how to resume."
@@ -130,7 +132,7 @@
           (let [{resumed-envelopes :envelopes anchor-gaps :gaps} (if (zero? pages)
                                                                    (first-page-envelopes listed limits)
                                                                    {:envelopes listed :gaps []})
-                {page-envelopes :envelopes reached? :reached?} (before-stop resumed-envelopes until-message-id)
+                {page-envelopes :envelopes reached? :reached?} (before-stop listed resumed-envelopes until-message-id)
                 next-page (when-not reached? listed-next)
                 read-progress (update listed-progress :gaps into anchor-gaps)
                 remaining (- max-envelopes (count envelopes))

@@ -86,6 +86,23 @@
                 (pagination/walk (assoc limits :page-token "4" :after-message-id "<b@example.invalid>" :max-envelopes 0)
                                  {})))))
 
+(deftest walk-stop-anchor-at-or-before-the-resume-anchor-test
+  (testing "a stop anchor that is also the Message-ID resume anchor means nothing new"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-message-id "<a@example.invalid>"
+                                        :until-message-id "<a@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "new" "a" "old") :next-page "2"}}))))
+  (testing "a stop anchor before the provider-id resume anchor means nothing new"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-envelope-id "a"
+                                        :until-message-id "<s@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "new" "s" "a" "old") :next-page "2"}}))))
+  (testing "a stop anchor after the resume anchor still keeps the envelopes between them"
+    (is (match? {:envelopes (rfc-envelopes "b") :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-message-id "<a@example.invalid>"
+                                        :until-message-id "<c@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b" "c") :next-page "2"}})))))
+
 (deftest walk-stops-before-an-rfc-message-id-test
   (testing "a newest-first walk stops at the last processed message on any page, without a gap"
     (is (match? {:envelopes (rfc-envelopes "a" "b" "c")

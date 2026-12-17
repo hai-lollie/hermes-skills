@@ -748,7 +748,7 @@
     (is (= ["one"] (mapv :envelope-id
                          (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
-(deftest incremental-token-rejection-resets-full-cursor-lifecycle-test
+(deftest incremental-token-rejection-restarts-only-the-incremental-pass-test
   (let [workspace (fixture/workspace! "follow-up-incremental-token-rejection-test")
         config-file (str workspace "/config.edn")
         state-file (str workspace "/follow-ups.edn")
@@ -757,9 +757,28 @@
         provider-config {:own-addresses ["owner@example.invalid"]
                          :providers [{:id :command-test :type :command :mailbox "All Mail"
                                       :search-command ["bb" "-e"
-                                                       "(when (= \"invalid\" (first *command-line-args*)) (throw (ex-info \"bad page token\" {}))) (println \"[]\")"
+                                                       (str "(when (= \"invalid\" (first *command-line-args*)) "
+                                                            "(binding [*out* *err*] (println \"bad page token\")) (System/exit 4)) "
+                                                            "(println " (pr-str (json/write-str
+                                                                                 {:envelopes [{:id "new" :messageId "<new@example.invalid>"}
+                                                                                              {:id "anchor" :messageId "<anchor@example.invalid>"}]}))
+                                                            ")")
                                                        "{page}"]
-                                      :read-command ["bb" "-e" "(println \"null\")"]}]}]
+                                      :read-command ["bb" "-e"
+                                                     (str "(require '[clojure.data.json :as json]) "
+                                                          "(println (json/write-str {:id \"new\" :messageId \"<new@example.invalid>\" "
+                                                          ":date \"2026-12-01T00:00:00Z\" :from {:email \"friend@example.invalid\"}}))")
+                                                     "{message-id}"]}]}
+        finished-backfill (assoc (backfill/initial-cursor)
+                                 :complete? true :phase :incremental :processed-count 42
+                                 :last-message-id "<backfill@example.invalid>"
+                                 :last-sent-at "2020-01-01T00:00:00Z"
+                                 :updated-at "2026-12-01T00:00:00Z")
+        stored-cursor (assoc finished-backfill
+                             :next-page "invalid" :page-complete? false
+                             :incremental-last-message-id "<anchor@example.invalid>"
+                             :incremental-continuation-message-id "<stale@example.invalid>"
+                             :incremental-continuation-sent-at "2026-12-01T00:00:00Z")]
     (spit config-file (pr-str {:locale-files []
                                :messages-dir (str workspace "/messages")
                                :state-file state-file
@@ -768,19 +787,18 @@
     (store/save-state! backfill-file
                        {:collection-id "synthetic-collection"
                         :fingerprint (cli/provider-fingerprint provider-config)
-                        :cursors {cursor-key (assoc (backfill/initial-cursor)
-                                                    :complete? true :phase :incremental
-                                                    :next-page "invalid" :page-complete? true
-                                                    :incremental-last-message-id "<unreachable@example.invalid>"
-                                                    :incremental-continuation-message-id "<stale@example.invalid>")}})
+                        :cursors {cursor-key stored-cursor}})
     (cli/main! {:command :fetch :config config-file})
-    (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
-      (is (nil? (:next-page cursor)))
-      (is (nil? (:incremental-last-message-id cursor)))
-      (is (nil? (:incremental-continuation-message-id cursor)))
-      (is (false? (:complete? cursor))))
+    (is (= (dissoc stored-cursor :next-page :page-complete?
+                   :incremental-continuation-message-id :incremental-continuation-sent-at)
+           (get-in (store/read-state! backfill-file) [:cursors cursor-key])))
+    (is (= [[:command-test :search-failed true]]
+           (mapv (juxt :provider :gap :page-token-rejected?)
+                 (get-in (store/read-state! state-file) [:coverage :errors]))))
     (cli/main! {:command :fetch :config config-file})
-    (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
+    (is (= (assoc finished-backfill :incremental-last-message-id "<new@example.invalid>")
+           (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
+                        (conj (keys finished-backfill) :incremental-last-message-id))))
     (is (empty? (get-in (store/read-state! state-file) [:coverage :errors])))))
 
 (deftest transient-later-page-failure-preserves-history-and-cursor-test

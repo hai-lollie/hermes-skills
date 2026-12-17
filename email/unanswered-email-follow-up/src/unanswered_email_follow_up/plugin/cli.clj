@@ -180,12 +180,10 @@
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
   [cursor {:keys [messages errors resume]} fetched-at]
-  (let [start (cond
-                (and (present (:next-page cursor)) (some :page-token-rejected? errors))
-                (backfill/initial-cursor)
-                (some #(= :resume-anchor-missing (:gap %)) errors)
+  (let [start (if (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
+                      (some #(= :resume-anchor-missing (:gap %)) errors))
                 (backfill/restart-incremental-pass cursor)
-                :else cursor)]
+                cursor)]
     (backfill/advance-incremental start messages errors fetched-at
                                   {:next-page (:page-token resume)
                                    :page-complete? (:page-complete? resume)})))

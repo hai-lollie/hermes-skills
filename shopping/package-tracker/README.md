@@ -10,8 +10,7 @@ This repository is a **Hermes skill**: a reusable operating procedure plus a Clo
 
 ## What the skill does
 
-- Searches Gmail and Proton Mail through read-only MCP descriptors
-- Supports custom external command providers
+- Searches Gmail, Proton Mail or any other mailbox read-only through the [Email Reader](../../email/email-reader/README.md) skill
 - Injects English and Portuguese rules from EDN files
 - Extracts merchant, product name, order, carrier, tracking code, precise delivery status and estimated delivery
 - Deduplicates shipments across providers and repeated runs
@@ -24,19 +23,25 @@ It does **not** mark mail as read, change folders, contact carrier websites, inf
 
 - Hermes Agent
 - Clojure CLI
-- Gmail or Proton Mail connectors, or your own provider adapter
+- The [Email Reader](../../email/email-reader/README.md) skill, installed at `email/email-reader` beside this skill's `shopping/` directory, with at least one configured mail provider
 - Babashka for the integration fixture commands
 - Optional: the Conduit plugin with Pulse enabled for Pulse cards
 
 ## Install
 
-Clone into the active Hermes skills directory:
+Clone the repository and link this skill **and Email Reader** into the active Hermes skills directory, keeping their relative paths (this skill reads mail through `:local/root "../../email/email-reader"`):
 
 ```bash
-git clone <repository-url> ~/.hermes/skills/shopping/package-tracker
+git clone <repository-url> hermes-skills
+cd hermes-skills
+mkdir -p ~/.hermes/skills/shopping ~/.hermes/skills/email
+ln -s "$PWD/email/email-reader" ~/.hermes/skills/email/email-reader
+ln -s "$PWD/shopping/package-tracker" ~/.hermes/skills/shopping/package-tracker
 cd ~/.hermes/skills/shopping/package-tracker
 clojure -M:test
 ```
+
+If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path.
 
 Ask Hermes to reload skills, then run:
 
@@ -50,13 +55,21 @@ For other Hermes profiles, install under that profile's `$HERMES_HOME` instead o
 
 ### Mail providers
 
-`providers.edn` contains credential-free Gmail and Proton descriptors. Authenticate the connectors through Hermes, never by adding keys or passwords to this repository.
+Mail providers are configured once, in Email Reader (see its README). This skill names the ones to read in the `:mail` section of `config.edn`. The public default reads none; choose yours in the gitignored `config.local.edn`:
 
-A provider can also be an external command with argv templates. Search commands return JSON envelopes; read commands return one JSON message. Commands run directly without a shell. See `providers.command.example.edn`.
+```bash
+cp config.local.example.edn config.local.edn
+```
+
+```clojure
+{:mail {:providers [:gmail :proton]}}
+```
+
+`:mail` also holds the search: `:lookback-days` (45), `:max-envelopes` per provider and sweep (50) and the shipping `:query-terms`. Never add keys or passwords to this repository.
 
 ### Schedule and runtime paths
 
-`config.edn` defines fixed local times, locale files, the temporary mail directory, durable state and the tempfile used for atomic writes:
+`config.edn` also defines fixed local times, locale files, the temporary mail directory, durable state and the tempfile used for atomic writes:
 
 ```clojure
 {:schedule {:timezone "America/Sao_Paulo"
@@ -102,7 +115,7 @@ See [command.md](command.md) for configuration overrides, outbox acknowledgement
 The directory names make side effects visible:
 
 - `logic/` contains pure schedule, normalization, extraction and outbox functions.
-- `plugin/` contains adapters that read files, call providers, execute commands or print output.
+- `plugin/` contains adapters that read files, read mail through Email Reader or print output.
 - A function calling a `!` function also ends in `!`.
 
 Here, `plugin/` means **Clojure side-effect adapters inside this skill**, not a Hermes desktop UI plugin. The utility is a strict boundary: domain behavior stays deterministic and easy to test, while integrations remain replaceable. 💙

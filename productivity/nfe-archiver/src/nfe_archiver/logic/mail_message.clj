@@ -45,6 +45,25 @@
        distinct
        vec))
 
+(defn fiscal-message
+  "Keep the archive fields of one canonical message, never recipients or headers."
+  [message]
+  {:provider (:provider message)
+   :envelope-id (:envelope-id message)
+   :message-id (or (:message-id message) (:envelope-id message))
+   :sent-at (:sent-at message)
+   :from (:from message)
+   :subject (:subject message)
+   :text (:text message)
+   :html (:html message)
+   :parts (:parts message)})
+
+(defn fiscal-candidate?
+  "True when a message carries a PDF attachment or a fiscal-document link."
+  [message]
+  (boolean (or (some #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message))
+               (seq (fiscal-links message)))))
+
 (defn name-fiscal-document
   "Apply configured friendly names to one fiscal document."
   [document message naming-rules]

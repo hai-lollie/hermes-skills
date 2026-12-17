@@ -1,13 +1,12 @@
 (ns nfe-archiver.state-store-flow-test
   (:require [clojure.java.io :as io]
             [nfe-archiver.plugin.state-store :as store]
+            [nfe-archiver.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
-            [state-flow.assertions.matcher-combinators :refer [match?]])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [state-flow.assertions.matcher-combinators :refer [match?]]))
 
 (defflow atomic-state-and-content-fingerprints-flow
-  {:init (fn [] {:workspace (str (Files/createTempDirectory "nfe-state" (make-array FileAttribute 0)))})}
+  {:init (fn [] {:workspace (workspace/workspace! "nfe-state")})}
   (flow/flow "state survives an atomic write and a fresh read"
              [workspace (flow/get-state :workspace)
               state-path (flow/return (str workspace "/archive.edn"))
@@ -26,7 +25,7 @@
              (flow/invoke #(io/delete-file pdf-path))))
 
 (defflow state-lock-serializes-critical-sections-flow
-  {:init (fn [] {:workspace (str (Files/createTempDirectory "nfe-lock" (make-array FileAttribute 0)))})}
+  {:init (fn [] {:workspace (workspace/workspace! "nfe-lock")})}
   (flow/flow "concurrent state transitions never overlap"
              [workspace (flow/get-state :workspace)
               state-path (flow/return (str workspace "/archive.edn"))

@@ -1,16 +1,18 @@
 # NFe Archiver
 
-Archive Brazilian NF-e and NFS-e PDFs from read-only email into a year- and category-organized Proton Drive tree. The implementation uses Clojure, Apache PDFBox and Himalaya, with a durable pending outbox between download and browser upload.
+Archive Brazilian NF-e and NFS-e PDFs from read-only email into a year- and category-organized Proton Drive tree. The implementation uses Clojure and Apache PDFBox, reads mail through the [Email Reader](../../email/email-reader/README.md) skill, and keeps a durable pending outbox between download and browser upload.
 
 ## Install
 
 Prerequisites:
 
 - Clojure CLI and a Java runtime
-- Himalaya 3.x with a read-only configured mail account
+- The [Email Reader](../../email/email-reader/README.md) skill, installed at `email/email-reader` beside this skill's `productivity/` directory, with a `:proton` provider (himalaya 3.x)
 - Hermes with a managed browser and, for unattended upload, a Proton Drive login in the browser vault
 
-Copy this skill into your Hermes skills directory. Review `config.edn`, then place private naming and account overrides in `config.local.edn`. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`; change `root` for another Proton Drive folder. `override false` ignores an existing file, while `override true` compares SHA-256 checksums before storing different content. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
+Link this skill **and Email Reader** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming and account overrides in `config.local.edn`. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`; change `root` for another Proton Drive folder. `override false` ignores an existing file, while `override true` compares SHA-256 checksums before storing different content. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
+
+`:mail` names the Email Reader providers to read (`[:proton]` by default; add `:gmail` or another configured provider with a `config.local.edn` override), the date-free `:queries`, each run separately, and `:max-envelopes` per provider and query (5000), beyond which the summary reports a coverage gap.
 
 No schedule or lookback is installed. Define timing only in your Hermes cron configuration.
 

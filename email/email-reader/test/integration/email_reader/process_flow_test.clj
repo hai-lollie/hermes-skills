@@ -98,3 +98,31 @@
               child-alive? (flow/invoke #(outlives-the-wait? pid-file))]
              (match? {:message "Mail command timed out"} failure)
              (match? false child-alive?)))
+
+(defflow unanswered-group-probe-is-not-an-empty-group-flow
+  (flow/flow "a group probe that never answers ends in a timeout, not in a finished command"
+             [failure (flow/invoke #(with-redefs-fn {#'process/group-probe! (fn [_] :unanswered)}
+                                      (fn [] (refusal ["sh" "-c" "printf 'synthetic output'"] {:timeout-ms 500}))))]
+             (match? {:message "Mail command timed out" :data {:timeout-ms 500}} failure)))
+
+(defflow failing-group-probe-still-stops-the-group-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a group probe that throws stops the lingering group before the failure propagates"
+             [workspace (flow/get-state :workspace)
+              :let [pid-file (str workspace "/lingering.pid")
+                    real-probe @#'process/group-probe!
+                    probes (atom 0)]
+              failure (flow/invoke #(with-redefs-fn {#'process/group-probe!
+                                                     (fn [group-id]
+                                                       (if (= 1 (swap! probes inc))
+                                                         (throw (java.io.IOException. "probe unavailable"))
+                                                         (real-probe group-id)))}
+                                      (fn []
+                                        (try
+                                          (process/command-output! ["sh" "-c" (str "sleep 30 > /dev/null 2>&1 & echo $! > " pid-file)]
+                                                                   {:timeout-ms 10000})
+                                          ::finished
+                                          (catch java.io.IOException failure (ex-message failure))))))
+              lingering-alive? (flow/invoke #(outlives-the-wait? pid-file))]
+             (match? "probe unavailable" failure)
+             (match? false lingering-alive?)))

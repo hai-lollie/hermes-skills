@@ -6,8 +6,8 @@
 
 (defrecord ScriptedMailbox [pages reads searched]
   provider/MailProvider
-  (envelope-page [_ query-terms page-token]
-    (swap! searched conj [query-terms page-token])
+  (envelope-page [_ query-terms page-token sort]
+    (swap! searched conj [query-terms page-token sort])
     (let [page (get pages page-token)]
       (if (instance? Exception page) (throw page) page)))
   (read-message [_ envelope]
@@ -41,7 +41,8 @@
                       :resume nil
                       :history-exhausted? true}
                      collected)
-             (match? [[["subject:nfe"] nil] [["subject:nfe"] "2"]] (flow/invoke #(deref (:searched mail))))))
+             (match? [[["subject:nfe"] nil :newest-first] [["subject:nfe"] "2" :newest-first]]
+                     (flow/invoke #(deref (:searched mail))))))
 
 (defflow collect-keeps-unreadable-messages-visible-flow
   (flow/flow "a failed read is a gap for its envelope and the other messages still arrive"
@@ -79,3 +80,52 @@
                       :resume {:page-token "4" :page-complete? false :after-envelope-id "7"}
                       :history-exhausted? false}
                      collected)))
+
+(defflow collect-asks-for-the-requested-sort-flow
+  (flow/flow "an oldest-first collection asks every page in that order"
+             [:let [mail (scripted {nil {:envelopes [{:id "1"}] :next-page nil :gaps []}}
+                                   {"1" (read-of "1")})]
+              _ (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :sort :oldest-first
+                                                                  :max-envelopes 10 :max-pages 10}))]
+             (match? [[[] nil :oldest-first]] (flow/invoke #(deref (:searched mail))))))
+
+(defflow collect-resumes-after-a-message-id-flow
+  (flow/flow "a collection resumed after a Message-ID reads only the envelopes after it"
+             [:let [mail (scripted {"4" {:envelopes [{:id "1" :messageId "<one@example.invalid>"}
+                                                     {:id "2" :messageId "<two@example.invalid>"}]
+                                         :next-page nil :gaps []}}
+                                   {"2" (read-of "2")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :page-token "4"
+                                                                          :after-message-id "<one@example.invalid>"
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? {:messages [{:envelope-id "2"}] :gaps []} collected)))
+
+(defflow collect-stops-before-the-last-processed-message-flow
+  (flow/flow "an incremental collection reads only the mail newer than its stop anchor"
+             [:let [mail (scripted {nil {:envelopes [{:id "9" :messageId "<nine@example.invalid>"}
+                                                     {:id "8" :messageId "<eight@example.invalid>"}]
+                                         :next-page "2" :gaps []}}
+                                   {"9" (read-of "9")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms []
+                                                                          :until-message-id "<eight@example.invalid>"
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? {:messages [{:envelope-id "9"}] :gaps [] :anchor-reached? true} collected)
+             (match? [[[] nil :newest-first]] (flow/invoke #(deref (:searched mail))))))
+
+(def ^:private rejected-token
+  "The failure a provider raises when it refuses a page token."
+  (ex-info "Mail command failed" {:exit 1 :stderr "Error: invalid page token"}))
+
+(defflow collect-flags-a-rejected-page-token-flow
+  (flow/flow "a later page refused for its token is flagged, so the consumer can restart at page one"
+             [:let [mail (scripted {"5" rejected-token} {})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :page-token "5"
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? {:gaps [{:gap :search-failed :page-token-rejected? true}]} collected)))
+
+(defflow collect-never-flags-the-first-page-flow
+  (flow/flow "the same stderr on the first page is an ordinary failure: there was no token to reject"
+             [:let [mail (scripted {nil rejected-token} {})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms []
+                                                                          :max-envelopes 10 :max-pages 10}))]
+             (match? false (contains? (first (:gaps collected)) :page-token-rejected?))))

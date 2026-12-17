@@ -3,7 +3,7 @@
 
 (defrecord ScriptedMail [search read attachment]
   provider/MailProvider
-  (envelope-page [_ query-terms page-token] (search query-terms page-token))
+  (envelope-page [_ query-terms page-token _] (search query-terms page-token))
   (read-message [_ envelope] (read envelope))
   (attachment-bytes [_ envelope attachment-id] (attachment envelope {:id attachment-id}))
   (page-support? [_] true))

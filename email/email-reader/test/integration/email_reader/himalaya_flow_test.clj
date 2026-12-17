@@ -12,8 +12,8 @@
   "A himalaya provider for the descriptor, backed by the stand-in CLI in the workspace."
   [workspace]
   (providers/mail-provider descriptor {:himalaya {:command (fake-mail/fake-mail-command! workspace)
-                                                 :timeout-ms 10000
-                                                 :page-size 50}}))
+                                                  :timeout-ms 10000
+                                                  :page-size 50}}))
 
 (defn- refusal
   "Run a provider call expected to fail and answer the failure message."
@@ -31,9 +31,19 @@
               _ (flow/invoke #(fake-mail/stage-reply! dir "search-2"
                                                       {:envelopes [{:id "41"} {:id "42"}]
                                                        :errors [] :nextPage "3" :total 9}))
-              page (flow/invoke #(provider/envelope-page (proton! dir) ["subject:nfe" "date:30d"] "2"))]
+              page (flow/invoke #(provider/envelope-page (proton! dir) ["subject:nfe" "date:30d"] "2" :newest-first))]
              (match? {:envelopes [{:id "41"} {:id "42"}] :next-page "3" :gaps []} page)
              (match? ["envelope search --account proton --mailbox All Mail --page-size 50 --sort newest-first --json --page-token 2 -- subject:nfe date:30d"]
+                     (flow/invoke #(fake-mail/calls dir)))))
+
+(defflow envelope-page-asks-for-the-requested-sort-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "an oldest-first page passes that sort to himalaya"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "1"}] :errors [] :nextPage nil}))
+              page (flow/invoke #(provider/envelope-page (proton! dir) ["date:90d"] nil :oldest-first))]
+             (match? {:envelopes [{:id "1"}]} page)
+             (match? ["envelope search --account proton --mailbox All Mail --page-size 50 --sort oldest-first --json -- date:90d"]
                      (flow/invoke #(fake-mail/calls dir)))))
 
 (defflow envelope-page-reports-unlistable-envelopes-flow
@@ -45,7 +55,7 @@
                                                        :errors [{:id "2" :code nil :error "unreadable" :sources []}]
                                                        :nextPage nil :total 2}
                                                       3))
-              page (flow/invoke #(provider/envelope-page (proton! dir) ["subject:nfe"] nil))]
+              page (flow/invoke #(provider/envelope-page (proton! dir) ["subject:nfe"] nil :newest-first))]
              (match? {:envelopes [{:id "1"}]
                       :next-page nil
                       :gaps [{:gap :envelope-unreadable :envelope-id "2"}]}
@@ -58,7 +68,7 @@
   (flow/flow "a listing without an envelope array is refused"
              [dir (flow/get-state :workspace)
               _ (flow/invoke #(fake-mail/stage-reply! dir "search-1" {:unexpected true}))
-              failure (flow/invoke #(refusal (fn [] (provider/envelope-page (proton! dir) [] nil))))]
+              failure (flow/invoke #(refusal (fn [] (provider/envelope-page (proton! dir) [] nil :newest-first))))]
              (match? "Invalid mail search payload" failure)))
 
 (defflow read-message-leaves-flags-alone-flow
@@ -101,9 +111,9 @@
   "A himalaya provider retrying a failed command, up to three attempts, with 1 ms waits."
   [workspace]
   (providers/mail-provider descriptor {:himalaya {:command (fake-mail/fake-mail-command! workspace)
-                                                 :timeout-ms 10000
-                                                 :page-size 50}
-                                      :retry {:attempts 3 :base-delay-ms 1 :max-delay-ms 1}}))
+                                                  :timeout-ms 10000
+                                                  :page-size 50}
+                                       :retry {:attempts 3 :base-delay-ms 1 :max-delay-ms 1}}))
 
 (def ^:private seven
   "A synthetic message read for envelope 7."
@@ -135,7 +145,7 @@
              [dir (flow/get-state :workspace)
               _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7"}] :errors [] :nextPage nil})
                                   (fake-mail/stage-failures! dir "search-1" 1)))
-              page (flow/invoke #(provider/envelope-page (retrying-proton! dir) ["subject:nfe"] nil))]
+              page (flow/invoke #(provider/envelope-page (retrying-proton! dir) ["subject:nfe"] nil :newest-first))]
              (match? {:envelopes [{:id "7"}]} page)
              (match? 2 (flow/invoke #(count (fake-mail/calls dir))))))
 
@@ -144,7 +154,7 @@
   (flow/flow "a payload refusal is final, because asking again answers the same payload"
              [dir (flow/get-state :workspace)
               _ (flow/invoke #(fake-mail/stage-reply! dir "search-1" {:unexpected true}))
-              failure (flow/invoke #(refusal (fn [] (provider/envelope-page (retrying-proton! dir) [] nil))))]
+              failure (flow/invoke #(refusal (fn [] (provider/envelope-page (retrying-proton! dir) [] nil :newest-first))))]
              (match? "Invalid mail search payload" failure)
              (match? 1 (flow/invoke #(count (fake-mail/calls dir))))))
 

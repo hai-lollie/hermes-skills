@@ -5,12 +5,14 @@
 
 (defn- page-at
   "A page lookup for the walk that turns a failed search into a reported error."
-  [mail query-terms]
+  [mail query-terms sort]
   (fn [page-token]
     (try
-      (provider/envelope-page mail query-terms page-token)
+      (provider/envelope-page mail query-terms page-token sort)
       (catch Exception failure
-        {:error (ex-message failure)}))))
+        (cond-> {:error (ex-message failure)}
+          (and page-token (pagination/page-token-rejected? (:stderr (ex-data failure))))
+          (assoc :page-token-rejected? true))))))
 
 (defn- message-attempt
   "One envelope's canonical message, or the gap explaining why it could not be read."
@@ -22,16 +24,21 @@
 
 (defn collect!
   "Canonical messages matching the query within the limits, with coverage gaps."
-  [mail descriptor {:keys [query-terms max-envelopes max-pages page-token after-envelope-id]}]
+  [mail descriptor {:keys [query-terms sort max-envelopes max-pages page-token after-envelope-id after-message-id
+                           until-message-id]
+                    :or {sort :newest-first}}]
   (let [walked (pagination/walk {:max-envelopes max-envelopes
                                  :max-pages max-pages
                                  :page-token page-token
                                  :after-envelope-id after-envelope-id
+                                 :after-message-id after-message-id
+                                 :until-message-id until-message-id
                                  :page-support? (provider/page-support? mail)}
-                                (page-at mail query-terms))
+                                (page-at mail query-terms sort))
         attempts (mapv #(message-attempt mail descriptor %) (:envelopes walked))]
     {:messages (into [] (keep :message) attempts)
      :gaps (mapv #(assoc % :provider (:id descriptor))
                  (concat (:gaps walked) (keep :gap attempts)))
      :resume (:resume walked)
+     :anchor-reached? (:anchor-reached? walked)
      :history-exhausted? (:history-exhausted? walked)}))

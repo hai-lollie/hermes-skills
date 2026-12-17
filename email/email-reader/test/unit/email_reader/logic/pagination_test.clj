@@ -65,6 +65,81 @@
                 (pagination/walk (assoc limits :after-envelope-id "gone")
                                  {nil {:envelopes (envelopes "x" "y") :next-page nil}})))))
 
+(defn- rfc-envelopes
+  "Synthetic envelopes with provider ids and RFC Message-IDs, in page order."
+  [& ids]
+  (mapv (fn [id] {:id id :messageId (str "<" id "@example.invalid>")}) ids))
+
+(deftest walk-resumes-after-an-rfc-message-id-test
+  (testing "a walk resumed after a Message-ID skips that envelope and every one before it"
+    (is (match? {:envelopes (rfc-envelopes "c" "d") :gaps [] :history-exhausted? true}
+                (pagination/walk (assoc limits :page-token "4" :after-message-id "<b@example.invalid>")
+                                 {"4" {:envelopes (rfc-envelopes "a" "b" "c" "d") :next-page nil}}))))
+  (testing "the Message-ID anchor never matches a provider id"
+    (is (match? {:envelopes (rfc-envelopes "a" "b")
+                 :gaps [{:gap :resume-anchor-missing :message-id "b"}]}
+                (pagination/walk (assoc limits :after-message-id "b")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page nil}}))))
+  (testing "a zero budget echoes the Message-ID anchor it was given"
+    (is (match? {:envelopes []
+                 :resume {:page-token "4" :page-complete? false :after-message-id "<b@example.invalid>"}}
+                (pagination/walk (assoc limits :page-token "4" :after-message-id "<b@example.invalid>" :max-envelopes 0)
+                                 {})))))
+
+(deftest walk-stop-anchor-at-or-before-the-resume-anchor-test
+  (testing "a stop anchor that is also the Message-ID resume anchor means nothing new"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-message-id "<a@example.invalid>"
+                                        :until-message-id "<a@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "new" "a" "old") :next-page "2"}}))))
+  (testing "a stop anchor before the provider-id resume anchor means nothing new"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-envelope-id "a"
+                                        :until-message-id "<s@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "new" "s" "a" "old") :next-page "2"}}))))
+  (testing "a stop anchor after the resume anchor still keeps the envelopes between them"
+    (is (match? {:envelopes (rfc-envelopes "b") :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-message-id "<a@example.invalid>"
+                                        :until-message-id "<c@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b" "c") :next-page "2"}}))))
+  (testing "a stop Message-ID repeated after the resume anchor still stops at its first, earlier occurrence"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :after-envelope-id "2" :until-message-id "<s@example.invalid>")
+                                 {nil {:envelopes [{:id "1" :messageId "<s@example.invalid>"}
+                                                   {:id "2" :messageId "<a@example.invalid>"}
+                                                   {:id "3" :messageId "<b@example.invalid>"}
+                                                   {:id "4" :messageId "<s@example.invalid>"}
+                                                   {:id "5" :messageId "<c@example.invalid>"}]
+                                       :next-page "2"}})))))
+
+(deftest walk-stops-before-an-rfc-message-id-test
+  (testing "a newest-first walk stops at the last processed message on any page, without a gap"
+    (is (match? {:envelopes (rfc-envelopes "a" "b" "c")
+                 :gaps []
+                 :resume nil
+                 :anchor-reached? true
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :until-message-id "<d@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page "2"}
+                                  "2" {:envelopes (rfc-envelopes "c" "d" "e") :next-page "3"}}))))
+  (testing "an anchor at the top of the first page means nothing new"
+    (is (match? {:envelopes [] :gaps [] :anchor-reached? true}
+                (pagination/walk (assoc limits :until-message-id "<a@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page "2"}}))))
+  (testing "history that ends before the anchor reports the vanished anchor after reading every envelope"
+    (is (match? {:envelopes (rfc-envelopes "a" "b")
+                 :gaps [{:gap :stop-anchor-missing :message-id "<z@example.invalid>"}]
+                 :anchor-reached? false
+                 :history-exhausted? true}
+                (pagination/walk (assoc limits :until-message-id "<z@example.invalid>")
+                                 {nil {:envelopes (rfc-envelopes "a" "b") :next-page nil}}))))
+  (testing "a cap before the anchor stops as a cap, with the anchor not yet reached"
+    (is (match? {:envelopes (rfc-envelopes "a")
+                 :gaps [{:gap :envelope-cap-reached}]
+                 :anchor-reached? false}
+                (pagination/walk (assoc limits :until-message-id "<c@example.invalid>" :max-envelopes 1)
+                                 {nil {:envelopes (rfc-envelopes "a" "b" "c") :next-page nil}})))))
+
 (deftest walk-cap-on-a-page-boundary-keeps-terminal-gaps-test
   (testing "a filled page whose next token repeats reports the repetition, not a resume"
     (is (match? {:envelopes (envelopes "a" "b")
@@ -183,3 +258,23 @@
                 (pagination/walk limits {nil {:envelopes (envelopes "a") :next-page "2"
                                               :gaps [{:gap :envelope-unreadable :envelope-id "x"}]}
                                          "2" {:envelopes (envelopes "b")}})))))
+
+(deftest page-token-rejected-test
+  (testing "stderr naming a bad, invalid, expired or rejected page token is a rejection"
+    (is (true? (pagination/page-token-rejected? "Error: invalid page token")))
+    (is (true? (pagination/page-token-rejected? "the page token was rejected by the server")))
+    (is (true? (pagination/page-token-rejected? "EXPIRED PAGE TOKEN")))
+    (is (true? (pagination/page-token-rejected? "page token is invalid"))))
+  (testing "outages and other failures are not rejections"
+    (is (false? (pagination/page-token-rejected? "IMAP server closed the connection")))
+    (is (false? (pagination/page-token-rejected? "token refresh failed")))
+    (is (false? (pagination/page-token-rejected? "Error: expired token for account")))
+    (is (false? (pagination/page-token-rejected? "invalid token")))
+    (is (false? (pagination/page-token-rejected? nil)))))
+
+(deftest walk-keeps-page-token-rejection-evidence-test
+  (testing "a failed page carrying rejection evidence keeps it in its gap"
+    (is (match? {:envelopes []
+                 :gaps [{:gap :search-failed :error "Mail command failed" :page-token-rejected? true}]}
+                (pagination/walk (assoc limits :page-token "5")
+                                 {"5" {:error "Mail command failed" :page-token-rejected? true}})))))

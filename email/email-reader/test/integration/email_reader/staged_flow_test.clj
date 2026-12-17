@@ -42,8 +42,8 @@
   (flow/flow "staged search pages answer in the order their tokens chain"
              [dir (flow/get-state :workspace)
               :let [mail (staged-provider (stage! dir "rw-------"))]
-              first-page (flow/invoke #(provider/envelope-page mail ["ignored"] nil))
-              second-page (flow/invoke #(provider/envelope-page mail ["ignored"] "2"))]
+              first-page (flow/invoke #(provider/envelope-page mail ["ignored"] nil :newest-first))
+              second-page (flow/invoke #(provider/envelope-page mail ["ignored"] "2" :newest-first))]
              (match? {:envelopes [{:id "1"} {:id "2"}] :next-page "2" :gaps []} first-page)
              (match? {:envelopes [{:id "3"}] :next-page nil
                       :gaps [{:gap :envelope-unreadable :envelope-id "4"}]}
@@ -57,7 +57,7 @@
               :let [mail (staged-provider (stage! dir "rw-------"))]
               message (flow/invoke #(provider/read-message mail {:id "3"}))
               missing (flow/invoke #(refusal (fn [] (provider/read-message mail {:id "2"}))))
-              unstaged-page (flow/invoke #(refusal (fn [] (provider/envelope-page mail [] "9"))))]
+              unstaged-page (flow/invoke #(refusal (fn [] (provider/envelope-page mail [] "9" :newest-first))))]
              (match? {:id "3" :text "Three."} message)
              (match? "Staged message missing" missing)
              (match? "Staged page missing" unstaged-page)))
@@ -67,5 +67,5 @@
   (flow/flow "a staged file other users can read is refused"
              [dir (flow/get-state :workspace)
               failure (flow/invoke #(refusal (fn [] (provider/envelope-page
-                                                     (staged-provider (stage! dir "rw-r--r--")) [] nil))))]
+                                                     (staged-provider (stage! dir "rw-r--r--")) [] nil :newest-first))))]
              (match? "Staged mail file must be private" failure)))

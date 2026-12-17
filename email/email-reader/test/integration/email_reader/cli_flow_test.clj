@@ -74,6 +74,43 @@
                       "message read --account proton --mailbox All Mail --json 7"]
                      (flow/invoke #(fake-mail/calls dir)))))
 
+(defflow collect-asks-for-the-requested-sort-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "collect passes :sort to the provider"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(stage-one-message! dir))
+              _ (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                          :provider :proton :query-terms ["subject:nfe"]
+                                                          :sort :oldest-first}))))]
+             (match? "envelope search --account proton --mailbox All Mail --page-size 50 --sort oldest-first --json -- subject:nfe"
+                     (flow/invoke #(first (fake-mail/calls dir))))))
+
+(defflow collect-resumes-after-a-message-id-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "collect passes :after-message-id to the walk"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "6" :messageId "<six@example.invalid>"}
+                                                                                     {:id "7" :messageId "<seven@example.invalid>"}]
+                                                                          :errors [] :nextPage nil})
+                                  (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]})))
+              {summary :result} (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                          :provider :proton
+                                                                          :after-message-id "<six@example.invalid>"}))))]
+             (match? {:messages 1 :gaps []} summary)))
+
+(defflow collect-stops-before-a-message-id-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "collect passes :until-message-id and reports the anchor reached"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(do (fake-mail/stage-reply! dir "search-1" {:envelopes [{:id "7" :messageId "<seven@example.invalid>"}
+                                                                                     {:id "6" :messageId "<six@example.invalid>"}]
+                                                                          :errors [] :nextPage "2"})
+                                  (fake-mail/stage-reply! dir "read-7" {:id "7" :from [{:email "shop@example.invalid"}]})))
+              {summary :result} (flow/invoke #(printed (fn [] (cli/main! {:command :collect :config (write-config! dir)
+                                                                          :provider :proton
+                                                                          :until-message-id "<six@example.invalid>"}))))]
+             (match? {:messages 1 :gaps [] :anchor-reached? true} summary)))
+
 (defflow collect-names-a-bare-output-inside-staging-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a bare output name is written inside the private staging directory"

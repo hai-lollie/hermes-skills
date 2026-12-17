@@ -45,6 +45,18 @@
                       "message read --account proton --mailbox All Mail --json 7"]
                      (flow/invoke #(fake-mail/calls dir)))))
 
+(defflow sweep-asks-for-the-requested-sort-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "an oldest-first sweep asks each provider in that order"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(stage-one-message! dir))
+              _ (flow/invoke #(sweep/read-providers! {:reader-config (write-reader-config! dir)
+                                                      :providers [:proton] :query-terms ["date:3d"]
+                                                      :sort :oldest-first :max-envelopes 10}
+                                                     {}))]
+             (match? "envelope search --account proton --mailbox All Mail --page-size 50 --sort oldest-first --json -- date:3d"
+                     (flow/invoke #(first (fake-mail/calls dir))))))
+
 (defflow sweep-without-providers-is-a-gap-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a sweep with no providers reports it instead of reading nothing silently"

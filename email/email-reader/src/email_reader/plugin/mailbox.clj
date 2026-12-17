@@ -22,10 +22,10 @@
 
 (defn collect!
   "Canonical messages matching the query within the limits, with coverage gaps."
-  [mail descriptor {:keys [query-terms max-envelopes max-pages page after-envelope-id]}]
+  [mail descriptor {:keys [query-terms max-envelopes max-pages page-token after-envelope-id]}]
   (let [walked (pagination/walk {:max-envelopes max-envelopes
                                  :max-pages max-pages
-                                 :page page
+                                 :page-token page-token
                                  :after-envelope-id after-envelope-id
                                  :page-support? (provider/page-support? mail)}
                                 (page-at mail query-terms))

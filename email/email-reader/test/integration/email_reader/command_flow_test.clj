@@ -52,6 +52,17 @@
              (match? {:envelopes [{:id "1"}] :next-page nil} page)
              (match? ["envelope search --page-token 1"] (flow/invoke #(fake-mail/calls dir)))))
 
+(defflow command-search-keeps-placeholder-text-in-values-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a value that looks like a placeholder is passed literally, never filled again"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "search-2" []))
+              :let [mail (command-provider! dir ["envelope" "search" "--terms" "{query-terms}"
+                                                 "--page-token" "{page}"])]
+              _ (flow/invoke #(provider/envelope-page mail ["subject:{page}"] "2"))]
+             (match? ["envelope search --terms subject:{page} --page-token 2"]
+                     (flow/invoke #(fake-mail/calls dir)))))
+
 (defflow command-search-without-pages-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a search template without a page placeholder cannot continue past one page"

@@ -22,7 +22,7 @@
 (deftest walk-starts-at-the-requested-page-test
   (testing "a resumed walk begins at the given page token"
     (is (match? {:envelopes (envelopes "e") :history-exhausted? true}
-                (pagination/walk (assoc limits :page "5") {"5" {:envelopes (envelopes "e")}})))))
+                (pagination/walk (assoc limits :page-token "5") {"5" {:envelopes (envelopes "e")}})))))
 
 (deftest walk-envelope-cap-test
   (testing "a cap inside a page keeps the partial page and resumes at that page"
@@ -64,6 +64,28 @@
                  :history-exhausted? true}
                 (pagination/walk (assoc limits :after-envelope-id "gone")
                                  {nil {:envelopes (envelopes "x" "y") :next-page nil}})))))
+
+(deftest walk-cap-on-a-page-boundary-keeps-terminal-gaps-test
+  (testing "a filled page whose next token repeats reports the repetition, not a resume"
+    (is (match? {:envelopes (envelopes "a" "b")
+                 :gaps [{:gap :page-token-repeated}]
+                 :resume nil
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :max-envelopes 2 :page-token "2")
+                                 {"2" {:envelopes (envelopes "a" "b") :next-page "2"}}))))
+  (testing "a filled page from a provider without pagination reports it, not a resume"
+    (is (match? {:gaps [{:gap :pagination-unsupported}] :resume nil}
+                (pagination/walk (assoc limits :max-envelopes 1 :page-support? false)
+                                 {nil {:envelopes (envelopes "a") :next-page "2"}})))))
+
+(deftest walk-without-page-budget-test
+  (testing "a zero page budget reads nothing and resumes where it was asked to start"
+    (is (match? {:envelopes []
+                 :gaps [{:gap :page-cap-reached}]
+                 :resume {:page-token "4" :after-envelope-id "x"}
+                 :history-exhausted? false}
+                (pagination/walk (assoc limits :max-pages 0 :page-token "4" :after-envelope-id "x")
+                                 (fn [_] (throw (ex-info "no lookup expected" {}))))))))
 
 (deftest walk-page-cap-test
   (testing "the page cap stops the walk and resumes at the unread page"

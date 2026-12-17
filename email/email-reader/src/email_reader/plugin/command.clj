@@ -26,10 +26,8 @@
     (into []
           (keep-indexed (fn [index argument]
                           (when-not (dropped index)
-                            (reduce (fn [filled [placeholder value]]
-                                      (str/replace filled placeholder (str value)))
-                                    argument
-                                    values))))
+                            (str/replace (str argument) #"\{[a-z-]+\}"
+                                         #(if (contains? values %) (str (get values %)) %)))))
           template)))
 
 (defn- command-json!

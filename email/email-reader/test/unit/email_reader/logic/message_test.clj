@@ -95,3 +95,9 @@
   (testing "an empty sender list in the read falls back to the envelope sender"
     (is (match? {:from {:email "shop@example.invalid"}}
                 (message/canonical-message proton himalaya-envelope {:from [] :text "Body only."})))))
+
+(deftest canonical-message-keeps-explicit-false-test
+  (testing "a read that says it has no attachment wins over the envelope"
+    (is (false? (:has-attachment (message/canonical-message proton
+                                                            {:hasAttachment true}
+                                                            {:hasAttachment false}))))))

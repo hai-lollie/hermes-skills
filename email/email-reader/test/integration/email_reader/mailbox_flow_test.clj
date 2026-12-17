@@ -71,7 +71,7 @@
   (flow/flow "a resumed collection starts at the saved page and reports where to resume next"
              [:let [mail (scripted {"4" {:envelopes [{:id "6"} {:id "7"} {:id "8"}] :next-page "5" :gaps []}}
                                    {"7" (read-of "7")})]
-              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :page "4"
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :page-token "4"
                                                                           :after-envelope-id "6"
                                                                           :max-envelopes 1 :max-pages 100}))]
              (match? {:messages [{:envelope-id "7"}]

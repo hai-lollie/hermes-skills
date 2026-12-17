@@ -21,14 +21,13 @@
                     [canonical value]))))
         headers))
 
-(defn- first-present
+(defn first-present
   "The first value that is not nil, a blank string or an empty collection."
   [& values]
-  (some #(when-not (or (nil? %)
-                       (and (string? %) (str/blank? %))
-                       (and (coll? %) (empty? %)))
-           %)
-        values))
+  (first (remove #(or (nil? %)
+                      (and (string? %) (str/blank? %))
+                      (and (coll? %) (empty? %)))
+                 values)))
 
 (defn- instant?
   "True when the value reads as an ISO-8601 instant."

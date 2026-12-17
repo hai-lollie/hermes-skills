@@ -1,5 +1,6 @@
 (ns email-reader.logic.payload
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [email-reader.logic.message :as message]))
 
 (defn- rfc-message-id
   "The RFC Message-ID of a provider record, from camelCase or kebab-case keys."
@@ -27,7 +28,7 @@
 (defn message-for-envelope
   "The read payload, refused unless it is the envelope's message and names a sender."
   [payload envelope]
-  (let [sender (or (:from payload) (:from envelope))
+  (let [sender (message/first-present (:from payload) (:from envelope))
         sender-email (:email (if (sequential? sender) (first sender) sender))]
     (when-not (and (map? payload)
                    (nil? (:error payload))

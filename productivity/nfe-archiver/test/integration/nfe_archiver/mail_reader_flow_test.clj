@@ -54,3 +54,27 @@
                              :error "Mail command timed out"}]
                    :coverage [{:provider :scripted :query "subject:nfe" :gap :envelope-cap-reached}]}
                   (mail-reader/fiscal-candidates! [mail] ["subject:nfe" "body:nfe"] 2))))))
+
+(deftest envelope-ids-are-scoped-to-their-provider-test
+  (testing "two providers that both list envelope 1 without a Message-ID keep both candidates"
+    (let [read-without-rfc-id (fn [envelope]
+                                {:subject "DANFE" :from [{:email "loja@example.invalid"}]
+                                 :parts [{:id "5" :role "attachment" :mime "application/pdf"}]
+                                 :id (:id envelope)})
+          first-mail (assoc-in (scripted-mail/mail-provider {:envelopes [{:id "1"}] :read read-without-rfc-id})
+                               [:descriptor :id] :proton)
+          second-mail (assoc-in (scripted-mail/mail-provider {:envelopes [{:id "1"}] :read read-without-rfc-id})
+                                [:descriptor :id] :gmail)
+          candidates (:candidates (mail-reader/fiscal-candidates! [first-mail second-mail] ["subject:nfe"] 100))]
+      (is (= 2 (count candidates)))
+      (is (= 2 (count (set (map #(get-in % [:message :message-id]) candidates)))))
+      (is (every? string? (map #(get-in % [:message :message-id]) candidates)))))
+  (testing "a real Message-ID seen through two providers is still one candidate"
+    (let [read-with-rfc-id (fn [_] {:messageId "<same@example.invalid>" :subject "DANFE"
+                                    :from [{:email "loja@example.invalid"}]
+                                    :parts [{:id "5" :role "attachment" :mime "application/pdf"}]})
+          first-mail (assoc-in (scripted-mail/mail-provider {:envelopes [{:id "1"}] :read read-with-rfc-id})
+                               [:descriptor :id] :proton)
+          second-mail (assoc-in (scripted-mail/mail-provider {:envelopes [{:id "9"}] :read read-with-rfc-id})
+                                [:descriptor :id] :gmail)]
+      (is (= 1 (count (:candidates (mail-reader/fiscal-candidates! [first-mail second-mail] ["subject:nfe"] 100))))))))

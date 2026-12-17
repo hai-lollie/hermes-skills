@@ -188,7 +188,7 @@
 (defn- skipped-envelope-ids
   "The envelope IDs a reading had to skip because the provider could not decode them."
   [errors]
-  (into [] (comp (filter #(= :envelope-unreadable (:gap %))) (keep :envelope-id)) errors))
+  (into [] (comp (filter #(= :envelope-unreadable (:gap %))) (map :envelope-id)) errors))
 
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
@@ -201,8 +201,8 @@
                                       {:next-page (:page-token resume)
                                        :page-complete? (:page-complete? resume)
                                        :after-envelope-id (:after-envelope-id resume)})
-        (backfill/record-skipped-envelopes (:skipped-envelope-ids cursor) skipped
-                                           (map :envelope-id messages)))))
+        (backfill/record-skipped-envelopes cursor skipped (map :envelope-id messages)
+                                           {:pass :incremental}))))
 
 (defn- fetch-mail!
   "Stage a fresh collection with durable coverage and generation identity."
@@ -399,9 +399,13 @@
                               :page-complete? (get-in collected [:resume :page-complete?])
                               :errors coverage-errors
                               :updated-at (current-instant! options)})
-                            (backfill/record-skipped-envelopes (:skipped-envelope-ids cursor)
+                            (backfill/record-skipped-envelopes cursor
                                                                (skipped-envelope-ids (:errors collected))
-                                                               (map :envelope-id (:messages collected))))]
+                                                               (map :envelope-id (:messages collected))
+                                                               {:pass :backfill
+                                                                :restarting? (boolean (or empty-end-restart
+                                                                                          token-rejected?
+                                                                                          anchor-lost?))}))]
         {:cursor-key cursor-key
          :cursor next-cursor
          :messages-staged staged
@@ -495,8 +499,8 @@
                                  (cond-> (select-keys cursor [:phase :complete? :processed-count
                                                               :last-sent-at :updated-at
                                                               :incremental-last-sent-at :incremental-updated-at])
-                                   (seq (:skipped-envelope-ids cursor))
-                                   (assoc :skipped-envelope-count (count (:skipped-envelope-ids cursor))))]))
+                                   (pos? (backfill/skipped-envelope-count cursor))
+                                   (assoc :skipped-envelope-count (backfill/skipped-envelope-count cursor)))]))
                          (:cursors cursor-state))})))))
 
 (defn- scan-mail!

@@ -268,16 +268,44 @@
                                                      :updated-at "2026-12-15T23:00:00Z"})))))
 
 (deftest skipped-envelopes-accumulate-until-read-test
-  (let [cursor (backfill/initial-cursor)]
+  (let [cursor (backfill/initial-cursor)
+        chunk {:pass :backfill :restarting? false}]
     (is (= (assoc cursor :skipped-envelope-ids ["3" "7"])
-           (backfill/record-skipped-envelopes cursor ["3" "5"] [" 7 " "3"] ["5"])))
-    (is (= cursor (backfill/record-skipped-envelopes (assoc cursor :skipped-envelope-ids ["5"]) ["5"] [] ["5"])))
-    (is (= cursor (backfill/record-skipped-envelopes cursor nil [nil " "] nil)))))
+           (backfill/record-skipped-envelopes cursor {:skipped-envelope-ids ["3" "5"]} [" 7 " "3"] ["5"] chunk)))
+    (is (= cursor (backfill/record-skipped-envelopes cursor {:skipped-envelope-ids ["5"]} [] ["5"] chunk)))
+    (is (= (assoc cursor :skipped-envelope-ids ["5"])
+           (backfill/record-skipped-envelopes cursor {:skipped-envelope-ids ["5"]} [] [] {:pass :incremental})))))
+
+(deftest envelopes-skipped-without-an-id-keep-the-highest-count-a-pass-saw-test
+  (let [cursor (backfill/initial-cursor)
+        record (fn [earlier skipped options]
+                 (select-keys (backfill/record-skipped-envelopes cursor earlier skipped [] options)
+                              [:skipped-unidentified-count :skipped-unidentified-pass]))]
+    (is (= {:skipped-unidentified-count 4 :skipped-unidentified-pass 4}
+           (record {:skipped-unidentified-count 2 :skipped-unidentified-pass 2} [nil " "]
+                   {:pass :backfill :restarting? false})))
+    (is (= {:skipped-unidentified-count 3}
+           (record {:skipped-unidentified-count 2 :skipped-unidentified-pass 2} [nil]
+                   {:pass :backfill :restarting? true})))
+    (is (= {:skipped-unidentified-count 3 :skipped-unidentified-pass 1}
+           (record {:skipped-unidentified-count 3} [nil] {:pass :backfill :restarting? false})))
+    (is (= {:skipped-unidentified-count 2 :skipped-unidentified-pass 4}
+           (select-keys (backfill/record-skipped-envelopes
+                         cursor {:skipped-unidentified-count 2 :skipped-unidentified-pass 4} [nil nil] []
+                         {:pass :incremental})
+                        [:skipped-unidentified-count :skipped-unidentified-pass])))
+    (is (= {:skipped-unidentified-count 1} (record {} [nil] {:pass :incremental})))
+    (is (= {} (record {} [] {:pass :backfill :restarting? false})))))
 
 (deftest skipped-envelope-notes-count-each-mailbox-still-skipping-test
-  (let [cursors {[:proton "All Mail"] {:skipped-envelope-ids ["3" "7"]}
+  (let [cursors {[:proton "All Mail"] {:skipped-envelope-ids ["3" "7"] :skipped-unidentified-count 1}
                  [:gmail "[Mail]/All Mail"] {:complete? true}
+                 [:other "All Mail"] {:skipped-unidentified-count 2}
                  [:removed "All Mail"] {:skipped-envelope-ids ["1"]}}]
-    (is (= [{:provider :proton :note "Undecodable envelopes skipped" :count 2}]
-           (backfill/skipped-envelope-notes cursors [[:gmail "[Mail]/All Mail"] [:proton "All Mail"]])))
+    (is (= [{:provider :proton :note "Undecodable envelopes skipped" :count 3}
+            {:provider :other :note "Undecodable envelopes skipped" :count 2}]
+           (backfill/skipped-envelope-notes cursors [[:gmail "[Mail]/All Mail"] [:proton "All Mail"]
+                                                     [:other "All Mail"]])))
+    (is (= 3 (backfill/skipped-envelope-count (get cursors [:proton "All Mail"]))))
+    (is (= 0 (backfill/skipped-envelope-count {})))
     (is (= [] (backfill/skipped-envelope-notes {} [[:proton "All Mail"]])))))

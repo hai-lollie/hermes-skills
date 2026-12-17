@@ -2092,3 +2092,19 @@
     (is (= {:complete? true :errors [] :notes []} (coverage)))
     (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :skipped-envelope-ids])))
     (is (nil? (status)))))
+
+(deftest envelope-skipped-without-an-id-survives-completion-test
+  (let [{:keys [state-file backfill-file config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-idless-skip-test"
+                            {"1" {:envelopes (envelopes "one") :errors [{:id nil :code "decode"}] :nextPage "2"}
+                             "2" {:envelopes (envelopes "two")}}
+                            1)
+        _ (dotimes [_ 2] (backfill-run! mailbox))
+        _ (with-out-str (cli/main! {:command :fetch :config config-file}))
+        cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])]
+    (is (= {:complete? true :skipped-unidentified-count 1}
+           (select-keys cursor [:complete? :skipped-unidentified-count :skipped-envelope-ids])))
+    (is (= {:complete? false :errors [] :notes [skipped-note]}
+           (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))
+    (is (= 1 (-> (with-out-str (cli/main! {:command :backfill-status :config config-file}))
+                 read-string :cursors vals first :skipped-envelope-count)))))

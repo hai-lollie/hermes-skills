@@ -78,7 +78,9 @@
          (mail-message/fiscal-message canonical))))
 
 (deftest fiscal-message-identity-fallback-test
-  (is (= "proton:41" (:message-id (mail-message/fiscal-message (assoc canonical :message-id nil))))))
+  (is (= "proton:41" (:message-id (mail-message/fiscal-message (assoc canonical :message-id nil)))))
+  (is (not= (:message-id (mail-message/fiscal-message (assoc canonical :message-id nil :provider :a/x)))
+            (:message-id (mail-message/fiscal-message (assoc canonical :message-id nil :provider :b/x))))))
 
 (deftest fiscal-candidate-test
   (is (true? (mail-message/fiscal-candidate? (mail-message/fiscal-message canonical))))

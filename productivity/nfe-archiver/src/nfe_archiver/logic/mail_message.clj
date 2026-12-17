@@ -51,7 +51,7 @@
   {:provider (:provider message)
    :envelope-id (:envelope-id message)
    :message-id (or (:message-id message)
-                   (str (name (:provider message)) ":" (:envelope-id message)))
+                   (str (subs (str (:provider message)) 1) ":" (:envelope-id message)))
    :sent-at (:sent-at message)
    :from (:from message)
    :subject (:subject message)

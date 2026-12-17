@@ -1936,3 +1936,35 @@
     (is (= ::scanned (scan-with-coverage! legacy collection-id)))
     (is (= configuration-changed (scan-with-coverage! legacy "another-collection")))
     (is (= configuration-changed (scan-with-coverage! "unrelated-fingerprint" collection-id)))))
+
+(deftest unreadable-staged-file-keeps-the-provider-pending-for-a-corrected-file-test
+  (let [{:keys [config-file staged-file collection-id]} (staged-mcp-collection! "follow-up-stage-retry-test")
+        state-file (str (.getParent (java.io.File. config-file)) "/follow-ups.edn")
+        stage! #(with-out-str (cli/main! {:command :stage :config config-file :provider-id :gmail
+                                          :collection-id collection-id :staged-file staged-file}))
+        message {:id "1" :messageId "<one@example.invalid>" :date "2026-12-01T00:00:00Z"
+                 :from {:email "friend@example.invalid"} :text "Could you answer?"}]
+    (spit staged-file "{not json")
+    (stage!)
+    (let [coverage (:coverage (store/read-state! state-file))]
+      (is (= [:gmail] (:pending-providers coverage)))
+      (is (false? (:complete? coverage)))
+      (is (= [[:gmail :search-failed]] (mapv (juxt :provider :gap) (:errors coverage)))))
+    (is (false? (.exists (java.io.File. staged-file))))
+    (fixture/staged-file! staged-file {:pages [{:envelopes [(select-keys message [:id :messageId])]}]
+                                       :reads [message]})
+    (stage!)
+    (is (= {:pending-providers [] :complete? true :errors []}
+           (select-keys (:coverage (store/read-state! state-file)) [:pending-providers :complete? :errors])))
+    (is (= ["<one@example.invalid>"]
+           (mapv :message-id (store/read-messages! (str (.getParent (java.io.File. config-file))
+                                                        "/messages/" collection-id)))))))
+
+(deftest valid-empty-staged-file-resolves-the-provider-test
+  (let [{:keys [config-file staged-file collection-id]} (staged-mcp-collection! "follow-up-stage-empty-test")]
+    (with-out-str (cli/main! {:command :stage :config config-file :provider-id :gmail
+                              :collection-id collection-id :staged-file staged-file}))
+    (is (= {:pending-providers [] :complete? true :errors []}
+           (select-keys (:coverage (store/read-state! (str (.getParent (java.io.File. config-file))
+                                                           "/follow-ups.edn")))
+                        [:pending-providers :complete? :errors])))))

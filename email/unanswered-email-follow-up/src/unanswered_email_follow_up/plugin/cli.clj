@@ -565,7 +565,11 @@
               directory (collection-directory options (:collection-id coverage))
               existing-identities (set (map message-identity (store/read-messages! directory)))
               new-messages (new-message-batch existing-identities (:messages staged))
-              remaining-pending (vec (remove #{provider-id} (:pending-providers coverage)))
+              unread? (and (empty? (:messages staged))
+                           (some #(= :search-failed (:gap %)) (:errors staged)))
+              remaining-pending (if unread?
+                                  (:pending-providers coverage)
+                                  (vec (remove #{provider-id} (:pending-providers coverage))))
               errors (vec (concat (remove #(= provider-id (:provider %)) (:errors coverage))
                                   (:errors staged)))]
           (store/append-messages! directory new-messages)

@@ -7,4 +7,6 @@
             :processed-count 200
             :last-message-id "<synthetic-message@example.invalid>"
             :last-sent-at "2020-01-02T00:00:00Z"
-            :updated-at "2026-12-15T23:00:00Z"}}}
+            :updated-at "2026-12-15T23:00:00Z"
+            :stuck-read {:identity [:envelope "201"] :runs 1}
+            :skipped-read-ids [[:message "<skipped-message@example.invalid>"]]}}}

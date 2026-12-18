@@ -84,6 +84,10 @@
   "Cursor keys naming the message a run stopped at, by provider ID or RFC Message-ID."
   [:stopped-envelope-id :stopped-message-id])
 
+(def ^:private stop-bookkeeping
+  "Cursor keys that record where runs stopped, which are not reading progress."
+  (conj stop-markers :stuck-read))
+
 (defn record-stop
   "Remember the message a run stopped at; a run that read on without stopping forgets it."
   [cursor {:keys [stopped-envelope-id stopped-message-id attempted?]}]
@@ -96,9 +100,9 @@
     :else cursor))
 
 (defn advanced?
-  "True when a cursor moved, ignoring the marker of where a run stopped."
+  "True when a cursor moved, ignoring the record of where runs stopped."
   [before after]
-  (not= (apply dissoc before stop-markers) (apply dissoc after stop-markers)))
+  (not= (apply dissoc before stop-bookkeeping) (apply dissoc after stop-bookkeeping)))
 
 (defn incremental-window-days
   "Days an incremental search spans: the overlap, widened back to the checkpoint's date."

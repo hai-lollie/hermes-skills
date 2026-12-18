@@ -26,7 +26,8 @@
   [settings options]
   (merge (select-keys settings [:messages-dir :state-file :unanswered-after-days :own-addresses
                                 :backfill-file :backfill-chunk-size :incremental-overlap-days])
-         {:report-max-age-days (get settings :report-max-age-days 365)}
+         {:report-max-age-days (get settings :report-max-age-days 365)
+          :stuck-read-skip-after-runs (get settings :stuck-read-skip-after-runs 3)}
          {:mail (merge default-mail-limits (:mail settings))
           :config (or (:config options) "config.edn")}
          (select-keys options [:messages-dir :at :report-id :provider-id :collection-id :errors :staged-file])))
@@ -209,16 +210,41 @@
 
 (defn- attempts
   "The message a reading stopped at and every message it attempted, in listing order."
-  [{:keys [messages errors stopped-at-unreadable? stop-message-id anchor-reached? history-exhausted?]}]
+  [{:keys [messages errors stopped-at-unreadable? stop-message-id anchor-reached? history-exhausted?
+           skipped-reads]}]
   (let [stop-id (when stopped-at-unreadable?
                   (some #(when (= :message-unreadable (:gap %)) (:envelope-id %)) errors))
-        stop-message-id (when (and stopped-at-unreadable? (nil? stop-id)) stop-message-id)]
+        stop-message-id (when (and stopped-at-unreadable? (nil? stop-id)) stop-message-id)
+        skipped (fn [kind] (keep (fn [[skipped-kind id]] (when (= kind skipped-kind) id)) skipped-reads))]
     {:stopped? (true? stopped-at-unreadable?)
      :stop-id stop-id
      :stop-message-id stop-message-id
-     :attempted-ids (cond-> (mapv :envelope-id messages) stop-id (conj stop-id))
-     :attempted-message-ids (cond-> (mapv :message-id messages) stop-message-id (conj stop-message-id))
+     :attempted-ids (cond-> (into (mapv :envelope-id messages) (skipped :envelope)) stop-id (conj stop-id))
+     :attempted-message-ids (cond-> (into (mapv :message-id messages) (skipped :message))
+                              stop-message-id (conj stop-message-id))
      :reached-end? (boolean (or anchor-reached? history-exhausted?))}))
+
+(defn- read-past-stuck!
+  "Read a mailbox, reading on past every stop the cursor's stuck-read rule skips."
+  [mailbox search own-addresses cursor limit]
+  (loop [search search
+         latest (mail-reader/mailbox-mail! mailbox search own-addresses)
+         reading latest]
+    (let [stop (mail-content/counted-stop reading)
+          skipped (set (:skipped-reads reading))]
+      (if (and stop (not (skipped stop)) (backfill/skip-stuck-read? cursor stop limit))
+        (let [continuation-search (mail-content/continuation-search search latest)
+              continuation (mail-reader/mailbox-mail! mailbox continuation-search own-addresses
+                                                      (conj skipped stop))]
+          (recur continuation-search continuation (mail-content/skip-past reading continuation)))
+        reading))))
+
+(defn- track-stuck-reads
+  "Count where a reading stuck and keep the reads it skipped on the mailbox cursor."
+  [next-cursor cursor reading]
+  (backfill/track-stuck-reads next-cursor cursor {:stop (mail-content/counted-stop reading)
+                                                  :skipped (:skipped-reads reading)
+                                                  :read-identities (:read-identities reading)}))
 
 (defn- retry-moved?
   "True when a cursor's page-top retry read on without its failed message."
@@ -259,7 +285,8 @@
                                        :stopped? (true? stopped-at-unreadable?)})
         (remember-stop reading (boolean restart?))
         (backfill/record-skipped-envelopes cursor (:skipped reading) (map :envelope-id messages)
-                                           {:pass :incremental}))))
+                                           {:pass :incremental})
+        (track-stuck-reads cursor reading))))
 
 (defn- fetch-mail!
   "Stage a fresh collection with durable coverage and generation identity."
@@ -290,15 +317,18 @@
                                               window (when days
                                                        (backfill/incremental-window-days days checkpoint-date
                                                                                          fetched-at))
-                                              reading (mail-reader/mailbox-mail!
-                                                       mailbox
-                                                       (cond-> search
-                                                         persistent? (-> (assoc :query-terms
-                                                                                (search-terms
-                                                                                 window
-                                                                                 (:query-terms provider-config)))
-                                                                         (incremental-search cursor)))
-                                                       (:own-addresses provider-config))
+                                              reading (if persistent?
+                                                        (read-past-stuck!
+                                                         mailbox
+                                                         (-> search
+                                                             (assoc :query-terms
+                                                                    (search-terms window (:query-terms provider-config)))
+                                                             (incremental-search cursor))
+                                                         (:own-addresses provider-config)
+                                                         cursor
+                                                         (:stuck-read-skip-after-runs options))
+                                                        (mail-reader/mailbox-mail! mailbox search
+                                                                                   (:own-addresses provider-config)))
                                               split (mail-content/coverage-notes (:errors reading))
                                               moved? (boolean (and persistent?
                                                                    (retry-moved? cursor (merge reading split))))
@@ -446,9 +476,11 @@
                        (backfill/initial-cursor))]
     (if (:complete? cursor)
       {:cursor-key cursor-key :cursor cursor :messages-staged 0 :errors []}
-      (let [collected (mail-reader/mailbox-mail! mailbox
-                                                 (backfill-search options provider-config cursor)
-                                                 (:own-addresses provider-config))
+      (let [collected (read-past-stuck! mailbox
+                                        (backfill-search options provider-config cursor)
+                                        (:own-addresses provider-config)
+                                        cursor
+                                        (:stuck-read-skip-after-runs options))
             blocking (:errors (mail-content/coverage-notes (:errors collected)))
             capped? (some #(cap-gaps (:gap %)) blocking)
             anchor-gap? #(= :resume-anchor-missing (:gap %))
@@ -511,7 +543,8 @@
                                                                (skipped-envelopes (:errors collected))
                                                                (map :envelope-id (:messages collected))
                                                                {:pass :backfill
-                                                                :restarting? restarting?}))]
+                                                                :restarting? restarting?})
+                            (track-stuck-reads cursor collected))]
         (merge {:cursor-key cursor-key
                 :cursor next-cursor
                 :messages-staged staged
@@ -610,7 +643,9 @@
                                                               :last-sent-at :updated-at
                                                               :incremental-last-sent-at :incremental-updated-at])
                                    (pos? (backfill/skipped-envelope-count cursor))
-                                   (assoc :skipped-envelope-count (backfill/skipped-envelope-count cursor)))]))
+                                   (assoc :skipped-envelope-count (backfill/skipped-envelope-count cursor))
+                                   (pos? (backfill/skipped-read-count cursor))
+                                   (assoc :skipped-read-count (backfill/skipped-read-count cursor)))]))
                          (:cursors cursor-state))})))))
 
 (defn- scan-mail!

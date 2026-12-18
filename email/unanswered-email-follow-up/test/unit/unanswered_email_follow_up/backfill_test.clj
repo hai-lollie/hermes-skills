@@ -130,6 +130,8 @@
   (let [cursor {:processed-count 2 :next-page "2" :page-complete? true}]
     (is (false? (backfill/advanced? cursor (assoc cursor :stopped-envelope-id "f"))))
     (is (false? (backfill/advanced? cursor (assoc cursor :stopped-message-id "<f@example.invalid>"))))
+    (is (false? (backfill/advanced? cursor (assoc cursor :stuck-read {:identity [:envelope "f"] :runs 2})))
+        "counting a stuck read is not progress")
     (is (false? (backfill/advanced? (assoc cursor :stopped-envelope-id "f") cursor)))
     (is (true? (backfill/advanced? cursor (assoc cursor :processed-count 3 :stopped-envelope-id "f"))))
     (is (true? (backfill/advanced? cursor (assoc cursor :next-page "3"))))))

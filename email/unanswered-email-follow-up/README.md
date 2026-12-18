@@ -68,6 +68,7 @@ chmod 600 config.local.edn
             :weekdays [:monday :thursday]
             :times ["08:00"]}
  :unanswered-after-days 7
+ :report-max-age-days 365
  :locale-files ["src/unanswered_email_follow_up/en_us.edn"
                 "src/unanswered_email_follow_up/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/unanswered-email-follow-up/messages"
@@ -85,6 +86,8 @@ chmod 600 config.local.edn
 ```
 
 `:reader-config` is resolved relative to `config.edn`. `:max-envelopes` (2000) and `:max-pages` bound each provider per fetch; `:backfill-chunk-size` (1000) bounds each provider per backfill chunk. After the backfill, each fetch reads back `:incremental-overlap-days` (7) newest-first and stops at the last message already read; the 7-day overlap keeps a busy mailbox well under the 2000-envelope cap, so the incremental pass does not report `pagination cap reached`.
+
+`:report-max-age-days` (365) limits what `:pending` and `:deliver` print to candidates whose latest message is at most that many days old, measured from the run's clock (`:at` when given). Older candidates stay in the stored report and keep their latest-message evidence, so a later scan still clears or replaces them correctly; they are only hidden. The printed report then carries `:hidden-older-count` and `:report-max-age-days`, so you can see how many were hidden; a candidate without a known date is always shown. The filter applies to carried-over candidates too. Set it to `nil` (for example in `config.local.edn`) to show every candidate.
 
 ### Migrating from `providers.local.edn`
 

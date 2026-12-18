@@ -20,6 +20,7 @@ The [`email-reader`](../email-reader/SKILL.md) skill, installed at `email/email-
 - Group by native thread ID, RFC references, then normalized subject plus participants. The latest valid message decides whether the thread is answered.
 - Include a direct incoming question or request, and include an incoming response to an earlier outgoing message even without a question mark.
 - Exclude newsletters, automated senders, malformed records, future dates, and messages inside the cutoff. `:unanswered-after-days` defaults to `7`.
+- The printed report shows only candidates whose latest message is within `:report-max-age-days` (365 by default; `nil` shows all). When `:hidden-older-count` is positive, mention how many older candidates were left out; they are hidden, not resolved.
 - Do not print message bodies or recipient addresses in chat, cron reports, or logs. Persist only bounded plain-text reply context outside the publishable tree.
 - Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`. Keep personal addresses, private overrides, and runtime state out of the repository.
 - Reply suggestions are composed from thread context, never canned commitments. A nil `:reply-suggestion` requires the agent to write a tailored draft.

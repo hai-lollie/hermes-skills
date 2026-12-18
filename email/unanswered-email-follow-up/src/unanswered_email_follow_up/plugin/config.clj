@@ -26,14 +26,19 @@
 (def ^:private positive-integer-settings
   [:backfill-chunk-size :incremental-overlap-days])
 
+(def ^:private optional-positive-integer-settings
+  [:report-max-age-days])
+
 (defn- validate-positive-integers!
-  "Require configured backfill counts to be positive integers."
+  "Require configured counts to be positive integers; optional ones may also be nil."
   [settings]
-  (doseq [setting positive-integer-settings
-          :when (contains? settings setting)]
-    (when-not (pos-int? (get settings setting))
+  (doseq [setting (concat positive-integer-settings optional-positive-integer-settings)
+          :when (contains? settings setting)
+          :let [value (get settings setting)]
+          :when (not (and (nil? value) (some #{setting} optional-positive-integer-settings)))]
+    (when-not (pos-int? value)
       (throw (ex-info (str setting " must be a positive integer")
-                      {:setting setting :value (get settings setting)})))))
+                      {:setting setting :value value})))))
 
 (defn- merged
   "Local settings merged into public ones without discarding nested public siblings."

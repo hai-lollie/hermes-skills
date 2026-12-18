@@ -25,7 +25,8 @@
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
   (merge (select-keys settings [:messages-dir :state-file :unanswered-after-days :own-addresses
-                                :backfill-file :backfill-chunk-size :incremental-overlap-days])
+                                :backfill-file :backfill-chunk-size :incremental-overlap-days
+                                :report-max-age-days])
          {:mail (merge default-mail-limits (:mail settings))
           :config (or (:config options) "config.edn")}
          (select-keys options [:messages-dir :at :report-id :provider-id :collection-id :errors :staged-file])))
@@ -560,11 +561,17 @@
                      :pending (count (:pending consumed-state))
                      :fresh-collection (boolean fresh?)})))))
 
+(defn- report-recency!
+  "The clock instant and configured maximum age that decide which candidates a report shows."
+  [options]
+  {:now (current-instant! options) :max-age-days (:report-max-age-days options)})
+
 (defn- pending!
   "Print the current follow-up report from durable state."
   [options]
   (print-edn! (report/public-report
-               (:pending (store/read-state! (:state-file options))))))
+               (:pending (store/read-state! (:state-file options)))
+               (report-recency! options))))
 
 (defn- deliver-report!
   "Print the pending report without acknowledging transport delivery."
@@ -574,7 +581,7 @@
     (fn []
       (let [pending (:pending (store/read-state! (:state-file options)))]
         (when (seq pending)
-          (print-edn! (report/public-report pending)))))))
+          (print-edn! (report/public-report pending (report-recency! options))))))))
 
 (defn- acknowledge-report!
   "Clear a report only after explicit transport acknowledgement."

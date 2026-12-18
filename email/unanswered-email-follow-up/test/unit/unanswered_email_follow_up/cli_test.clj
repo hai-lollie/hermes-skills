@@ -2217,3 +2217,27 @@
            (select-keys (cursor) [:incremental-last-message-id :incremental-pending-message-id
                                   :incremental-continuation-envelope-id :page-complete?])))
     (is (= [] (read-failures mailbox)))))
+
+(deftest pending-and-deliver-hide-candidates-older-than-the-configured-age-test
+  (let [workspace (fixture/workspace! "follow-up-report-age-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        stored (report/record-follow-ups {} [{:thread-id "thread-old" :subject "Old question"
+                                               :latest-sent-at "2025-01-01T00:00:00Z"}
+                                              {:thread-id "thread-new" :subject "New question"
+                                               :latest-sent-at "2026-12-01T00:00:00Z"}]
+                                         "2026-12-14T08:00:00Z")
+        shown (fn [command]
+                (-> (with-out-str (cli/main! {:command command :config config-file
+                                              :at "2026-12-15T08:00:00Z"}))
+                    read-string
+                    :follow-up
+                    ((juxt #(mapv :subject (:candidates %)) :hidden-older-count :report-max-age-days))))]
+    (store/save-state! state-file stored)
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file :report-max-age-days 365}))
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"] :providers []})
+    (is (= [["New question"] 1 365] (shown :pending) (shown :deliver)))
+    (is (= 2 (count (get-in (store/read-state! state-file) [:pending :follow-up :candidates]))))
+    (spit config-file (pr-str (assoc (read-string (slurp config-file)) :report-max-age-days nil)))
+    (is (= [["Old question" "New question"] nil nil] (shown :pending)))))

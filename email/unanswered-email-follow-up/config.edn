@@ -2,6 +2,7 @@
             :weekdays [:monday :thursday]
             :times ["08:00"]}
  :unanswered-after-days 7
+ :report-max-age-days 365
  :locale-files ["src/unanswered_email_follow_up/en_us.edn"
                 "src/unanswered_email_follow_up/pt_br.edn"]
  :messages-dir "${HERMES_HOME}/unanswered-email-follow-up/messages"

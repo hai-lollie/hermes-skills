@@ -36,8 +36,9 @@
 (deftest note-from-markdown-normalizes-each-inline-tag
   (let [note (notes/note-from-markdown
               "Permanent/Tags.md"
-              "---\ntags: [\"agents\", \"memory\", writing, \" spaced \"]\n---\n# Tags\n")]
-    (is (= ["agents" "memory" "writing" " spaced "] (:tags note)))))
+              "---\nid: \"\"\ntags: [\"agents\", \"memory\", writing, \" spaced \", \"\"]\n---\n# Tags\n")]
+    (is (= ["agents" "memory" "writing" " spaced " ""] (:tags note)))
+    (is (= "" (:id note)))))
 
 (deftest search-notes-ranks-exact-titles-before-body-mentions
   (let [catalog [{:path "Permanent/Durable memory.md"

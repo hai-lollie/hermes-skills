@@ -27,13 +27,14 @@
                 messages)))
 
 (defn advance-cursor
-  "Advance only complete chunks and retain validated RFC and page resume evidence."
-  [cursor messages {:keys [history-exhausted? errors updated-at next-page page-complete?]}]
+  "Advance a clean chunk, holding a resume envelope when it stopped before a failed read."
+  [cursor messages {:keys [history-exhausted? errors updated-at next-page page-complete? resume-envelope-id]}]
   (if (seq errors)
     cursor
     (let [anchor (rfc-anchor messages)
-          resume-page (some-> next-page str str/trim not-empty)]
-      (cond-> (assoc cursor
+          resume-page (some-> next-page str str/trim not-empty)
+          resume-envelope (some-> resume-envelope-id str str/trim not-empty)]
+      (cond-> (assoc (dissoc cursor :resume-envelope-id)
                      :processed-count (+ (:processed-count cursor) (count messages))
                      :updated-at updated-at)
         anchor (assoc :last-message-id (:message-id anchor)
@@ -41,6 +42,7 @@
         (and resume-page (not history-exhausted?)) (assoc :next-page resume-page
                                                           :page-complete? (true? page-complete?))
         (or history-exhausted? (nil? resume-page)) (dissoc :next-page :page-complete?)
+        (and resume-envelope (not history-exhausted?)) (assoc :resume-envelope-id resume-envelope)
         history-exhausted? (-> (assoc :phase :incremental :complete? true)
                                (dissoc :restarted-after-empty-end?))))))
 
@@ -67,12 +69,13 @@
   "Preserve the prior anchor during caps and advance separate page and RFC continuations."
   ([cursor messages errors updated-at]
    (advance-incremental cursor messages errors updated-at {}))
-  ([cursor messages errors updated-at {:keys [next-page page-complete? after-envelope-id]}]
-   (let [capped? (some #(contains? #{"incremental pagination cap reached"
-                                     "pagination cap reached"
-                                     "Provider pagination page cap reached"}
-                                   (:error %))
-                       errors)
+  ([cursor messages errors updated-at {:keys [next-page page-complete? after-envelope-id stopped?]}]
+   (let [capped? (or (true? stopped?)
+                     (some #(contains? #{"incremental pagination cap reached"
+                                         "pagination cap reached"
+                                         "Provider pagination page cap reached"}
+                                       (:error %))
+                           errors))
          newest (->> messages
                      (filter #(and (string? (:message-id %))
                                    (not (str/blank? (:message-id %)))

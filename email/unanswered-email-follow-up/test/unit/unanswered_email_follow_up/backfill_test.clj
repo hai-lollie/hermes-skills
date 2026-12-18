@@ -36,6 +36,46 @@
                                      :errors [{:error "read failed"}]
                                      :updated-at "2026-12-15T23:00:00Z"})))))
 
+(deftest a-chunk-stopped-mid-page-holds-the-envelope-before-the-failed-read-test
+  (let [messages [{:message-id "<first@example.invalid>" :sent-at "2020-01-01T00:00:00Z"}
+                  {:message-id nil :sent-at "2020-01-02T00:00:00Z"}]
+        stopped (backfill/advance-cursor (backfill/initial-cursor) messages
+                                         {:history-exhausted? false :errors []
+                                          :next-page "4" :page-complete? false :resume-envelope-id "41"
+                                          :updated-at "2026-12-15T23:00:00Z"})]
+    (is (= {:processed-count 2 :last-message-id "<first@example.invalid>" :next-page "4"
+            :page-complete? false :resume-envelope-id "41"}
+           (select-keys stopped [:processed-count :last-message-id :next-page :page-complete?
+                                 :resume-envelope-id])))
+    (is (not (contains? (backfill/advance-cursor stopped [] {:history-exhausted? false :errors []
+                                                             :next-page "5" :page-complete? true
+                                                             :updated-at "2026-12-15T23:30:00Z"})
+                        :resume-envelope-id)))
+    (is (= stopped (backfill/advance-cursor stopped [] {:errors [{:error "read failed"}]
+                                                        :updated-at "2026-12-15T23:30:00Z"})))
+    (is (not (contains? (backfill/restart-backfill stopped) :resume-envelope-id)))))
+
+(deftest a-stopped-incremental-read-advances-like-a-capped-page-test
+  (let [cursor {:incremental-last-message-id "<last@example.invalid>"}
+        messages [{:message-id "<new@example.invalid>" :sent-at "2026-12-15T10:00:00Z"}
+                  {:message-id nil :sent-at "2026-12-15T09:00:00Z"}]]
+    (is (= {:incremental-last-message-id "<last@example.invalid>"
+            :incremental-updated-at "2026-12-15T23:00:00Z"
+            :incremental-continuation-message-id "<new@example.invalid>"
+            :incremental-continuation-sent-at "2026-12-15T10:00:00Z"
+            :incremental-pending-message-id "<new@example.invalid>"
+            :incremental-pending-sent-at "2026-12-15T10:00:00Z"
+            :incremental-continuation-envelope-id "8"
+            :next-page "3"
+            :page-complete? false}
+           (backfill/advance-incremental cursor messages [] "2026-12-15T23:00:00Z"
+                                         {:next-page "3" :page-complete? false :after-envelope-id "8"
+                                          :stopped? true})))
+    (is (= cursor (backfill/advance-incremental cursor messages [{:error "Mail command failed"}]
+                                                "2026-12-15T23:00:00Z"
+                                                {:next-page "3" :page-complete? false
+                                                 :after-envelope-id "8" :stopped? true})))))
+
 (deftest exhausted-history-switches-to-incremental-mode-test
   (is (match? {:phase :incremental
                :complete? true

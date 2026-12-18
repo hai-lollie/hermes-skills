@@ -1,0 +1,2 @@
+{:index-root "${HERMES_HOME}/obsidian-knowledge/indexes"
+ :default-limit 10}

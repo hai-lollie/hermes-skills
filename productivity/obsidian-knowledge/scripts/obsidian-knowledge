@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source_path="${BASH_SOURCE[0]}"
+while [ -L "$source_path" ]; do
+  link_target="$(readlink "$source_path")"
+  case "$link_target" in
+    /*) source_path="$link_target" ;;
+    *) source_path="$(dirname "$source_path")/$link_target" ;;
+  esac
+done
+skill_dir="$(cd "$(dirname "$source_path")/.." && pwd -P)"
+export OBSIDIAN_KNOWLEDGE_CALLER_CWD="$PWD"
+clj_config_dir=""
+clojure_pid=""
+if [ -z "${HOME:-}" ] && [ -z "${CLJ_CONFIG:-}" ] && [ -z "${XDG_CONFIG_HOME:-}" ]; then
+  clj_config_dir="$(mktemp -d "${TMPDIR:-/tmp}/obsidian-knowledge-clojure.XXXXXX")"
+  printf '{}\n' > "$clj_config_dir/deps.edn"
+  export CLJ_CONFIG="$clj_config_dir"
+  forward_signal() {
+    local signal="$1"
+    if [ -n "$clojure_pid" ]; then
+      kill -s "$signal" "$clojure_pid" 2>/dev/null || true
+    fi
+  }
+  trap 'forward_signal TERM' TERM
+  trap 'forward_signal INT' INT
+  trap 'forward_signal HUP' HUP
+  trap 'rm -rf "$clj_config_dir"' EXIT
+fi
+cd "$skill_dir"
+if [ -n "$clj_config_dir" ]; then
+  clojure -M -m obsidian-knowledge.plugin.cli "$@" &
+  clojure_pid=$!
+  wait "$clojure_pid"
+else
+  exec clojure -M -m obsidian-knowledge.plugin.cli "$@"
+fi

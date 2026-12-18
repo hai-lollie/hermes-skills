@@ -2237,6 +2237,27 @@
     (is (= [] (read-failures mailbox)))
     (is (= [] (stopped-read-notes mailbox)))))
 
+(deftest a-later-search-failure-still-blocks-a-stopped-chunk-and-the-report-test
+  (let [{:keys [workspace config-file state-file backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-stop-search-failure-test"
+                            {"1" {:envelopes (envelopes "good" "bad") :nextPage "2"}}
+                            200)
+        _ (unreadable! workspace :archive "bad")
+        earlier (report/record-follow-ups {} [{:thread-id "thread-earlier" :subject "Earlier question"}]
+                                          "2026-12-14T08:00:00Z")
+        _ (store/save-state! state-file (select-keys earlier [:pending :threads]))
+        {:keys [cursor]} (backfill-run! mailbox)]
+    (is (= 0 (:processed-count cursor)) "nothing advances past a failed search")
+    (is (= (:cursor (backfill-run! mailbox))
+           (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])))
+    (is (= [[:archive :search :search-failed]]
+           (mapv (juxt :provider :phase :gap) (get-in (store/read-state! state-file) [:coverage :errors]))))
+    (is (= [archive-stop-note] (stopped-read-notes mailbox)))
+    (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-15T08:00:00Z"}))
+    (let [follow-up (get-in (store/read-state! state-file) [:pending :follow-up])]
+      (is (not (:partial-history? follow-up)) "the report does not refresh over a failed search")
+      (is (= ["Earlier question"] (mapv :subject (:candidates follow-up)))))))
+
 (deftest pending-and-deliver-hide-candidates-older-than-the-configured-age-test
   (let [workspace (fixture/workspace! "follow-up-report-age-test")
         config-file (str workspace "/config.edn")

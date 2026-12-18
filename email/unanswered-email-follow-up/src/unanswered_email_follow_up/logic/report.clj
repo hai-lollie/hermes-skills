@@ -1,11 +1,12 @@
 (ns unanswered-email-follow-up.logic.report
   (:require [unanswered-email-follow-up.logic.mail :as mail])
   (:import [java.nio.charset StandardCharsets]
+           [java.time Duration Instant]
            [java.util UUID]))
 
 (def ^:private candidate-fields
   [:thread-id :subject :summary :reply-context :language :reply-suggestion :carried-over?
-   :latest-evidence :provider-fingerprint])
+   :latest-evidence :provider-fingerprint :latest-sent-at])
 
 (defn- public-thread-id
   "Derive or preserve an opaque stable thread identity without addresses."
@@ -27,7 +28,7 @@
   "Redact public content and keep drafting context in private state."
   [candidate]
   (-> (snapshot candidate)
-      (dissoc :reply-context :latest-evidence :provider-fingerprint)
+      (dissoc :reply-context :latest-evidence :provider-fingerprint :latest-sent-at)
       (update :subject mail/redact-private-text)
       (update :summary mail/redact-private-text)))
 
@@ -43,15 +44,28 @@
       (seq (:notes coverage)) (assoc :notes (:notes coverage))
       (seq (:backfill coverage)) (assoc :backfill (:backfill coverage)))))
 
+(defn- older-than?
+  "True when a candidate's latest message is known and older than the cutoff instant."
+  [cutoff {:keys [latest-sent-at]}]
+  (boolean (some-> (try (Instant/parse latest-sent-at) (catch Exception _ nil))
+                   (.isBefore cutoff))))
+
 (defn public-report
-  "Redact persisted or legacy pending reports before terminal output."
-  [pending]
-  (if-let [follow-up (:follow-up pending)]
-    (assoc pending :follow-up
-           (cond-> (update follow-up :candidates #(mapv public-candidate %))
-             (contains? follow-up :coverage)
-             (assoc :coverage (public-coverage (:coverage follow-up)))))
-    pending))
+  "Redact a pending report for output, hiding candidates older than an optional maximum age."
+  ([pending]
+   (public-report pending {}))
+  ([pending {:keys [now max-age-days]}]
+   (if-let [follow-up (:follow-up pending)]
+     (let [cutoff (when max-age-days (.minus (Instant/parse now) (Duration/ofDays max-age-days)))
+           old? (if cutoff #(older-than? cutoff %) (constantly false))
+           visible (vec (remove old? (:candidates follow-up)))]
+       (assoc pending :follow-up
+              (cond-> (assoc follow-up :candidates (mapv public-candidate visible))
+                (contains? follow-up :coverage)
+                (assoc :coverage (public-coverage (:coverage follow-up)))
+                cutoff (assoc :hidden-older-count (- (count (:candidates follow-up)) (count visible))
+                              :report-max-age-days max-age-days))))
+     pending)))
 
 (defn- partial-history-candidates
   "Fresh candidates plus same-configuration earlier ones whose latest message stays unread."

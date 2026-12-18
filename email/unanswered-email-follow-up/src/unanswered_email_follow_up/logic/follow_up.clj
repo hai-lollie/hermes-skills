@@ -249,6 +249,7 @@
      :language locale
      :reply-suggestion reply-suggestion
      :latest-evidence (message-evidence message)
+     :latest-sent-at (:sent-at message)
      :latest-message message}))
 
 (defn- best-locale

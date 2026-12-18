@@ -197,3 +197,48 @@
             :backfill [{:provider :proton :processed-count 1000 :complete? false}
                        {:provider :gmail :processed-count 382 :complete? true}]}
            (:coverage public)))))
+
+(defn- aged-candidate
+  "The shared candidate on its own thread, whose latest message was sent at the given time."
+  [thread-id subject latest-sent-at]
+  (assoc (thread-candidate thread-id subject) :latest-sent-at latest-sent-at))
+
+(def ^:private recency
+  "Show only candidates whose latest message is at most 365 days old on 2026-12-15."
+  {:now "2026-12-15T08:00:00Z" :max-age-days 365})
+
+(deftest the-public-report-hides-candidates-older-than-the-maximum-age-test
+  (let [state (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
+                                        [(aged-candidate "thread-old" "Last year" "2025-12-14T08:00:00Z")
+                                         (aged-candidate "thread-edge" "Exactly a year" "2025-12-15T08:00:00Z")
+                                         (aged-candidate "thread-new" "This month" "2026-12-01T08:00:00Z")
+                                         (aged-candidate "thread-undated" "No date" nil)]
+                                        "2026-12-15T08:00:00Z")
+        public (:follow-up (report/public-report (:pending state) recency))]
+    (is (= ["Exactly a year" "This month" "No date"] (mapv :subject (:candidates public))))
+    (is (= {:hidden-older-count 1 :report-max-age-days 365}
+           (select-keys public [:hidden-older-count :report-max-age-days])))
+    (is (not-any? :latest-sent-at (:candidates public)))
+    (is (= 4 (count (get-in state [:pending :follow-up :candidates]))) "hidden candidates stay stored")
+    (is (= "2025-12-14T08:00:00Z" (get-in state [:pending :follow-up :candidates 0 :latest-sent-at])))))
+
+(deftest without-a-maximum-age-the-public-report-shows-every-candidate-test
+  (let [state (report/record-follow-ups {} [(aged-candidate "thread-old" "Last year" "2020-01-01T00:00:00Z")]
+                                        "2026-12-15T08:00:00Z")]
+    (doseq [public [(report/public-report (:pending state))
+                    (report/public-report (:pending state) (assoc recency :max-age-days nil))]]
+      (is (= ["Last year"] (mapv :subject (get-in public [:follow-up :candidates]))))
+      (is (= #{} (set (filter #{:hidden-older-count :report-max-age-days} (keys (:follow-up public)))))))))
+
+(deftest carried-over-candidates-are-hidden-by-age-too-test
+  (let [reported (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
+                                           [(aged-candidate "thread-old" "Old carried" "2024-06-01T00:00:00Z")
+                                            (aged-candidate "thread-new" "New carried" "2026-11-30T00:00:00Z")]
+                                           "2026-12-14T08:00:00Z")
+        partial (report/record-follow-ups (assoc reported :coverage (assoc partial-coverage
+                                                                           :provider-fingerprint "config-a"))
+                                          [] "2026-12-15T08:00:00Z" {:read-evidence #{}})
+        public (:follow-up (report/public-report (:pending partial) recency))]
+    (is (= [["New carried" true]] (mapv (juxt :subject :carried-over?) (:candidates public))))
+    (is (= 1 (:hidden-older-count public)))
+    (is (= 2 (count (get-in partial [:pending :follow-up :candidates]))))))

@@ -160,6 +160,17 @@
                                                     :resume {:page-token nil :page-complete? true}})))
         "a stop on the first listed page keeps the whole page budget")))
 
+(deftest expired-skips-become-one-informational-note-per-mailbox-test
+  (let [expired {[:proton "All Mail"] 2 [:gmail "[Mail]/All Mail"] 0 [:other "All Mail"] 1}
+        notes (mail/expired-skip-notes expired [[:gmail "[Mail]/All Mail"] [:proton "All Mail"] [:other "All Mail"]])
+        undecodable {:provider :proton :note "Undecodable envelopes skipped" :count 1}]
+    (is (= [{:provider :proton :note "Skipped reads expired" :count 2}
+            {:provider :other :note "Skipped reads expired" :count 1}]
+           notes))
+    (is (= [undecodable] (mail/blocking-notes (conj notes undecodable)))
+        "an expiry does not keep coverage incomplete; remaining skips do")
+    (is (= [] (mail/expired-skip-notes {} [[:proton "All Mail"]])))))
+
 (deftest a-skip-without-budget-is-deferred-to-the-next-run-test
   (let [reading {:messages [{:envelope-id "a"}] :errors [stuck-read] :stopped-at-unreadable? true
                  :stop-identity [:envelope "f"] :skipped-reads [[:envelope "e"]]

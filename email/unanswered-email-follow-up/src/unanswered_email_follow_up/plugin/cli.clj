@@ -199,19 +199,47 @@
     (filterv #(not= :message-unreadable (:gap %)) errors)
     errors))
 
+(def ^:private retry-moved-error
+  "The coverage error of a page-top retry whose failed message is no longer on its page."
+  "Retried message moved; restarting at page one")
+
+(defn- attempts
+  "The envelope a reading stopped at and every envelope it attempted, in listing order."
+  [{:keys [messages errors stopped-at-unreadable? anchor-reached? history-exhausted?]}]
+  (let [stop-id (when stopped-at-unreadable?
+                  (some #(when (= :message-unreadable (:gap %)) (:envelope-id %)) errors))]
+    {:stop-id stop-id
+     :attempted-ids (cond-> (mapv :envelope-id messages) stop-id (conj stop-id))
+     :reached-end? (boolean (or anchor-reached? history-exhausted?))}))
+
+(defn- retry-moved?
+  "True when a cursor's page-top retry read on without its failed message."
+  [cursor reading]
+  (backfill/retry-missed? cursor (attempts reading)))
+
+(defn- remember-stop
+  "Record where a reading stopped, or forget it once a run read on or the pass restarted."
+  [cursor reading restarted?]
+  (let [{:keys [stop-id attempted-ids]} (attempts reading)]
+    (backfill/record-stop cursor {:stopped-envelope-id (when-not restarted? stop-id)
+                                  :attempted? (boolean (or restarted? (seq attempted-ids)))})))
+
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
-  [cursor {:keys [messages errors resume skipped stopped-at-unreadable?] :as reading} fetched-at]
-  (let [start (if (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
-                      (some #(= :resume-anchor-missing (:gap %)) errors))
-                (backfill/restart-incremental-pass cursor)
-                cursor)]
-    (-> (backfill/advance-incremental start messages (progress-errors reading errors) fetched-at
+  [cursor {:keys [messages errors resume stopped-at-unreadable? retry-moved?] :as reading} fetched-at]
+  (let [restart? (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
+                     (some #(= :resume-anchor-missing (:gap %)) errors)
+                     retry-moved?)
+        start (if restart? (backfill/restart-incremental-pass cursor) cursor)
+        blocking (cond-> (progress-errors reading errors)
+                   retry-moved? (conj {:error retry-moved-error}))]
+    (-> (backfill/advance-incremental start messages blocking fetched-at
                                       {:next-page (:page-token resume)
                                        :page-complete? (:page-complete? resume)
                                        :after-envelope-id (:after-envelope-id resume)
                                        :stopped? (true? stopped-at-unreadable?)})
-        (backfill/record-skipped-envelopes cursor skipped (map :envelope-id messages)
+        (remember-stop reading (boolean restart?))
+        (backfill/record-skipped-envelopes cursor (:skipped reading) (map :envelope-id messages)
                                            {:pass :incremental}))))
 
 (defn- fetch-mail!
@@ -244,12 +272,18 @@
                                                          persistent? (incremental-search cursor))
                                                        (:own-addresses provider-config))
                                               split (mail-content/coverage-notes (:errors reading))
-                                              reported (if (:stopped-at-unreadable? reading)
-                                                         (mail-content/stopped-read-coverage (:errors split))
-                                                         {:errors (:errors split) :notes []})]
+                                              moved? (boolean (and persistent?
+                                                                   (retry-moved? cursor (merge reading split))))
+                                              reported (cond-> (if (:stopped-at-unreadable? reading)
+                                                                 (mail-content/stopped-read-coverage (:errors split))
+                                                                 {:errors (:errors split) :notes []})
+                                                         moved? (update :errors conj
+                                                                        {:provider (:id descriptor)
+                                                                         :error retry-moved-error}))]
                                           (merge reading
                                                  split
                                                  {:cursor-key cursor-key
+                                                  :retry-moved? moved?
                                                   :reported-errors (:errors reported)
                                                   :stop-notes (:notes reported)
                                                   :skipped (skipped-envelopes (:errors reading))})))))
@@ -386,11 +420,13 @@
             token-rejected? (and (present (:next-page cursor))
                                  (some :page-token-rejected? unexpected-errors))
             anchor-lost? (some anchor-gap? unexpected-errors)
+            moved? (retry-moved? cursor collected)
             blank-page-token? (and (contains? cursor :next-page)
                                    (nil? (present (:next-page cursor))))
+            restarting? (boolean (or empty-end-restart token-rejected? anchor-lost? moved?))
             cursor-for-advance (cond
                                  empty-end-restart empty-end-restart
-                                 (or token-rejected? anchor-lost?) (backfill/restart-backfill cursor)
+                                 (or token-rejected? anchor-lost? moved?) (backfill/restart-backfill cursor)
                                  blank-page-token? (dissoc cursor :next-page :page-complete?)
                                  :else cursor)
             zero-after-filter? (and capped?
@@ -406,6 +442,8 @@
                               anchor-lost?
                               (conj {:provider provider-id
                                      :error "Backfill anchor missing; restarting at page one"})
+                              moved?
+                              (conj {:provider provider-id :error retry-moved-error})
                               blank-page-token?
                               (conj {:provider provider-id
                                      :error "Blank provider page token; recovered at page one"})
@@ -422,13 +460,12 @@
                                                     (get-in collected [:resume :after-envelope-id]))
                               :errors (progress-errors collected coverage-errors)
                               :updated-at (current-instant! options)})
+                            (remember-stop collected restarting?)
                             (backfill/record-skipped-envelopes cursor
                                                                (skipped-envelopes (:errors collected))
                                                                (map :envelope-id (:messages collected))
                                                                {:pass :backfill
-                                                                :restarting? (boolean (or empty-end-restart
-                                                                                          token-rejected?
-                                                                                          anchor-lost?))}))]
+                                                                :restarting? restarting?}))]
         (merge {:cursor-key cursor-key
                 :cursor next-cursor
                 :messages-staged staged

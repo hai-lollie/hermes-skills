@@ -1,0 +1,6 @@
+.clj-kondo/
+.lsp/
+.nrepl-port
+.cpcache/
+.metrics/
+target/

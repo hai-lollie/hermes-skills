@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+set -euo pipefail
+skill_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$skill_dir"
+exec clojure -M -m obsidian-knowledge.plugin.cli "$@"

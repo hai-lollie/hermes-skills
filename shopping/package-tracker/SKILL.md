@@ -30,6 +30,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
 1. Prefer official carrier tracking URLs and preserve the exact localized URL as the user-facing tracking link.
    - Japan Post EMS exposes server-rendered history through `https://trackings.post.japanpost.jp/services/srv/search/direct?reqCodeNo1=<code>&locale=en`.
    - DHL Brazil Express has the user-facing link `https://www.dhl.com/br-pt/home/rastreamento.html?tracking-id=<code>&submit=1&inputsource=marketingstage`. For unattended integration, provision DHL's official tracking API rather than scraping its consumer tracking endpoint.
+   - EXCARGO SP (SharkNinja Brasil/VTEX mail) links to the SistGlobal public portal `http://newportal.sistglobal.com.br:8073/newportal/?ID=<id>&IE=<ie>&NFe=<nfe>` (decode `&#x3D;` and `&amp;` from the email HTML). It renders events with JavaScript after a "Carregando nota(s)" spinner, so read it with the browser, not `web_extract`. `ENTREGA REALIZADA NORMALMENTE` means delivered.
 2. Treat a missing or blocked lookup as unknown, never as evidence that a shipment was not delivered. Third-party aggregators may be stale or return unrelated demonstration data, so do not use them to override an official or user-confirmed result.
    - Keep Portuguese delivery phrases distinct: `saiu para entrega ao destinatário` and `o carteiro saiu para entrega` mean out for delivery to Lollie, while `saiu para entrega ao remetente` means return to sender. `Objeto não entregue` and `carteiro não atendido` are failed attempts, never delivered. Put these specific exceptions before broader locale patterns and pin each with a regression test.
 3. When Lollie supplies an official result, record it as user-confirmed with its source URL and keep that provenance distinct from automated retrieval.
@@ -109,7 +110,8 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every pending entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
-6. Finish `[SILENT]` when nothing changed and nothing failed. Otherwise report only counts and failures, never private mail contents.
+6. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. A failed check is recorded with its reason, and Lollie gets the expected delivery date plus a note that the online check failed, once per new result.
+7. Finish `[SILENT]` when nothing changed, nothing failed and no lookup result is new. Otherwise report only counts and failures, never private mail contents.
 
 ## Install or update cron entries
 

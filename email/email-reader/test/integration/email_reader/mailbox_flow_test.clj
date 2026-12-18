@@ -4,13 +4,14 @@
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]]))
 
-(defrecord ScriptedMailbox [pages reads searched]
+(defrecord ScriptedMailbox [pages reads searched read-ids]
   provider/MailProvider
   (envelope-page [_ query-terms page-token sort]
     (swap! searched conj [query-terms page-token sort])
     (let [page (get pages page-token)]
       (if (instance? Exception page) (throw page) page)))
   (read-message [_ envelope]
+    (swap! read-ids conj (:id envelope))
     (let [message (get reads (:id envelope))]
       (if (instance? Exception message) (throw message) message)))
   (attachment-bytes [_ _ _] (byte-array 0))
@@ -19,14 +20,20 @@
 (def ^:private descriptor {:id :proton :mailbox "All Mail"})
 
 (defn- scripted
-  "A provider answering scripted pages and reads, recording each search."
+  "A provider answering scripted pages and reads, recording each search and read."
   [pages reads]
-  (->ScriptedMailbox pages reads (atom [])))
+  (->ScriptedMailbox pages reads (atom []) (atom [])))
 
 (defn- read-of
   "A minimal provider read for one envelope id."
   [id]
   {:id id :from [{:email "shop@example.invalid"}] :date "2026-12-01T12:00:00Z" :text (str "Body " id)})
+
+(defn- scripted-pages
+  "Envelopes 1, 2 on the first page and 3, 4, 5 on page 2."
+  []
+  {nil {:envelopes [{:id "1"} {:id "2"}] :next-page "2" :gaps []}
+   "2" {:envelopes [{:id "3"} {:id "4"} {:id "5"}] :next-page nil :gaps []}})
 
 (defflow collect-reads-every-envelope-flow
   (flow/flow "every listed envelope becomes one canonical message"
@@ -55,6 +62,57 @@
                               :error "Mail command timed out"}]
                       :history-exhausted? true}
                      collected)))
+
+(def ^:private failing-second-page
+  "Two pages whose fourth envelope cannot be read; the fifth could be."
+  (scripted-pages))
+
+(defflow collect-stops-at-the-first-unreadable-message-when-asked-flow
+  (flow/flow "reading stops at the failed message and resumes there; later envelopes stay unread"
+             [:let [mail (scripted failing-second-page
+                                   {"1" (read-of "1") "2" (read-of "2") "3" (read-of "3")
+                                    "4" (ex-info "Mail command timed out" {}) "5" (read-of "5")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :max-envelopes 500
+                                                                          :max-pages 100
+                                                                          :stop-at-unreadable? true}))]
+             (match? {:messages [{:envelope-id "1"} {:envelope-id "2"} {:envelope-id "3"}]
+                      :gaps [{:provider :proton :gap :message-unreadable :envelope-id "4"
+                              :error "Mail command timed out"}]
+                      :resume {:page-token "2" :page-complete? false :after-envelope-id "3"}
+                      :anchor-reached? false
+                      :history-exhausted? false
+                      :stopped-at-unreadable? true}
+                     collected)
+             (match? ["1" "2" "3" "4"] (flow/invoke #(deref (:read-ids mail))))))
+
+(defflow collect-reads-on-past-a-failure-by-default-flow
+  (flow/flow "without the option every envelope is read and no stop is reported"
+             [:let [mail (scripted failing-second-page
+                                   {"1" (read-of "1") "2" (read-of "2") "3" (read-of "3")
+                                    "4" (ex-info "Mail command timed out" {}) "5" (read-of "5")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :max-envelopes 500
+                                                                          :max-pages 100}))]
+             (match? {:messages [{:envelope-id "1"} {:envelope-id "2"} {:envelope-id "3"} {:envelope-id "5"}]
+                      :history-exhausted? true}
+                     collected)
+             (match? #{:messages :gaps :resume :anchor-reached? :history-exhausted?}
+                     (flow/invoke #(set (keys collected))))))
+
+(defflow collect-without-a-failure-is-unchanged-by-the-option-flow
+  (flow/flow "a clean read with the option reports the usual end of history"
+             [:let [mail (scripted failing-second-page
+                                   {"1" (read-of "1") "2" (read-of "2") "3" (read-of "3")
+                                    "4" (read-of "4") "5" (read-of "5")})]
+              collected (flow/invoke #(mailbox/collect! mail descriptor {:query-terms [] :max-envelopes 500
+                                                                          :max-pages 100
+                                                                          :stop-at-unreadable? true}))]
+             (match? {:messages [{:envelope-id "1"} {:envelope-id "2"} {:envelope-id "3"}
+                                 {:envelope-id "4"} {:envelope-id "5"}]
+                      :gaps []
+                      :resume nil
+                      :history-exhausted? true}
+                     collected)
+             (match? false (flow/invoke #(contains? collected :stopped-at-unreadable?)))))
 
 (defflow collect-reports-a-failed-search-flow
   (flow/flow "a failed page keeps earlier messages and names the provider"

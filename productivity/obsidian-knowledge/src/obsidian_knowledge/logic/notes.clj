@@ -8,7 +8,8 @@
   (let [trimmed (str/trim raw-value)]
     (cond
       (and (str/starts-with? trimmed "[") (str/ends-with? trimmed "]"))
-      (into [] (remove str/blank?) (map str/trim (str/split (subs trimmed 1 (dec (count trimmed))) #",")))
+      (mapv property-value
+            (remove str/blank? (str/split (subs trimmed 1 (dec (count trimmed))) #",")))
 
       (and (str/starts-with? trimmed "\"") (str/ends-with? trimmed "\""))
       (subs trimmed 1 (dec (count trimmed)))
@@ -38,7 +39,8 @@
         (re-seq wiki-link-pattern body)))
 
 (defn note-from-markdown [relative-path markdown]
-  (let [[_ raw-properties body] (or (re-matches frontmatter-pattern markdown) [nil "" markdown])
+  (let [normalized-markdown (str/replace markdown "\r\n" "\n")
+        [_ raw-properties body] (or (re-matches frontmatter-pattern normalized-markdown) [nil "" normalized-markdown])
         properties (frontmatter raw-properties)
         clean-body (str/trim body)]
     {:path relative-path
@@ -95,8 +97,12 @@
   (let [anchor (first (filter #(= note-path (:path %)) catalog))
         _ (when-not anchor (throw (ex-info "Note is absent from the index" {:path note-path})))
         identities (fn [note]
-                     (set (remove nil? [(:path note) (:title note) (:id note)
-                                        (some-> (:path note) (str/replace #"\.md$" ""))])))
+                     (let [path (:path note)
+                           filename (some-> path (str/split #"/") last)]
+                       (set (remove nil? [path (:title note) (:id note)
+                                          (some-> path (str/replace #"\.md$" ""))
+                                          filename
+                                          (some-> filename (str/replace #"\.md$" ""))]))))
         anchor-identities (identities anchor)
         resolve-link (fn [target]
                        (filter #(contains? (identities %) target) catalog))

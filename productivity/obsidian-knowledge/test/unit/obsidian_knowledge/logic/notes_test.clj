@@ -23,6 +23,22 @@
                  :summary "Markdown is canonical."}
                 note))))
 
+(deftest note-from-markdown-accepts-crlf-frontmatter
+  (let [note (notes/note-from-markdown
+              "Permanent/Windows.md"
+              "---\r\nid: windows-note\r\ntype: permanent\r\n---\r\n# Windows note\r\n\r\nBody.\r\n")]
+    (is (match? {:id "windows-note"
+                 :type "permanent"
+                 :title "Windows note"
+                 :body "# Windows note\n\nBody."}
+                note))))
+
+(deftest note-from-markdown-normalizes-each-inline-tag
+  (let [note (notes/note-from-markdown
+              "Permanent/Tags.md"
+              "---\ntags: [\"agents\", \"memory\", writing, \" spaced \"]\n---\n# Tags\n")]
+    (is (= ["agents" "memory" "writing" " spaced "] (:tags note)))))
+
 (deftest search-notes-ranks-exact-titles-before-body-mentions
   (let [catalog [{:path "Permanent/Durable memory.md"
                   :id "note-1"
@@ -63,6 +79,17 @@
                  {:path "Permanent/D.md" :id "d" :title "Other" :type "permanent" :links ["Missing"]}]
         neighbors (notes/related-notes catalog "Permanent/A.md")]
     (is (match? {:outgoing [{:path "Permanent/B.md"}]
+                 :incoming [{:path "Permanent/C.md"}]}
+                neighbors))))
+
+(deftest related-notes-resolves-filenames-and-returns-all-duplicates
+  (let [catalog [{:path "Permanent/A.md" :id "a" :title "Anchor" :type "permanent" :links ["B"]}
+                 {:path "Permanent/B.md" :id "b1" :title "First B" :type "permanent" :links []}
+                 {:path "Archive/B.md" :id "b2" :title "Second B" :type "permanent" :links []}
+                 {:path "Permanent/C.md" :id "c" :title "Incoming" :type "permanent" :links ["A"]}]
+        neighbors (notes/related-notes catalog "Permanent/A.md")]
+    (is (match? {:outgoing [{:path "Archive/B.md"}
+                            {:path "Permanent/B.md"}]
                  :incoming [{:path "Permanent/C.md"}]}
                 neighbors))))
 

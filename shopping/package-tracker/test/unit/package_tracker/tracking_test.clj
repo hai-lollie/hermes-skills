@@ -118,10 +118,14 @@
                              :body (str/replace (:body shipped-message) "AB123456789CD" "XY987654321DC"))
         order-state (tracking/record-messages locales {} [order-message] "2026-12-12T10:00:00Z")
         first-parcel-state (tracking/record-messages locales order-state [shipped-message] "2026-12-12T11:00:00Z")
-        both-parcels (tracking/record-messages locales first-parcel-state [second-parcel] "2026-12-12T12:00:00Z")]
+        both-parcels (tracking/record-messages locales first-parcel-state [second-parcel] "2026-12-12T12:00:00Z")
+        replayed (tracking/record-messages locales both-parcels [order-message] "2026-12-12T13:00:00Z")]
     (is (= #{"tracking:AB123456789CD" "tracking:XY987654321DC"}
            (set (keys (:shipments both-parcels)))))
-    (is (= 2 (count (:pending both-parcels))))))
+    (is (= 2 (count (:pending both-parcels))))
+    (is (= (set (keys (:shipments both-parcels)))
+           (set (keys (:shipments replayed)))))
+    (is (= (:pending both-parcels) (:pending replayed)))))
 
 (deftest legacy-duplicates-collapse-without-reopening-an-acknowledged-reminder-test
   (let [order-message {:provider :gmail
@@ -185,6 +189,23 @@
         state (tracking/record-messages locales {} [old-confirmation] "2026-12-12T12:00:00Z")]
     (is (= 1 (count (:shipments state))))
     (is (empty? (:pending state)))))
+
+(deftest historical-rescan-keeps-an-unacknowledged-confirmation-pending-test
+  (let [order-message {:provider :gmail
+                       :message-id "synthetic-historical-pending"
+                       :subject "Order #B-1001 confirmed"
+                       :sent-at "2026-12-12T08:00:00Z"
+                       :from {:name "Bookstore" :email "orders@example.test"}
+                       :body "Thank you for your order!"}
+        shipment-id "order:bookstore:B-1001"
+        recent (tracking/record-messages locales {} [order-message] "2026-12-12T10:00:00Z")
+        historical (tracking/record-messages locales recent [order-message] "2026-12-15T10:00:00Z")
+        replayed (tracking/record-messages locales historical [order-message] "2026-12-16T10:00:00Z")]
+    (is (match? {:created-at "2026-12-12T10:00:00Z"}
+                (get-in historical [:pending shipment-id])))
+    (is (match? {:created-at "2026-12-12T10:00:00Z"}
+                (get-in replayed [:pending shipment-id])))
+    (is (= 1 (count (:shipments replayed))))))
 
 (deftest marketplace-progress-creates-shipped-pulse-text-test
   (let [message {:provider :proton

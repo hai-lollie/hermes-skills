@@ -64,6 +64,14 @@
     (when (and provider message-id)
       (identity-hash (str "message:" provider ":" message-id)))))
 
+(defn- consumed-message?
+  "Recognize the current or any previously consolidated source message."
+  [entry parcel]
+  (let [incoming-message (message-identity parcel)]
+    (and incoming-message
+         (or (= incoming-message (message-identity (:shipment entry)))
+             (contains? (:message-identities entry) incoming-message)))))
+
 (defn- shared-parcel-identity?
   "Match strong identities without merging different tracking-coded parcels."
   [incoming stored]
@@ -83,7 +91,8 @@
   (let [matches (->> (:shipments state)
                      (sort-by first)
                      (filter (fn [[_ entry]]
-                               (shared-parcel-identity? parcel (:shipment entry))))
+                               (or (consumed-message? entry parcel)
+                                   (shared-parcel-identity? parcel (:shipment entry)))))
                      vec)
         incoming-tracking (tracking-identity parcel)
         stored-trackings (into #{} (keep #(tracking-identity (:shipment (second %)))) matches)
@@ -92,7 +101,7 @@
                    (remove (fn [[_ entry]]
                              (let [stored (:shipment entry)]
                                (and (tracking-identity stored)
-                                    (not= (message-identity parcel) (message-identity stored)))))
+                                    (not (consumed-message? entry parcel)))))
                            matches)
                    matches)]
     (mapv first selected)))
@@ -191,10 +200,21 @@
         last-notified (if (some #(= fingerprint (:last-notified-fingerprint %)) entries)
                         fingerprint
                         (:last-notified-fingerprint acknowledged))
+        consumed-messages (into #{} (remove nil?)
+                                (concat (mapcat :message-identities entries)
+                                        (keep #(message-identity (:shipment %)) entries)
+                                        [(message-identity latest)]))
         merged (apply merge-with (fn [earlier-value later-value] (or later-value earlier-value)) entries)]
-    (cond-> (assoc merged :shipment latest :fingerprint fingerprint)
+    (cond-> (assoc merged :shipment latest :fingerprint fingerprint :message-identities consumed-messages)
       acknowledged (assoc :last-pulse (:last-pulse acknowledged))
       last-notified (assoc :last-notified-fingerprint last-notified))))
+
+(defn- retain-pending-reminder
+  "Keep unchanged outbox work under the consolidated shipment ID."
+  [state parcel-id fingerprint pending]
+  (if (and pending (= fingerprint (:fingerprint pending)))
+    (assoc-in state [:pending parcel-id] (assoc pending :shipment-id parcel-id))
+    (update state :pending dissoc parcel-id)))
 
 (defn- record-parcel
   "Merge one parcel and enqueue only meaningful notification changes."
@@ -218,10 +238,12 @@
                      (assoc-in tracking-state [:shipments parcel-id] merged-entry))]
     (cond
       (= fingerprint last-notified)
-      (update next-state :pending dissoc parcel-id)
+      (retain-pending-reminder next-state parcel-id fingerprint pending)
 
       (historical-update? latest scanned-at)
-      (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
+      (retain-pending-reminder
+       (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
+       parcel-id fingerprint pending)
 
       :else
       (assoc-in next-state [:pending parcel-id]

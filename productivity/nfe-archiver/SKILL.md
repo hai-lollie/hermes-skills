@@ -62,7 +62,7 @@ All identifiers above are synthetic examples.
 
 ## Cron boundary
 
-Create or edit the cron entry at the cron configuration level, using Lollie's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["email-reader", "nfe-archiver"]`, `catch_up: false`, and a prompt such as:
+Create or edit the cron entry at the cron configuration level, using the user's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["email-reader", "nfe-archiver"]`, `catch_up: false`, and a prompt such as:
 
 > Run one NFe archiver sweep exactly as defined in the loaded skill. Use read-only mail access. Upload pending PDFs through Proton Drive's web app with the browser vault, verify every destination, then acknowledge each verified fiscal ID. Finish [SILENT] when there are no pending uploads, challenges or errors. Report only counts, never plan contents or recipient identifiers.
 

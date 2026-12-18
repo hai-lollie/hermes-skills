@@ -3,7 +3,9 @@
             [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
+            [package-tracker.logic.tracking :as tracking]
             [package-tracker.plugin.cli :as cli]
+            [package-tracker.plugin.config :as config]
             [package-tracker.plugin.tracking-store :as store]
             [package-tracker.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
@@ -98,6 +100,47 @@
              (flow/invoke #(fetch! {:config config-file}))
              (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T15:00:00Z"}))
              (match? {} (flow/invoke #(:pending (store/read-state! state-file))))))
+
+(defflow scan-consolidates-legacy-duplicate-shipments-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "a durable scan merges exact legacy duplicates and keeps their Pulse acknowledgement"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:shop shop-provider} [:shop])
+                    state-file (str workspace "/tracking.edn")
+                    tempfile (str workspace "/tracking.edn.tmp")
+                    locales (config/load-locales! (config/load-config! config-file))
+                    shipped-message {:provider :shop
+                                     :mailbox "All Mail"
+                                     :message-id "rfc-command-1"
+                                     :subject "Bookstore: Shipping Confirmation"
+                                     :sent-at "2026-12-12T09:00:00Z"
+                                     :from {:name "Bookstore" :email "orders@example.test"}
+                                     :body "Your order shipped. Tracking number: AB123456789CD. Order Number: B-1001. Estimated delivery: December 15, 2026"}
+                    order-message (assoc shipped-message
+                                         :message-id "synthetic-integration-order-first"
+                                         :subject "Order #B-1001 confirmed"
+                                         :body "Thank you for your order!"
+                                         :sent-at "2026-12-12T08:00:00Z")
+                    order-state (tracking/record-messages locales {} [order-message] "2026-12-12T10:00:00Z")
+                    shipment-id "tracking:AB123456789CD"
+                    tracking-state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+                    acknowledged (tracking/acknowledge-pulse tracking-state shipment-id
+                                                             {:id "pulse-legacy-integration" :comes-at "2026-12-15"}
+                                                             "2026-12-12T12:01:00Z")
+                    legacy-state {:version 1
+                                  :shipments (merge (:shipments order-state) (:shipments acknowledged))
+                                  :pending (:pending order-state)}]
+              _ (flow/invoke #(store/save-state! state-file tempfile legacy-state))
+              _ (flow/invoke #(fetch! {:config config-file}))
+              _ (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T15:00:00Z"}))
+              consolidated (flow/invoke #(store/read-state! state-file))]
+             (match? 1 (count (:shipments consolidated)))
+             (match? {:shipments {shipment-id {:shipment {:order-id "B-1001"
+                                                          :tracking-code "AB123456789CD"
+                                                          :status :shipped}
+                                               :last-pulse {:id "pulse-legacy-integration"}}}
+                      :pending {}}
+                     consolidated)))
 
 (defflow confirm-delivery-survives-a-rescan-flow
   {:init workspace-state! :cleanup cleanup-workspace!}

@@ -95,13 +95,15 @@
 
 (defn coverage-error
   "Turn one email-reader gap into a sanitized coverage error of this skill."
-  [{:keys [provider gap envelope-id error page-token-rejected?]}]
+  [{:keys [provider gap envelope-id error page-token-rejected?] :as reader-gap}]
   (let [read-gap? (contains? #{:message-unreadable :envelope-unreadable} gap)]
     (cond-> {:provider provider
              :phase (if read-gap? :read :search)
              :gap gap
              :error (redact-private-text (or error (gap-errors gap) (name gap)))}
       read-gap? (assoc :envelope-id envelope-id)
+      (and (= :envelope-unreadable gap) (contains? reader-gap :page-token))
+      (assoc :page-token (:page-token reader-gap))
       (true? page-token-rejected?) (assoc :page-token-rejected? true))))
 
 (defn coverage-notes

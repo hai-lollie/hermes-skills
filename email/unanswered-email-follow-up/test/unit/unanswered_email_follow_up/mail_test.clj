@@ -48,6 +48,16 @@
   (is (= {:provider :proton :phase :read :gap :envelope-unreadable :envelope-id "8"
           :error "Envelope could not be listed"}
          (mail/coverage-error {:provider :proton :gap :envelope-unreadable :envelope-id "8"})))
+  (is (= {:provider :proton :phase :read :gap :envelope-unreadable :envelope-id nil :page-token "4"
+          :error "Envelope could not be listed"}
+         (mail/coverage-error {:provider :proton :gap :envelope-unreadable :envelope-id nil :page-token "4"})))
+  (is (= {:provider :proton :phase :read :gap :envelope-unreadable :envelope-id "8" :page-token nil
+          :error "Envelope could not be listed"}
+         (mail/coverage-error {:provider :proton :gap :envelope-unreadable :envelope-id "8" :page-token nil})))
+  (is (= {:provider :proton :phase :read :gap :message-unreadable :envelope-id "8"
+          :error "Mail command failed"}
+         (mail/coverage-error {:provider :proton :gap :message-unreadable :envelope-id "8" :page-token "4"
+                               :error "Mail command failed"})))
   (doseq [[gap error] {:envelope-cap-reached "pagination cap reached"
                        :page-cap-reached "Provider pagination page cap reached"
                        :stop-anchor-missing "Incremental cursor not found within overlap"

@@ -27,7 +27,7 @@
   [:backfill-chunk-size :incremental-overlap-days])
 
 (def ^:private optional-positive-integer-settings
-  [:report-max-age-days :stuck-read-skip-after-runs])
+  [:report-max-age-days :stuck-read-skip-after-runs :skipped-read-expiry-days])
 
 (defn- validate-positive-integers!
   "Require configured counts to be positive integers; optional ones may also be nil."

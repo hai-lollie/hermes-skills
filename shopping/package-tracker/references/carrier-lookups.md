@@ -1,0 +1,66 @@
+# Online carrier lookups in every sweep
+
+Every sweep tries to check each open shipment on the carrier's own tracking page, because shipping mail often stops before the parcel arrives. Mail extraction stays the source of shipment records; the carrier check adds fresher status. Even when a check fails, the attempt and its reason are recorded.
+
+This procedure is agent-driven: the Clojure CLI has no lookup command yet, so the sweep reads state with file tools and keeps its own lookup log.
+
+## 1. Select open shipments
+
+Read the `state-file` from `config.edn` (default `${HERMES_HOME}/package-tracker/tracking.edn`) with a file-reading tool. Do not print it. A shipment is open when:
+
+- its status is not `:delivered`, `:return-to-sender` or `:damaged-return`, and
+- its `:sent-at` is within the `:mail :lookback-days` window.
+
+Shipments without a tracking code still count: an order ID plus an official link from the mail can be enough.
+
+## 2. Find the tracking page
+
+Try these sources in order and stop at the first page that answers:
+
+1. **Cached link.** The lookup log's `tracking_url` from an earlier sweep.
+2. **Link in the shipping mail.** Re-read the source message named by the shipment's `:source` through email-reader, read-only, and take the tracking link it gives. Decode HTML entities (`&#x3D;`, `&amp;`). Cache the URL in the lookup log, because normalized mail is deleted after `:scan`.
+3. **Known carrier templates.** The carrier rules in SKILL.md's "Courier status lookups".
+4. **Web search.** Search for the carrier name plus `rastreamento` or `tracking`, and use only the carrier's own domain or the domain its mail links to.
+
+Third-party aggregators are allowed only under the rules in SKILL.md (for example Ship24 for Correios). Cite them as the retrieval source.
+
+## 3. Read the page
+
+- Use `web_extract` first. When the page needs JavaScript (a spinner, an empty table or "Loading"), open it in the browser and wait for the events to render.
+- Never bypass a captcha, Cloudflare Turnstile, login or rate limit. Record it as a failed check.
+- Extract only what the page states: the latest event, its date and time as displayed, and any expected delivery date. Map events to tracker statuses with the same rules as mail. A failed attempt is never delivered, and a return to sender is never in transit.
+
+## 4. Record the result
+
+Keep the lookup log at `${HERMES_HOME}/package-tracker/lookups.json`, private (`0600`) and outside the skill. Write it with a file tool. One entry per shipment ID:
+
+```json
+{
+  "tracking:AB123456789CD": {
+    "carrier": "Example Express",
+    "tracking_url": "https://carrier.example/track?code=AB123456789CD",
+    "checked_at": "2026-01-02T13:00:00Z",
+    "result": "found",
+    "status": "out-for-delivery",
+    "event_at": "02/01/2026 09:14",
+    "eta": "2026-01-02",
+    "reason": null,
+    "reported": {"result": "found", "status": "out-for-delivery", "eta": "2026-01-02"}
+  }
+}
+```
+
+- `result` is `found` when the carrier page returned events for this shipment, otherwise `failed` with a short `reason`: `no tracking link`, `captcha`, `blocked`, `page error`, `browser unavailable`, or `no events`.
+- A failed check never changes the shipment's status.
+- When the carrier page shows delivery, run `:confirm-delivery` (see [command.md](../command.md)) so mail sweeps stop reminding. That command labels the source `:user-confirmed`, so keep the carrier `tracking_url` and `checked_at` in the lookup log as the real provenance, and follow the "Reconcile a confirmed delivery" section of SKILL.md.
+
+## 5. Tell Lollie only what changed
+
+Compare the new result with the entry's `reported` value and notify only when `result`, `status` or `eta` differs. Identical checks stay silent, even four times a day.
+
+- **Found, new status:** `<Merchant> order <id>: <status> (carrier site). Expected delivery: <date>.`
+- **Failed:** `<Merchant> order <id>: expected delivery <date>. Online carrier check failed (<reason>).` Take the expected date from the carrier page when it has one, otherwise from the mail. Without any date, say "no expected date".
+
+Send through the same adapter as the sweep: Pulse per [pulse.md](pulse.md) (include `when` only for a future date), otherwise a line in the scheduler-chat response per [scheduler-chat.md](scheduler-chat.md). Update `reported` only after the write succeeds. Never print tracking pages, addresses or recipient names.
+
+The sweep report includes lookup counts: checked, found, failed and notified.

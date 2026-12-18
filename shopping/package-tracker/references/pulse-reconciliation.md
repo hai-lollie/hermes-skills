@@ -31,6 +31,10 @@ matches = [
 
 Stop and report when there is no exact match or the match is ambiguous. Do not guess a card or item ID.
 
+Also search `pulse_control.items(store, home=home)` for the same identifier: a re-fingerprinted shipment can leave several open commitment items for one order, and some have no card or brief line. Close every exact match, not only the first.
+
+Prefer today's brief when several briefs name the same line, checking both `look.facts.open_items` and `look.facts.today_items`.
+
 ## 2. Close the matching item
 
 For a morning brief card (`kind == "brief"`), pair each entry in `look.facts.open` with the entry at the same index in `look.facts.open_items`. Select the item ID whose text contains the exact tracking code, then close that line:
@@ -43,6 +47,12 @@ Do not pass the brief container to `done`: that would close unrelated lines. For
 
 ```python
 changed = pulse_control.done(store, card["id"], True)
+```
+
+For an exactly matched open item that no card or brief line names, close it as done through the store API (never `forget`, which records it as cancelled):
+
+```python
+changed = store.close_item(item_id, status="done", closed_by="user")
 ```
 
 ## 3. Verify before reporting

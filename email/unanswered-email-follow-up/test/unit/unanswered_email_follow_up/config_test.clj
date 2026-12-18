@@ -79,6 +79,22 @@
       (finally
         (java.nio.file.Files/deleteIfExists config-file)))))
 
+(deftest stuck-read-skips-need-a-positive-run-count-or-nil-test
+  (let [config-file (java.nio.file.Files/createTempFile
+                     "follow-up-config-stuck-" ".edn" (make-array java.nio.file.attribute.FileAttribute 0))]
+    (try
+      (is (= 3 (:stuck-read-skip-after-runs (read-string (slurp "config.edn")))))
+      (doseq [invalid [0 -1 1.5 "3"]]
+        (spit (str config-file) (pr-str {:stuck-read-skip-after-runs invalid}))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"stuck-read-skip-after-runs must be a positive integer"
+                              (config/load-config! (str config-file)))
+            (pr-str invalid)))
+      (doseq [valid [nil 1 5]]
+        (spit (str config-file) (pr-str {:stuck-read-skip-after-runs valid}))
+        (is (= valid (:stuck-read-skip-after-runs (config/load-config! (str config-file))))))
+      (finally
+        (java.nio.file.Files/deleteIfExists config-file)))))
+
 (deftest readme-separates-mcp-staging-from-resumable-backfill-test
   (let [readme (slurp "README.md")
         mcp-section (second (re-find #"(?ms)^## Staged MCP workflow\n(.*?)(?=^## )" readme))

@@ -2279,5 +2279,7 @@
     (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"] :providers []})
     (is (= [["New question"] 1 365] (shown :pending) (shown :deliver)))
     (is (= 2 (count (get-in (store/read-state! state-file) [:pending :follow-up :candidates]))))
+    (spit config-file (pr-str (dissoc (read-string (slurp config-file)) :report-max-age-days)))
+    (is (= [["New question"] 1 365] (shown :pending)) "an absent setting keeps the one-year default")
     (spit config-file (pr-str (assoc (read-string (slurp config-file)) :report-max-age-days nil)))
     (is (= [["Old question" "New question"] nil nil] (shown :pending)))))

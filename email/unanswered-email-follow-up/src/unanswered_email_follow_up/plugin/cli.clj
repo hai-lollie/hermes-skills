@@ -25,8 +25,8 @@
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
   (merge (select-keys settings [:messages-dir :state-file :unanswered-after-days :own-addresses
-                                :backfill-file :backfill-chunk-size :incremental-overlap-days
-                                :report-max-age-days])
+                                :backfill-file :backfill-chunk-size :incremental-overlap-days])
+         {:report-max-age-days (get settings :report-max-age-days 365)}
          {:mail (merge default-mail-limits (:mail settings))
           :config (or (:config options) "config.edn")}
          (select-keys options [:messages-dir :at :report-id :provider-id :collection-id :errors :staged-file])))

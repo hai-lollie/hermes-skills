@@ -9,6 +9,24 @@ clojure -M:test:nrepl --bind 127.0.0.1 --port 7888
 clojure -M:mutate src/obsidian_knowledge/logic/notes.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
 clojure -M:mutate src/obsidian_knowledge/plugin/index.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
 clojure -M:mutate src/obsidian_knowledge/plugin/cli.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
+clojure -M:mutate src/obsidian_knowledge/plugin/config.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
 ```
 
-The smoke test should create a synthetic temporary vault, run `index`, search it, read a note, inspect related notes and delete the temporary directory. Never use a real personal vault as a test fixture.
+The smoke test uses only synthetic notes and an explicit temporary index for every indexed command. It never reads or overwrites the configured index. Run it from this skill directory:
+
+```bash
+smoke_root="$(mktemp -d "${TMPDIR:-/tmp}/obsidian-knowledge-smoke.XXXXXX")"
+trap 'rm -rf "$smoke_root"' EXIT
+mkdir -p "$smoke_root/vault/Permanent"
+printf '%s\n' '# Memory A' '' 'Synthetic memory. [[B]]' > "$smoke_root/vault/Permanent/A.md"
+printf '%s\n' '# Memory B' '' 'Synthetic related note.' > "$smoke_root/vault/Permanent/B.md"
+scripts/obsidian-knowledge --vault "$smoke_root/vault" --index "$smoke_root/index.edn" index
+scripts/obsidian-knowledge --vault "$smoke_root/vault" --index "$smoke_root/index.edn" search "memory"
+scripts/obsidian-knowledge --vault "$smoke_root/vault" --index "$smoke_root/index.edn" show "Permanent/A.md"
+scripts/obsidian-knowledge --vault "$smoke_root/vault" --index "$smoke_root/index.edn" related "Permanent/A.md"
+scripts/obsidian-knowledge --vault "$smoke_root/vault" --index "$smoke_root/index.edn" stats
+rm -rf "$smoke_root"
+trap - EXIT
+```
+
+The cleanup covers both the temporary vault and index, including on failure. Never use a real personal vault as a test fixture.

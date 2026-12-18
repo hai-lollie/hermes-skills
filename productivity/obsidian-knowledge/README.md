@@ -39,8 +39,9 @@ The vault can instead be supplied through `OBSIDIAN_VAULT` or the local configur
 `config.edn` contains public defaults. Copy `config.local.example.edn` to `config.local.edn` beside it for private values:
 
 ```bash
-cp config.local.example.edn config.local.edn
-chmod 600 config.local.edn
+cp productivity/obsidian-knowledge/config.local.example.edn \
+  productivity/obsidian-knowledge/config.local.edn
+chmod 600 productivity/obsidian-knowledge/config.local.edn
 ```
 
 - `:vault` sets the vault path.

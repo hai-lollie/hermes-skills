@@ -29,7 +29,8 @@
        :errors (mapv mail/coverage-error (:gaps collected))
        :resume (:resume collected)
        :anchor-reached? (true? (:anchor-reached? collected))
-       :history-exhausted? (true? (:history-exhausted? collected))})
+       :history-exhausted? (true? (:history-exhausted? collected))
+       :stopped-at-unreadable? (true? (:stopped-at-unreadable? collected))})
     (catch Exception failure
       {:messages []
        :errors [(mail/coverage-error {:provider (:id descriptor) :gap :search-failed

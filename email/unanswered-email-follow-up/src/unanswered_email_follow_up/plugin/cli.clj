@@ -174,7 +174,7 @@
         continuation (when (and unfinished? (not after-envelope))
                        (present (:incremental-continuation-message-id cursor)))
         last-read (present (:incremental-last-message-id cursor))]
-    (cond-> search
+    (cond-> (assoc search :stop-at-unreadable? true)
       page-token (assoc :page-token page-token)
       after-envelope (assoc :after-envelope-id after-envelope)
       continuation (assoc :after-message-id continuation)
@@ -191,17 +191,25 @@
   (into [] (comp (filter #(= :envelope-unreadable (:gap %))) (map #(select-keys % [:envelope-id :page-token])))
         errors))
 
+(defn- progress-errors
+  "Errors that still block a cursor: a read that stopped after progress no longer does."
+  [{:keys [stopped-at-unreadable? messages]} errors]
+  (if (and stopped-at-unreadable? (seq messages))
+    (filterv #(not= :message-unreadable (:gap %)) errors)
+    errors))
+
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
-  [cursor {:keys [messages errors resume skipped]} fetched-at]
+  [cursor {:keys [messages errors resume skipped stopped-at-unreadable?] :as reading} fetched-at]
   (let [start (if (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
                       (some #(= :resume-anchor-missing (:gap %)) errors))
                 (backfill/restart-incremental-pass cursor)
                 cursor)]
-    (-> (backfill/advance-incremental start messages errors fetched-at
+    (-> (backfill/advance-incremental start messages (progress-errors reading errors) fetched-at
                                       {:next-page (:page-token resume)
                                        :page-complete? (:page-complete? resume)
-                                       :after-envelope-id (:after-envelope-id resume)})
+                                       :after-envelope-id (:after-envelope-id resume)
+                                       :stopped? (true? stopped-at-unreadable?)})
         (backfill/record-skipped-envelopes cursor skipped (map :envelope-id messages)
                                            {:pass :incremental}))))
 
@@ -331,13 +339,16 @@
   "Build one bounded oldest-first search from a mailbox's backfill cursor."
   [options provider-config cursor]
   (let [page-token (present (:next-page cursor))
-        anchor (when-not (and page-token (true? (:page-complete? cursor)))
+        resume-envelope (present (:resume-envelope-id cursor))
+        anchor (when-not (or resume-envelope (and page-token (true? (:page-complete? cursor))))
                  (present (:last-message-id cursor)))]
     (cond-> {:query-terms (:query-terms provider-config)
              :sort :oldest-first
              :max-envelopes (or (:backfill-chunk-size options) 1000)
-             :max-pages (get-in options [:mail :max-pages])}
+             :max-pages (get-in options [:mail :max-pages])
+             :stop-at-unreadable? true}
       page-token (assoc :page-token page-token)
+      resume-envelope (assoc :after-envelope-id resume-envelope)
       anchor (assoc :after-message-id anchor))))
 
 (defn- provider-backfill!
@@ -398,7 +409,9 @@
                              {:history-exhausted? (:history-exhausted? collected)
                               :next-page (get-in collected [:resume :page-token])
                               :page-complete? (get-in collected [:resume :page-complete?])
-                              :errors coverage-errors
+                              :resume-envelope-id (when (:stopped-at-unreadable? collected)
+                                                    (get-in collected [:resume :after-envelope-id]))
+                              :errors (progress-errors collected coverage-errors)
                               :updated-at (current-instant! options)})
                             (backfill/record-skipped-envelopes cursor
                                                                (skipped-envelopes (:errors collected))

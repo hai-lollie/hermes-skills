@@ -105,6 +105,24 @@
                  :pending {shipment-id {:created-at "2026-12-12T10:00:00Z"}}}
                 second-state))))
 
+(deftest distinct-tracking-codes-for-one-order-stay-separate-test
+  (let [order-message {:provider :gmail
+                       :message-id "synthetic-multi-parcel-order"
+                       :subject "Order #B-1001 confirmed"
+                       :sent-at "2026-12-12T08:00:00Z"
+                       :from {:name "Bookstore" :email "orders@example.test"}
+                       :body "Thank you for your order!"}
+        second-parcel (assoc shipped-message
+                             :message-id "synthetic-second-parcel"
+                             :sent-at "2026-12-12T10:00:00Z"
+                             :body (str/replace (:body shipped-message) "AB123456789CD" "XY987654321DC"))
+        order-state (tracking/record-messages locales {} [order-message] "2026-12-12T10:00:00Z")
+        first-parcel-state (tracking/record-messages locales order-state [shipped-message] "2026-12-12T11:00:00Z")
+        both-parcels (tracking/record-messages locales first-parcel-state [second-parcel] "2026-12-12T12:00:00Z")]
+    (is (= #{"tracking:AB123456789CD" "tracking:XY987654321DC"}
+           (set (keys (:shipments both-parcels)))))
+    (is (= 2 (count (:pending both-parcels))))))
+
 (deftest legacy-duplicates-collapse-without-reopening-an-acknowledged-reminder-test
   (let [order-message {:provider :gmail
                        :message-id "synthetic-legacy-order"

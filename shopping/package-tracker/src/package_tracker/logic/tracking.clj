@@ -43,29 +43,59 @@
        (.digest (MessageDigest/getInstance "SHA-256"))
        (.formatHex (HexFormat/of))))
 
-(defn- identity-hashes
-  "Derive every independent identity a parcel can share across messages."
+(defn- tracking-identity
+  "Hash a normalized tracking code when present."
   [parcel]
-  (let [{:keys [merchant order-id tracking-code source]} parcel]
-    (cond-> #{}
-      tracking-code
-      (conj (identity-hash (str "tracking:" (str/upper-case (str/trim tracking-code)))))
-      (and merchant order-id)
-      (conj (identity-hash (str "order:" (str/lower-case (str/trim merchant))
-                                ":" (str/upper-case (str/trim order-id)))))
-      (and (:provider source) (:message-id source))
-      (conj (identity-hash (str "message:" (:provider source) ":" (:message-id source)))))))
+  (when-let [tracking-code (:tracking-code parcel)]
+    (identity-hash (str "tracking:" (str/upper-case (str/trim tracking-code))))))
+
+(defn- order-identity
+  "Hash a normalized merchant-and-order identity when present."
+  [parcel]
+  (let [{:keys [merchant order-id]} parcel]
+    (when (and merchant order-id)
+      (identity-hash (str "order:" (str/lower-case (str/trim merchant))
+                          ":" (str/upper-case (str/trim order-id)))))))
+
+(defn- message-identity
+  "Hash the exact provider and source message when present."
+  [parcel]
+  (let [{:keys [provider message-id]} (:source parcel)]
+    (when (and provider message-id)
+      (identity-hash (str "message:" provider ":" message-id)))))
+
+(defn- shared-parcel-identity?
+  "Match strong identities without merging different tracking-coded parcels."
+  [incoming stored]
+  (let [incoming-tracking (tracking-identity incoming)
+        stored-tracking (tracking-identity stored)
+        incoming-message (message-identity incoming)
+        incoming-order (order-identity incoming)]
+    (or (and incoming-message (= incoming-message (message-identity stored)))
+        (and incoming-tracking (= incoming-tracking stored-tracking))
+        (and incoming-order
+             (= incoming-order (order-identity stored))
+             (or (nil? incoming-tracking) (nil? stored-tracking))))))
 
 (defn- matching-shipment-ids
-  "Find stored parcels sharing any normalized identity with the evidence."
+  "Find unambiguous stored parcels sharing a normalized identity."
   [state parcel]
-  (let [incoming-hashes (identity-hashes parcel)]
-    (->> (:shipments state)
-         (sort-by first)
-         (filter (fn [[_ entry]]
-                   (some incoming-hashes (identity-hashes (:shipment entry)))))
-         (map first)
-         vec)))
+  (let [matches (->> (:shipments state)
+                     (sort-by first)
+                     (filter (fn [[_ entry]]
+                               (shared-parcel-identity? parcel (:shipment entry))))
+                     vec)
+        incoming-tracking (tracking-identity parcel)
+        stored-trackings (into #{} (keep #(tracking-identity (:shipment (second %)))) matches)
+        ambiguous-order-update (and (nil? incoming-tracking) (> (count stored-trackings) 1))
+        selected (if ambiguous-order-update
+                   (remove (fn [[_ entry]]
+                             (let [stored (:shipment entry)]
+                               (and (tracking-identity stored)
+                                    (not= (message-identity parcel) (message-identity stored)))))
+                           matches)
+                   matches)]
+    (mapv first selected)))
 
 (defn- sent-at-instant
   "Convert a parcel's sent-at value to an instant or the epoch."

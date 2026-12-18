@@ -224,32 +224,35 @@
                               stop-message-id (conj stop-message-id))
      :reached-end? (boolean (or anchor-reached? history-exhausted?))}))
 
-(defn- read-past-stuck!
-  "Read a mailbox, reading on past every stop the cursor's stuck-read rule skips."
-  [mailbox search own-addresses cursor limit]
-  (loop [search search
-         latest (mail-reader/mailbox-mail! mailbox search own-addresses)
-         reading latest]
-    (let [stop (mail-content/counted-stop reading)
-          skipped (set (:skipped-reads reading))]
-      (if (and stop (not (skipped stop)) (backfill/skip-stuck-read? cursor stop limit))
-        (let [continuation-search (mail-content/continuation-search search latest)
-              continuation (mail-reader/mailbox-mail! mailbox continuation-search own-addresses
-                                                      (conj skipped stop))]
-          (recur continuation-search continuation (mail-content/skip-past reading continuation)))
-        reading))))
-
-(defn- track-stuck-reads
-  "Count where a reading stuck and keep the reads it skipped on the mailbox cursor."
-  [next-cursor cursor reading]
-  (backfill/track-stuck-reads next-cursor cursor {:stop (mail-content/counted-stop reading)
-                                                  :skipped (:skipped-reads reading)
-                                                  :read-identities (:read-identities reading)}))
-
 (defn- retry-moved?
   "True when a cursor's page-top retry read on without its failed message."
   [cursor reading]
   (backfill/retry-missed? cursor (attempts reading)))
+
+(defn- read-past-stuck!
+  "Read a mailbox, reading on past every stop the cursor's stuck-read rule skips."
+  [mailbox search own-addresses cursor limit]
+  (let [first-reading (mail-reader/mailbox-mail! mailbox search own-addresses)]
+    (if (retry-moved? cursor first-reading)
+      first-reading
+      (loop [search search
+             latest first-reading
+             reading first-reading]
+        (let [stop (mail-content/counted-stop reading)
+              skipped (set (:skipped-reads reading))]
+          (if (and stop (not (skipped stop)) (backfill/skip-stuck-read? cursor stop limit))
+            (let [continuation-search (mail-content/continuation-search search latest)
+                  continuation (mail-reader/mailbox-mail! mailbox continuation-search own-addresses
+                                                          (conj skipped stop))]
+              (recur continuation-search continuation (mail-content/skip-past reading continuation)))
+            reading))))))
+
+(defn- track-stuck-reads
+  "Count where a reading stuck, unless its retry moved, and keep the reads it skipped."
+  [next-cursor cursor reading moved?]
+  (backfill/track-stuck-reads next-cursor cursor {:stop (when-not moved? (mail-content/counted-stop reading))
+                                                  :skipped (:skipped-reads reading)
+                                                  :read-identities (:read-identities reading)}))
 
 (defn- anonymous-stop?
   "True when a reading stopped atop a later page at a message it cannot name."
@@ -286,7 +289,7 @@
         (remember-stop reading (boolean restart?))
         (backfill/record-skipped-envelopes cursor (:skipped reading) (map :envelope-id messages)
                                            {:pass :incremental})
-        (track-stuck-reads cursor reading))))
+        (track-stuck-reads cursor reading (true? retry-moved?)))))
 
 (defn- fetch-mail!
   "Stage a fresh collection with durable coverage and generation identity."
@@ -544,7 +547,7 @@
                                                                (map :envelope-id (:messages collected))
                                                                {:pass :backfill
                                                                 :restarting? restarting?})
-                            (track-stuck-reads cursor collected))]
+                            (track-stuck-reads cursor collected moved?))]
         (merge {:cursor-key cursor-key
                 :cursor next-cursor
                 :messages-staged staged

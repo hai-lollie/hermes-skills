@@ -43,10 +43,11 @@
                     envelopes)))))
 
 (defn- attempt-recording!
-  "A provider that records each read attempt and hides the envelopes of skipped reads."
-  [mail attempts hidden]
+  "A provider that records listed pages and read attempts and hides skipped reads."
+  [mail attempts hidden pages]
   (reify provider/MailProvider
     (envelope-page [_ query-terms page-token sort]
+      (swap! pages conj page-token)
       (hiding! (provider/envelope-page mail query-terms page-token sort) hidden))
     (read-message [_ envelope]
       (let [attempt {:identity (mail/read-identity envelope) :message-id (envelope-message-id envelope)}]
@@ -69,7 +70,8 @@
   ([{:keys [descriptor provider]} search own-addresses skipped]
    (try
      (let [attempts (atom [])
-           collected (mailbox/collect! (attempt-recording! provider attempts (atom (set skipped)))
+           pages (atom [])
+           collected (mailbox/collect! (attempt-recording! provider attempts (atom (set skipped)) pages)
                                        descriptor search)
            stopped? (true? (:stopped-at-unreadable? collected))
            stop (when stopped? (peek @attempts))
@@ -80,7 +82,8 @@
                 :anchor-reached? (true? (:anchor-reached? collected))
                 :history-exhausted? (true? (:history-exhausted? collected))
                 :stopped-at-unreadable? stopped?
-                :read-identities (into [] (comp (filter :read?) (map :identity)) read)}
+                :read-identities (into [] (comp (filter :read?) (map :identity)) read)
+                :listed-pages @pages}
          stop (assoc :stop-identity (:identity stop))
          (:message-id stop) (assoc :stop-message-id (:message-id stop))))
     (catch Exception failure

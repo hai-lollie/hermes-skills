@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is use-fixtures]]
             [unanswered-email-follow-up.logic.backfill :as backfill]
+            [unanswered-email-follow-up.logic.mail :as mail]
             [unanswered-email-follow-up.logic.report :as report]
             [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.cli :as cli]
@@ -1596,7 +1597,7 @@
   {:id provider-id :type :command :mailbox "All Mail"
    :search-command ["bb" "-e"
                     (str "(spit " (pr-str (str workspace "/" (name provider-id) "-queries.log"))
-                         " (str (second *command-line-args*) \"\\n\") :append true) "
+                         " (str (first *command-line-args*) \" \" (second *command-line-args*) \"\\n\") :append true) "
                          "(let [f (str " (pr-str (str workspace "/" (name provider-id) "-page-"))
                          " (first *command-line-args*) \".json\")] "
                          "(cond (.exists (java.io.File. f)) (println (slurp f)) "
@@ -2214,7 +2215,9 @@
         before (backfill-run! mailbox)
         again (backfill-run! mailbox)]
     (is (= [0 0] (mapv #(get-in % [:cursor :processed-count]) [before again])))
-    (is (= (:cursor before) (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])))
+    (is (= [1 2] (mapv #(get-in % [:cursor :stuck-read :runs]) [before again])) "only the stuck count moves")
+    (is (= (dissoc (:cursor before) :stuck-read)
+           (dissoc (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]]) :stuck-read)))
     (is (= [] (staged-envelope-ids mailbox)))
     (is (= [] (read-failures mailbox)))
     (is (= [archive-stop-note] (stopped-read-notes mailbox)))))
@@ -2552,3 +2555,274 @@
     (is (= [false] (mapv :advanced? (:providers printed))))
     (is (= "one" (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"] :stopped-envelope-id]))
         "the stop marker is still stored")))
+
+(defn- backfill-chunk!
+  "Run one backfill chunk; answer the archive cursor, coverage and the printed advance."
+  [{:keys [config-file state-file backfill-file]}]
+  (let [printed (read-string (with-out-str (cli/main! {:command :backfill :config config-file})))
+        coverage (:coverage (store/read-state! state-file))]
+    {:cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])
+     :errors (mapv :error (:errors coverage))
+     :notes (mapv (juxt :note :count) (:notes coverage))
+     :complete? (:complete? coverage)
+     :advanced? (:advanced? (first (:providers printed)))}))
+
+(defn- stuck-runs
+  "How many runs in a row the archive cursor stopped at the same failed read."
+  [cursor]
+  (get-in cursor [:stuck-read :runs]))
+
+(defn- set-config!
+  "Change one top-level setting of a scripted workspace's configuration."
+  [config-file setting value]
+  (spit config-file (pr-str (assoc (read-string (slurp config-file)) setting value))))
+
+(def ^:private stuck-skip-note
+  "The coverage note of a mailbox with one message skipped after stuck reads."
+  ["Unreadable messages skipped" 1])
+
+(deftest a-read-stuck-for-three-runs-is-skipped-and-recorded-test
+  (let [{:keys [workspace config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-stuck-read-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g")}}
+                            200)
+        _ (unreadable! workspace :archive "f")
+        first-run (backfill-chunk! mailbox)
+        second-run (backfill-chunk! mailbox)]
+    (is (= [2 1 "f"] ((juxt :processed-count stuck-runs :stopped-envelope-id) (:cursor first-run))))
+    (is (= [2 2 false] [(:processed-count (:cursor second-run)) (stuck-runs (:cursor second-run))
+                        (:advanced? second-run)]))
+    (is (= [["Read failed; the next run resumes at it" 1]] (:notes second-run)))
+    (let [{:keys [cursor errors notes complete? advanced?]} (backfill-chunk! mailbox)]
+      (is (= {:complete? true :processed-count 3 :skipped-read-ids [[:envelope "f"]]}
+             (select-keys cursor [:complete? :processed-count :skipped-read-ids :stuck-read :stopped-envelope-id])))
+      (is (= [[] [stuck-skip-note] false true] [errors notes complete? advanced?])
+          "the skip is a note that keeps the history partial"))
+    (is (= ["a" "b" "g"] (staged-envelope-ids mailbox)))
+    (is (= [1] (->> (read-string (with-out-str (cli/main! {:command :backfill-status :config config-file})))
+                    :cursors vals (map :skipped-read-count))))))
+
+(deftest a-read-that-succeeds-on-the-third-run-is-not-skipped-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-transient-read-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g")}}
+                            200)
+        marker (unreadable! workspace :archive "f")]
+    (backfill-chunk! mailbox)
+    (backfill-chunk! mailbox)
+    (.delete marker)
+    (let [{:keys [cursor notes]} (backfill-chunk! mailbox)]
+      (is (= {:complete? true :processed-count 4}
+             (select-keys cursor [:complete? :processed-count :skipped-read-ids :stuck-read])))
+      (is (= [] notes)))))
+
+(deftest a-stop-beside-a-search-failure-never-counts-toward-a-skip-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-stuck-outage-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g") :nextPage "3"}}
+                            200)
+        _ (unreadable! workspace :archive "f")
+        runs (vec (repeatedly 4 #(backfill-chunk! mailbox)))]
+    (is (= [[0 nil] [0 nil] [0 nil] [0 nil]]
+           (mapv (comp (juxt :processed-count stuck-runs) :cursor) runs))
+        "page three's search keeps failing, so the chunk holds and the stuck read is never counted")
+    (is (every? #(nil? (get-in % [:cursor :skipped-read-ids])) runs))
+    (serve-pages! workspace {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g") :nextPage "3"}
+                             "3" {:envelopes []}})
+    (is (= 1 (stuck-runs (:cursor (backfill-chunk! mailbox)))))))
+
+(deftest a-nil-run-limit-never-skips-a-stuck-read-test
+  (let [{:keys [workspace config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-stuck-disabled-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g")}}
+                            200)]
+    (unreadable! workspace :archive "f")
+    (set-config! config-file :stuck-read-skip-after-runs nil)
+    (let [last-run (last (repeatedly 4 #(backfill-chunk! mailbox)))]
+      (is (= [false 2 4 nil] ((juxt :complete? :processed-count stuck-runs :skipped-read-ids) (:cursor last-run)))))))
+
+(deftest an-id-less-stuck-read-is-skipped-after-three-page-one-restarts-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-stuck-id-less-test"
+                            {"1" {:envelopes (rfc-only-envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes [id-less-envelope (first (rfc-only-envelopes "g"))]}}
+                            200)
+        _ (unreadable! workspace :archive "")
+        restarts (vec (repeatedly 2 #(backfill-chunk! mailbox)))]
+    (is (= [[0 1] [0 2]] (mapv (comp (juxt :processed-count stuck-runs) :cursor) restarts))
+        "each run restarts at page one, and the count survives the restart")
+    (is (= [["Failed message has no ID; restarting at page one"]] (distinct (map :errors restarts))))
+    (let [{:keys [cursor errors notes]} (backfill-chunk! mailbox)]
+      (is (= [true 3 nil] ((juxt :complete? :processed-count stuck-runs) cursor)))
+      (is (= :digest (ffirst (:skipped-read-ids cursor))))
+      (is (= [[] [stuck-skip-note]] [errors notes])))))
+
+(deftest an-incremental-read-stuck-for-three-fetches-is-skipped-test
+  (let [{:keys [workspace] :as mailbox}
+        (incremental-mailbox! "follow-up-stuck-incremental-test"
+                              {"1" {:envelopes (envelopes "newest" "newer") :nextPage "2"}
+                               "2" {:envelopes (envelopes "failed" "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"})
+        _ (unreadable! workspace :archive "failed")
+        at "2026-12-15T08:00:00Z"
+        fetches (vec (repeatedly 2 #(fetch-at! mailbox at)))]
+    (is (= [[1 "<anchor@example.invalid>"] [2 "<anchor@example.invalid>"]]
+           (mapv (comp (juxt stuck-runs :incremental-last-message-id) :cursor) fetches)))
+    (let [{:keys [cursor errors notes]} (fetch-at! mailbox at)]
+      (is (= {:incremental-last-message-id "<newest@example.invalid>" :skipped-read-ids [[:envelope "failed"]]}
+             (select-keys cursor [:incremental-last-message-id :incremental-pending-message-id :next-page
+                                  :skipped-read-ids :stuck-read :stopped-envelope-id])))
+      (is (= [] errors))
+      (is (= ["Unreadable messages skipped"] notes)))))
+
+(defn- seed-cursor!
+  "Store a backfill cursor for the scripted archive mailbox under the current fingerprint."
+  [{:keys [backfill-file provider-config]} cursor]
+  (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                    :fingerprint (cli/provider-fingerprint provider-config)
+                                    :cursors {[:archive "All Mail"] cursor}}))
+
+(deftest a-message-skipped-before-is-skipped-again-at-once-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-skipped-again-test"
+                            {"1" {:envelopes (envelopes "a" "f") :nextPage "2"}
+                             "2" {:envelopes (envelopes "g" "h")}}
+                            200)]
+    (unreadable! workspace :archive "f")
+    (unreadable! workspace :archive "g")
+    (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [[:envelope "f"] [:envelope "g"]]))
+    (let [{:keys [cursor errors notes]} (backfill-chunk! mailbox)]
+      (is (= {:complete? true :processed-count 2 :skipped-read-ids [[:envelope "f"] [:envelope "g"]]}
+             (select-keys cursor [:complete? :processed-count :skipped-read-ids :stuck-read]))
+          "after a page-one restart, known stuck reads do not wait three more runs")
+      (is (= [[] [["Unreadable messages skipped" 2]]] [errors notes])))
+    (is (= ["a" "h"] (staged-envelope-ids mailbox)))))
+
+(deftest a-skipped-message-read-later-leaves-the-record-test
+  (let [{:as mailbox}
+        (incremental-mailbox! "follow-up-skipped-read-later-test"
+                              {"1" {:envelopes (envelopes "newest" "failed" "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"
+                               :skipped-read-ids [[:envelope "failed"] [:envelope "other"]]})
+        {:keys [cursor notes]} (fetch-at! mailbox "2026-12-15T08:00:00Z")]
+    (is (= [[:envelope "other"]] (:skipped-read-ids cursor)))
+    (is (= ["Unreadable messages skipped"] notes))
+    (is (= 1 (backfill/skipped-read-count cursor)))))
+
+(deftest skipping-past-a-stuck-read-counts-an-undecodable-envelope-on-its-page-once-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-stuck-undecodable-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g") :errors [{:id nil}]}}
+                            200)]
+    (unreadable! workspace :archive "f")
+    (let [last-run (last (repeatedly 3 #(backfill-chunk! mailbox)))]
+      (is (= [true [[:envelope "f"]] 1]
+             ((juxt :complete? :skipped-read-ids backfill/skipped-envelope-count) (:cursor last-run))))
+      (is (= [["Undecodable envelopes skipped" 1] stuck-skip-note] (:notes last-run))))))
+
+(defn- update-cursor!
+  "Change the stored archive cursor of a scripted workspace."
+  [{:keys [backfill-file]} f & args]
+  (let [state (store/read-state! backfill-file)]
+    (store/save-state! backfill-file (apply update-in state [:cursors [:archive "All Mail"]] f args))))
+
+(deftest skip-continuations-share-the-page-budget-of-the-chunk-test
+  (let [{:keys [workspace config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-skip-page-budget-test"
+                            {"1" {:envelopes (envelopes "a" "f") :nextPage "2"}
+                             "2" {:envelopes (envelopes "x" "g" "h") :nextPage "3"}
+                             "3" {:envelopes (envelopes "z")}}
+                            200)]
+    (unreadable! workspace :archive "f")
+    (unreadable! workspace :archive "g")
+    (spit config-file (pr-str (assoc-in (read-string (slurp config-file)) [:mail :max-pages] 2)))
+    (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [[:envelope "f"] [:envelope "g"]]))
+    (let [{:keys [cursor]} (backfill-chunk! mailbox)]
+      (is (= #{"1" "2"} (set (map #(first (str/split % #" ")) (str/split-lines (slurp (str workspace "/archive-queries.log"))))))
+          "two skips never list a third page")
+      (is (= ["a" "x" "h"] (staged-envelope-ids mailbox)))
+      (is (= {:complete? false :next-page "3"} (select-keys cursor [:complete? :next-page]))))))
+
+(defn- retry-moved-onto-a-stuck-read!
+  "Move a page-top retry's message off its page so the run stops at g, stuck twice."
+  [{:keys [workspace] :as mailbox} pages failed-marker]
+  (update-cursor! mailbox assoc :stuck-read {:identity [:envelope "g"] :runs 2})
+  (.delete failed-marker)
+  (serve-pages! workspace pages)
+  (unreadable! workspace :archive "g"))
+
+(deftest a-backfill-stop-whose-retry-moved-neither-counts-nor-skips-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-moved-stuck-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g")}}
+                            200)
+        marker (unreadable! workspace :archive "f")]
+    (backfill-chunk! mailbox)
+    (retry-moved-onto-a-stuck-read! mailbox {"1" {:envelopes (envelopes "b" "f") :nextPage "2"}
+                                             "2" {:envelopes (envelopes "g" "h")}}
+                                    marker)
+    (let [{:keys [cursor errors]} (backfill-chunk! mailbox)]
+      (is (= {:processed-count 0 :stuck-read {:identity [:envelope "g"] :runs 2}}
+             (select-keys cursor [:processed-count :stuck-read :skipped-read-ids])))
+      (is (= ["Retried message moved; restarting at page one"] errors)))))
+
+(deftest an-incremental-stop-whose-retry-moved-neither-counts-nor-skips-test
+  (let [{:keys [workspace] :as mailbox}
+        (incremental-mailbox! "follow-up-moved-stuck-incremental-test"
+                              {"1" {:envelopes (envelopes "newest" "newer") :nextPage "2"}
+                               "2" {:envelopes (envelopes "failed" "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"})
+        marker (unreadable! workspace :archive "failed")
+        at "2026-12-15T08:00:00Z"]
+    (fetch-at! mailbox at)
+    (retry-moved-onto-a-stuck-read! mailbox {"1" {:envelopes (envelopes "newest" "failed") :nextPage "2"}
+                                             "2" {:envelopes (envelopes "g" "anchor")}}
+                                    marker)
+    (let [{:keys [cursor errors]} (fetch-at! mailbox at)]
+      (is (= {:stuck-read {:identity [:envelope "g"] :runs 2}}
+             (select-keys cursor [:stuck-read :skipped-read-ids])))
+      (is (= ["Retried message moved; restarting at page one"] errors)))))
+
+(deftest skips-never-read-beyond-the-chunk-and-defer-past-the-skipped-message-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-skip-envelope-budget-test"
+                            {"1" {:envelopes (envelopes "f" "g" "h")}}
+                            1)
+        _ (unreadable! workspace :archive "f")
+        _ (unreadable! workspace :archive "g")
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [[:envelope "f"] [:envelope "g"]]))
+        first-run (:cursor (backfill-chunk! mailbox))]
+    (is (= [[] 0 [[:envelope "f"]]]
+           [(staged-envelope-ids mailbox) (:processed-count first-run) (:deferred-skips first-run)])
+        "a one-message chunk spends its budget on f and defers past it")
+    (is (= [[:envelope "f"] [:envelope "g"]] (:deferred-skips (:cursor (backfill-chunk! mailbox))))
+        "the next run starts past f, spends its budget on g, and defers past it too")
+    (let [{:keys [cursor notes]} (backfill-chunk! mailbox)]
+      (is (= ["h"] (staged-envelope-ids mailbox)))
+      (is (= {:complete? true :processed-count 1 :skipped-read-ids [[:envelope "f"] [:envelope "g"]]}
+             (select-keys cursor [:complete? :processed-count :skipped-read-ids :deferred-skips])))
+      (is (= [["Unreadable messages skipped" 2]] notes)))))
+
+(deftest a-deferred-id-less-skip-at-a-page-top-does-not-restart-the-pass-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-deferred-id-less-test"
+                            {"1" {:envelopes (rfc-only-envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes [id-less-envelope (first (rfc-only-envelopes "g"))]}}
+                            3)
+        id-less (mail/read-identity id-less-envelope)
+        _ (unreadable! workspace :archive "")
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [id-less]))
+        {:keys [cursor errors]} (backfill-chunk! mailbox)]
+    (is (= {:processed-count 2 :next-page "2" :page-complete? true :deferred-skips [id-less]}
+           (select-keys cursor [:processed-count :next-page :page-complete? :deferred-skips]))
+        "the third envelope of the chunk is the skipped one, so the skip waits for the next run")
+    (is (= [] errors) "a deferred skip is not an unnamed page-top retry, so nothing restarts")
+    (let [{:keys [cursor]} (backfill-chunk! mailbox)]
+      (is (= [true 3 nil] ((juxt :complete? :processed-count :deferred-skips) cursor))))))

@@ -27,44 +27,75 @@
   (some #(when (and (string? %) (not (str/blank? %))) %)
         [(:messageId envelope) (:message-id envelope)]))
 
-(defn- failure-recording!
-  "A provider that remembers the RFC Message-ID of each envelope whose read fails."
-  [mail failures]
+(defn- hiding!
+  "A listing without the first envelope of each hidden identity, consuming that identity."
+  [listing hidden]
+  (if (empty? @hidden)
+    listing
+    (update listing :envelopes
+            (fn [envelopes]
+              (into []
+                    (remove (fn [envelope]
+                              (let [identity (mail/read-identity envelope)]
+                                (when (contains? @hidden identity)
+                                  (swap! hidden disj identity)
+                                  true))))
+                    envelopes)))))
+
+(defn- attempt-recording!
+  "A provider that records listed pages and read attempts and hides skipped reads."
+  [mail attempts hidden pages]
   (reify provider/MailProvider
     (envelope-page [_ query-terms page-token sort]
-      (provider/envelope-page mail query-terms page-token sort))
+      (swap! pages conj page-token)
+      (hiding! (provider/envelope-page mail query-terms page-token sort) hidden))
     (read-message [_ envelope]
-      (try
-        (provider/read-message mail envelope)
-        (catch Exception failure
-          (swap! failures conj (envelope-message-id envelope))
-          (throw failure))))
+      (let [attempt {:identity (mail/read-identity envelope) :message-id (envelope-message-id envelope)}]
+        (try
+          (let [message (provider/read-message mail envelope)]
+            (swap! attempts conj (assoc attempt :read? true))
+            message)
+          (catch Exception failure
+            (swap! attempts conj (assoc attempt :read? false))
+            (throw failure)))))
     (attachment-bytes [_ envelope attachment-id]
       (provider/attachment-bytes mail envelope attachment-id))
     (page-support? [_]
       (provider/page-support? mail))))
 
 (defn mailbox-mail!
-  "Read one mailbox through email-reader as follow-up messages and coverage errors."
-  [{:keys [descriptor provider]} search own-addresses]
-  (try
-    (let [failures (atom [])
-          collected (mailbox/collect! (failure-recording! provider failures) descriptor search)
-          stopped? (true? (:stopped-at-unreadable? collected))]
-      (cond-> {:messages (mapv #(mail/follow-up-message % own-addresses) (:messages collected))
-               :errors (mapv mail/coverage-error (:gaps collected))
-               :resume (:resume collected)
-               :anchor-reached? (true? (:anchor-reached? collected))
-               :history-exhausted? (true? (:history-exhausted? collected))
-               :stopped-at-unreadable? stopped?}
-        (and stopped? (peek @failures)) (assoc :stop-message-id (peek @failures))))
+  "Read one mailbox through email-reader, hiding the listed messages of skipped reads."
+  ([mailbox search own-addresses]
+   (mailbox-mail! mailbox search own-addresses #{}))
+  ([{:keys [descriptor provider]} search own-addresses skipped]
+   (try
+     (let [attempts (atom [])
+           pages (atom [])
+           hidden (atom (set skipped))
+           collected (mailbox/collect! (attempt-recording! provider attempts hidden pages)
+                                       descriptor search)
+           stopped? (true? (:stopped-at-unreadable? collected))
+           stop (when stopped? (peek @attempts))
+           read (cond-> @attempts stop pop)
+           consumed (vec (remove @hidden skipped))]
+       (cond-> {:messages (mapv #(mail/follow-up-message % own-addresses) (:messages collected))
+                :errors (mapv mail/coverage-error (:gaps collected))
+                :resume (:resume collected)
+                :anchor-reached? (true? (:anchor-reached? collected))
+                :history-exhausted? (true? (:history-exhausted? collected))
+                :stopped-at-unreadable? stopped?
+                :read-identities (into [] (comp (filter :read?) (map :identity)) read)
+                :listed-pages @pages}
+         stop (assoc :stop-identity (:identity stop))
+         (seq consumed) (assoc :skipped-reads consumed)
+         (:message-id stop) (assoc :stop-message-id (:message-id stop))))
     (catch Exception failure
       {:messages []
        :errors [(mail/coverage-error {:provider (:id descriptor) :gap :search-failed
                                       :error (ex-message failure)})]
        :resume nil
        :anchor-reached? false
-       :history-exhausted? false})))
+       :history-exhausted? false}))))
 
 (defn staged-mail!
   "Read one provider's staged MCP file through email-reader, leaving the file to the caller."

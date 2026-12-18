@@ -84,6 +84,10 @@
   "Cursor keys naming the message a run stopped at, by provider ID or RFC Message-ID."
   [:stopped-envelope-id :stopped-message-id])
 
+(def ^:private stop-bookkeeping
+  "Cursor keys that record where runs stopped, which are not reading progress."
+  (conj stop-markers :stuck-read))
+
 (defn record-stop
   "Remember the message a run stopped at; a run that read on without stopping forgets it."
   [cursor {:keys [stopped-envelope-id stopped-message-id attempted?]}]
@@ -96,9 +100,10 @@
     :else cursor))
 
 (defn advanced?
-  "True when a cursor moved, ignoring the marker of where a run stopped."
+  "True when a cursor moved, ignoring where runs stopped and which reads they skipped."
   [before after]
-  (not= (apply dissoc before stop-markers) (apply dissoc after stop-markers)))
+  (let [ignored (conj stop-bookkeeping :skipped-read-ids :deferred-skips)]
+    (not= (apply dissoc before ignored) (apply dissoc after ignored))))
 
 (defn incremental-window-days
   "Days an incremental search spans: the overlap, widened back to the checkpoint's date."
@@ -209,12 +214,53 @@
   [cursor]
   (+ (count (:skipped-envelope-ids cursor)) (unidentified-total cursor)))
 
+(defn skip-stuck-read?
+  "True when a stop has stuck for the run limit in a row, or its message was skipped before."
+  [{:keys [stuck-read skipped-read-ids]} identity limit]
+  (let [runs (if (= identity (:identity stuck-read)) (inc (:runs stuck-read 0)) 1)]
+    (boolean (and limit identity
+                  (or (>= runs limit) (some #{identity} skipped-read-ids))))))
+
+(defn track-stuck-reads
+  "Count a counted stop's runs in a row and keep skipped and deferred reads until read."
+  [cursor earlier {:keys [stop skipped read-identities deferred]}]
+  (let [stuck (:stuck-read earlier)
+        read? (set read-identities)
+        kept (->> (into (set (:skipped-read-ids earlier)) skipped)
+                  (remove read?)
+                  sort
+                  vec)
+        next-deferred (->> (concat (when (empty? read-identities) (:deferred-skips earlier)) deferred)
+                           distinct
+                           (remove read?)
+                           vec)
+        next-stuck (cond
+                     stop {:identity stop
+                           :runs (if (= stop (:identity stuck)) (inc (:runs stuck)) 1)}
+                     (some #{(:identity stuck)} skipped) nil
+                     (read? (:identity stuck)) nil
+                     :else stuck)]
+    (cond-> (dissoc cursor :stuck-read :skipped-read-ids :deferred-skips)
+      next-stuck (assoc :stuck-read next-stuck)
+      (seq kept) (assoc :skipped-read-ids kept)
+      (seq next-deferred) (assoc :deferred-skips next-deferred))))
+
+(defn skipped-read-count
+  "How many messages a mailbox cursor skipped after their reads stayed stuck."
+  [cursor]
+  (count (:skipped-read-ids cursor)))
+
 (defn skipped-envelope-notes
-  "Coverage notes counting the envelopes each listed mailbox cursor still skips."
+  "Coverage notes counting the envelopes and messages each listed mailbox still skips."
   [cursors cursor-keys]
   (into []
-        (keep (fn [[provider :as cursor-key]]
-                (let [skipped (skipped-envelope-count (get cursors cursor-key))]
-                  (when (pos? skipped)
-                    {:provider provider :note "Undecodable envelopes skipped" :count skipped}))))
+        (mapcat (fn [[provider :as cursor-key]]
+                  (let [cursor (get cursors cursor-key)
+                        undecodable (skipped-envelope-count cursor)
+                        unreadable (skipped-read-count cursor)]
+                    (cond-> []
+                      (pos? undecodable)
+                      (conj {:provider provider :note "Undecodable envelopes skipped" :count undecodable})
+                      (pos? unreadable)
+                      (conj {:provider provider :note "Unreadable messages skipped" :count unreadable})))))
         cursor-keys))

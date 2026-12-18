@@ -133,3 +133,76 @@
   [errors]
   (gap-as-note errors :stop-anchor-missing
                "Incremental checkpoint no longer found; the pass completed on the history read"))
+
+(defn- present-id
+  "The trimmed text of an identifier, or nil when it is absent or blank."
+  [value]
+  (some-> value str str/trim not-empty))
+
+(defn- digest-hex
+  "The SHA-256 of a text as lowercase hex."
+  [text]
+  (let [digest (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes ^String text "UTF-8"))]
+    (apply str (map #(format "%02x" (bit-and % 0xff)) digest))))
+
+(defn read-identity
+  "Identify a listed message: its envelope ID, else its RFC Message-ID, else a digest."
+  [envelope]
+  (let [envelope-id (present-id (:id envelope))
+        message-id (some present-id [(:messageId envelope) (:message-id envelope)])]
+    (cond
+      envelope-id [:envelope envelope-id]
+      message-id [:message message-id]
+      :else [:digest (digest-hex (pr-str (into (sorted-map) (dissoc envelope :flags))))])))
+
+(defn counted-stop
+  "The message a reading stopped at, when nothing but that read failed; else nil."
+  [{:keys [stopped-at-unreadable? stop-identity errors]}]
+  (when (and stopped-at-unreadable?
+             (every? #(contains? #{:message-unreadable :envelope-unreadable} (:gap %)) errors))
+    stop-identity))
+
+(def ^:private position-keys
+  "Search options that place a search in the listing."
+  [:page-token :after-envelope-id :after-message-id])
+
+(defn continuation-search
+  "The search reading on from where a stopped reading resumes, or nil once budget is spent."
+  [search {:keys [messages resume listed-pages]}]
+  (let [spent-pages (max 0 (.indexOf ^java.util.List (vec listed-pages) (:page-token resume)))
+        remaining (some-> (:max-envelopes search) (- (count messages) 1))]
+    (when-not (and remaining (< remaining 1))
+      (cond-> (merge (apply dissoc search position-keys)
+                     (into {} (filter (comp some? val)) (select-keys resume position-keys)))
+        remaining (assoc :max-envelopes remaining)
+        (:max-pages search) (assoc :max-pages (max 1 (- (:max-pages search) spent-pages)))))))
+
+(defn defer-skip
+  "A stopped reading whose stuck read the next run skips, for want of envelope budget."
+  [reading]
+  (-> reading
+      (dissoc :stop-identity)
+      (assoc :skipped-reads (conj (vec (:skipped-reads reading)) (:stop-identity reading))
+             :deferred-reads [(:stop-identity reading)])))
+
+(defn- without-repeats
+  "Gaps not repeating an earlier one, each earlier gap matching at most once."
+  [earlier gaps]
+  (first (reduce (fn [[kept seen] gap]
+                   (if (pos? (get seen gap 0))
+                     [kept (update seen gap dec)]
+                     [(conj kept gap) seen]))
+                 [[] (frequencies earlier)]
+                 gaps)))
+
+(defn skip-past
+  "Join a reading stopped at a stuck read with the continuation that read past it."
+  [reading continuation]
+  (let [unlistable (filter #(= :envelope-unreadable (:gap %)) (:errors reading))]
+    (merge (select-keys continuation [:resume :anchor-reached? :history-exhausted? :stopped-at-unreadable?
+                                      :stop-identity :stop-message-id :listed-pages])
+           {:messages (into (vec (:messages reading)) (:messages continuation))
+            :errors (into (filterv #(not= :message-unreadable (:gap %)) (:errors reading))
+                          (without-repeats unlistable (:errors continuation)))
+            :read-identities (into (vec (:read-identities reading)) (:read-identities continuation))
+            :skipped-reads (conj (vec (:skipped-reads reading)) (:stop-identity reading))})))

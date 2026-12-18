@@ -130,6 +130,12 @@
   (let [cursor {:processed-count 2 :next-page "2" :page-complete? true}]
     (is (false? (backfill/advanced? cursor (assoc cursor :stopped-envelope-id "f"))))
     (is (false? (backfill/advanced? cursor (assoc cursor :stopped-message-id "<f@example.invalid>"))))
+    (is (false? (backfill/advanced? cursor (assoc cursor :stuck-read {:identity [:envelope "f"] :runs 2})))
+        "counting a stuck read is not progress")
+    (is (false? (backfill/advanced? cursor (assoc cursor :skipped-read-ids [[:envelope "f"]])))
+        "recording a skip whose continuation read nothing is not progress")
+    (is (false? (backfill/advanced? cursor (assoc cursor :deferred-skips [[:envelope "f"]])))
+        "deferring a skip to the next run is not progress")
     (is (false? (backfill/advanced? (assoc cursor :stopped-envelope-id "f") cursor)))
     (is (true? (backfill/advanced? cursor (assoc cursor :processed-count 3 :stopped-envelope-id "f"))))
     (is (true? (backfill/advanced? cursor (assoc cursor :next-page "3"))))))
@@ -447,3 +453,68 @@
     (is (= 3 (backfill/skipped-envelope-count (get cursors [:proton "All Mail"]))))
     (is (= 0 (backfill/skipped-envelope-count {})))
     (is (= [] (backfill/skipped-envelope-notes {} [[:proton "All Mail"]])))))
+
+(deftest a-stuck-read-is-skipped-once-it-stopped-the-same-runs-in-a-row-test
+  (let [twice {:stuck-read {:identity [:envelope "f"] :runs 2}}]
+    (is (true? (backfill/skip-stuck-read? twice [:envelope "f"] 3)) "the third stop skips")
+    (is (false? (backfill/skip-stuck-read? {:stuck-read {:identity [:envelope "f"] :runs 1}} [:envelope "f"] 3)))
+    (is (false? (backfill/skip-stuck-read? twice [:envelope "g"] 3)) "another message starts over")
+    (is (false? (backfill/skip-stuck-read? {} [:envelope "f"] 3)))
+    (is (true? (backfill/skip-stuck-read? {} [:envelope "f"] 1)))
+    (is (false? (backfill/skip-stuck-read? twice [:envelope "f"] nil)) "nil disables the rule")
+    (is (true? (backfill/skip-stuck-read? {:skipped-read-ids [[:envelope "f"]]} [:envelope "f"] 3))
+        "a message skipped before is skipped again at once")
+    (is (false? (backfill/skip-stuck-read? {:skipped-read-ids [[:envelope "f"]]} [:envelope "f"] nil)))
+    (is (false? (backfill/skip-stuck-read? twice nil 3)))))
+
+(deftest stuck-reads-are-counted-until-read-replaced-or-skipped-test
+  (let [earlier {:stuck-read {:identity [:envelope "f"] :runs 1} :skipped-read-ids [[:digest "d"]]}
+        cursor {:processed-count 0}]
+    (is (= {:processed-count 0 :stuck-read {:identity [:envelope "f"] :runs 2} :skipped-read-ids [[:digest "d"]]}
+           (backfill/track-stuck-reads cursor earlier {:stop [:envelope "f"]})))
+    (is (= {:processed-count 0 :stuck-read {:identity [:envelope "g"] :runs 1} :skipped-read-ids [[:digest "d"]]}
+           (backfill/track-stuck-reads cursor earlier {:stop [:envelope "g"]})))
+    (is (= {:processed-count 0 :skipped-read-ids [[:digest "d"] [:envelope "f"]]}
+           (backfill/track-stuck-reads cursor earlier {:skipped [[:envelope "f"]]})))
+    (is (= {:processed-count 0 :stuck-read {:identity [:envelope "f"] :runs 1}
+            :skipped-read-ids [[:digest "d"] [:envelope "b"]]}
+           (backfill/track-stuck-reads cursor earlier {:skipped [[:envelope "b"]] :read-identities [[:envelope "c"]]}))
+        "skipping another message keeps the count of one the run never reached")
+    (is (= {:processed-count 0 :skipped-read-ids [[:digest "d"]]}
+           (backfill/track-stuck-reads cursor earlier {:read-identities [[:envelope "f"]]}))
+        "reading the message resets its count")
+    (is (= {:processed-count 0 :stuck-read {:identity [:envelope "f"] :runs 1}}
+           (backfill/track-stuck-reads cursor earlier {:read-identities [[:digest "d"] [:envelope "a"]]}))
+        "a skipped message read later leaves the record; a run that never met the stuck one keeps its count")
+    (is (= cursor (backfill/track-stuck-reads (assoc cursor :stuck-read {:identity [:envelope "x"] :runs 9}
+                                                     :skipped-read-ids [[:envelope "x"]])
+                                              {} {}))
+        "the record comes from the earlier cursor, so a page-one restart keeps it")
+    (is (= (assoc cursor :stuck-read {:identity [:envelope "f"] :runs 1} :skipped-read-ids [[:digest "d"]])
+           (backfill/track-stuck-reads (assoc cursor :stuck-read {:identity [:envelope "x"] :runs 9}) earlier {})))))
+
+(deftest deferred-skips-are-hidden-until-a-run-reads-on-test
+  (let [earlier {:deferred-skips [[:envelope "f"]] :skipped-read-ids [[:envelope "f"]]}
+        cursor {:processed-count 0}]
+    (is (= [[:envelope "f"] [:envelope "g"]]
+           (:deferred-skips (backfill/track-stuck-reads cursor earlier {:skipped [[:envelope "f"] [:envelope "g"]]
+                                                                         :deferred [[:envelope "g"]]})))
+        "a run that read nothing keeps the earlier deferrals and adds its own")
+    (is (= [[:envelope "h"]]
+           (:deferred-skips (backfill/track-stuck-reads cursor earlier {:read-identities [[:envelope "x"]]
+                                                                         :deferred [[:envelope "h"]]})))
+        "a run that read on has moved past the earlier deferrals")
+    (is (nil? (:deferred-skips (backfill/track-stuck-reads cursor earlier {:read-identities [[:envelope "x"]]}))))
+    (is (nil? (:deferred-skips (backfill/track-stuck-reads (assoc cursor :deferred-skips [[:envelope "q"]])
+                                                           {} {})))
+        "the record comes from the earlier cursor")))
+
+(deftest skipped-reads-are-counted-beside-undecodable-envelopes-test
+  (let [cursors {[:proton "All Mail"] {:skipped-envelope-ids ["3"] :skipped-read-ids [[:envelope "f"] [:digest "d"]]}
+                 [:gmail "[Mail]/All Mail"] {:skipped-read-ids [[:message "<m@example.invalid>"]]}}]
+    (is (= 2 (backfill/skipped-read-count (get cursors [:proton "All Mail"]))))
+    (is (= 0 (backfill/skipped-read-count {})))
+    (is (= [{:provider :gmail :note "Unreadable messages skipped" :count 1}
+            {:provider :proton :note "Undecodable envelopes skipped" :count 1}
+            {:provider :proton :note "Unreadable messages skipped" :count 2}]
+           (backfill/skipped-envelope-notes cursors [[:gmail "[Mail]/All Mail"] [:proton "All Mail"]])))))

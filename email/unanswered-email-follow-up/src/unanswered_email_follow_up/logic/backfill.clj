@@ -60,23 +60,44 @@
     (assoc (initial-cursor) :restarted-after-empty-end? true)))
 
 (defn retry-missed?
-  "True when a page-top resume read on without attempting the envelope it stopped at."
-  [{:keys [stopped-envelope-id page-complete? resume-envelope-id incremental-continuation-envelope-id]}
-   {:keys [attempted-ids reached-end?]}]
-  (boolean (and stopped-envelope-id
-                (true? page-complete?)
-                (nil? resume-envelope-id)
-                (nil? incremental-continuation-envelope-id)
-                (or (seq attempted-ids) reached-end?)
-                (not (some #{stopped-envelope-id} attempted-ids)))))
+  "True when a page-top resume read on without attempting the message it stopped at."
+  [{:keys [stopped-envelope-id stopped-message-id page-complete? resume-envelope-id
+           incremental-continuation-envelope-id]}
+   {:keys [attempted-ids attempted-message-ids reached-end?]}]
+  (let [[marker attempted] (if stopped-envelope-id
+                             [stopped-envelope-id attempted-ids]
+                             [stopped-message-id attempted-message-ids])]
+    (boolean (and marker
+                  (true? page-complete?)
+                  (nil? resume-envelope-id)
+                  (nil? incremental-continuation-envelope-id)
+                  (or (seq attempted) reached-end?)
+                  (not (some #{marker} attempted))))))
+
+(defn anonymous-page-top-stop?
+  "True when a read stopped at the top of a page at a message with neither ID to retry."
+  [{:keys [stopped? stop-id stop-message-id]} resume]
+  (boolean (and stopped? (nil? stop-id) (nil? stop-message-id) (true? (:page-complete? resume)))))
+
+(def ^:private stop-markers
+  "Cursor keys naming the message a run stopped at, by provider ID or RFC Message-ID."
+  [:stopped-envelope-id :stopped-message-id])
 
 (defn record-stop
-  "Remember the envelope a run stopped at; a run that read on without stopping forgets it."
-  [cursor {:keys [stopped-envelope-id attempted?]}]
+  "Remember the message a run stopped at; a run that read on without stopping forgets it."
+  [cursor {:keys [stopped-envelope-id stopped-message-id attempted?]}]
   (cond
-    stopped-envelope-id (assoc cursor :stopped-envelope-id stopped-envelope-id)
-    attempted? (dissoc cursor :stopped-envelope-id)
+    stopped-envelope-id (-> (apply dissoc cursor stop-markers)
+                            (assoc :stopped-envelope-id stopped-envelope-id))
+    stopped-message-id (-> (apply dissoc cursor stop-markers)
+                           (assoc :stopped-message-id stopped-message-id))
+    attempted? (apply dissoc cursor stop-markers)
     :else cursor))
+
+(defn advanced?
+  "True when a cursor moved, ignoring the marker of where a run stopped."
+  [before after]
+  (not= (apply dissoc before stop-markers) (apply dissoc after stop-markers)))
 
 (defn incremental-window-days
   "Days an incremental search spans: the overlap, widened back to the checkpoint's date."

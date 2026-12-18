@@ -58,6 +58,11 @@
           :error "Mail command failed"}
          (mail/coverage-error {:provider :proton :gap :message-unreadable :envelope-id "8" :page-token "4"
                                :error "Mail command failed"})))
+  (is (= {:provider :proton :phase :read :gap :message-unreadable :envelope-id nil
+          :message-id "<f@example.invalid>" :error "Mail command failed"}
+         (mail/coverage-error {:provider :proton :gap :message-unreadable :envelope-id nil
+                               :message-id "<f@example.invalid>" :error "Mail command failed"}))
+      "a failed read keeps the Message-ID that identifies it, when the reader names one")
   (doseq [[gap error] {:envelope-cap-reached "pagination cap reached"
                        :page-cap-reached "Provider pagination page cap reached"
                        :stop-anchor-missing "Incremental cursor not found within overlap"

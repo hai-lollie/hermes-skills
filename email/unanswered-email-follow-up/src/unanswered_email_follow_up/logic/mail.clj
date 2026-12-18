@@ -102,6 +102,8 @@
              :gap gap
              :error (redact-private-text (or error (gap-errors gap) (name gap)))}
       read-gap? (assoc :envelope-id envelope-id)
+      (and (= :message-unreadable gap) (:message-id reader-gap))
+      (assoc :message-id (:message-id reader-gap))
       (and (= :envelope-unreadable gap) (contains? reader-gap :page-token))
       (assoc :page-token (:page-token reader-gap))
       (true? page-token-rejected?) (assoc :page-token-rejected? true))))

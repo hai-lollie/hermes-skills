@@ -91,13 +91,45 @@
       (is (false? (backfill/retry-missed? anchored {:attempted-ids ["g"] :reached-end? true}))
           (pr-str anchored)))))
 
+(deftest a-page-top-retry-by-message-id-must-attempt-that-message-test
+  (let [page-top {:next-page "2" :page-complete? true :stopped-message-id "<f@example.invalid>"}]
+    (is (false? (backfill/retry-missed? page-top {:attempted-ids ["<f@example.invalid>"]
+                                                  :attempted-message-ids ["<f@example.invalid>"]})))
+    (is (true? (backfill/retry-missed? page-top {:attempted-ids ["<f@example.invalid>"]
+                                                 :attempted-message-ids ["<g@example.invalid>"]}))
+        "only Message-IDs prove a Message-ID marker")
+    (is (true? (backfill/retry-missed? page-top {:attempted-message-ids [] :reached-end? true})))))
+
+(deftest a-page-top-stop-without-any-id-cannot-be-retried-in-place-test
+  (is (true? (backfill/anonymous-page-top-stop? {:stopped? true} {:page-complete? true})))
+  (is (false? (backfill/anonymous-page-top-stop? {:stopped? true :stop-id "f"} {:page-complete? true})))
+  (is (false? (backfill/anonymous-page-top-stop? {:stopped? true :stop-message-id "<f@example.invalid>"}
+                                                 {:page-complete? true})))
+  (is (false? (backfill/anonymous-page-top-stop? {:stopped? true} {:page-complete? false
+                                                                   :after-envelope-id "p"}))
+      "a mid-page stop is anchored on the envelope read before it")
+  (is (false? (backfill/anonymous-page-top-stop? {:stopped? false} {:page-complete? true}))))
+
 (deftest a-stop-is-remembered-until-a-run-attempts-past-it-test
   (let [cursor {:processed-count 2}]
     (is (= {:processed-count 2 :stopped-envelope-id "f"}
-           (backfill/record-stop cursor {:stopped-envelope-id "f" :attempted? true})))
-    (is (= cursor (backfill/record-stop (assoc cursor :stopped-envelope-id "f") {:attempted? true})))
+           (backfill/record-stop (assoc cursor :stopped-message-id "<e@example.invalid>")
+                                 {:stopped-envelope-id "f" :attempted? true})))
+    (is (= {:processed-count 2 :stopped-message-id "<f@example.invalid>"}
+           (backfill/record-stop (assoc cursor :stopped-envelope-id "e")
+                                 {:stopped-message-id "<f@example.invalid>" :attempted? true})))
+    (is (= cursor (backfill/record-stop (assoc cursor :stopped-envelope-id "f" :stopped-message-id "<f>")
+                                        {:attempted? true})))
     (is (= (assoc cursor :stopped-envelope-id "f")
            (backfill/record-stop (assoc cursor :stopped-envelope-id "f") {:attempted? false})))))
+
+(deftest only-progress-counts-as-an-advance-test
+  (let [cursor {:processed-count 2 :next-page "2" :page-complete? true}]
+    (is (false? (backfill/advanced? cursor (assoc cursor :stopped-envelope-id "f"))))
+    (is (false? (backfill/advanced? cursor (assoc cursor :stopped-message-id "<f@example.invalid>"))))
+    (is (false? (backfill/advanced? (assoc cursor :stopped-envelope-id "f") cursor)))
+    (is (true? (backfill/advanced? cursor (assoc cursor :processed-count 3 :stopped-envelope-id "f"))))
+    (is (true? (backfill/advanced? cursor (assoc cursor :next-page "3"))))))
 
 (deftest the-incremental-window-reaches-back-to-its-checkpoint-test
   (is (= 7 (backfill/incremental-window-days 7 "2026-12-14T08:00:00Z" "2026-12-15T08:00:00Z")))

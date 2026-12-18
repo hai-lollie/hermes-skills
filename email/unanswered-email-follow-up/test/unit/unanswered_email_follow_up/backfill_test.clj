@@ -560,6 +560,30 @@
                                           now 30)))
     (is (= {:expired 0 :cursor {:processed-count 1}} (backfill/expire-skipped-reads {:processed-count 1} now 30)))))
 
+(deftest a-huge-expiry-never-overflows-and-expires-nothing-test
+  (let [cursor {:skipped-read-ids [[:envelope "x"]] :skipped-read-at {[:envelope "x"] "2000-01-01T00:00:00Z"}}]
+    (is (= {:expired 0 :cursor cursor} (backfill/expire-skipped-reads cursor "2026-12-31T00:00:00Z" Long/MAX_VALUE)))
+    (is (= 1 (:expired (backfill/expire-skipped-reads cursor "2026-12-31T00:00:00Z" 1))))
+    (is (= 0 (:expired (backfill/expire-skipped-reads {:skipped-read-ids [[:envelope "x"]]
+                                                       :skipped-read-at {[:envelope "x"] "2027-01-31T00:00:00Z"}}
+                                                      "2026-12-31T00:00:00Z" 1)))
+        "a skip time after the run's clock is never expired")))
+
+(deftest expiring-a-skip-forgets-its-stuck-count-test
+  (let [old "2026-11-01T00:00:00Z"
+        cursor {:skipped-read-ids [[:digest "d"]] :skipped-read-at {[:digest "d"] old}
+                :stuck-read {:identity [:digest "d"] :runs 2}}]
+    (is (= {:expired 1 :cursor {}} (backfill/expire-skipped-reads cursor "2026-12-31T00:00:00Z" 30))
+        "the expired message starts its three-run count afresh")
+    (is (= {:identity [:envelope "other"] :runs 2}
+           (:stuck-read (:cursor (backfill/expire-skipped-reads (assoc cursor :stuck-read {:identity [:envelope "other"]
+                                                                                           :runs 2})
+                                                                "2026-12-31T00:00:00Z" 30))))
+        "a count for another message stays")
+    (is (= {:identity [:digest "d"] :runs 2}
+           (:stuck-read (:cursor (backfill/expire-skipped-reads cursor "2026-11-02T00:00:00Z" 30))))
+        "a skip that has not expired keeps its count")))
+
 (deftest skipped-reads-are-counted-beside-undecodable-envelopes-test
   (let [cursors {[:proton "All Mail"] {:skipped-envelope-ids ["3"] :skipped-read-ids [[:envelope "f"] [:digest "d"]]}
                  [:gmail "[Mail]/All Mail"] {:skipped-read-ids [[:message "<m@example.invalid>"]]}}]

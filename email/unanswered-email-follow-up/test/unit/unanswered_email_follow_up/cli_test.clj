@@ -2917,3 +2917,28 @@
                                  :skipped-read-at {[:envelope "x"] "2020-01-01T00:00:00Z"}))
     (is (= [#{["Unreadable messages skipped" 1]} [[:envelope "x"]]]
            ((juxt :notes (comp :skipped-read-ids :cursor)) (backfill-at! mailbox "2026-12-15T08:00:00Z"))))))
+
+(deftest a-huge-expiry-keeps-skip-records-and-the-run-succeeds-test
+  (let [{:keys [config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-huge-expiry-test" {"1" {:envelopes (envelopes "a")}} 200)]
+    (set-config! config-file :skipped-read-expiry-days Long/MAX_VALUE)
+    (seed-cursor! mailbox (assoc (backfill/initial-cursor) :phase :incremental :complete? true
+                                 :processed-count 1 :skipped-read-ids [[:envelope "x"]]
+                                 :skipped-read-at {[:envelope "x"] "2000-01-01T00:00:00Z"}))
+    (is (= [#{["Unreadable messages skipped" 1]} [[:envelope "x"]]]
+           ((juxt :notes (comp :skipped-read-ids :cursor)) (backfill-at! mailbox "2026-12-15T08:00:00Z"))))))
+
+(deftest an-expired-id-less-skip-that-was-also-stuck-counts-afresh-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-expired-stuck-twin-test"
+                            {"1" {:envelopes (into (rfc-only-envelopes "a") [id-less-envelope id-less-envelope])}}
+                            200)
+        twin (mail/read-identity id-less-envelope)
+        _ (unreadable! workspace :archive "")
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [twin]
+                                       :skipped-read-at {twin "2026-12-01T00:00:00Z"}))
+        twins-run (:cursor (backfill-at! mailbox "2026-12-02T00:00:00Z"))]
+    (is (= [{:identity twin :runs 1} [twin]] ((juxt :stuck-read :skipped-read-ids) twins-run))
+        "the first twin is skipped at once and the second stops, so the message is both stuck and skipped")
+    (is (= {:identity twin :runs 1} (:stuck-read (:cursor (backfill-at! mailbox "2027-01-15T00:00:00Z"))))
+        "once the skip expires, the old count is forgotten and the stop counts from one")))

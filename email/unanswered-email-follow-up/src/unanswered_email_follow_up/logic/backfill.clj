@@ -256,6 +256,13 @@
   [text]
   (try (Instant/parse text) (catch Exception _ nil)))
 
+(defn- older-than-days?
+  "True when more than the given days passed between two instants, without overflowing."
+  [^Instant at ^Instant now days]
+  (let [elapsed (Duration/between at now)]
+    (and (<= days (inc (.toDays elapsed)))
+         (pos? (.compareTo elapsed (Duration/ofDays days))))))
+
 (defn expire-skipped-reads
   "Drop skip records older than the expiry, timing untimed ones now; count those dropped."
   [cursor now expiry-days]
@@ -267,14 +274,14 @@
                     skipped)
         expired? (fn [identity]
                    (boolean (and expiry-days
-                                 (.isBefore (.plus ^Instant (parsed-instant (times identity))
-                                                   (Duration/ofDays expiry-days))
-                                            (Instant/parse now)))))
+                                 (older-than-days? (parsed-instant (times identity)) (Instant/parse now)
+                                                   expiry-days))))
         expired (set (filter expired? skipped))
         kept (filterv (complement expired) skipped)
         deferred (filterv (complement expired) (:deferred-skips cursor))]
     {:expired (count expired)
      :cursor (cond-> (dissoc cursor :skipped-read-ids :skipped-read-at :deferred-skips)
+               (expired (:identity (:stuck-read cursor))) (dissoc :stuck-read)
                (seq kept) (assoc :skipped-read-ids kept :skipped-read-at (select-keys times kept))
                (seq deferred) (assoc :deferred-skips deferred))}))
 

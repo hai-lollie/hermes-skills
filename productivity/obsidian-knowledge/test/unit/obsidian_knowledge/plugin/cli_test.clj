@@ -45,6 +45,38 @@
                  :matches [{:path "Permanent/Memory.md"}]}
                 answer))))
 
+(deftest search-command-requires-values-for-value-options
+  (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
+        catalog {:vault "/synthetic-vault"
+                 :notes {"A.md" {:path "A.md" :title "Memory" :type "permanent"
+                                 :tags ["agents"] :body "Memory"}}}
+        boundaries {:environment-vault nil
+                    :settings {:vault "/synthetic-vault" :index "/synthetic-index"}
+                    :canonical-path! (constantly vault-path)
+                    :load-index! (constantly catalog)}]
+    (doseq [flag ["--type" "--tag" "--limit"]]
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Search option requires a value"
+                            (cli/run-command! ["search" "memory" flag] boundaries))
+          flag))
+    (is (match? {:total 1 :matches [{:path "A.md"}]}
+                (cli/run-command! ["search" "memory" "--type" "permanent"
+                                   "--tag" "agents" "--limit" "1"]
+                                  boundaries)))))
+
+(deftest injected-environment-vault-selects-the-vault-without-config-vault-expansion
+  (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
+        catalog {:vault "/synthetic-vault" :notes {}}
+        boundaries {:environment-vault "/synthetic-vault"
+                    :config! (fn [required-paths]
+                               (is (= #{:index-path} required-paths))
+                               {:index "/synthetic-index"})
+                    :canonical-path! (fn [path]
+                                       (is (= "/synthetic-vault" (str path)))
+                                       vault-path)
+                    :load-index! (constantly catalog)}
+        answer (cli/run-command! ["search" "memory"] boundaries)]
+    (is (match? {:query "memory" :total 0 :matches []} answer))))
+
 (deftest local-settings-supply-vault-index-root-and-default-limit
   (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
         index-path (Paths/get "/hermes-indexes/selected.edn" (make-array String 0))
@@ -100,7 +132,8 @@
 
 (deftest show-loads-the-vault-without-requiring-an-index-path
   (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
-        boundaries {:config! (fn [required-paths]
+        boundaries {:environment-vault nil
+                    :config! (fn [required-paths]
                                (is (= #{:vault} required-paths))
                                {:vault "/synthetic-vault"
                                 :index-root "${HERMES_HOME}/unused"})

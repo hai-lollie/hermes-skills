@@ -27,7 +27,7 @@
 
 (defn- expand-selected-index-path [settings environment]
   (cond
-    (contains? settings :index) (update settings :index expand-runtime-path environment)
+    (some? (:index settings)) (update settings :index expand-runtime-path environment)
     (contains? settings :index-root) (update settings :index-root expand-runtime-path environment)
     :else settings))
 

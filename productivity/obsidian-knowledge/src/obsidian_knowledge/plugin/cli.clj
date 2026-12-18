@@ -39,6 +39,8 @@
     (if (empty? remaining)
       options
       (let [[flag value & more] remaining]
+        (when (and (#{"--type" "--tag" "--limit"} flag) (nil? value))
+          (throw (ex-info "Search option requires a value" {:option flag})))
         (case flag
           "--type" (recur more (assoc options :type value))
           "--tag" (recur more (assoc options :tag value))
@@ -47,9 +49,14 @@
 
 (def ^:private indexed-commands #{"index" "related" "stats" "search"})
 
-(defn- required-config-paths [command options]
+(defn- environment-vault [boundaries]
+  (if (contains? boundaries :environment-vault)
+    (:environment-vault boundaries)
+    (System/getenv "OBSIDIAN_VAULT")))
+
+(defn- required-config-paths [command options boundaries]
   (cond-> #{}
-    (not (or (:vault options) (System/getenv "OBSIDIAN_VAULT"))) (conj :vault)
+    (not (or (:vault options) (environment-vault boundaries))) (conj :vault)
     (and (contains? indexed-commands command) (not (:index options))) (conj :index-path)))
 
 (defn- caller-path [boundaries path]
@@ -63,7 +70,7 @@
 
 (defn- command-vault! [options boundaries]
   (let [option-vault (:vault options)
-        environment-vault (System/getenv "OBSIDIAN_VAULT")
+        environment-vault (environment-vault boundaries)
         configured-vault (get-in boundaries [:settings :vault])
         vault (or option-vault environment-vault configured-vault)]
     (when-not vault
@@ -97,7 +104,7 @@
   ([arguments boundaries]
    (let [[options remaining] (global-options arguments)
          command (first remaining)
-         required-paths (required-config-paths command options)
+         required-paths (required-config-paths command options boundaries)
          settings (or (:settings boundaries)
                       (when-let [load-config! (:config! boundaries)] (load-config! required-paths))
                       {})

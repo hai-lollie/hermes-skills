@@ -61,3 +61,19 @@
         (Files/deleteIfExists public-path)
         (Files/deleteIfExists local-path)
         (Files/deleteIfExists root)))))
+
+(deftest nil-index-selects-and-expands-the-index-root
+  (let [root (Files/createTempDirectory "obsidian-knowledge-nil-index-test" (make-array FileAttribute 0))
+        public-path (.resolve root "config.edn")
+        local-path (.resolve root "config.local.edn")]
+    (try
+      (spit (.toFile public-path) "{:index-root \"${HERMES_HOME}/indexes\"}")
+      (spit (.toFile local-path) "{:index nil}")
+      (is (match? {:index nil :index-root "/hermes/indexes"}
+                  (config/read-settings! public-path local-path
+                                         {"HERMES_HOME" "/hermes"}
+                                         #{:index-path})))
+      (finally
+        (Files/deleteIfExists public-path)
+        (Files/deleteIfExists local-path)
+        (Files/deleteIfExists root)))))

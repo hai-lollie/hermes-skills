@@ -1,5 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
-skill_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+source_path="${BASH_SOURCE[0]}"
+while [ -L "$source_path" ]; do
+  link_target="$(readlink "$source_path")"
+  case "$link_target" in
+    /*) source_path="$link_target" ;;
+    *) source_path="$(dirname "$source_path")/$link_target" ;;
+  esac
+done
+skill_dir="$(cd "$(dirname "$source_path")/.." && pwd -P)"
 cd "$skill_dir"
 exec clojure -M -m obsidian-knowledge.plugin.cli "$@"

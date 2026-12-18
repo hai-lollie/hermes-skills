@@ -102,7 +102,7 @@
 (defn advanced?
   "True when a cursor moved, ignoring where runs stopped and which reads they skipped."
   [before after]
-  (let [ignored (conj stop-bookkeeping :skipped-read-ids)]
+  (let [ignored (conj stop-bookkeeping :skipped-read-ids :deferred-skips)]
     (not= (apply dissoc before ignored) (apply dissoc after ignored))))
 
 (defn incremental-window-days
@@ -222,23 +222,28 @@
                   (or (>= runs limit) (some #{identity} skipped-read-ids))))))
 
 (defn track-stuck-reads
-  "Count a counted stop's runs in a row and keep skipped reads until they are read."
-  [cursor earlier {:keys [stop skipped read-identities]}]
+  "Count a counted stop's runs in a row and keep skipped and deferred reads until read."
+  [cursor earlier {:keys [stop skipped read-identities deferred]}]
   (let [stuck (:stuck-read earlier)
         read? (set read-identities)
         kept (->> (into (set (:skipped-read-ids earlier)) skipped)
                   (remove read?)
                   sort
                   vec)
+        next-deferred (->> (concat (when (empty? read-identities) (:deferred-skips earlier)) deferred)
+                           distinct
+                           (remove read?)
+                           vec)
         next-stuck (cond
                      stop {:identity stop
                            :runs (if (= stop (:identity stuck)) (inc (:runs stuck)) 1)}
                      (some #{(:identity stuck)} skipped) nil
                      (read? (:identity stuck)) nil
                      :else stuck)]
-    (cond-> (dissoc cursor :stuck-read :skipped-read-ids)
+    (cond-> (dissoc cursor :stuck-read :skipped-read-ids :deferred-skips)
       next-stuck (assoc :stuck-read next-stuck)
-      (seq kept) (assoc :skipped-read-ids kept))))
+      (seq kept) (assoc :skipped-read-ids kept)
+      (seq next-deferred) (assoc :deferred-skips next-deferred))))
 
 (defn skipped-read-count
   "How many messages a mailbox cursor skipped after their reads stayed stuck."

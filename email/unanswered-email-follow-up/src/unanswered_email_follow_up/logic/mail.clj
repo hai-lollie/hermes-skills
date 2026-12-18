@@ -167,13 +167,23 @@
   [:page-token :after-envelope-id :after-message-id])
 
 (defn continuation-search
-  "The search that reads on from where a stopped reading resumes, within what is left."
+  "The search reading on from where a stopped reading resumes, or nil once budget is spent."
   [search {:keys [messages resume listed-pages]}]
-  (let [spent-pages (max 0 (.indexOf ^java.util.List (vec listed-pages) (:page-token resume)))]
-    (cond-> (merge (apply dissoc search position-keys)
-                   (into {} (filter (comp some? val)) (select-keys resume position-keys)))
-      (:max-envelopes search) (assoc :max-envelopes (max 1 (- (:max-envelopes search) (count messages) 1)))
-      (:max-pages search) (assoc :max-pages (max 1 (- (:max-pages search) spent-pages))))))
+  (let [spent-pages (max 0 (.indexOf ^java.util.List (vec listed-pages) (:page-token resume)))
+        remaining (some-> (:max-envelopes search) (- (count messages) 1))]
+    (when-not (and remaining (< remaining 1))
+      (cond-> (merge (apply dissoc search position-keys)
+                     (into {} (filter (comp some? val)) (select-keys resume position-keys)))
+        remaining (assoc :max-envelopes remaining)
+        (:max-pages search) (assoc :max-pages (max 1 (- (:max-pages search) spent-pages)))))))
+
+(defn defer-skip
+  "A stopped reading whose stuck read the next run skips, for want of envelope budget."
+  [reading]
+  (-> reading
+      (dissoc :stop-identity)
+      (assoc :skipped-reads (conj (vec (:skipped-reads reading)) (:stop-identity reading))
+             :deferred-reads [(:stop-identity reading)])))
 
 (defn- without-repeats
   "Gaps not repeating an earlier one, each earlier gap matching at most once."

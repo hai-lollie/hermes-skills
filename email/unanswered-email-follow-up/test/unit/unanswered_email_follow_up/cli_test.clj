@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is use-fixtures]]
             [unanswered-email-follow-up.logic.backfill :as backfill]
+            [unanswered-email-follow-up.logic.mail :as mail]
             [unanswered-email-follow-up.logic.report :as report]
             [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.cli :as cli]
@@ -2788,3 +2789,40 @@
       (is (= {:stuck-read {:identity [:envelope "g"] :runs 2}}
              (select-keys cursor [:stuck-read :skipped-read-ids])))
       (is (= ["Retried message moved; restarting at page one"] errors)))))
+
+(deftest skips-never-read-beyond-the-chunk-and-defer-past-the-skipped-message-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-skip-envelope-budget-test"
+                            {"1" {:envelopes (envelopes "f" "g" "h")}}
+                            1)
+        _ (unreadable! workspace :archive "f")
+        _ (unreadable! workspace :archive "g")
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [[:envelope "f"] [:envelope "g"]]))
+        first-run (:cursor (backfill-chunk! mailbox))]
+    (is (= [[] 0 [[:envelope "f"]]]
+           [(staged-envelope-ids mailbox) (:processed-count first-run) (:deferred-skips first-run)])
+        "a one-message chunk spends its budget on f and defers past it")
+    (is (= [[:envelope "f"] [:envelope "g"]] (:deferred-skips (:cursor (backfill-chunk! mailbox))))
+        "the next run starts past f, spends its budget on g, and defers past it too")
+    (let [{:keys [cursor notes]} (backfill-chunk! mailbox)]
+      (is (= ["h"] (staged-envelope-ids mailbox)))
+      (is (= {:complete? true :processed-count 1 :skipped-read-ids [[:envelope "f"] [:envelope "g"]]}
+             (select-keys cursor [:complete? :processed-count :skipped-read-ids :deferred-skips])))
+      (is (= [["Unreadable messages skipped" 2]] notes)))))
+
+(deftest a-deferred-id-less-skip-at-a-page-top-does-not-restart-the-pass-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-deferred-id-less-test"
+                            {"1" {:envelopes (rfc-only-envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes [id-less-envelope (first (rfc-only-envelopes "g"))]}}
+                            3)
+        id-less (mail/read-identity id-less-envelope)
+        _ (unreadable! workspace :archive "")
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [id-less]))
+        {:keys [cursor errors]} (backfill-chunk! mailbox)]
+    (is (= {:processed-count 2 :next-page "2" :page-complete? true :deferred-skips [id-less]}
+           (select-keys cursor [:processed-count :next-page :page-complete? :deferred-skips]))
+        "the third envelope of the chunk is the skipped one, so the skip waits for the next run")
+    (is (= [] errors) "a deferred skip is not an unnamed page-top retry, so nothing restarts")
+    (let [{:keys [cursor]} (backfill-chunk! mailbox)]
+      (is (= [true 3 nil] ((juxt :complete? :processed-count :deferred-skips) cursor))))))

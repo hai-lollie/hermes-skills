@@ -140,9 +140,14 @@
                                                       :after-envelope-id "b" :after-message-id nil}})))
     (is (= {:query-terms ["date:7d"] :sort :newest-first :max-envelopes 1
             :until-message-id "<last@example.invalid>" :stop-at-unreadable? true}
-           (mail/continuation-search (assoc search :max-envelopes 2)
+           (mail/continuation-search (assoc search :max-envelopes 4)
                                      {:messages [{} {}] :resume {:page-token nil :page-complete? true}}))
-        "a skip always leaves room to read past the skipped message")
+        "the failed read spends one envelope of the shared budget")
+    (is (nil? (mail/continuation-search (assoc search :max-envelopes 3)
+                                        {:messages [{} {}] :resume {:page-token nil :page-complete? true}}))
+        "an exhausted envelope budget is never refilled")
+    (is (nil? (mail/continuation-search (assoc search :max-envelopes 1)
+                                        {:messages [] :resume {:page-token nil :page-complete? true}})))
     (is (= 3 (:max-pages (mail/continuation-search (assoc search :max-pages 4)
                                                    {:messages [] :listed-pages [nil "2" "3" "4"]
                                                     :resume {:page-token "2" :page-complete? true}})))
@@ -154,6 +159,18 @@
                                                    {:messages [] :listed-pages [nil "2"]
                                                     :resume {:page-token nil :page-complete? true}})))
         "a stop on the first listed page keeps the whole page budget")))
+
+(deftest a-skip-without-budget-is-deferred-to-the-next-run-test
+  (let [reading {:messages [{:envelope-id "a"}] :errors [stuck-read] :stopped-at-unreadable? true
+                 :stop-identity [:envelope "f"] :skipped-reads [[:envelope "e"]]
+                 :resume {:page-token "2" :page-complete? false :after-envelope-id "a"}}
+        deferred (mail/defer-skip reading)]
+    (is (= (-> reading
+               (dissoc :stop-identity)
+               (assoc :skipped-reads [[:envelope "e"] [:envelope "f"]] :deferred-reads [[:envelope "f"]]))
+           deferred)
+        "the reading keeps its stop and resume, so the next run starts at the deferred message")
+    (is (nil? (mail/counted-stop deferred)) "a deferred skip is not counted as stuck again")))
 
 (deftest skipping-past-a-stuck-read-joins-both-readings-test
   (let [undecodable (fn [id page] {:provider :proton :phase :read :gap :envelope-unreadable

@@ -230,9 +230,9 @@
   (backfill/retry-missed? cursor (attempts reading)))
 
 (defn- read-past-stuck!
-  "Read a mailbox, reading on past every stop the cursor's stuck-read rule skips."
+  "Read a mailbox past deferred skips and every stop the stuck-read rule skips."
   [mailbox search own-addresses cursor limit]
-  (let [first-reading (mail-reader/mailbox-mail! mailbox search own-addresses)]
+  (let [first-reading (mail-reader/mailbox-mail! mailbox search own-addresses (set (:deferred-skips cursor)))]
     (if (retry-moved? cursor first-reading)
       first-reading
       (loop [search search
@@ -241,10 +241,11 @@
         (let [stop (mail-content/counted-stop reading)
               skipped (set (:skipped-reads reading))]
           (if (and stop (not (skipped stop)) (backfill/skip-stuck-read? cursor stop limit))
-            (let [continuation-search (mail-content/continuation-search search latest)
-                  continuation (mail-reader/mailbox-mail! mailbox continuation-search own-addresses
-                                                          (conj skipped stop))]
-              (recur continuation-search continuation (mail-content/skip-past reading continuation)))
+            (if-let [continuation-search (mail-content/continuation-search search latest)]
+              (let [continuation (mail-reader/mailbox-mail! mailbox continuation-search own-addresses
+                                                            (conj skipped stop))]
+                (recur continuation-search continuation (mail-content/skip-past reading continuation)))
+              (mail-content/defer-skip reading))
             reading))))))
 
 (defn- track-stuck-reads
@@ -252,12 +253,14 @@
   [next-cursor cursor reading moved?]
   (backfill/track-stuck-reads next-cursor cursor {:stop (when-not moved? (mail-content/counted-stop reading))
                                                   :skipped (:skipped-reads reading)
-                                                  :read-identities (:read-identities reading)}))
+                                                  :read-identities (:read-identities reading)
+                                                  :deferred (:deferred-reads reading)}))
 
 (defn- anonymous-stop?
-  "True when a reading stopped atop a later page at a message it cannot name."
+  "True when a reading stopped atop a later page at a message it cannot name nor defer."
   [reading]
-  (backfill/anonymous-page-top-stop? (attempts reading) (:resume reading)))
+  (and (empty? (:deferred-reads reading))
+       (backfill/anonymous-page-top-stop? (attempts reading) (:resume reading))))
 
 (defn- remember-stop
   "Record where a reading stopped, or forget it once a run read on or the pass restarted."

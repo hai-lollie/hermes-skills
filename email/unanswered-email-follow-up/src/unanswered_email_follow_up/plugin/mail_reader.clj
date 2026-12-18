@@ -71,11 +71,13 @@
    (try
      (let [attempts (atom [])
            pages (atom [])
-           collected (mailbox/collect! (attempt-recording! provider attempts (atom (set skipped)) pages)
+           hidden (atom (set skipped))
+           collected (mailbox/collect! (attempt-recording! provider attempts hidden pages)
                                        descriptor search)
            stopped? (true? (:stopped-at-unreadable? collected))
            stop (when stopped? (peek @attempts))
-           read (cond-> @attempts stop pop)]
+           read (cond-> @attempts stop pop)
+           consumed (vec (remove @hidden skipped))]
        (cond-> {:messages (mapv #(mail/follow-up-message % own-addresses) (:messages collected))
                 :errors (mapv mail/coverage-error (:gaps collected))
                 :resume (:resume collected)
@@ -85,6 +87,7 @@
                 :read-identities (into [] (comp (filter :read?) (map :identity)) read)
                 :listed-pages @pages}
          stop (assoc :stop-identity (:identity stop))
+         (seq consumed) (assoc :skipped-reads consumed)
          (:message-id stop) (assoc :stop-message-id (:message-id stop))))
     (catch Exception failure
       {:messages []

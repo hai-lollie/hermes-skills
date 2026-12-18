@@ -54,7 +54,7 @@ Keep the lookup log at `${HERMES_HOME}/package-tracker/lookups.json`, private (`
 - A failed check never changes the shipment's status.
 - When the carrier page shows delivery, run `:confirm-delivery` (see [command.md](../command.md)) so mail sweeps stop reminding. That command labels the source `:user-confirmed`, so keep the carrier `tracking_url` and `checked_at` in the lookup log as the real provenance, and follow the "Reconcile a confirmed delivery" section of SKILL.md.
 
-## 5. Tell Lollie only what changed
+## 5. Tell the user only what changed
 
 Compare the new result with the entry's `reported` value and notify only when `result`, `status` or `eta` differs. Identical checks stay silent, even four times a day.
 

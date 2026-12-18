@@ -32,8 +32,8 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
    - DHL Brazil Express has the user-facing link `https://www.dhl.com/br-pt/home/rastreamento.html?tracking-id=<code>&submit=1&inputsource=marketingstage`. For unattended integration, provision DHL's official tracking API rather than scraping its consumer tracking endpoint.
    - EXCARGO SP (SharkNinja Brasil/VTEX mail) links to the SistGlobal public portal `http://newportal.sistglobal.com.br:8073/newportal/?ID=<id>&IE=<ie>&NFe=<nfe>` (decode `&#x3D;` and `&amp;` from the email HTML). It renders events with JavaScript after a "Carregando nota(s)" spinner, so read it with the browser, not `web_extract`. `ENTREGA REALIZADA NORMALMENTE` means delivered.
 2. Treat a missing or blocked lookup as unknown, never as evidence that a shipment was not delivered. Third-party aggregators may be stale or return unrelated demonstration data, so do not use them to override an official or user-confirmed result.
-   - Keep Portuguese delivery phrases distinct: `saiu para entrega ao destinatário` and `o carteiro saiu para entrega` mean out for delivery to Lollie, while `saiu para entrega ao remetente` means return to sender. `Objeto não entregue` and `carteiro não atendido` are failed attempts, never delivered. Put these specific exceptions before broader locale patterns and pin each with a regression test.
-3. When Lollie supplies an official result, record it as user-confirmed with its source URL and keep that provenance distinct from automated retrieval.
+   - Keep Portuguese delivery phrases distinct: `saiu para entrega ao destinatário` and `o carteiro saiu para entrega` mean out for delivery to the recipient, while `saiu para entrega ao remetente` means return to sender. `Objeto não entregue` and `carteiro não atendido` are failed attempts, never delivered. Put these specific exceptions before broader locale patterns and pin each with a regression test.
+3. When the user supplies an official result, record it as user-confirmed with its source URL and keep that provenance distinct from automated retrieval.
 4. An S10 suffix identifies the issuing postal operator's country. Never rewrite a unique `JP` code into `BR`; look for a separate Brazilian code in another shipping email.
 5. Correios and LinkCorreios forms may require Cloudflare Turnstile. Do not bypass the verification. `https://www.ship24.com/track/<code>` can expose server-rendered Correios events; cite Ship24 as the retrieval source, not as a direct Correios response, and preserve the displayed time without inventing a timezone.
 6. Correios's production SRO Rastro API is contract-restricted, not a universal anonymous recipient lookup. It uses `POST https://api.correios.com.br/token/v1/autentica` with Meu Correios plus an API access code, then `GET https://api.correios.com.br/srorastro/v1/objetos/<code>?resultado=T` with the bearer token. Confirm sender-contract eligibility before designing an integration.
@@ -41,13 +41,13 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
 
 ## On-demand marketplace order checks
 
-When Lollie asks about a specific marketplace order rather than a mail sweep:
+When the user asks about a specific marketplace order rather than a mail sweep:
 
 1. Open the signed-in marketplace order history, locate the exact order ID, and follow its own tracking link. Expand **all updates**: the summary can hide earlier attempts and the detailed carrier exception.
 2. Extract the carrier and tracking code, then check the latest carrier status using the courier-lookup rules above. Compare event times across sources and attribute each status to its retrieval source.
 3. Treat a newer **official or user-confirmed** carrier exception as the operational status when a marketplace page still promises another attempt or shows an old estimate. If only an aggregator shows the exception and its wording conflicts with an official or user-confirmed result, report the conflict as unconfirmed and give conditional next steps. Never claim a return to sender or recommend a replacement solely from an aggregator event.
-4. For a **confirmed** return-to-sender event, do not suggest waiting for the current parcel or promise that redelivery can be arranged. Direct Lollie to the marketplace or seller's replacement/reshipment path; if the recorded failure was an unanswered courier, also advise arranging someone to receive the replacement.
-5. For an Amazon Brazil third-party seller order, open **Problema com o pedido**, then **O pacote não chegou** and **Preciso de mais ajuda** to expose the seller-contact choices. To pursue delivery rather than a refund, select **Solicito uma substituição - o pacote não chegou**. Give Lollie the deep link and a paste-ready Portuguese message with the order ID, tracking code, latest exception, and an explicit request for reshipment and a new tracking code. Never click **Enviar** unless she explicitly asks to submit it.
+4. For a **confirmed** return-to-sender event, do not suggest waiting for the current parcel or promise that redelivery can be arranged. Direct the user to the marketplace or seller's replacement/reshipment path; if the recorded failure was an unanswered courier, also advise arranging someone to receive the replacement.
+5. For an Amazon Brazil third-party seller order, open **Problema com o pedido**, then **O pacote não chegou** and **Preciso de mais ajuda** to expose the seller-contact choices. To pursue delivery rather than a refund, select **Solicito uma substituição - o pacote não chegou**. Give the user the deep link and a paste-ready Portuguese message with the order ID, tracking code, latest exception, and an explicit request for reshipment and a new tracking code. Never click **Enviar** unless she explicitly asks to submit it.
 6. Lead with the latest status, then give the shortest actionable steps. Do not repeat the delivery address or unrelated order contents.
 
 ## Resolve a payment-processor shipment card
@@ -110,7 +110,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every pending entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
-6. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. A failed check is recorded with its reason, and Lollie gets the expected delivery date plus a note that the online check failed, once per new result.
+6. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. A failed check is recorded with its reason, and the user gets the expected delivery date plus a note that the online check failed, once per new result.
 7. Finish `[SILENT]` when nothing changed, nothing failed and no lookup result is new. Otherwise report only counts and failures, never private mail contents.
 
 ## Install or update cron entries

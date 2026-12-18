@@ -33,6 +33,6 @@ Load this guide only when the Conduit plugin is present and `conduit_pulse_add` 
 
 ## Reconcile a confirmed delivery
 
-When Lollie confirms delivery or an official courier lookup changes the status, follow [pulse-reconciliation.md](pulse-reconciliation.md). Match the exact tracking code, or the exact order ID and product name when no tracking code exists, and verify the write. Never mark a morning brief container Done when only one line is complete.
+When the user confirms delivery or an official courier lookup changes the status, follow [pulse-reconciliation.md](pulse-reconciliation.md). Match the exact tracking code, or the exact order ID and product name when no tracking code exists, and verify the write. Never mark a morning brief container Done when only one line is complete.
 
 Without Conduit, record the confirmed shipment status but do not attempt Pulse reads, closures or acknowledgements.

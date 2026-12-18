@@ -3,7 +3,7 @@
 Use this procedure for every entry in the private pending plan. Do not paste the plan into chat.
 
 1. Open `https://drive.proton.me/` in the managed browser.
-2. If sign-in is required, call the browser vault's `list` action and fill a matching Proton login. If none exists, stop and ask Lollie whether she wants a masked save-login prompt. Never request or accept a password or two-factor code in chat.
+2. If sign-in is required, call the browser vault's `list` action and fill a matching Proton login. If none exists, stop and ask the user whether they want a masked save-login prompt. Never request or accept a password or two-factor code in chat.
 3. Treat `remote-path` as the complete path from the Drive root. Create only its missing parent folders, preserving the year and `shopping` or `health` segment exactly. Never prepend the configured root a second time.
 4. Apply the pending entry's `override` policy before uploading. With `override false`, ignore an existing destination without accepting an overwrite alert and leave it pending unless its remote SHA-256 matches the plan. With `override true`, download and compare SHA-256 checksums: treat identical content as already uploaded, store only different content, and stop for review when the remote checksum is unavailable. Upload from `local-path` only when the policy returns `store`.
 5. Verify the exact filename in its destination folder and require the remote SHA-256 to match the pending entry. Filename or byte size alone is never sufficient, especially for an ignored upload. If verification is unavailable, leave the entry pending and report the limitation.

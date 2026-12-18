@@ -125,7 +125,7 @@
              rejected? :page-token-rejected?} (page-at current-token)
             listed-progress (-> progress
                                 (update :pages inc)
-                                (update :gaps into page-gaps))]
+                                (update :gaps into (map #(assoc % :page-token current-token)) page-gaps))]
         (if error
           (coverage (update listed-progress :gaps conj (cond-> {:gap :search-failed :error error}
                                                          rejected? (assoc :page-token-rejected? true)))

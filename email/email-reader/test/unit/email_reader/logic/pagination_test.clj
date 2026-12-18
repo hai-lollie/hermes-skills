@@ -272,6 +272,61 @@
                                    {"7" {:envelopes (envelopes "c")
                                          :gaps [{:gap :envelope-unreadable :envelope-id "z"}]}}))))))
 
+(def ^:private three-pages
+  "Pages a, b | c, d, e with one ID-less skip | f, in listing order."
+  {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+   "2" {:envelopes (envelopes "c" "d" "e") :next-page "3"
+        :gaps [{:gap :envelope-unreadable :envelope-id nil}]}
+   "3" {:envelopes (envelopes "f")}})
+
+(defn- stop-at
+  "Walk the pages, then stop before the envelope at index failed."
+  [walk-limits pages failed]
+  (pagination/stop-before-unreadable (pagination/walk walk-limits pages) walk-limits failed))
+
+(deftest stop-mid-page-resumes-after-the-last-read-envelope-test
+  (is (= {:envelopes (envelopes "a" "b" "c")
+          :gaps [{:gap :envelope-unreadable :envelope-id nil :page-token "2"}]
+          :resume {:page-token "2" :page-complete? false :after-envelope-id "c"}
+          :anchor-reached? false
+          :history-exhausted? false}
+         (stop-at limits three-pages 3))))
+
+(deftest stop-on-a-page-s-first-envelope-resumes-at-that-page-test
+  (is (match? {:envelopes (envelopes "a" "b")
+               :gaps [{:gap :envelope-unreadable :envelope-id nil :page-token "2"}]
+               :resume {:page-token "2" :page-complete? true :after-envelope-id nil}
+               :history-exhausted? false}
+              (stop-at limits three-pages 2))))
+
+(deftest stop-on-the-first-envelope-keeps-the-starting-point-test
+  (is (match? {:envelopes [] :resume {:page-token "2" :page-complete? false :after-envelope-id "c"}}
+              (stop-at (assoc limits :page-token "2" :after-envelope-id "c") three-pages 0)))
+  (is (match? {:envelopes [] :resume {:page-token nil :page-complete? true}}
+              (stop-at limits three-pages 0))))
+
+(deftest stop-drops-the-gaps-of-pages-left-unread-test
+  (let [pages {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+               "2" {:envelopes (envelopes "c") :next-page "3"
+                    :gaps [{:gap :envelope-unreadable :envelope-id "z"}]}
+               "3" {:error "provider timed out"}}]
+    (is (= {:envelopes (envelopes "a") :gaps []
+            :resume {:page-token nil :page-complete? false :after-envelope-id "a"}
+            :anchor-reached? false :history-exhausted? false}
+           (stop-at limits pages 1)))
+    (is (= [] (:gaps (stop-at (assoc limits :max-envelopes 2) three-pages 1)))
+        "a cap that ended the walk later no longer applies")))
+
+(deftest stop-keeps-a-missing-resume-anchor-visible-test
+  (is (match? {:envelopes (envelopes "a")
+               :gaps [{:gap :resume-anchor-missing :envelope-id "gone"}]}
+              (stop-at (assoc limits :after-envelope-id "gone") three-pages 1))))
+
+(deftest stop-without-a-unique-anchor-keeps-the-starting-point-test
+  (let [pages {nil {:envelopes [{:id "a"} {:id "a"} {:id "b"}]}}]
+    (is (match? {:envelopes [] :resume {:page-token nil :page-complete? true}}
+                (stop-at limits pages 2)))))
+
 (deftest page-token-rejected-test
   (testing "stderr naming a bad, invalid, expired or rejected page token is a rejection"
     (is (true? (pagination/page-token-rejected? "Error: invalid page token")))

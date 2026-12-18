@@ -185,10 +185,11 @@
   [message]
   (boolean (and (present (:message-id message)) (:sent-at message))))
 
-(defn- skipped-envelope-ids
-  "The envelope IDs a reading had to skip because the provider could not decode them."
+(defn- skipped-envelopes
+  "The envelopes a reading skipped as undecodable, each with the page that listed it."
   [errors]
-  (into [] (comp (filter #(= :envelope-unreadable (:gap %))) (map :envelope-id)) errors))
+  (into [] (comp (filter #(= :envelope-unreadable (:gap %))) (map #(select-keys % [:envelope-id :page-token])))
+        errors))
 
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
@@ -236,7 +237,7 @@
                                           (merge reading
                                                  (mail-content/coverage-notes (:errors reading))
                                                  {:cursor-key cursor-key
-                                                  :skipped (skipped-envelope-ids (:errors reading))})))))
+                                                  :skipped (skipped-envelopes (:errors reading))})))))
                            (:mailboxes provider-config))
             messages (vec (mapcat :messages readings))
             fetched-at (current-instant! options)
@@ -400,7 +401,7 @@
                               :errors coverage-errors
                               :updated-at (current-instant! options)})
                             (backfill/record-skipped-envelopes cursor
-                                                               (skipped-envelope-ids (:errors collected))
+                                                               (skipped-envelopes (:errors collected))
                                                                (map :envelope-id (:messages collected))
                                                                {:pass :backfill
                                                                 :restarting? (boolean (or empty-end-restart

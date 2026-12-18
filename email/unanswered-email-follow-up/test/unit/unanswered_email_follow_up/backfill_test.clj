@@ -269,38 +269,72 @@
 
 (deftest skipped-envelopes-accumulate-until-read-test
   (let [cursor (backfill/initial-cursor)
-        chunk {:pass :backfill :restarting? false}]
+        chunk {:pass :backfill :restarting? false}
+        skips (fn [& ids] (mapv (fn [id] {:envelope-id id :page-token "2"}) ids))]
     (is (= (assoc cursor :skipped-envelope-ids ["3" "7"])
-           (backfill/record-skipped-envelopes cursor {:skipped-envelope-ids ["3" "5"]} [" 7 " "3"] ["5"] chunk)))
+           (backfill/record-skipped-envelopes cursor {:skipped-envelope-ids ["3" "5"]} (skips " 7 " "3") ["5"] chunk)))
     (is (= cursor (backfill/record-skipped-envelopes cursor {:skipped-envelope-ids ["5"]} [] ["5"] chunk)))
     (is (= (assoc cursor :skipped-envelope-ids ["5"])
            (backfill/record-skipped-envelopes cursor {:skipped-envelope-ids ["5"]} [] [] {:pass :incremental})))))
 
-(deftest envelopes-skipped-without-an-id-keep-the-highest-count-a-pass-saw-test
-  (let [cursor (backfill/initial-cursor)
-        record (fn [earlier skipped options]
-                 (select-keys (backfill/record-skipped-envelopes cursor earlier skipped [] options)
-                              [:skipped-unidentified-count :skipped-unidentified-pass]))]
-    (is (= {:skipped-unidentified-count 4 :skipped-unidentified-pass 4}
-           (record {:skipped-unidentified-count 2 :skipped-unidentified-pass 2} [nil " "]
-                   {:pass :backfill :restarting? false})))
+(defn- unidentified
+  "Envelopes skipped without an ID, as many as given on each listed page."
+  [& page-counts]
+  (vec (mapcat (fn [[page-token n]] (repeat n {:envelope-id nil :page-token page-token}))
+               (partition 2 page-counts))))
+
+(defn- unidentified-record
+  "The ID-less skip record one reading leaves on a fresh cursor, from an earlier record."
+  [earlier skipped options]
+  (select-keys (backfill/record-skipped-envelopes (backfill/initial-cursor) earlier skipped [] options)
+               [:skipped-unidentified-count :skipped-unidentified-pages]))
+
+(deftest envelopes-skipped-without-an-id-count-once-per-page-test
+  (let [chunk {:pass :backfill :restarting? false}
+        first-try (unidentified-record {} (unidentified nil 1 "2" 1) chunk)]
+    (is (= {:skipped-unidentified-pages {:first-page 1 "2" 1}} first-try))
+    (is (= first-try (unidentified-record first-try (unidentified nil 1 "2" 1) chunk))
+        "a retried chunk re-lists the same pages")
+    (is (= first-try (unidentified-record first-try (unidentified "2" 1) chunk))
+        "a capped resume re-lists its page")
+    (is (= {:skipped-unidentified-pages {:first-page 1 "2" 2}}
+           (unidentified-record first-try (unidentified "2" 2) chunk))
+        "a page keeps the most it ever showed")
+    (is (= {:skipped-unidentified-pages {:first-page 1 "2" 1 "3" 1}}
+           (unidentified-record first-try (unidentified "3" 1) chunk))
+        "distinct pages accumulate")
+    (is (= 2 (backfill/skipped-envelope-count first-try)))))
+
+(deftest a-restart-keeps-the-highest-id-less-total-and-recounts-the-new-pass-test
+  (let [earlier {:skipped-unidentified-pages {:first-page 1 "2" 2}}]
+    (is (= {:skipped-unidentified-count 4}
+           (unidentified-record earlier (unidentified "5" 1) {:pass :backfill :restarting? true}))
+        "the restarting chunk read a distinct page of the old pass")
     (is (= {:skipped-unidentified-count 3}
-           (record {:skipped-unidentified-count 2 :skipped-unidentified-pass 2} [nil]
-                   {:pass :backfill :restarting? true})))
-    (is (= {:skipped-unidentified-count 3 :skipped-unidentified-pass 1}
-           (record {:skipped-unidentified-count 3} [nil] {:pass :backfill :restarting? false})))
-    (is (= {:skipped-unidentified-count 2 :skipped-unidentified-pass 4}
-           (select-keys (backfill/record-skipped-envelopes
-                         cursor {:skipped-unidentified-count 2 :skipped-unidentified-pass 4} [nil nil] []
-                         {:pass :incremental})
-                        [:skipped-unidentified-count :skipped-unidentified-pass])))
-    (is (= {:skipped-unidentified-count 1} (record {} [nil] {:pass :incremental})))
-    (is (= {} (record {} [] {:pass :backfill :restarting? false})))))
+           (unidentified-record earlier (unidentified "2" 1) {:pass :backfill :restarting? true})))
+    (is (= {:skipped-unidentified-count 3 :skipped-unidentified-pages {:first-page 1}}
+           (unidentified-record {:skipped-unidentified-count 3} (unidentified nil 1)
+                                {:pass :backfill :restarting? false})))
+    (is (= 3 (backfill/skipped-envelope-count {:skipped-unidentified-count 3
+                                               :skipped-unidentified-pages {:first-page 1}})))
+    (is (= 4 (backfill/skipped-envelope-count {:skipped-unidentified-count 3
+                                               :skipped-unidentified-pages {:first-page 2 "2" 2}})))))
+
+(deftest an-incremental-run-counts-its-window-and-keeps-the-highest-run-test
+  (let [backfill-pages {:skipped-unidentified-pages {"9" 1}}]
+    (is (= {:skipped-unidentified-count 3 :skipped-unidentified-pages {"9" 1}}
+           (unidentified-record backfill-pages (unidentified nil 2 "2" 1) {:pass :incremental})))
+    (is (= {:skipped-unidentified-count 3}
+           (unidentified-record {:skipped-unidentified-count 3} (unidentified nil 2 "2" 1) {:pass :incremental}))
+        "the next run re-reads the same window without counting it again")
+    (is (= {:skipped-unidentified-count 3}
+           (unidentified-record {:skipped-unidentified-count 3} (unidentified nil 1) {:pass :incremental})))
+    (is (= {} (unidentified-record {} [] {:pass :backfill :restarting? false})))))
 
 (deftest skipped-envelope-notes-count-each-mailbox-still-skipping-test
   (let [cursors {[:proton "All Mail"] {:skipped-envelope-ids ["3" "7"] :skipped-unidentified-count 1}
                  [:gmail "[Mail]/All Mail"] {:complete? true}
-                 [:other "All Mail"] {:skipped-unidentified-count 2}
+                 [:other "All Mail"] {:skipped-unidentified-pages {"4" 2}}
                  [:removed "All Mail"] {:skipped-envelope-ids ["1"]}}]
     (is (= [{:provider :proton :note "Undecodable envelopes skipped" :count 3}
             {:provider :other :note "Undecodable envelopes skipped" :count 2}]

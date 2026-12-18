@@ -2102,9 +2102,26 @@
         _ (dotimes [_ 2] (backfill-run! mailbox))
         _ (with-out-str (cli/main! {:command :fetch :config config-file}))
         cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])]
-    (is (= {:complete? true :skipped-unidentified-count 1}
-           (select-keys cursor [:complete? :skipped-unidentified-count :skipped-envelope-ids])))
+    (is (= {:complete? true :skipped-unidentified-pages {:first-page 1} :skipped-unidentified-count 1}
+           (select-keys cursor [:complete? :skipped-unidentified-count :skipped-unidentified-pages
+                                :skipped-envelope-ids])))
     (is (= {:complete? false :errors [] :notes [skipped-note]}
            (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))
     (is (= 1 (-> (with-out-str (cli/main! {:command :backfill-status :config config-file}))
                  read-string :cursors vals first :skipped-envelope-count)))))
+
+(deftest retried-chunks-count-an-id-less-skip-once-and-keep-it-test
+  (let [{:keys [workspace state-file backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-idless-retry-test"
+                            {"1" {:envelopes (envelopes "one") :errors [{:id nil}] :nextPage "2"}}
+                            200)
+        cursor #(get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])
+        notes #(get-in (store/read-state! state-file) [:coverage :notes])
+        failed-runs (vec (repeatedly 2 #(backfill-run! mailbox)))]
+    (is (= [0 0] (mapv #(get-in % [:cursor :processed-count]) failed-runs)))
+    (is (= {:first-page 1} (:skipped-unidentified-pages (cursor))))
+    (is (= [skipped-note] (notes)) "a failed attempt keeps its note")
+    (spit (str workspace "/archive-page-2.json") (json/write-str {:envelopes (envelopes "two")}))
+    (backfill-run! mailbox)
+    (is (= [true 2 {:first-page 1}] ((juxt :complete? :processed-count :skipped-unidentified-pages) (cursor))))
+    (is (= [skipped-note] (notes)))))

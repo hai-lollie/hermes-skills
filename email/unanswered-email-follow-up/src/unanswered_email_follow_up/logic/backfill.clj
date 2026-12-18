@@ -113,33 +113,48 @@
                               :incremental-pending-message-id :incremental-pending-sent-at
                               :next-page :page-complete?)))))))
 
+(defn- page-key
+  "The key of the page that listed a skipped envelope; the first page has no token."
+  [{:keys [page-token]}]
+  (or page-token :first-page))
+
+(defn- unidentified-pages
+  "How many envelopes without an ID each listed page skipped in one reading."
+  [skipped]
+  (frequencies (map page-key skipped)))
+
+(defn- unidentified-total
+  "The ID-less skips a cursor records: its earlier highest total or its current pass."
+  [{:keys [skipped-unidentified-count skipped-unidentified-pages]}]
+  (max (or skipped-unidentified-count 0) (reduce + 0 (vals skipped-unidentified-pages))))
+
 (defn record-skipped-envelopes
-  "Track a mailbox's skips: IDs until read, ID-less ones as the most any one pass saw."
-  [cursor earlier skipped-ids read-ids {:keys [pass restarting?]}]
+  "Track a mailbox's skips: IDs until read, ID-less ones once per page of each pass."
+  [cursor earlier skipped read-ids {:keys [pass restarting?]}]
   (let [present (fn [id] (some-> id str str/trim not-empty))
-        identified (keep present skipped-ids)
+        identified (keep (comp present :envelope-id) skipped)
         still-skipped (->> (into (set (:skipped-envelope-ids earlier)) identified)
                            (remove (set (keep present read-ids)))
                            sort
                            vec)
-        unidentified (- (count skipped-ids) (count identified))
+        reading-pages (unidentified-pages (remove (comp present :envelope-id) skipped))
         backfill? (= :backfill pass)
-        pass-count (if backfill?
-                     (+ (:skipped-unidentified-pass earlier 0) unidentified)
-                     unidentified)
-        highest (max (:skipped-unidentified-count earlier 0) pass-count)
-        kept-pass (cond (not backfill?) (:skipped-unidentified-pass earlier 0)
-                        restarting? 0
-                        :else pass-count)]
-    (cond-> (dissoc cursor :skipped-envelope-ids :skipped-unidentified-count :skipped-unidentified-pass)
+        pass-pages (cond->> (:skipped-unidentified-pages earlier)
+                     backfill? (merge-with max reading-pages))
+        floor (max (or (:skipped-unidentified-count earlier) 0)
+                   (if backfill? 0 (reduce + 0 (vals reading-pages))))
+        recorded {:skipped-unidentified-count floor :skipped-unidentified-pages pass-pages}
+        highest (if restarting? (unidentified-total recorded) floor)
+        kept-pages (when-not restarting? pass-pages)]
+    (cond-> (dissoc cursor :skipped-envelope-ids :skipped-unidentified-count :skipped-unidentified-pages)
       (seq still-skipped) (assoc :skipped-envelope-ids still-skipped)
       (pos? highest) (assoc :skipped-unidentified-count highest)
-      (pos? kept-pass) (assoc :skipped-unidentified-pass kept-pass))))
+      (seq kept-pages) (assoc :skipped-unidentified-pages kept-pages))))
 
 (defn skipped-envelope-count
   "How many envelopes a mailbox cursor still skips, with or without an ID."
   [cursor]
-  (+ (count (:skipped-envelope-ids cursor)) (:skipped-unidentified-count cursor 0)))
+  (+ (count (:skipped-envelope-ids cursor)) (unidentified-total cursor)))
 
 (defn skipped-envelope-notes
   "Coverage notes counting the envelopes each listed mailbox cursor still skips."

@@ -10,8 +10,16 @@ while [ -L "$source_path" ]; do
 done
 skill_dir="$(cd "$(dirname "$source_path")/.." && pwd -P)"
 export OBSIDIAN_KNOWLEDGE_CALLER_CWD="$PWD"
+clj_config_dir=""
 if [ -z "${HOME:-}" ] && [ -z "${CLJ_CONFIG:-}" ] && [ -z "${XDG_CONFIG_HOME:-}" ]; then
-  export CLJ_CONFIG="$skill_dir"
+  clj_config_dir="$(mktemp -d "${TMPDIR:-/tmp}/obsidian-knowledge-clojure.XXXXXX")"
+  printf '{}\n' > "$clj_config_dir/deps.edn"
+  export CLJ_CONFIG="$clj_config_dir"
+  trap 'rm -rf "$clj_config_dir"' EXIT
 fi
 cd "$skill_dir"
-exec clojure -M -m obsidian-knowledge.plugin.cli "$@"
+if [ -n "$clj_config_dir" ]; then
+  clojure -M -m obsidian-knowledge.plugin.cli "$@"
+else
+  exec clojure -M -m obsidian-knowledge.plugin.cli "$@"
+fi

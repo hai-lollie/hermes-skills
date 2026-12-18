@@ -142,7 +142,18 @@
             :until-message-id "<last@example.invalid>" :stop-at-unreadable? true}
            (mail/continuation-search (assoc search :max-envelopes 2)
                                      {:messages [{} {}] :resume {:page-token nil :page-complete? true}}))
-        "a skip always leaves room to read past the skipped message")))
+        "a skip always leaves room to read past the skipped message")
+    (is (= 3 (:max-pages (mail/continuation-search (assoc search :max-pages 4)
+                                                   {:messages [] :listed-pages [nil "2" "3" "4"]
+                                                    :resume {:page-token "2" :page-complete? true}})))
+        "the pages before the stop's page are spent; its own page is listed again")
+    (is (= 1 (:max-pages (mail/continuation-search (assoc search :max-pages 2)
+                                                   {:messages [] :listed-pages [nil "2"]
+                                                    :resume {:page-token "2" :page-complete? true}}))))
+    (is (= 2 (:max-pages (mail/continuation-search (assoc search :max-pages 2)
+                                                   {:messages [] :listed-pages [nil "2"]
+                                                    :resume {:page-token nil :page-complete? true}})))
+        "a stop on the first listed page keeps the whole page budget")))
 
 (deftest skipping-past-a-stuck-read-joins-both-readings-test
   (let [undecodable (fn [id page] {:provider :proton :phase :read :gap :envelope-unreadable
@@ -166,4 +177,10 @@
                                                                   :stop-identity [:envelope "h"]
                                                                   :errors [(assoc stuck-read :envelope-id "h")]))
                                            (assoc continuation :resume nil))))
-        "a run can skip more than one stuck read")))
+        "a run can skip more than one stuck read")
+    (let [id-less (fn [page] {:provider :proton :phase :read :gap :envelope-unreadable :envelope-id nil
+                              :page-token page})
+          joined (mail/skip-past (assoc first-reading :errors [(id-less "2") stuck-read])
+                                 (assoc continuation :errors [(id-less "2") (id-less "2") (undecodable "w" "2")]))]
+      (is (= [(id-less "2") (id-less "2") (undecodable "w" "2")] (:errors joined))
+          "only gaps the stopped reading already reported are dropped, each once"))))

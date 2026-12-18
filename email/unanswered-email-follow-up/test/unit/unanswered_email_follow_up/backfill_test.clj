@@ -132,6 +132,8 @@
     (is (false? (backfill/advanced? cursor (assoc cursor :stopped-message-id "<f@example.invalid>"))))
     (is (false? (backfill/advanced? cursor (assoc cursor :stuck-read {:identity [:envelope "f"] :runs 2})))
         "counting a stuck read is not progress")
+    (is (false? (backfill/advanced? cursor (assoc cursor :skipped-read-ids [[:envelope "f"]])))
+        "recording a skip whose continuation read nothing is not progress")
     (is (false? (backfill/advanced? (assoc cursor :stopped-envelope-id "f") cursor)))
     (is (true? (backfill/advanced? cursor (assoc cursor :processed-count 3 :stopped-envelope-id "f"))))
     (is (true? (backfill/advanced? cursor (assoc cursor :next-page "3"))))))
@@ -472,6 +474,10 @@
            (backfill/track-stuck-reads cursor earlier {:stop [:envelope "g"]})))
     (is (= {:processed-count 0 :skipped-read-ids [[:digest "d"] [:envelope "f"]]}
            (backfill/track-stuck-reads cursor earlier {:skipped [[:envelope "f"]]})))
+    (is (= {:processed-count 0 :stuck-read {:identity [:envelope "f"] :runs 1}
+            :skipped-read-ids [[:digest "d"] [:envelope "b"]]}
+           (backfill/track-stuck-reads cursor earlier {:skipped [[:envelope "b"]] :read-identities [[:envelope "c"]]}))
+        "skipping another message keeps the count of one the run never reached")
     (is (= {:processed-count 0 :skipped-read-ids [[:digest "d"]]}
            (backfill/track-stuck-reads cursor earlier {:read-identities [[:envelope "f"]]}))
         "reading the message resets its count")

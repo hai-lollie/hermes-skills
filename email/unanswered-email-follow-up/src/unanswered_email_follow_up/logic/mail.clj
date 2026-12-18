@@ -168,21 +168,31 @@
 
 (defn continuation-search
   "The search that reads on from where a stopped reading resumes, within what is left."
-  [search {:keys [messages resume]}]
-  (cond-> (merge (apply dissoc search position-keys)
-                 (into {} (filter (comp some? val)) (select-keys resume position-keys)))
-    (:max-envelopes search) (assoc :max-envelopes (max 1 (- (:max-envelopes search) (count messages) 1)))))
+  [search {:keys [messages resume listed-pages]}]
+  (let [spent-pages (max 0 (.indexOf ^java.util.List (vec listed-pages) (:page-token resume)))]
+    (cond-> (merge (apply dissoc search position-keys)
+                   (into {} (filter (comp some? val)) (select-keys resume position-keys)))
+      (:max-envelopes search) (assoc :max-envelopes (max 1 (- (:max-envelopes search) (count messages) 1)))
+      (:max-pages search) (assoc :max-pages (max 1 (- (:max-pages search) spent-pages))))))
+
+(defn- without-repeats
+  "Gaps not repeating an earlier one, each earlier gap matching at most once."
+  [earlier gaps]
+  (first (reduce (fn [[kept seen] gap]
+                   (if (pos? (get seen gap 0))
+                     [kept (update seen gap dec)]
+                     [(conj kept gap) seen]))
+                 [[] (frequencies earlier)]
+                 gaps)))
 
 (defn skip-past
   "Join a reading stopped at a stuck read with the continuation that read past it."
   [reading continuation]
-  (let [resumed-page (:page-token (:resume reading))
-        relisted? #(and (= :envelope-unreadable (:gap %)) (= resumed-page (:page-token %)))]
+  (let [unlistable (filter #(= :envelope-unreadable (:gap %)) (:errors reading))]
     (merge (select-keys continuation [:resume :anchor-reached? :history-exhausted? :stopped-at-unreadable?
-                                      :stop-identity :stop-message-id])
+                                      :stop-identity :stop-message-id :listed-pages])
            {:messages (into (vec (:messages reading)) (:messages continuation))
             :errors (into (filterv #(not= :message-unreadable (:gap %)) (:errors reading))
-                          (remove relisted?)
-                          (:errors continuation))
+                          (without-repeats unlistable (:errors continuation)))
             :read-identities (into (vec (:read-identities reading)) (:read-identities continuation))
             :skipped-reads (conj (vec (:skipped-reads reading)) (:stop-identity reading))})))

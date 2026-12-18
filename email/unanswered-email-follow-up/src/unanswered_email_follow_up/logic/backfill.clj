@@ -100,9 +100,10 @@
     :else cursor))
 
 (defn advanced?
-  "True when a cursor moved, ignoring the record of where runs stopped."
+  "True when a cursor moved, ignoring where runs stopped and which reads they skipped."
   [before after]
-  (not= (apply dissoc before stop-bookkeeping) (apply dissoc after stop-bookkeeping)))
+  (let [ignored (conj stop-bookkeeping :skipped-read-ids)]
+    (not= (apply dissoc before ignored) (apply dissoc after ignored))))
 
 (defn incremental-window-days
   "Days an incremental search spans: the overlap, widened back to the checkpoint's date."
@@ -232,7 +233,7 @@
         next-stuck (cond
                      stop {:identity stop
                            :runs (if (= stop (:identity stuck)) (inc (:runs stuck)) 1)}
-                     (seq skipped) nil
+                     (some #{(:identity stuck)} skipped) nil
                      (read? (:identity stuck)) nil
                      :else stuck)]
     (cond-> (dissoc cursor :stuck-read :skipped-read-ids)

@@ -22,6 +22,16 @@
   (zero? (:exit (deref (process/process {:out :string :err :string} "/usr/bin/kill" (str "-" signal) "--" (str "-" group-id))
                        1000 {:exit 1}))))
 
+(defn- group-probe!
+  "Whether the process group still has members: :present, :absent or :unanswered."
+  [group-id wait-ms]
+  (let [probe (process/process {:out :string :err :string} "/usr/bin/kill" "-0" "--" (str "-" group-id))
+        result (deref probe wait-ms nil)]
+    (cond
+      (nil? result) (do (process/destroy-tree probe) :unanswered)
+      (zero? (:exit result)) :present
+      :else :absent)))
+
 (defn- stop-group!
   "Ask the process group to stop, then kill whatever remains after a short grace period."
   [group-id]
@@ -29,9 +39,21 @@
     (let [grace-deadline (+ (System/nanoTime) (* stop-grace-ms 1000000))]
       (loop []
         (cond
-          (not (signal-group! "0" group-id)) nil
+          (= :absent (group-probe! group-id 1000)) nil
           (< (System/nanoTime) grace-deadline) (do (Thread/sleep 50) (recur))
           :else (signal-group! "KILL" group-id))))))
+
+(defn- group-finished?
+  "Wait until the group is confirmed empty within the deadline, else answer false."
+  [group-id deadline]
+  (let [remaining-ms #(long (/ (- deadline (System/nanoTime)) 1000000))]
+    (loop []
+      (let [budget (remaining-ms)]
+        (cond
+          (<= budget 0) false
+          (and (= :absent (group-probe! group-id (min 1000 budget))) (pos? (remaining-ms))) true
+          (pos? (remaining-ms)) (do (Thread/sleep (max 1 (min 50 (remaining-ms)))) (recur))
+          :else false)))))
 
 (defn- stop-command!
   "Stop the command's process group and release its output readers."
@@ -62,8 +84,15 @@
         timed-out! (fn []
                      (stop-command! child stdout stderr group-id)
                      (throw (ex-info "Mail command timed out" {:timeout-ms timeout-ms})))
+        group-empty? (fn []
+                       (try
+                         (group-finished? group-id deadline)
+                         (catch Exception failure
+                           (stop-command! child stdout stderr group-id)
+                           (throw failure))))
         completed (deref child (remaining-ms) ::timeout)]
-    (when (= ::timeout completed)
+    (when (or (= ::timeout completed)
+              (and group-id (not (group-empty?))))
       (timed-out!))
     (let [out (deref stdout (remaining-ms) ::timeout)
           err (deref stderr (remaining-ms) ::timeout)]

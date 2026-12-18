@@ -177,8 +177,9 @@
         [kept resume] (cond
                         (zero? failed) [[] (start-point limits)]
                         (empty? read-on-page) [read {:page-token failed-page :page-complete? true
-                                                     :after-envelope-id nil}]
-                        anchor [read {:page-token failed-page :page-complete? false :after-envelope-id anchor}]
+                                                     :after-envelope-id nil :after-message-id nil}]
+                        anchor [read {:page-token failed-page :page-complete? false
+                                      :after-envelope-id anchor :after-message-id nil}]
                         :else [[] (start-point limits)])]
     {:envelopes kept
      :gaps (filterv #(listed-gap? listed-pages %) gaps)

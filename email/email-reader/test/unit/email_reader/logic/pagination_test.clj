@@ -287,7 +287,7 @@
 (deftest stop-mid-page-resumes-after-the-last-read-envelope-test
   (is (= {:envelopes (envelopes "a" "b" "c")
           :gaps [{:gap :envelope-unreadable :envelope-id nil :page-token "2"}]
-          :resume {:page-token "2" :page-complete? false :after-envelope-id "c"}
+          :resume {:page-token "2" :page-complete? false :after-envelope-id "c" :after-message-id nil}
           :anchor-reached? false
           :history-exhausted? false}
          (stop-at limits three-pages 3))))
@@ -311,11 +311,18 @@
                     :gaps [{:gap :envelope-unreadable :envelope-id "z"}]}
                "3" {:error "provider timed out"}}]
     (is (= {:envelopes (envelopes "a") :gaps []
-            :resume {:page-token nil :page-complete? false :after-envelope-id "a"}
+            :resume {:page-token nil :page-complete? false :after-envelope-id "a" :after-message-id nil}
             :anchor-reached? false :history-exhausted? false}
            (stop-at limits pages 1)))
     (is (= [] (:gaps (stop-at (assoc limits :max-envelopes 2) three-pages 1)))
         "a cap that ended the walk later no longer applies")))
+
+(deftest stop-past-the-start-clears-the-rfc-start-anchor-test
+  (testing "a resume after a read overrides the caller's RFC anchor, so the failed read is retried"
+    (doseq [failed [2 3]
+            :let [resume (:resume (stop-at limits three-pages failed))]]
+      (is (contains? resume :after-message-id) (str "resume before index " failed))
+      (is (nil? (:after-message-id resume)) (str "resume before index " failed)))))
 
 (deftest stop-keeps-a-missing-resume-anchor-visible-test
   (is (match? {:envelopes (envelopes "a")

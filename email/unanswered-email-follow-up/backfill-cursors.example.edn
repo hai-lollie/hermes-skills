@@ -9,4 +9,5 @@
             :last-sent-at "2020-01-02T00:00:00Z"
             :updated-at "2026-12-15T23:00:00Z"
             :stuck-read {:identity [:envelope "201"] :runs 1}
-            :skipped-read-ids [[:message "<skipped-message@example.invalid>"]]}}}
+            :skipped-read-ids [[:message "<skipped-message@example.invalid>"]]
+            :skipped-read-at {[:message "<skipped-message@example.invalid>"] "2026-12-14T08:00:00Z"}}}}

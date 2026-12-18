@@ -95,6 +95,22 @@
       (finally
         (java.nio.file.Files/deleteIfExists config-file)))))
 
+(deftest skipped-reads-expire-after-thirty-days-unless-nil-test
+  (let [config-file (java.nio.file.Files/createTempFile
+                     "follow-up-config-expiry-" ".edn" (make-array java.nio.file.attribute.FileAttribute 0))]
+    (try
+      (is (= 30 (:skipped-read-expiry-days (read-string (slurp "config.edn")))))
+      (doseq [invalid [0 -1 1.5 "30"]]
+        (spit (str config-file) (pr-str {:skipped-read-expiry-days invalid}))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"skipped-read-expiry-days must be a positive integer"
+                              (config/load-config! (str config-file)))
+            (pr-str invalid)))
+      (doseq [valid [nil 1 30]]
+        (spit (str config-file) (pr-str {:skipped-read-expiry-days valid}))
+        (is (= valid (:skipped-read-expiry-days (config/load-config! (str config-file))))))
+      (finally
+        (java.nio.file.Files/deleteIfExists config-file)))))
+
 (deftest readme-separates-mcp-staging-from-resumable-backfill-test
   (let [readme (slurp "README.md")
         mcp-section (second (re-find #"(?ms)^## Staged MCP workflow\n(.*?)(?=^## )" readme))

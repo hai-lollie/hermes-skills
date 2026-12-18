@@ -102,7 +102,7 @@
 (defn advanced?
   "True when a cursor moved, ignoring where runs stopped and which reads they skipped."
   [before after]
-  (let [ignored (conj stop-bookkeeping :skipped-read-ids :deferred-skips)]
+  (let [ignored (conj stop-bookkeeping :skipped-read-ids :deferred-skips :skipped-read-at)]
     (not= (apply dissoc before ignored) (apply dissoc after ignored))))
 
 (defn incremental-window-days
@@ -223,7 +223,7 @@
 
 (defn track-stuck-reads
   "Count a counted stop's runs in a row and keep skipped and deferred reads until read."
-  [cursor earlier {:keys [stop skipped read-identities deferred]}]
+  [cursor earlier {:keys [stop skipped read-identities deferred at]}]
   (let [stuck (:stuck-read earlier)
         read? (set read-identities)
         kept (->> (into (set (:skipped-read-ids earlier)) skipped)
@@ -239,11 +239,51 @@
                            :runs (if (= stop (:identity stuck)) (inc (:runs stuck)) 1)}
                      (some #{(:identity stuck)} skipped) nil
                      (read? (:identity stuck)) nil
-                     :else stuck)]
-    (cond-> (dissoc cursor :stuck-read :skipped-read-ids :deferred-skips)
+                     :else stuck)
+        times (into {}
+                    (keep (fn [identity]
+                            (when-let [at (get-in earlier [:skipped-read-at identity] at)]
+                              [identity at])))
+                    kept)]
+    (cond-> (dissoc cursor :stuck-read :skipped-read-ids :deferred-skips :skipped-read-at)
       next-stuck (assoc :stuck-read next-stuck)
       (seq kept) (assoc :skipped-read-ids kept)
+      (seq times) (assoc :skipped-read-at times)
       (seq next-deferred) (assoc :deferred-skips next-deferred))))
+
+(defn- parsed-instant
+  "The instant an ISO timestamp names, or nil when it is missing or unreadable."
+  [text]
+  (try (Instant/parse text) (catch Exception _ nil)))
+
+(defn- older-than-days?
+  "True when more than the given days passed between two instants, without overflowing."
+  [^Instant at ^Instant now days]
+  (let [elapsed (Duration/between at now)]
+    (and (<= days (inc (.toDays elapsed)))
+         (pos? (.compareTo elapsed (Duration/ofDays days))))))
+
+(defn expire-skipped-reads
+  "Drop skip records older than the expiry, timing untimed ones now; count those dropped."
+  [cursor now expiry-days]
+  (let [skipped (:skipped-read-ids cursor)
+        times (into {}
+                    (map (fn [identity]
+                           (let [at (get-in cursor [:skipped-read-at identity])]
+                             [identity (if (parsed-instant at) at now)])))
+                    skipped)
+        expired? (fn [identity]
+                   (boolean (and expiry-days
+                                 (older-than-days? (parsed-instant (times identity)) (Instant/parse now)
+                                                   expiry-days))))
+        expired (set (filter expired? skipped))
+        kept (filterv (complement expired) skipped)
+        deferred (filterv (complement expired) (:deferred-skips cursor))]
+    {:expired (count expired)
+     :cursor (cond-> (dissoc cursor :skipped-read-ids :skipped-read-at :deferred-skips)
+               (expired (:identity (:stuck-read cursor))) (dissoc :stuck-read)
+               (seq kept) (assoc :skipped-read-ids kept :skipped-read-at (select-keys times kept))
+               (seq deferred) (assoc :deferred-skips deferred))}))
 
 (defn skipped-read-count
   "How many messages a mailbox cursor skipped after their reads stayed stuck."

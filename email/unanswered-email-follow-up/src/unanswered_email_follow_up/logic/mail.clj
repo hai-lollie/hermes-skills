@@ -134,6 +134,25 @@
   (gap-as-note errors :stop-anchor-missing
                "Incremental checkpoint no longer found; the pass completed on the history read"))
 
+(def ^:private expired-skips-note
+  "The note counting skip records that expired in a run; it never keeps coverage partial."
+  "Skipped reads expired")
+
+(defn expired-skip-notes
+  "One note per listed mailbox counting the skip records that expired in this run."
+  [expired cursor-keys]
+  (into []
+        (keep (fn [[provider :as cursor-key]]
+                (let [count-expired (get expired cursor-key 0)]
+                  (when (pos? count-expired)
+                    {:provider provider :note expired-skips-note :count count-expired}))))
+        cursor-keys))
+
+(defn blocking-notes
+  "Notes that keep coverage incomplete: every note but an expiry count."
+  [notes]
+  (filterv #(not= expired-skips-note (:note %)) notes))
+
 (defn- present-id
   "The trimmed text of an identifier, or nil when it is absent or blank."
   [value]

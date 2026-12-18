@@ -2826,3 +2826,119 @@
     (is (= [] errors) "a deferred skip is not an unnamed page-top retry, so nothing restarts")
     (let [{:keys [cursor]} (backfill-chunk! mailbox)]
       (is (= [true 3 nil] ((juxt :complete? :processed-count :deferred-skips) cursor))))))
+
+(defn- backfill-at!
+  "Run one backfill chunk at an instant; answer the archive cursor, coverage and advance."
+  [{:keys [config-file state-file backfill-file]} at]
+  (let [printed (read-string (with-out-str (cli/main! {:command :backfill :config config-file :at at})))
+        coverage (:coverage (store/read-state! state-file))]
+    {:cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])
+     :errors (mapv :error (:errors coverage))
+     :notes (set (map (juxt :note :count) (:notes coverage)))
+     :complete? (:complete? coverage)
+     :advanced? (:advanced? (first (:providers printed)))}))
+
+(def ^:private expiry-note
+  "The coverage note of a run in which one skip record expired."
+  ["Skipped reads expired" 1])
+
+(deftest an-expired-skip-is-read-afresh-and-needs-three-runs-again-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-expired-skip-test" {"1" {:envelopes (envelopes "a" "f")}} 200)
+        _ (unreadable! workspace :archive "f")
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor)
+                                       :skipped-read-ids [[:envelope "f"] [:envelope "kept"]]
+                                       :skipped-read-at {[:envelope "f"] "2026-11-01T00:00:00Z"
+                                                         [:envelope "kept"] "2026-12-10T00:00:00Z"}))
+        at "2026-12-15T08:00:00Z"
+        {:keys [cursor notes]} (backfill-at! mailbox at)]
+    (is (= {:processed-count 1 :stuck-read {:identity [:envelope "f"] :runs 1}
+            :skipped-read-ids [[:envelope "kept"]] :skipped-read-at {[:envelope "kept"] "2026-12-10T00:00:00Z"}}
+           (select-keys cursor [:processed-count :stuck-read :skipped-read-ids :skipped-read-at]))
+        "f expired, so its failed read counts from one instead of being skipped at once")
+    (is (= #{["Unreadable messages skipped" 1] expiry-note ["Read failed; the next run resumes at it" 1]} notes))
+    (is (= 2 (stuck-runs (:cursor (backfill-at! mailbox at)))) "the 3-run rule counts f again")
+    (let [{:keys [cursor notes]} (backfill-at! mailbox "2026-12-16T08:00:00Z")]
+      (is (= {:complete? true :processed-count 1
+              :skipped-read-ids [[:envelope "f"] [:envelope "kept"]]
+              :skipped-read-at {[:envelope "f"] "2026-12-16T08:00:00Z" [:envelope "kept"] "2026-12-10T00:00:00Z"}}
+             (select-keys cursor [:complete? :processed-count :skipped-read-ids :skipped-read-at :stuck-read]))
+          "the third stuck run skips f again, timed by that run")
+      (is (= #{["Unreadable messages skipped" 2]} notes)))))
+
+(deftest an-expiry-alone-is-not-progress-and-no-longer-keeps-history-partial-test
+  (let [mailbox (empty-end-mailbox! "follow-up-expiry-complete-test" {"1" {:envelopes (envelopes "a")}} 200)
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :phase :incremental :complete? true
+                                       :processed-count 1 :skipped-read-ids [[:envelope "x"]]
+                                       :skipped-read-at {[:envelope "x"] "2026-11-01T00:00:00Z"}))
+        {:keys [cursor notes complete? advanced?]} (backfill-at! mailbox "2026-12-15T08:00:00Z")]
+    (is (= [false #{expiry-note} true] [advanced? notes complete?]))
+    (is (= {:processed-count 1} (select-keys cursor [:processed-count :skipped-read-ids :skipped-read-at])))))
+
+(deftest a-skip-record-without-a-time-is-timed-on-first-load-test
+  (let [mailbox (empty-end-mailbox! "follow-up-legacy-skip-test" {"1" {:envelopes (envelopes "a")}} 200)
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :phase :incremental :complete? true
+                                       :processed-count 1 :skipped-read-ids [[:envelope "x"]]))
+        first-load (backfill-at! mailbox "2026-12-15T08:00:00Z")]
+    (is (= [{[:envelope "x"] "2026-12-15T08:00:00Z"} #{["Unreadable messages skipped" 1]} false]
+           [(:skipped-read-at (:cursor first-load)) (:notes first-load) (:complete? first-load)])
+        "an untimed record is never dropped at once")
+    (is (= [[:envelope "x"]] (:skipped-read-ids (:cursor (backfill-at! mailbox "2027-01-14T08:00:00Z"))))
+        "thirty days to the second is not yet older than the expiry")
+    (is (= [#{expiry-note} true nil]
+           ((juxt :notes :complete? (comp :skipped-read-ids :cursor)) (backfill-at! mailbox "2027-01-14T08:00:01Z"))))))
+
+(deftest incremental-fetches-expire-skip-records-and-deferred-skips-test
+  (let [{:keys [state-file] :as mailbox}
+        (incremental-mailbox! "follow-up-incremental-expiry-test"
+                              {"1" {:envelopes (envelopes "newest" "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"
+                               :skipped-read-ids [[:envelope "x"] [:envelope "y"]]
+                               :skipped-read-at {[:envelope "x"] "2026-11-01T00:00:00Z"
+                                                 [:envelope "y"] "2026-12-10T00:00:00Z"}
+                               :deferred-skips [[:envelope "x"]]})
+        {:keys [cursor notes]} (fetch-at! mailbox "2026-12-15T08:00:00Z")]
+    (is (= {:skipped-read-ids [[:envelope "y"]] :skipped-read-at {[:envelope "y"] "2026-12-10T00:00:00Z"}}
+           (select-keys cursor [:skipped-read-ids :skipped-read-at :deferred-skips])))
+    (is (= #{"Skipped reads expired" "Unreadable messages skipped"} (set notes)))
+    (is (false? (get-in (store/read-state! state-file) [:coverage :complete?])))
+    (let [{:keys [cursor notes]} (fetch-at! mailbox "2027-01-15T08:00:00Z")]
+      (is (nil? (:skipped-read-ids cursor)))
+      (is (= ["Skipped reads expired"] notes))
+      (is (true? (get-in (store/read-state! state-file) [:coverage :complete?]))
+          "once every record expired the coverage is complete again"))))
+
+(deftest a-nil-expiry-keeps-skip-records-forever-test
+  (let [{:keys [config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-no-expiry-test" {"1" {:envelopes (envelopes "a")}} 200)]
+    (set-config! config-file :skipped-read-expiry-days nil)
+    (seed-cursor! mailbox (assoc (backfill/initial-cursor) :phase :incremental :complete? true
+                                 :processed-count 1 :skipped-read-ids [[:envelope "x"]]
+                                 :skipped-read-at {[:envelope "x"] "2020-01-01T00:00:00Z"}))
+    (is (= [#{["Unreadable messages skipped" 1]} [[:envelope "x"]]]
+           ((juxt :notes (comp :skipped-read-ids :cursor)) (backfill-at! mailbox "2026-12-15T08:00:00Z"))))))
+
+(deftest a-huge-expiry-keeps-skip-records-and-the-run-succeeds-test
+  (let [{:keys [config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-huge-expiry-test" {"1" {:envelopes (envelopes "a")}} 200)]
+    (set-config! config-file :skipped-read-expiry-days Long/MAX_VALUE)
+    (seed-cursor! mailbox (assoc (backfill/initial-cursor) :phase :incremental :complete? true
+                                 :processed-count 1 :skipped-read-ids [[:envelope "x"]]
+                                 :skipped-read-at {[:envelope "x"] "2000-01-01T00:00:00Z"}))
+    (is (= [#{["Unreadable messages skipped" 1]} [[:envelope "x"]]]
+           ((juxt :notes (comp :skipped-read-ids :cursor)) (backfill-at! mailbox "2026-12-15T08:00:00Z"))))))
+
+(deftest an-expired-id-less-skip-that-was-also-stuck-counts-afresh-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-expired-stuck-twin-test"
+                            {"1" {:envelopes (into (rfc-only-envelopes "a") [id-less-envelope id-less-envelope])}}
+                            200)
+        twin (mail/read-identity id-less-envelope)
+        _ (unreadable! workspace :archive "")
+        _ (seed-cursor! mailbox (assoc (backfill/initial-cursor) :skipped-read-ids [twin]
+                                       :skipped-read-at {twin "2026-12-01T00:00:00Z"}))
+        twins-run (:cursor (backfill-at! mailbox "2026-12-02T00:00:00Z"))]
+    (is (= [{:identity twin :runs 1} [twin]] ((juxt :stuck-read :skipped-read-ids) twins-run))
+        "the first twin is skipped at once and the second stops, so the message is both stuck and skipped")
+    (is (= {:identity twin :runs 1} (:stuck-read (:cursor (backfill-at! mailbox "2027-01-15T00:00:00Z"))))
+        "once the skip expires, the old count is forgotten and the stop counts from one")))

@@ -136,6 +136,10 @@
         "recording a skip whose continuation read nothing is not progress")
     (is (false? (backfill/advanced? cursor (assoc cursor :deferred-skips [[:envelope "f"]])))
         "deferring a skip to the next run is not progress")
+    (is (false? (backfill/advanced? (assoc cursor :skipped-read-ids [[:envelope "f"]]
+                                           :skipped-read-at {[:envelope "f"] "2026-11-01T00:00:00Z"})
+                                    cursor))
+        "an expired skip record is not progress")
     (is (false? (backfill/advanced? (assoc cursor :stopped-envelope-id "f") cursor)))
     (is (true? (backfill/advanced? cursor (assoc cursor :processed-count 3 :stopped-envelope-id "f"))))
     (is (true? (backfill/advanced? cursor (assoc cursor :next-page "3"))))))
@@ -508,6 +512,77 @@
     (is (nil? (:deferred-skips (backfill/track-stuck-reads (assoc cursor :deferred-skips [[:envelope "q"]])
                                                            {} {})))
         "the record comes from the earlier cursor")))
+
+(deftest skips-remember-when-they-were-first-made-test
+  (let [earlier {:skipped-read-ids [[:envelope "a"] [:envelope "b"]]
+                 :skipped-read-at {[:envelope "a"] "2026-12-01T00:00:00Z" [:envelope "b"] "2026-12-02T00:00:00Z"}}]
+    (is (= {:skipped-read-ids [[:envelope "a"] [:envelope "c"]]
+            :skipped-read-at {[:envelope "a"] "2026-12-01T00:00:00Z" [:envelope "c"] "2026-12-20T00:00:00Z"}}
+           (backfill/track-stuck-reads {} earlier {:skipped [[:envelope "a"] [:envelope "c"]]
+                                                   :read-identities [[:envelope "b"]]
+                                                   :at "2026-12-20T00:00:00Z"}))
+        "a re-skip keeps its first time; a read drops its record and time")
+    (is (= {} (backfill/track-stuck-reads {} (assoc earlier :skipped-read-ids []) {:at "2026-12-20T00:00:00Z"}))
+        "times are kept only for recorded skips")))
+
+(deftest skipped-reads-expire-after-the-configured-days-test
+  (let [now "2026-12-31T00:00:00Z"
+        cursor {:processed-count 4
+                :skipped-read-ids [[:digest "legacy"] [:envelope "edge"] [:envelope "new"] [:envelope "old"]]
+                :skipped-read-at {[:envelope "old"] "2026-11-30T23:59:59Z"
+                                  [:envelope "edge"] "2026-12-01T00:00:00Z"
+                                  [:envelope "new"] "2026-12-30T00:00:00Z"}
+                :deferred-skips [[:envelope "old"] [:envelope "new"]]}]
+    (is (= {:expired 1
+            :cursor {:processed-count 4
+                     :skipped-read-ids [[:digest "legacy"] [:envelope "edge"] [:envelope "new"]]
+                     :skipped-read-at {[:digest "legacy"] now
+                                       [:envelope "edge"] "2026-12-01T00:00:00Z"
+                                       [:envelope "new"] "2026-12-30T00:00:00Z"}
+                     :deferred-skips [[:envelope "new"]]}}
+           (backfill/expire-skipped-reads cursor now 30))
+        "older than 30 days expires; exactly 30 days stays; a record without a time is timed now")
+    (is (= {:expired 0
+            :cursor (assoc cursor :skipped-read-at (assoc (:skipped-read-at cursor) [:digest "legacy"] now))}
+           (backfill/expire-skipped-reads cursor now nil))
+        "nil never expires but still times untimed records")
+    (is (= {:expired 0 :cursor {:skipped-read-ids [[:envelope "x"]] :skipped-read-at {[:envelope "x"] now}}}
+           (backfill/expire-skipped-reads {:skipped-read-ids [[:envelope "x"]]
+                                           :skipped-read-at {[:envelope "x"] "not a time"}}
+                                          now 30))
+        "an unreadable time is replaced, never treated as expired")
+    (is (= {:expired 2 :cursor {:processed-count 1}}
+           (backfill/expire-skipped-reads {:processed-count 1
+                                           :skipped-read-ids [[:envelope "x"] [:envelope "y"]]
+                                           :skipped-read-at {[:envelope "x"] "2026-01-01T00:00:00Z"
+                                                             [:envelope "y"] "2026-01-02T00:00:00Z"}
+                                           :deferred-skips [[:envelope "y"]]}
+                                          now 30)))
+    (is (= {:expired 0 :cursor {:processed-count 1}} (backfill/expire-skipped-reads {:processed-count 1} now 30)))))
+
+(deftest a-huge-expiry-never-overflows-and-expires-nothing-test
+  (let [cursor {:skipped-read-ids [[:envelope "x"]] :skipped-read-at {[:envelope "x"] "2000-01-01T00:00:00Z"}}]
+    (is (= {:expired 0 :cursor cursor} (backfill/expire-skipped-reads cursor "2026-12-31T00:00:00Z" Long/MAX_VALUE)))
+    (is (= 1 (:expired (backfill/expire-skipped-reads cursor "2026-12-31T00:00:00Z" 1))))
+    (is (= 0 (:expired (backfill/expire-skipped-reads {:skipped-read-ids [[:envelope "x"]]
+                                                       :skipped-read-at {[:envelope "x"] "2027-01-31T00:00:00Z"}}
+                                                      "2026-12-31T00:00:00Z" 1)))
+        "a skip time after the run's clock is never expired")))
+
+(deftest expiring-a-skip-forgets-its-stuck-count-test
+  (let [old "2026-11-01T00:00:00Z"
+        cursor {:skipped-read-ids [[:digest "d"]] :skipped-read-at {[:digest "d"] old}
+                :stuck-read {:identity [:digest "d"] :runs 2}}]
+    (is (= {:expired 1 :cursor {}} (backfill/expire-skipped-reads cursor "2026-12-31T00:00:00Z" 30))
+        "the expired message starts its three-run count afresh")
+    (is (= {:identity [:envelope "other"] :runs 2}
+           (:stuck-read (:cursor (backfill/expire-skipped-reads (assoc cursor :stuck-read {:identity [:envelope "other"]
+                                                                                           :runs 2})
+                                                                "2026-12-31T00:00:00Z" 30))))
+        "a count for another message stays")
+    (is (= {:identity [:digest "d"] :runs 2}
+           (:stuck-read (:cursor (backfill/expire-skipped-reads cursor "2026-11-02T00:00:00Z" 30))))
+        "a skip that has not expired keeps its count")))
 
 (deftest skipped-reads-are-counted-beside-undecodable-envelopes-test
   (let [cursors {[:proton "All Mail"] {:skipped-envelope-ids ["3"] :skipped-read-ids [[:envelope "f"] [:digest "d"]]}

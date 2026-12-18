@@ -27,7 +27,8 @@
   (merge (select-keys settings [:messages-dir :state-file :unanswered-after-days :own-addresses
                                 :backfill-file :backfill-chunk-size :incremental-overlap-days])
          {:report-max-age-days (get settings :report-max-age-days 365)
-          :stuck-read-skip-after-runs (get settings :stuck-read-skip-after-runs 3)}
+          :stuck-read-skip-after-runs (get settings :stuck-read-skip-after-runs 3)
+          :skipped-read-expiry-days (get settings :skipped-read-expiry-days 30)}
          {:mail (merge default-mail-limits (:mail settings))
           :config (or (:config options) "config.edn")}
          (select-keys options [:messages-dir :at :report-id :provider-id :collection-id :errors :staged-file])))
@@ -86,6 +87,18 @@
   (backfill/adopt-legacy-fingerprint (store/read-state! backfill-file)
                                      (provider-fingerprint provider-config)
                                      (legacy-provider-fingerprint provider-config)))
+
+(defn- expire-skips
+  "Expire the skip records of the listed mailboxes; answer the cursors and expired counts."
+  [cursor-state cursor-keys now expiry-days]
+  (reduce (fn [[state expired] cursor-key]
+            (if-let [cursor (get-in state [:cursors cursor-key])]
+              (let [{next-cursor :cursor dropped :expired}
+                    (backfill/expire-skipped-reads cursor now expiry-days)]
+                [(assoc-in state [:cursors cursor-key] next-cursor) (assoc expired cursor-key dropped)])
+              [state expired]))
+          [cursor-state {}]
+          cursor-keys))
 
 (defn- coverage-of-configuration?
   "True for coverage of this configuration, or legacy coverage of its adopted collection."
@@ -249,12 +262,13 @@
             reading))))))
 
 (defn- track-stuck-reads
-  "Count where a reading stuck, unless its retry moved, and keep the reads it skipped."
-  [next-cursor cursor reading moved?]
+  "Count where a reading stuck, unless its retry moved, and time the reads it skipped."
+  [next-cursor cursor reading moved? at]
   (backfill/track-stuck-reads next-cursor cursor {:stop (when-not moved? (mail-content/counted-stop reading))
                                                   :skipped (:skipped-reads reading)
                                                   :read-identities (:read-identities reading)
-                                                  :deferred (:deferred-reads reading)}))
+                                                  :deferred (:deferred-reads reading)
+                                                  :at at}))
 
 (defn- anonymous-stop?
   "True when a reading stopped atop a later page at a message it cannot name nor defer."
@@ -292,7 +306,7 @@
         (remember-stop reading (boolean restart?))
         (backfill/record-skipped-envelopes cursor (:skipped reading) (map :envelope-id messages)
                                            {:pass :incremental})
-        (track-stuck-reads cursor reading (true? retry-moved?)))))
+        (track-stuck-reads cursor reading (true? retry-moved?) fetched-at))))
 
 (defn- fetch-mail!
   "Stage a fresh collection with durable coverage and generation identity."
@@ -302,10 +316,16 @@
     (fn []
       (validate-own-addresses! options)
       (let [provider-config (mail-configuration! options)
-            cursor-state (when (:backfill-file options)
+            stored-state (when (:backfill-file options)
                            (cursor-state! (:backfill-file options) provider-config))
-            persistent? (persistent-backfill-collection? cursor-state provider-config
-                                                         (:collection-id cursor-state))
+            persistent? (persistent-backfill-collection? stored-state provider-config
+                                                         (:collection-id stored-state))
+            fetched-at (current-instant! options)
+            cursor-keys (mapv (juxt :id :mailbox) (:providers provider-config))
+            [cursor-state expired] (if persistent?
+                                     (expire-skips stored-state cursor-keys fetched-at
+                                                   (:skipped-read-expiry-days options))
+                                     [stored-state {}])
             collection-id (if persistent? (:collection-id cursor-state) (str (UUID/randomUUID)))
             days (if persistent?
                    (or (:incremental-overlap-days options) (:lookback-days provider-config))
@@ -313,7 +333,6 @@
             search (merge (select-keys (:mail options) [:max-envelopes :max-pages])
                           {:query-terms (search-terms days (:query-terms provider-config))
                            :sort :newest-first})
-            fetched-at (current-instant! options)
             readings (into []
                            (comp (remove #(= :mcp (get-in % [:descriptor :type])))
                                  (map (fn [{:keys [descriptor] :as mailbox}]
@@ -381,8 +400,8 @@
                                                             cursor)]))
                                                   cursors)))))
             notes (into (if persistent?
-                          (backfill/skipped-envelope-notes (:cursors next-cursor-state)
-                                                           (mapv (juxt :id :mailbox) (:providers provider-config)))
+                          (into (backfill/skipped-envelope-notes (:cursors next-cursor-state) cursor-keys)
+                                (mail-content/expired-skip-notes expired cursor-keys))
                           (vec (mapcat :notes readings)))
                         (mapcat :stop-notes)
                         readings)
@@ -412,7 +431,8 @@
           (store/reclaim-collections! (:messages-dir options) collection-id false))
         (store/save-state! (:state-file options)
                            (assoc (store/read-state! (:state-file options))
-                                  :coverage {:complete? (and (empty? coverage-errors) (empty? notes))
+                                  :coverage {:complete? (and (empty? coverage-errors)
+                                                             (empty? (mail-content/blocking-notes notes)))
                                              :errors coverage-errors
                                              :notes notes
                                              :pending-providers mcp-providers
@@ -550,7 +570,7 @@
                                                                (map :envelope-id (:messages collected))
                                                                {:pass :backfill
                                                                 :restarting? restarting?})
-                            (track-stuck-reads cursor collected moved?))]
+                            (track-stuck-reads cursor collected moved? (current-instant! options)))]
         (merge {:cursor-key cursor-key
                 :cursor next-cursor
                 :messages-staged staged
@@ -571,12 +591,17 @@
           (validate-own-addresses! options)
           (let [provider-config (mail-configuration! options)
                 fingerprint (provider-fingerprint provider-config)
-                cursor-state (let [stored-state (cursor-state! (:backfill-file options) provider-config)]
-                               (if (= fingerprint (:fingerprint stored-state))
-                                 stored-state
-                                 {:version 1 :fingerprint fingerprint
-                                  :collection-id (str "backfill-" fingerprint)
-                                  :cursors {}}))
+                cursor-keys (mapv (juxt :id :mailbox) (:providers provider-config))
+                [cursor-state expired]
+                (expire-skips (let [stored-state (cursor-state! (:backfill-file options) provider-config)]
+                                (if (= fingerprint (:fingerprint stored-state))
+                                  stored-state
+                                  {:version 1 :fingerprint fingerprint
+                                   :collection-id (str "backfill-" fingerprint)
+                                   :cursors {}}))
+                              cursor-keys
+                              (current-instant! options)
+                              (:skipped-read-expiry-days options))
                 collection-id (or (:collection-id cursor-state) (str "backfill-" fingerprint))
                 worker-options (assoc options :cursor-state cursor-state)]
             (when-not (every? :pageable? (:providers provider-config))
@@ -590,12 +615,12 @@
                                            :collection-id collection-id
                                            :cursors (merge (:cursors cursor-state) cursors))
                   unexpected-errors (vec (mapcat :errors results))
-                  notes (into (backfill/skipped-envelope-notes (:cursors next-cursor-state)
-                                                               (mapv (juxt :id :mailbox) (:providers provider-config)))
-                              (mapcat :notes)
-                              results)
+                  notes (-> (backfill/skipped-envelope-notes (:cursors next-cursor-state) cursor-keys)
+                            (into (mail-content/expired-skip-notes expired cursor-keys))
+                            (into (mapcat :notes) results))
                   backfill-done? (backfill-complete? next-cursor-state provider-config)
-                  complete? (and backfill-done? (empty? unexpected-errors) (empty? notes))
+                  complete? (and backfill-done? (empty? unexpected-errors)
+                                 (empty? (mail-content/blocking-notes notes)))
                   progress (mapv (fn [{:keys [id mailbox]}]
                                    (let [cursor (get-in next-cursor-state [:cursors [id mailbox]])]
                                      {:provider id

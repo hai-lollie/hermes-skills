@@ -101,14 +101,17 @@
     (is (true? (backfill/retry-missed? page-top {:attempted-message-ids [] :reached-end? true})))))
 
 (deftest a-page-top-stop-without-any-id-cannot-be-retried-in-place-test
-  (is (true? (backfill/anonymous-page-top-stop? {:stopped? true} {:page-complete? true})))
-  (is (false? (backfill/anonymous-page-top-stop? {:stopped? true :stop-id "f"} {:page-complete? true})))
-  (is (false? (backfill/anonymous-page-top-stop? {:stopped? true :stop-message-id "<f@example.invalid>"}
-                                                 {:page-complete? true})))
-  (is (false? (backfill/anonymous-page-top-stop? {:stopped? true} {:page-complete? false
-                                                                   :after-envelope-id "p"}))
-      "a mid-page stop is anchored on the envelope read before it")
-  (is (false? (backfill/anonymous-page-top-stop? {:stopped? false} {:page-complete? true}))))
+  (let [page-two {:page-token "2" :page-complete? true}]
+    (is (true? (backfill/anonymous-page-top-stop? {:stopped? true} page-two)))
+    (is (false? (backfill/anonymous-page-top-stop? {:stopped? true :stop-id "f"} page-two)))
+    (is (false? (backfill/anonymous-page-top-stop? {:stopped? true :stop-message-id "<f@example.invalid>"}
+                                                   page-two)))
+    (is (false? (backfill/anonymous-page-top-stop? {:stopped? true} {:page-token "2" :page-complete? false
+                                                                     :after-envelope-id "p"}))
+        "a mid-page stop is anchored on the envelope read before it")
+    (is (false? (backfill/anonymous-page-top-stop? {:stopped? true} {:page-token nil :page-complete? true}))
+        "nothing can move ahead of the first page's top")
+    (is (false? (backfill/anonymous-page-top-stop? {:stopped? false} page-two)))))
 
 (deftest a-stop-is-remembered-until-a-run-attempts-past-it-test
   (let [cursor {:processed-count 2}]

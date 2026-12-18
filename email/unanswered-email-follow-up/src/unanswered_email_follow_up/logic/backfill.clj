@@ -75,9 +75,10 @@
                   (not (some #{marker} attempted))))))
 
 (defn anonymous-page-top-stop?
-  "True when a read stopped at the top of a page at a message with neither ID to retry."
+  "True when a read stopped atop a later page at a message with neither ID to retry."
   [{:keys [stopped? stop-id stop-message-id]} resume]
-  (boolean (and stopped? (nil? stop-id) (nil? stop-message-id) (true? (:page-complete? resume)))))
+  (boolean (and stopped? (nil? stop-id) (nil? stop-message-id)
+                (some? (:page-token resume)) (true? (:page-complete? resume)))))
 
 (def ^:private stop-markers
   "Cursor keys naming the message a run stopped at, by provider ID or RFC Message-ID."

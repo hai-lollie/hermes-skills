@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.plugin.mail-reader
-  (:require [email-reader.plugin.config :as reader-config]
+  (:require [clojure.string :as str]
+            [email-reader.plugin.config :as reader-config]
             [email-reader.plugin.mailbox :as mailbox]
             [email-reader.plugin.provider :as provider]
             [unanswered-email-follow-up.logic.mail :as mail]))
@@ -20,17 +21,43 @@
                :provider provider}))
           providers)))
 
+(defn- envelope-message-id
+  "The RFC Message-ID a provider envelope names, if any."
+  [envelope]
+  (some #(when (and (string? %) (not (str/blank? %))) %)
+        [(:messageId envelope) (:message-id envelope)]))
+
+(defn- failure-recording!
+  "A provider that remembers the RFC Message-ID of each envelope whose read fails."
+  [mail failures]
+  (reify provider/MailProvider
+    (envelope-page [_ query-terms page-token sort]
+      (provider/envelope-page mail query-terms page-token sort))
+    (read-message [_ envelope]
+      (try
+        (provider/read-message mail envelope)
+        (catch Exception failure
+          (swap! failures conj (envelope-message-id envelope))
+          (throw failure))))
+    (attachment-bytes [_ envelope attachment-id]
+      (provider/attachment-bytes mail envelope attachment-id))
+    (page-support? [_]
+      (provider/page-support? mail))))
+
 (defn mailbox-mail!
   "Read one mailbox through email-reader as follow-up messages and coverage errors."
   [{:keys [descriptor provider]} search own-addresses]
   (try
-    (let [collected (mailbox/collect! provider descriptor search)]
-      {:messages (mapv #(mail/follow-up-message % own-addresses) (:messages collected))
-       :errors (mapv mail/coverage-error (:gaps collected))
-       :resume (:resume collected)
-       :anchor-reached? (true? (:anchor-reached? collected))
-       :history-exhausted? (true? (:history-exhausted? collected))
-       :stopped-at-unreadable? (true? (:stopped-at-unreadable? collected))})
+    (let [failures (atom [])
+          collected (mailbox/collect! (failure-recording! provider failures) descriptor search)
+          stopped? (true? (:stopped-at-unreadable? collected))]
+      (cond-> {:messages (mapv #(mail/follow-up-message % own-addresses) (:messages collected))
+               :errors (mapv mail/coverage-error (:gaps collected))
+               :resume (:resume collected)
+               :anchor-reached? (true? (:anchor-reached? collected))
+               :history-exhausted? (true? (:history-exhausted? collected))
+               :stopped-at-unreadable? stopped?}
+        (and stopped? (peek @failures)) (assoc :stop-message-id (peek @failures))))
     (catch Exception failure
       {:messages []
        :errors [(mail/coverage-error {:provider (:id descriptor) :gap :search-failed

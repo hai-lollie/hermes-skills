@@ -203,13 +203,21 @@
   "The coverage error of a page-top retry whose failed message is no longer on its page."
   "Retried message moved; restarting at page one")
 
+(def ^:private anonymous-stop-error
+  "The coverage error of a page-top stop at a message that has neither ID."
+  "Failed message has no ID; restarting at page one")
+
 (defn- attempts
-  "The envelope a reading stopped at and every envelope it attempted, in listing order."
-  [{:keys [messages errors stopped-at-unreadable? anchor-reached? history-exhausted?]}]
+  "The message a reading stopped at and every message it attempted, in listing order."
+  [{:keys [messages errors stopped-at-unreadable? stop-message-id anchor-reached? history-exhausted?]}]
   (let [stop-id (when stopped-at-unreadable?
-                  (some #(when (= :message-unreadable (:gap %)) (:envelope-id %)) errors))]
-    {:stop-id stop-id
+                  (some #(when (= :message-unreadable (:gap %)) (:envelope-id %)) errors))
+        stop-message-id (when (and stopped-at-unreadable? (nil? stop-id)) stop-message-id)]
+    {:stopped? (true? stopped-at-unreadable?)
+     :stop-id stop-id
+     :stop-message-id stop-message-id
      :attempted-ids (cond-> (mapv :envelope-id messages) stop-id (conj stop-id))
+     :attempted-message-ids (cond-> (mapv :message-id messages) stop-message-id (conj stop-message-id))
      :reached-end? (boolean (or anchor-reached? history-exhausted?))}))
 
 (defn- retry-moved?
@@ -217,23 +225,32 @@
   [cursor reading]
   (backfill/retry-missed? cursor (attempts reading)))
 
+(defn- anonymous-stop?
+  "True when a reading stopped atop a later page at a message it cannot name."
+  [reading]
+  (backfill/anonymous-page-top-stop? (attempts reading) (:resume reading)))
+
 (defn- remember-stop
   "Record where a reading stopped, or forget it once a run read on or the pass restarted."
   [cursor reading restarted?]
-  (let [{:keys [stop-id attempted-ids]} (attempts reading)]
+  (let [{:keys [stop-id stop-message-id attempted-ids]} (attempts reading)]
     (backfill/record-stop cursor {:stopped-envelope-id (when-not restarted? stop-id)
+                                  :stopped-message-id (when-not restarted? stop-message-id)
                                   :attempted? (boolean (or restarted? (seq attempted-ids)))})))
 
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
-  [cursor {:keys [messages errors resume stopped-at-unreadable? retry-moved? checkpoint-gone?] :as reading}
+  [cursor {:keys [messages errors resume stopped-at-unreadable? retry-moved? anonymous-stop? checkpoint-gone?]
+           :as reading}
    fetched-at]
   (let [restart? (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
                      (some #(= :resume-anchor-missing (:gap %)) errors)
-                     retry-moved?)
+                     retry-moved?
+                     anonymous-stop?)
         start (if restart? (backfill/restart-incremental-pass cursor) cursor)
         blocking (cond->> (cond-> (progress-errors reading errors)
-                            retry-moved? (conj {:error retry-moved-error}))
+                            retry-moved? (conj {:error retry-moved-error})
+                            anonymous-stop? (conj {:error anonymous-stop-error}))
                    checkpoint-gone? (filterv #(not= :stop-anchor-missing (:gap %))))]
     (-> (backfill/advance-incremental start messages blocking fetched-at
                                       {:next-page (:page-token resume)
@@ -285,6 +302,8 @@
                                               split (mail-content/coverage-notes (:errors reading))
                                               moved? (boolean (and persistent?
                                                                    (retry-moved? cursor (merge reading split))))
+                                              anonymous? (boolean (and persistent?
+                                                                       (anonymous-stop? (merge reading split))))
                                               checkpoint-gone? (boolean
                                                                 (and persistent? checkpoint-date
                                                                      (some #(= :stop-anchor-missing (:gap %))
@@ -292,17 +311,22 @@
                                               stop-split (if (:stopped-at-unreadable? reading)
                                                            (mail-content/stopped-read-coverage (:errors split))
                                                            {:errors (:errors split) :notes []})
-                                              gone-split (if checkpoint-gone?
-                                                           (mail-content/checkpoint-gone-coverage (:errors stop-split))
-                                                           {:errors (:errors stop-split) :notes []})
+                                              gone-split (cond-> (if checkpoint-gone?
+                                                                   (mail-content/checkpoint-gone-coverage
+                                                                    (:errors stop-split))
+                                                                   {:errors (:errors stop-split) :notes []})
+                                                           (:stopped-at-unreadable? reading) (assoc :notes []))
                                               reported {:errors (cond-> (:errors gone-split)
                                                                   moved? (conj {:provider (:id descriptor)
-                                                                                :error retry-moved-error}))
+                                                                                :error retry-moved-error})
+                                                                  anonymous? (conj {:provider (:id descriptor)
+                                                                                    :error anonymous-stop-error}))
                                                         :notes (into (:notes stop-split) (:notes gone-split))}]
                                           (merge reading
                                                  split
                                                  {:cursor-key cursor-key
                                                   :retry-moved? moved?
+                                                  :anonymous-stop? anonymous?
                                                   :checkpoint-gone? checkpoint-gone?
                                                   :reported-errors (:errors reported)
                                                   :stop-notes (:notes reported)
@@ -440,12 +464,13 @@
                                  (some :page-token-rejected? unexpected-errors))
             anchor-lost? (some anchor-gap? unexpected-errors)
             moved? (retry-moved? cursor collected)
+            anonymous? (anonymous-stop? collected)
             blank-page-token? (and (contains? cursor :next-page)
                                    (nil? (present (:next-page cursor))))
-            restarting? (boolean (or empty-end-restart token-rejected? anchor-lost? moved?))
+            restarting? (boolean (or empty-end-restart token-rejected? anchor-lost? moved? anonymous?))
             cursor-for-advance (cond
                                  empty-end-restart empty-end-restart
-                                 (or token-rejected? anchor-lost? moved?) (backfill/restart-backfill cursor)
+                                 (or token-rejected? anchor-lost? moved? anonymous?) (backfill/restart-backfill cursor)
                                  blank-page-token? (dissoc cursor :next-page :page-complete?)
                                  :else cursor)
             zero-after-filter? (and capped?
@@ -463,6 +488,8 @@
                                      :error "Backfill anchor missing; restarting at page one"})
                               moved?
                               (conj {:provider provider-id :error retry-moved-error})
+                              anonymous?
+                              (conj {:provider provider-id :error anonymous-stop-error})
                               blank-page-token?
                               (conj {:provider provider-id
                                      :error "Blank provider page token; recovered at page one"})
@@ -488,7 +515,7 @@
         (merge {:cursor-key cursor-key
                 :cursor next-cursor
                 :messages-staged staged
-                :advanced? (not= cursor next-cursor)}
+                :advanced? (backfill/advanced? cursor next-cursor)}
                (if (:stopped-at-unreadable? collected)
                  (mail-content/stopped-read-coverage coverage-errors)
                  {:errors coverage-errors :notes []}))))))

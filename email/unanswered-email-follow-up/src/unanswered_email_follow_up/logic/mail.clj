@@ -115,11 +115,21 @@
                     {:provider provider :note "Undecodable envelopes skipped" :count (count skipped)})
                   (group-by :provider (filter skipped? errors)))}))
 
+(defn- gap-as-note
+  "Errors without the given gap, which becomes a note per provider with its count."
+  [errors gap note]
+  (let [noted? #(= gap (:gap %))]
+    {:errors (vec (remove noted? errors))
+     :notes (mapv (fn [[provider noted]] {:provider provider :note note :count (count noted)})
+                  (group-by :provider (filter noted? errors)))}))
+
 (defn stopped-read-coverage
   "Turn the read failure that stopped a pass into a note; other errors stay blocking."
   [errors]
-  (let [stopping? #(= :message-unreadable (:gap %))]
-    {:errors (vec (remove stopping? errors))
-     :notes (mapv (fn [[provider failures]]
-                    {:provider provider :note "Read failed; the next run resumes at it" :count (count failures)})
-                  (group-by :provider (filter stopping? errors)))}))
+  (gap-as-note errors :message-unreadable "Read failed; the next run resumes at it"))
+
+(defn checkpoint-gone-coverage
+  "Turn an incremental checkpoint proven gone into a note; other errors stay blocking."
+  [errors]
+  (gap-as-note errors :stop-anchor-missing
+               "Incremental checkpoint no longer found; the pass completed on the history read"))

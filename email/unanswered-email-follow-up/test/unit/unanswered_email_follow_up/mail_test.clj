@@ -69,6 +69,17 @@
            (mail/coverage-error {:provider :gmail :gap gap :message-id "<private@example.invalid>"}))
         (str gap))))
 
+(deftest a-checkpoint-proven-gone-becomes-a-note-test
+  (let [gone {:provider :proton :phase :search :gap :stop-anchor-missing
+              :error "Incremental cursor not found within overlap"}
+        failed-search {:provider :proton :phase :search :gap :search-failed :error "Mail command failed"}]
+    (is (= {:errors [failed-search]
+            :notes [{:provider :proton
+                     :note "Incremental checkpoint no longer found; the pass completed on the history read"
+                     :count 1}]}
+           (mail/checkpoint-gone-coverage [gone failed-search])))
+    (is (= {:errors [failed-search] :notes []} (mail/checkpoint-gone-coverage [failed-search])))))
+
 (deftest a-read-that-stopped-the-pass-becomes-a-note-test
   (let [stopping {:provider :proton :phase :read :gap :message-unreadable :envelope-id "9"
                   :error "Mail command failed"}

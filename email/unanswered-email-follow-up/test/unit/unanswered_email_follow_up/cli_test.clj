@@ -1595,13 +1595,15 @@
     (spit (str workspace "/" (name provider-id) "-page-" token ".json") (json/write-str payload)))
   {:id provider-id :type :command :mailbox "All Mail"
    :search-command ["bb" "-e"
-                    (str "(let [f (str " (pr-str (str workspace "/" (name provider-id) "-page-"))
+                    (str "(spit " (pr-str (str workspace "/" (name provider-id) "-queries.log"))
+                         " (str (second *command-line-args*) \"\\n\") :append true) "
+                         "(let [f (str " (pr-str (str workspace "/" (name provider-id) "-page-"))
                          " (first *command-line-args*) \".json\")] "
                          "(cond (.exists (java.io.File. f)) (println (slurp f)) "
                          "(= \"refused\" (first *command-line-args*)) "
                          "(do (binding [*out* *err*] (println \"invalid page token\")) (System/exit 4)) "
                          ":else (do (binding [*out* *err*] (println \"connection reset by peer\")) (System/exit 3))))")
-                    "{page}"]
+                    "{page}" "{query}"]
    :read-command ["bb" "-e"
                   (str "(require '[clojure.data.json :as json]) (let [id (first *command-line-args*)] "
                        "(if (.exists (java.io.File. (str " (pr-str (str workspace "/" (name provider-id) "-unreadable-"))
@@ -2333,6 +2335,59 @@
     (fetch!)
     (is (= "<newest@example.invalid>" (:incremental-last-message-id (cursor))))
     (is (some #{"failed"} (staged-envelope-ids mailbox)))))
+
+(defn- incremental-mailbox!
+  "A scripted mailbox whose archive cursor finished its backfill at the given checkpoint."
+  [prefix pages checkpoint]
+  (let [{:keys [backfill-file provider-config] :as mailbox} (empty-end-mailbox! prefix pages 200)]
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {[:archive "All Mail"]
+                                                (merge (assoc (backfill/initial-cursor) :phase :incremental
+                                                              :complete? true)
+                                                       checkpoint)}})
+    mailbox))
+
+(defn- fetch-at!
+  "Fetch once at the given instant; answer the archive cursor and the coverage errors and notes."
+  [{:keys [config-file backfill-file state-file]} at]
+  (with-out-str (cli/main! {:command :fetch :config config-file :at at}))
+  {:cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])
+   :errors (mapv :error (get-in (store/read-state! state-file) [:coverage :errors]))
+   :notes (mapv :note (get-in (store/read-state! state-file) [:coverage :notes]))})
+
+(deftest a-promoted-checkpoint-that-was-deleted-does-not-stick-the-incremental-pass-test
+  (let [{:keys [workspace] :as mailbox}
+        (incremental-mailbox! "follow-up-gone-checkpoint-test"
+                              {"1" {:envelopes (envelopes "newer" "failed") :nextPage "2"}
+                               "2" {:envelopes (envelopes "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"
+                               :incremental-last-sent-at "2026-11-30T00:00:00Z"})
+        marker (unreadable! workspace :archive "failed")
+        at "2026-12-15T08:00:00Z"]
+    (fetch-at! mailbox at)
+    (.delete marker)
+    (is (= "<newer@example.invalid>" (:incremental-last-message-id (:cursor (fetch-at! mailbox at))))
+        "the resumed pass completes and promotes its pending checkpoint")
+    (serve-pages! workspace {"1" {:envelopes (envelopes "newest" "failed") :nextPage "2"}
+                             "2" {:envelopes (envelopes "anchor")}})
+    (let [{:keys [cursor errors notes]} (fetch-at! mailbox at)]
+      (is (= "<newest@example.invalid>" (:incremental-last-message-id cursor)))
+      (is (= [] errors))
+      (is (= ["Incremental checkpoint no longer found; the pass completed on the history read"] notes)))
+    (is (= {:cursor-last "<newest@example.invalid>" :errors []}
+           (let [{:keys [cursor errors]} (fetch-at! mailbox at)]
+             {:cursor-last (:incremental-last-message-id cursor) :errors errors})))))
+
+(deftest an-incremental-search-reaches-back-to-its-checkpoint-test
+  (let [{:keys [workspace config-file] :as mailbox}
+        (incremental-mailbox! "follow-up-window-test"
+                              {"1" {:envelopes (envelopes "newest" "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"
+                               :incremental-last-sent-at "2026-11-15T08:00:00Z"})]
+    (spit config-file (pr-str (assoc (read-string (slurp config-file)) :incremental-overlap-days 7)))
+    (fetch-at! mailbox "2026-12-15T08:00:00Z")
+    (is (str/includes? (slurp (str workspace "/archive-queries.log")) "date:32d"))))
 
 (deftest pending-and-deliver-hide-candidates-older-than-the-configured-age-test
   (let [workspace (fixture/workspace! "follow-up-report-age-test")

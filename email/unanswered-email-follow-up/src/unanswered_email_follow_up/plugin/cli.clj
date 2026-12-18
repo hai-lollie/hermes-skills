@@ -226,13 +226,15 @@
 
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
-  [cursor {:keys [messages errors resume stopped-at-unreadable? retry-moved?] :as reading} fetched-at]
+  [cursor {:keys [messages errors resume stopped-at-unreadable? retry-moved? checkpoint-gone?] :as reading}
+   fetched-at]
   (let [restart? (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
                      (some #(= :resume-anchor-missing (:gap %)) errors)
                      retry-moved?)
         start (if restart? (backfill/restart-incremental-pass cursor) cursor)
-        blocking (cond-> (progress-errors reading errors)
-                   retry-moved? (conj {:error retry-moved-error}))]
+        blocking (cond->> (cond-> (progress-errors reading errors)
+                            retry-moved? (conj {:error retry-moved-error}))
+                   checkpoint-gone? (filterv #(not= :stop-anchor-missing (:gap %))))]
     (-> (backfill/advance-incremental start messages blocking fetched-at
                                       {:next-page (:page-token resume)
                                        :page-complete? (:page-complete? resume)
@@ -261,35 +263,52 @@
             search (merge (select-keys (:mail options) [:max-envelopes :max-pages])
                           {:query-terms (search-terms days (:query-terms provider-config))
                            :sort :newest-first})
+            fetched-at (current-instant! options)
             readings (into []
                            (comp (remove #(= :mcp (get-in % [:descriptor :type])))
                                  (map (fn [{:keys [descriptor] :as mailbox}]
                                         (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
                                               cursor (get-in cursor-state [:cursors cursor-key])
+                                              checkpoint-date (present (:incremental-last-sent-at cursor))
+                                              window (when days
+                                                       (backfill/incremental-window-days days checkpoint-date
+                                                                                         fetched-at))
                                               reading (mail-reader/mailbox-mail!
                                                        mailbox
                                                        (cond-> search
-                                                         persistent? (incremental-search cursor))
+                                                         persistent? (-> (assoc :query-terms
+                                                                                (search-terms
+                                                                                 window
+                                                                                 (:query-terms provider-config)))
+                                                                         (incremental-search cursor)))
                                                        (:own-addresses provider-config))
                                               split (mail-content/coverage-notes (:errors reading))
                                               moved? (boolean (and persistent?
                                                                    (retry-moved? cursor (merge reading split))))
-                                              reported (cond-> (if (:stopped-at-unreadable? reading)
-                                                                 (mail-content/stopped-read-coverage (:errors split))
-                                                                 {:errors (:errors split) :notes []})
-                                                         moved? (update :errors conj
-                                                                        {:provider (:id descriptor)
-                                                                         :error retry-moved-error}))]
+                                              checkpoint-gone? (boolean
+                                                                (and persistent? checkpoint-date
+                                                                     (some #(= :stop-anchor-missing (:gap %))
+                                                                           (:errors split))))
+                                              stop-split (if (:stopped-at-unreadable? reading)
+                                                           (mail-content/stopped-read-coverage (:errors split))
+                                                           {:errors (:errors split) :notes []})
+                                              gone-split (if checkpoint-gone?
+                                                           (mail-content/checkpoint-gone-coverage (:errors stop-split))
+                                                           {:errors (:errors stop-split) :notes []})
+                                              reported {:errors (cond-> (:errors gone-split)
+                                                                  moved? (conj {:provider (:id descriptor)
+                                                                                :error retry-moved-error}))
+                                                        :notes (into (:notes stop-split) (:notes gone-split))}]
                                           (merge reading
                                                  split
                                                  {:cursor-key cursor-key
                                                   :retry-moved? moved?
+                                                  :checkpoint-gone? checkpoint-gone?
                                                   :reported-errors (:errors reported)
                                                   :stop-notes (:notes reported)
                                                   :skipped (skipped-envelopes (:errors reading))})))))
                            (:mailboxes provider-config))
             messages (vec (mapcat :messages readings))
-            fetched-at (current-instant! options)
             next-cursor-state (when persistent?
                                 (let [readings-by-key (into {} (map (juxt :cursor-key identity)) readings)]
                                   (update cursor-state :cursors

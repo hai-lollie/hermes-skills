@@ -147,6 +147,17 @@
     (is (= #{"config-a"} (set (map :provider-fingerprint (:candidates follow-up)))))
     (is (= 3 (count (:threads partial))))))
 
+(deftest a-candidate-without-evidence-is-always-carried-test
+  (let [reported (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
+                                           [(assoc (thread-candidate "thread-unknown" "No usable IDs")
+                                                   :latest-evidence nil)]
+                                           "2026-12-14T08:00:00Z")
+        carried (get-in (report/record-follow-ups (assoc reported :coverage (assoc partial-coverage
+                                                                                  :provider-fingerprint "config-a"))
+                                                  [] "2026-12-15T08:00:00Z" {:read-evidence #{nil}})
+                        [:pending :follow-up :candidates])]
+    (is (= [["No usable IDs" true]] (mapv (juxt :subject :carried-over?) carried)))))
+
 (deftest partial-history-carries-only-candidates-of-the-same-configuration-test
   (let [reported (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
                                            [(thread-candidate "thread-removed" "Removed provider")]

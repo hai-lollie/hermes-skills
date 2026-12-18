@@ -46,13 +46,33 @@
                                  "Could you send the report?")
                         :provider "proton" :mailbox "All Mail" :envelope-id "7")
         no-rfc (assoc (message " " "thread-2" :incoming "2026-12-02T12:00:00Z" "Could you call me?")
-                      :provider "proton" :mailbox "All Mail" :envelope-id "8")]
-    (is (= #{[:rfc "<question@example.invalid>"] [:envelope "proton" "All Mail" "8"]}
+                      :provider "proton" :mailbox "All Mail" :envelope-id "8")
+        no-rfc-evidence [:envelope "proton" "All Mail" "8" "2026-12-02T12:00:00Z"
+                         [:native "proton" "All Mail" "thread-2"]]]
+    (is (= #{[:rfc "<question@example.invalid>"] no-rfc-evidence}
            (follow-up/read-evidence [question no-rfc])))
     (is (= #{} (follow-up/read-evidence [])))
-    (is (= #{[:rfc "<question@example.invalid>"] [:envelope "proton" "All Mail" "8"]}
+    (is (= #{[:rfc "<question@example.invalid>"] no-rfc-evidence}
            (set (map :latest-evidence (follow-up/candidates locales [question no-rfc]
                                                             "2026-12-14T12:00:00Z")))))))
+
+(deftest a-message-without-usable-ids-gives-no-evidence-test
+  (let [base (assoc (message nil "thread-3" :incoming "2026-12-03T12:00:00Z" "Could you call me?")
+                    :provider "proton" :mailbox "All Mail")
+        without-ids [base (assoc base :envelope-id " ") (assoc base :envelope-id "9" :sent-at nil)]]
+    (is (= #{} (follow-up/read-evidence without-ids)))
+    (is (= [nil] (mapv :latest-evidence (follow-up/candidates locales [base] "2026-12-14T12:00:00Z"))))))
+
+(deftest a-renumbered-envelope-does-not-match-another-message-test
+  (let [candidate-latest (assoc (message nil "thread-4" :incoming "2026-12-04T12:00:00Z" "Could you call me?")
+                                :provider "proton" :mailbox "All Mail" :envelope-id "10")
+        renumbered (assoc (message nil "thread-5" :outgoing "2026-12-09T12:00:00Z" "Unrelated.")
+                          :provider "proton" :mailbox "All Mail" :envelope-id "10")
+        evidence (:latest-evidence (first (follow-up/candidates locales [candidate-latest]
+                                                                "2026-12-14T12:00:00Z")))]
+    (is (not (contains? (follow-up/read-evidence [renumbered]) evidence)))
+    (is (not (contains? (follow-up/read-evidence [(assoc renumbered :thread-id "thread-4")]) evidence)))
+    (is (contains? (follow-up/read-evidence [candidate-latest]) evidence))))
 
 (deftest incoming-response-to-an-earlier-outgoing-message-counts-test
   (let [messages [(message "outgoing" "thread-1" :outgoing "2026-12-01T12:00:00Z"

@@ -229,11 +229,14 @@
       context)))
 
 (defn- message-evidence
-  "Identify a read message by its RFC Message-ID, else by its scoped envelope."
-  [{:keys [message-id provider mailbox envelope-id]}]
-  (if (and (string? message-id) (not (str/blank? message-id)))
-    [:rfc message-id]
-    [:envelope provider mailbox envelope-id]))
+  "A read message's identity: RFC Message-ID, else its envelope, time and thread; or nil."
+  [{:keys [message-id provider mailbox envelope-id sent-at] :as message}]
+  (let [present (fn [value] (when (and (string? value) (not (str/blank? value))) value))]
+    (cond
+      (present message-id) [:rfc message-id]
+      (and (present envelope-id) (present sent-at))
+      [:envelope provider mailbox envelope-id sent-at (thread-identity message)]
+      :else nil)))
 
 (defn- candidate
   "Shape one thread's latest incoming request as a follow-up candidate."
@@ -290,4 +293,4 @@
 (defn read-evidence
   "The evidence of every read message, to test whether a candidate's latest was read."
   [messages]
-  (set (map message-evidence messages)))
+  (into #{} (keep message-evidence) messages))

@@ -59,7 +59,7 @@
   (let [unread (into []
                      (comp (map snapshot)
                            (filter #(= fingerprint (:provider-fingerprint %)))
-                           (remove #(contains? read-evidence (:latest-evidence %)))
+                           (remove #(some-> (:latest-evidence %) read-evidence))
                            (map #(assoc % :carried-over? true)))
                      earlier-candidates)
         held-threads (set (map :thread-id unread))]

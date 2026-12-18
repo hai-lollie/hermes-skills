@@ -1,8 +1,7 @@
 (ns obsidian-knowledge.plugin.config
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str]
-            [clojure.walk :as walk])
+            [clojure.string :as str])
   (:import [java.nio.file Files LinkOption]))
 
 (defn- read-settings-file! [path]
@@ -26,13 +25,36 @@
                   local-value))
               public-settings local-settings))
 
-(defn read-settings! [public-path local-path environment]
-  (walk/postwalk #(expand-runtime-path % environment)
-                 (merged (read-settings-file! public-path)
-                         (read-settings-file! local-path))))
+(defn- expand-selected-index-path [settings environment]
+  (cond
+    (contains? settings :index) (update settings :index expand-runtime-path environment)
+    (contains? settings :index-root) (update settings :index-root expand-runtime-path environment)
+    :else settings))
 
-(defn load-settings! []
-  (read-settings! (.toPath (io/file "config.edn"))
-                  (.toPath (io/file "config.local.edn"))
-                  {"HERMES_HOME" (System/getenv "HERMES_HOME")
-                   "HOME" (System/getenv "HOME")}))
+(defn- expand-required-paths [settings environment required-paths]
+  (cond-> settings
+    (and (:vault required-paths) (contains? settings :vault))
+    (update :vault expand-runtime-path environment)
+    (and (:index required-paths) (contains? settings :index))
+    (update :index expand-runtime-path environment)
+    (and (:index-root required-paths) (contains? settings :index-root))
+    (update :index-root expand-runtime-path environment)
+    (:index-path required-paths) (expand-selected-index-path environment)))
+
+(defn read-settings!
+  ([public-path local-path environment]
+   (read-settings! public-path local-path environment #{:vault :index :index-root}))
+  ([public-path local-path environment required-paths]
+   (expand-required-paths (merged (read-settings-file! public-path)
+                                  (read-settings-file! local-path))
+                          environment
+                          required-paths)))
+
+(defn load-settings!
+  ([] (load-settings! #{:vault :index :index-root}))
+  ([required-paths]
+   (read-settings! (.toPath (io/file "config.edn"))
+                   (.toPath (io/file "config.local.edn"))
+                   {"HERMES_HOME" (System/getenv "HERMES_HOME")
+                    "HOME" (System/getenv "HOME")}
+                   required-paths)))

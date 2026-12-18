@@ -28,7 +28,7 @@
                           :tags ["agents"]
                           :body "Memory"}}}
         boundaries {:canonical-path! (fn [path]
-                                       (when-not (= "/synthetic-vault" path)
+                                       (when-not (= "/synthetic-vault" (str path))
                                          (throw (ex-info "Wrong vault argument" {:path path})))
                                        vault-path)
                     :default-index-path (fn [& _] (throw (ex-info "Explicit index should win" {})))
@@ -98,6 +98,40 @@
                  :body "Fresh Markdown"}
                 answer))))
 
+(deftest show-loads-the-vault-without-requiring-an-index-path
+  (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
+        boundaries {:config! (fn [required-paths]
+                               (is (= #{:vault} required-paths))
+                               {:vault "/synthetic-vault"
+                                :index-root "${HERMES_HOME}/unused"})
+                    :canonical-path! (constantly vault-path)
+                    :default-index-path (fn [& _] (throw (ex-info "Show must not select an index" {})))
+                    :read-note! (fn [vault relative-path]
+                                  {:path relative-path :vault (str vault) :body "Current"})}
+        answer (cli/run-command! ["show" "A.md"] boundaries)]
+    (is (match? {:path "A.md" :vault "/synthetic-vault" :body "Current"}
+                answer))))
+
+(deftest explicit-relative-paths-use-the-caller-directory-and-skip-config-expansion
+  (let [vault-path (Paths/get "/caller/vault" (make-array String 0))
+        index-path (Paths/get "/caller/state/index.edn" (make-array String 0))
+        catalog {:vault "/caller/vault" :notes {}}
+        boundaries {:caller-cwd "/caller"
+                    :config! (fn [required-paths]
+                               (is (= #{} required-paths))
+                               {})
+                    :canonical-path! (fn [path]
+                                       (is (= vault-path path))
+                                       vault-path)
+                    :default-index-path (fn [& _] (throw (ex-info "Explicit index should win" {})))
+                    :load-index! (fn [path]
+                                   (is (= index-path path))
+                                   catalog)}
+        answer (cli/run-command! ["--vault" "vault" "--index" "state/index.edn"
+                                  "search" "memory"]
+                                 boundaries)]
+    (is (match? {:query "memory" :total 0 :matches []} answer))))
+
 (deftest stats-command-summarizes-the-existing-index
   (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
         boundaries {:canonical-path! (constantly vault-path)
@@ -138,3 +172,23 @@
         (Files/deleteIfExists (.resolve root "outside.md"))
         (Files/deleteIfExists vault)
         (Files/deleteIfExists root)))))
+
+(deftest read-note-rejects-directory-symlink-escapes
+  (let [root (Files/createTempDirectory "obsidian-knowledge-symlink-test" (make-array FileAttribute 0))
+        vault (.resolve root "vault")
+        outside (.resolve root "outside")]
+    (try
+      (Files/createDirectories vault (make-array FileAttribute 0))
+      (Files/createDirectories outside (make-array FileAttribute 0))
+      (spit (.toFile (.resolve vault "Inside.md")) "Inside")
+      (spit (.toFile (.resolve outside "Secret.md")) "Synthetic secret")
+      (Files/createSymbolicLink (.resolve vault "Linked") outside (make-array FileAttribute 0))
+      (Files/createSymbolicLink (.resolve vault "Final.md") (.resolve outside "Secret.md")
+                                (make-array FileAttribute 0))
+      (is (thrown? clojure.lang.ExceptionInfo (cli/read-note! vault "Linked/Secret.md")))
+      (is (thrown? clojure.lang.ExceptionInfo (cli/read-note! vault "Final.md")))
+      (is (= "Inside" (:body (cli/read-note! vault "Inside.md"))))
+      (finally
+        (with-open [paths (Files/walk root (make-array java.nio.file.FileVisitOption 0))]
+          (doseq [path (reverse (vec (.toArray paths)))]
+            (Files/deleteIfExists path)))))))

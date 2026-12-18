@@ -39,3 +39,25 @@
         (Files/deleteIfExists public-path)
         (Files/deleteIfExists local-path)
         (Files/deleteIfExists root)))))
+
+(deftest read-settings-expands-only-required-runtime-paths
+  (let [root (Files/createTempDirectory "obsidian-knowledge-config-selection-test" (make-array FileAttribute 0))
+        public-path (.resolve root "config.edn")
+        local-path (.resolve root "config.local.edn")]
+    (try
+      (spit (.toFile public-path) "{:index-root \"${HERMES_HOME}/indexes\"}")
+      (spit (.toFile local-path) "{:vault \"/synthetic-vault\" :index \"/synthetic-index\"}")
+      (is (match? {:explicit-options {:vault "/synthetic-vault"
+                                      :index "/synthetic-index"
+                                      :index-root "${HERMES_HOME}/indexes"}
+                   :show {:vault "/synthetic-vault"
+                          :index-root "${HERMES_HOME}/indexes"}
+                   :configured-index {:index "/synthetic-index"
+                                      :index-root "${HERMES_HOME}/indexes"}}
+                  {:explicit-options (config/read-settings! public-path local-path {} #{})
+                   :show (config/read-settings! public-path local-path {} #{:vault})
+                   :configured-index (config/read-settings! public-path local-path {} #{:index-path})}))
+      (finally
+        (Files/deleteIfExists public-path)
+        (Files/deleteIfExists local-path)
+        (Files/deleteIfExists root)))))

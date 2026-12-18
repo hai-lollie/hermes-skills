@@ -3,14 +3,17 @@
             [obsidian-knowledge.logic.notes :as notes]
             [obsidian-knowledge.plugin.config :as config]
             [obsidian-knowledge.plugin.index :as index])
-  (:import [java.nio.file Files LinkOption]))
+  (:import [java.nio.file Files LinkOption Paths]))
 
 (defn read-note! [vault-path relative-path]
-  (let [note-path (.normalize (.resolve vault-path relative-path))]
-    (when-not (.startsWith note-path vault-path)
+  (let [canonical-vault (.toRealPath vault-path (make-array LinkOption 0))
+        note-path (.normalize (.resolve canonical-vault relative-path))]
+    (when-not (.startsWith note-path canonical-vault)
       (throw (ex-info "Note path escapes the vault" {:path relative-path})))
     (when-not (Files/isRegularFile note-path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
       (throw (ex-info "Note does not exist" {:path relative-path})))
+    (when-not (.startsWith (.toRealPath note-path (make-array LinkOption 0)) canonical-vault)
+      (throw (ex-info "Note path escapes the vault" {:path relative-path})))
     (notes/note-from-markdown relative-path (slurp (.toFile note-path)))))
 
 (def ^:private default-boundaries
@@ -42,21 +45,42 @@
           "--limit" (recur more (assoc options :limit (Long/parseLong value)))
           (throw (ex-info "Unknown search option" {:option flag})))))))
 
+(def ^:private indexed-commands #{"index" "related" "stats" "search"})
+
+(defn- required-config-paths [command options]
+  (cond-> #{}
+    (not (or (:vault options) (System/getenv "OBSIDIAN_VAULT"))) (conj :vault)
+    (and (contains? indexed-commands command) (not (:index options))) (conj :index-path)))
+
+(defn- caller-path [boundaries path]
+  (let [path-object (.toPath (io/file path))]
+    (if (.isAbsolute path-object)
+      (.normalize path-object)
+      (let [caller-cwd (or (:caller-cwd boundaries)
+                           (System/getenv "OBSIDIAN_KNOWLEDGE_CALLER_CWD")
+                           (System/getProperty "user.dir"))]
+        (.normalize (.resolve (Paths/get caller-cwd (make-array String 0)) path-object))))))
+
 (defn- command-vault! [options boundaries]
-  (let [vault (or (:vault options)
-                  (System/getenv "OBSIDIAN_VAULT")
-                  (get-in boundaries [:settings :vault]))]
+  (let [option-vault (:vault options)
+        environment-vault (System/getenv "OBSIDIAN_VAULT")
+        configured-vault (get-in boundaries [:settings :vault])
+        vault (or option-vault environment-vault configured-vault)]
     (when-not vault
       (throw (ex-info "Provide --vault, OBSIDIAN_VAULT or :vault in config.local.edn" {:error :missing-vault})))
-    ((:canonical-path! boundaries) vault)))
+    ((:canonical-path! boundaries)
+     (if (or option-vault environment-vault)
+       (caller-path boundaries vault)
+       (.toPath (io/file vault))))))
 
 (defn- command-context! [options boundaries]
   (let [vault-path (command-vault! options boundaries)
-        configured-index (or (:index options) (get-in boundaries [:settings :index]))
+        configured-index (get-in boundaries [:settings :index])
         index-root (get-in boundaries [:settings :index-root])
-        index-path (if configured-index
-                     (.normalize (.toAbsolutePath (.toPath (io/file configured-index))))
-                     ((:default-index-path boundaries) vault-path index-root))]
+        index-path (cond
+                     (:index options) (caller-path boundaries (:index options))
+                     configured-index (.normalize (.toAbsolutePath (.toPath (io/file configured-index))))
+                     :else ((:default-index-path boundaries) vault-path index-root))]
     {:vault-path vault-path
      :index-path index-path}))
 
@@ -71,12 +95,13 @@
 (defn run-command!
   ([arguments] (run-command! arguments default-boundaries))
   ([arguments boundaries]
-   (let [settings (or (:settings boundaries)
-                      (when-let [load-config! (:config! boundaries)] (load-config!))
+   (let [[options remaining] (global-options arguments)
+         command (first remaining)
+         required-paths (required-config-paths command options)
+         settings (or (:settings boundaries)
+                      (when-let [load-config! (:config! boundaries)] (load-config! required-paths))
                       {})
-         boundaries (assoc boundaries :settings settings)
-         [options remaining] (global-options arguments)
-         command (first remaining)]
+         boundaries (assoc boundaries :settings settings)]
      (case command
        "index"
        (let [context (command-context! options boundaries)

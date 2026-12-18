@@ -114,3 +114,12 @@
      :notes (mapv (fn [[provider skipped]]
                     {:provider provider :note "Undecodable envelopes skipped" :count (count skipped)})
                   (group-by :provider (filter skipped? errors)))}))
+
+(defn stopped-read-coverage
+  "Turn the read failure that stopped a pass into a note; other errors stay blocking."
+  [errors]
+  (let [stopping? #(= :message-unreadable (:gap %))]
+    {:errors (vec (remove stopping? errors))
+     :notes (mapv (fn [[provider failures]]
+                    {:provider provider :note "Read failed; the next run resumes at it" :count (count failures)})
+                  (group-by :provider (filter stopping? errors)))}))

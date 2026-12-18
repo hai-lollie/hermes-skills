@@ -20,7 +20,7 @@ Use when building or querying a fast local index over an Obsidian vault, or when
 
 Markdown files are canonical. The EDN index is derived state and can be deleted or rebuilt at any time. Never treat an index hit as current truth without checking the note, its sources and its verification metadata.
 
-The indexer reads only `.md` files, skips dot directories such as `.obsidian`, and writes the index outside the vault by default. Do not index a vault containing secrets unless its storage and access controls are appropriate.
+The indexer reads only `.md` files, skips dot directories such as `.obsidian`, and writes the index outside the vault by default. A directory containing `.obsidian-knowledge-ignore` is excluded with its whole subtree. Do not index a vault containing secrets unless its storage and access controls are appropriate.
 
 ## Commands
 
@@ -32,6 +32,8 @@ obsidian-knowledge --vault ~/Vault related "Permanent/Example.md"
 obsidian-knowledge --vault ~/Vault stats
 ```
 
-`OBSIDIAN_VAULT` can supply the vault path. `--index` overrides the generated index path. Search does not reindex automatically, so run `index` after changes when fresh results matter.
+`OBSIDIAN_VAULT` can supply the vault path. `--index` overrides the generated index path. Public defaults live in `config.edn`; copy `config.local.example.edn` to the gitignored `config.local.edn` for a private `:vault`, `:index-root`, `:index` or `:default-limit`. Runtime paths expand `${HERMES_HOME}`.
+
+Search does not reindex automatically, so run `index` after changes when fresh results matter.
 
 See `README.md` for installation and `command.md` for development commands.

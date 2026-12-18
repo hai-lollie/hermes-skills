@@ -45,6 +45,25 @@
                  :matches [{:path "Permanent/Memory.md"}]}
                 answer))))
 
+(deftest local-settings-supply-vault-index-root-and-default-limit
+  (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
+        index-path (Paths/get "/hermes-indexes/selected.edn" (make-array String 0))
+        catalog {:vault "/synthetic-vault"
+                 :notes {"A.md" {:path "A.md" :title "Memory A" :body "Memory"}
+                         "B.md" {:path "B.md" :title "Memory B" :body "Memory"}}}
+        boundaries {:settings {:vault "/synthetic-vault"
+                               :index-root "/hermes-indexes"
+                               :default-limit 1}
+                    :canonical-path! (constantly vault-path)
+                    :default-index-path (fn [vault index-root]
+                                          (when-not (and (= vault-path vault) (= "/hermes-indexes" index-root))
+                                            (throw (ex-info "Wrong configured index root" {})))
+                                          index-path)
+                    :load-index! (constantly catalog)}
+        answer (cli/run-command! ["search" "memory"] boundaries)]
+    (is (match? {:total 2 :matches [{:path "A.md"}]}
+                answer))))
+
 (deftest index-command-refreshes-the-selected-vault
   (let [vault-path (Paths/get "/synthetic-vault" (make-array String 0))
         index-path (Paths/get "/synthetic-index" (make-array String 0))

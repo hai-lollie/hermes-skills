@@ -1,6 +1,7 @@
 (ns obsidian-knowledge.plugin.cli
   (:require [clojure.java.io :as io]
             [obsidian-knowledge.logic.notes :as notes]
+            [obsidian-knowledge.plugin.config :as config]
             [obsidian-knowledge.plugin.index :as index])
   (:import [java.nio.file Files LinkOption]))
 
@@ -18,6 +19,7 @@
    :load-index! index/load-index!
    :refresh-index! index/refresh-index!
    :read-note! read-note!
+   :config! config/load-settings!
    :now! #(str (java.time.Instant/now))})
 
 (defn- global-options [arguments]
@@ -41,16 +43,20 @@
           (throw (ex-info "Unknown search option" {:option flag})))))))
 
 (defn- command-vault! [options boundaries]
-  (let [vault (or (:vault options) (System/getenv "OBSIDIAN_VAULT"))]
+  (let [vault (or (:vault options)
+                  (System/getenv "OBSIDIAN_VAULT")
+                  (get-in boundaries [:settings :vault]))]
     (when-not vault
-      (throw (ex-info "Provide --vault or OBSIDIAN_VAULT" {:error :missing-vault})))
+      (throw (ex-info "Provide --vault, OBSIDIAN_VAULT or :vault in config.local.edn" {:error :missing-vault})))
     ((:canonical-path! boundaries) vault)))
 
 (defn- command-context! [options boundaries]
   (let [vault-path (command-vault! options boundaries)
-        index-path (if-let [configured-index (:index options)]
+        configured-index (or (:index options) (get-in boundaries [:settings :index]))
+        index-root (get-in boundaries [:settings :index-root])
+        index-path (if configured-index
                      (.normalize (.toAbsolutePath (.toPath (io/file configured-index))))
-                     ((:default-index-path boundaries) vault-path))]
+                     ((:default-index-path boundaries) vault-path index-root))]
     {:vault-path vault-path
      :index-path index-path}))
 
@@ -65,7 +71,11 @@
 (defn run-command!
   ([arguments] (run-command! arguments default-boundaries))
   ([arguments boundaries]
-   (let [[options remaining] (global-options arguments)
+   (let [settings (or (:settings boundaries)
+                      (when-let [load-config! (:config! boundaries)] (load-config!))
+                      {})
+         boundaries (assoc boundaries :settings settings)
+         [options remaining] (global-options arguments)
          command (first remaining)]
      (case command
        "index"
@@ -104,8 +114,14 @@
              _ (when-not query (throw (ex-info "Search requires a query" {:error :missing-query})))
              context (command-context! options boundaries)
              catalog (vault-catalog! context boundaries)
-             answer (notes/search-notes (vals (:notes catalog))
-                                        (assoc (search-options (drop 2 remaining)) :query query))]
+             search-settings (search-options (drop 2 remaining))
+             answer (notes/search-notes
+                     (vals (:notes catalog))
+                     (assoc search-settings
+                            :query query
+                            :limit (or (:limit search-settings)
+                                       (get-in boundaries [:settings :default-limit])
+                                       10)))]
          (assoc answer :index-generated-at (:generated-at catalog)))
 
        (throw (ex-info "Unknown command" {:command command}))))))

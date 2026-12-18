@@ -79,3 +79,18 @@
                 (index/default-index-path second-vault)))
       (finally
         (delete-tree! root)))))
+
+(deftest ignore-markers-exclude-private-directories
+  (let [root (Files/createTempDirectory "obsidian-knowledge-privacy-test" (make-array FileAttribute 0))
+        vault (.resolve root "vault")
+        private (.resolve vault "Private")
+        index-path (.resolve root "index.edn")]
+    (try
+      (Files/createDirectories private (make-array FileAttribute 0))
+      (spit (.toFile (.resolve vault "Public.md")) "# Public fixture\n")
+      (spit (.toFile (.resolve private ".obsidian-knowledge-ignore")) "")
+      (spit (.toFile (.resolve private "Health.md")) "# Synthetic private fixture\n")
+      (let [catalog (index/refresh-index! vault index-path (constantly "now"))]
+        (is (= #{"Public.md"} (set (keys (:notes catalog))))))
+      (finally
+        (delete-tree! root)))))

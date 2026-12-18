@@ -15,11 +15,15 @@
 (defn- hidden-file? [file]
   (str/starts-with? (.getName file) "."))
 
+(defn- excluded-directory?! [file]
+  (let [marker (.resolve (.toPath file) ".obsidian-knowledge-ignore")]
+    (Files/exists marker (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
+
 (defn- note-files! [directory]
   (mapcat (fn [file]
             (let [path (.toPath file)]
               (cond
-                (hidden-file? file) []
+                (or (hidden-file? file) (excluded-directory?! file)) []
                 (Files/isDirectory path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])) (note-files! file)
                 (and (Files/isRegularFile path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
                      (str/ends-with? (str/lower-case (.getName file)) ".md")) [file]
@@ -85,10 +89,15 @@
     (save-index! index-path next-index)
     next-index))
 
-(defn default-index-path [vault-root]
-  (let [canonical-vault (str (canonical-path! vault-root))
-        digest (.digest (MessageDigest/getInstance "SHA-256")
-                        (.getBytes canonical-vault java.nio.charset.StandardCharsets/UTF_8))
-        vault-key (format "%064x" (BigInteger. 1 digest))]
-    (Paths/get (System/getProperty "user.home")
-               (into-array String [".local" "state" "obsidian-knowledge" (str vault-key ".edn")]))))
+(defn default-index-path
+  ([vault-root]
+   (default-index-path vault-root nil))
+  ([vault-root index-root]
+   (let [canonical-vault (str (canonical-path! vault-root))
+         digest (.digest (MessageDigest/getInstance "SHA-256")
+                         (.getBytes canonical-vault java.nio.charset.StandardCharsets/UTF_8))
+         vault-key (format "%064x" (BigInteger. 1 digest))]
+     (if index-root
+       (Paths/get index-root (into-array String [(str vault-key ".edn")]))
+       (Paths/get (System/getProperty "user.home")
+                  (into-array String [".local" "state" "obsidian-knowledge" (str vault-key ".edn")]))))))

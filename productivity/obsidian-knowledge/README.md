@@ -32,7 +32,25 @@ obsidian-knowledge --vault ~/Vault related "Permanent/Example.md"
 obsidian-knowledge --vault ~/Vault stats
 ```
 
-The vault can instead be supplied through `OBSIDIAN_VAULT`. By default, indexes live under `~/.local/state/obsidian-knowledge` and are keyed by the canonical vault path. Use `--index PATH` for an explicit location.
+The vault can instead be supplied through `OBSIDIAN_VAULT` or the local configuration.
+
+## Configuration
+
+`config.edn` contains public defaults. Copy `config.local.example.edn` to `config.local.edn` beside it for private values:
+
+```bash
+cp config.local.example.edn config.local.edn
+chmod 600 config.local.edn
+```
+
+- `:vault` sets the vault path.
+- `:index-root` changes the directory holding derived indexes.
+- `:index` selects one explicit index file.
+- `:default-limit` changes the search result count.
+
+Local settings recursively override public defaults. `${HERMES_HOME}` expands to the active Hermes home, with `HOME` used to derive `~/.hermes` when needed. By default, indexes live under `${HERMES_HOME}/obsidian-knowledge/indexes` and are keyed by canonical vault path.
+
+Precedence is command options, then `OBSIDIAN_VAULT` for the vault, then `config.local.edn`, then `config.edn`. Use `--index PATH` for a one-off index override.
 
 ## Search model
 
@@ -44,7 +62,9 @@ The EDN index is derived local state. Markdown remains the source of truth. SQLi
 
 ## Privacy
 
-Index files contain note text and are written with owner-only permissions. The scanner skips dot directories. Do not place credentials, access tokens or private keys in indexed notes.
+Index files contain note text and are written with owner-only permissions. The scanner skips dot directories. To exclude a visible directory and its whole subtree, place an empty file named `.obsidian-knowledge-ignore` inside it. This keeps sensitive notes out of the derived search index while leaving their Markdown files untouched.
+
+Do not place credentials, access tokens or private keys in indexed notes.
 
 ## Development
 

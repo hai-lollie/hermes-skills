@@ -4,3 +4,4 @@
 .cpcache/
 .metrics/
 target/
+config.local.edn

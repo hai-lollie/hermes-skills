@@ -76,6 +76,35 @@
                                                 {:next-page "3" :page-complete? false
                                                  :after-envelope-id "8" :stopped? true})))))
 
+(deftest a-page-top-retry-must-attempt-the-failed-envelope-test
+  (let [page-top {:next-page "2" :page-complete? true :stopped-envelope-id "f"}]
+    (is (false? (backfill/retry-missed? page-top {:attempted-ids ["f" "g"]})))
+    (is (true? (backfill/retry-missed? page-top {:attempted-ids ["g" "h"]})))
+    (is (true? (backfill/retry-missed? page-top {:attempted-ids [] :reached-end? true}))
+        "reaching the end without the failed envelope misses it too")
+    (is (false? (backfill/retry-missed? page-top {:attempted-ids []}))
+        "a run that listed nothing proves nothing")
+    (doseq [anchored [(assoc page-top :page-complete? false :resume-envelope-id "p")
+                      (assoc page-top :page-complete? false :incremental-continuation-envelope-id "p")
+                      (dissoc page-top :stopped-envelope-id)
+                      (dissoc page-top :page-complete?)]]
+      (is (false? (backfill/retry-missed? anchored {:attempted-ids ["g"] :reached-end? true}))
+          (pr-str anchored)))))
+
+(deftest a-stop-is-remembered-until-a-run-attempts-past-it-test
+  (let [cursor {:processed-count 2}]
+    (is (= {:processed-count 2 :stopped-envelope-id "f"}
+           (backfill/record-stop cursor {:stopped-envelope-id "f" :attempted? true})))
+    (is (= cursor (backfill/record-stop (assoc cursor :stopped-envelope-id "f") {:attempted? true})))
+    (is (= (assoc cursor :stopped-envelope-id "f")
+           (backfill/record-stop (assoc cursor :stopped-envelope-id "f") {:attempted? false})))))
+
+(deftest the-incremental-window-reaches-back-to-its-checkpoint-test
+  (is (= 7 (backfill/incremental-window-days 7 "2026-12-14T08:00:00Z" "2026-12-15T08:00:00Z")))
+  (is (= 32 (backfill/incremental-window-days 7 "2026-11-15T08:00:00Z" "2026-12-15T08:00:00Z")))
+  (is (= 7 (backfill/incremental-window-days 7 nil "2026-12-15T08:00:00Z")))
+  (is (= 7 (backfill/incremental-window-days 7 "not a date" "2026-12-15T08:00:00Z"))))
+
 (deftest exhausted-history-switches-to-incremental-mode-test
   (is (match? {:phase :incremental
                :complete? true

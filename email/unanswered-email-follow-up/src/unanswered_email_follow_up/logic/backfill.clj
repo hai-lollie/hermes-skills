@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.logic.backfill
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str])
+  (:import [java.time Duration Instant]))
 
 (defn initial-cursor
   "Start a provider mailbox at the oldest history with no stable anchor."
@@ -57,6 +58,33 @@
   [cursor]
   (when-not (:restarted-after-empty-end? cursor)
     (assoc (initial-cursor) :restarted-after-empty-end? true)))
+
+(defn retry-missed?
+  "True when a page-top resume read on without attempting the envelope it stopped at."
+  [{:keys [stopped-envelope-id page-complete? resume-envelope-id incremental-continuation-envelope-id]}
+   {:keys [attempted-ids reached-end?]}]
+  (boolean (and stopped-envelope-id
+                (true? page-complete?)
+                (nil? resume-envelope-id)
+                (nil? incremental-continuation-envelope-id)
+                (or (seq attempted-ids) reached-end?)
+                (not (some #{stopped-envelope-id} attempted-ids)))))
+
+(defn record-stop
+  "Remember the envelope a run stopped at; a run that read on without stopping forgets it."
+  [cursor {:keys [stopped-envelope-id attempted?]}]
+  (cond
+    stopped-envelope-id (assoc cursor :stopped-envelope-id stopped-envelope-id)
+    attempted? (dissoc cursor :stopped-envelope-id)
+    :else cursor))
+
+(defn incremental-window-days
+  "Days an incremental search spans: the overlap, widened back to the checkpoint's date."
+  [overlap-days anchor-sent-at now]
+  (let [anchor (try (Instant/parse anchor-sent-at) (catch Exception _ nil))]
+    (if anchor
+      (max overlap-days (+ 2 (.toDays (Duration/between anchor (Instant/parse now)))))
+      overlap-days)))
 
 (defn restart-incremental-pass
   "Forget a lost page continuation and pending checkpoint; restart the pass at page one."

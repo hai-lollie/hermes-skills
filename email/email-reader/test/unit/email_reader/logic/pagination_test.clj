@@ -305,17 +305,31 @@
   (is (match? {:envelopes [] :resume {:page-token nil :page-complete? true}}
               (stop-at limits three-pages 0))))
 
-(deftest stop-drops-the-gaps-of-pages-left-unread-test
+(deftest stop-drops-the-gaps-of-pages-left-unread-and-keeps-blocking-ones-test
   (let [pages {nil {:envelopes (envelopes "a" "b") :next-page "2"}
                "2" {:envelopes (envelopes "c") :next-page "3"
                     :gaps [{:gap :envelope-unreadable :envelope-id "z"}]}
                "3" {:error "provider timed out"}}]
-    (is (= {:envelopes (envelopes "a") :gaps []
+    (is (= {:envelopes (envelopes "a")
+            :gaps [{:gap :search-failed :error "provider timed out"}]
             :resume {:page-token nil :page-complete? false :after-envelope-id "a" :after-message-id nil}
             :anchor-reached? false :history-exhausted? false}
-           (stop-at limits pages 1)))
+           (stop-at limits pages 1))
+        "a later page's search failure still blocks; its listed skips are left for the re-read")
     (is (= [] (:gaps (stop-at (assoc limits :max-envelopes 2) three-pages 1)))
-        "a cap that ended the walk later no longer applies")))
+        "a cap that ended the walk later no longer applies")
+    (is (= [] (:gaps (stop-at (assoc limits :max-envelopes 4)
+                              {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+                               "2" {:envelopes [{:id "c"} {:id "c"} {:id "e"}]}}
+                              1)))
+        "nor does a capped page's resume diagnosis")
+    (is (= [{:gap :stop-anchor-missing :message-id "<gone@example.invalid>"}]
+           (:gaps (stop-at (assoc limits :until-message-id "<gone@example.invalid>")
+                           {nil {:envelopes (envelopes "a" "b")}} 1)))
+        "a stop anchor missing from the whole listing stays visible")
+    (is (= [{:gap :page-token-repeated}]
+           (:gaps (stop-at limits {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+                                   "2" {:envelopes (envelopes "c") :next-page "2"}} 1))))))
 
 (deftest stop-past-the-start-clears-the-rfc-start-anchor-test
   (testing "a resume after a read overrides the caller's RFC anchor, so the failed read is retried"

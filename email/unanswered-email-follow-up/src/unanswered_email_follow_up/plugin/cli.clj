@@ -242,10 +242,16 @@
                                                        mailbox
                                                        (cond-> search
                                                          persistent? (incremental-search cursor))
-                                                       (:own-addresses provider-config))]
+                                                       (:own-addresses provider-config))
+                                              split (mail-content/coverage-notes (:errors reading))
+                                              reported (if (:stopped-at-unreadable? reading)
+                                                         (mail-content/stopped-read-coverage (:errors split))
+                                                         {:errors (:errors split) :notes []})]
                                           (merge reading
-                                                 (mail-content/coverage-notes (:errors reading))
+                                                 split
                                                  {:cursor-key cursor-key
+                                                  :reported-errors (:errors reported)
+                                                  :stop-notes (:notes reported)
                                                   :skipped (skipped-envelopes (:errors reading))})))))
                            (:mailboxes provider-config))
             messages (vec (mapcat :messages readings))
@@ -261,12 +267,14 @@
                                                             (incremental-checkpoint cursor reading fetched-at)
                                                             cursor)]))
                                                   cursors)))))
-            notes (if persistent?
-                    (backfill/skipped-envelope-notes (:cursors next-cursor-state)
-                                                     (mapv (juxt :id :mailbox) (:providers provider-config)))
-                    (vec (mapcat :notes readings)))
+            notes (into (if persistent?
+                          (backfill/skipped-envelope-notes (:cursors next-cursor-state)
+                                                           (mapv (juxt :id :mailbox) (:providers provider-config)))
+                          (vec (mapcat :notes readings)))
+                        (mapcat :stop-notes)
+                        readings)
             mcp-providers (into [] (comp (filter #(= :mcp (:type %))) (map :id)) (:providers provider-config))
-            coverage-errors (vec (concat (mapcat :errors readings)
+            coverage-errors (vec (concat (mapcat :reported-errors readings)
                                          (map (fn [provider-id]
                                                 {:provider provider-id
                                                  :error "MCP mail awaiting staging"})
@@ -421,11 +429,13 @@
                                                                 :restarting? (boolean (or empty-end-restart
                                                                                           token-rejected?
                                                                                           anchor-lost?))}))]
-        {:cursor-key cursor-key
-         :cursor next-cursor
-         :messages-staged staged
-         :advanced? (not= cursor next-cursor)
-         :errors coverage-errors}))))
+        (merge {:cursor-key cursor-key
+                :cursor next-cursor
+                :messages-staged staged
+                :advanced? (not= cursor next-cursor)}
+               (if (:stopped-at-unreadable? collected)
+                 (mail-content/stopped-read-coverage coverage-errors)
+                 {:errors coverage-errors :notes []}))))))
 
 (defn- backfill-mail!
   "Process bounded mailbox chunks and atomically persist cursor coverage."
@@ -458,8 +468,10 @@
                                            :collection-id collection-id
                                            :cursors (merge (:cursors cursor-state) cursors))
                   unexpected-errors (vec (mapcat :errors results))
-                  notes (backfill/skipped-envelope-notes (:cursors next-cursor-state)
-                                                         (mapv (juxt :id :mailbox) (:providers provider-config)))
+                  notes (into (backfill/skipped-envelope-notes (:cursors next-cursor-state)
+                                                               (mapv (juxt :id :mailbox) (:providers provider-config)))
+                              (mapcat :notes)
+                              results)
                   backfill-done? (backfill-complete? next-cursor-state provider-config)
                   complete? (and backfill-done? (empty? unexpected-errors) (empty? notes))
                   progress (mapv (fn [{:keys [id mailbox]}]

@@ -54,7 +54,10 @@
     (is (= #{} (follow-up/read-evidence [])))
     (is (= #{[:rfc "<question@example.invalid>"] no-rfc-evidence}
            (set (map :latest-evidence (follow-up/candidates locales [question no-rfc]
-                                                            "2026-12-14T12:00:00Z")))))))
+                                                            "2026-12-14T12:00:00Z")))))
+    (is (= #{"2026-12-01T12:00:00Z" "2026-12-02T12:00:00Z"}
+           (set (map :latest-sent-at (follow-up/candidates locales [question no-rfc]
+                                                           "2026-12-14T12:00:00Z")))))))
 
 (deftest a-message-without-usable-ids-gives-no-evidence-test
   (let [base (assoc (message nil "thread-3" :incoming "2026-12-03T12:00:00Z" "Could you call me?")

@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.logic.backfill
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str])
+  (:import [java.time Duration Instant]))
 
 (defn initial-cursor
   "Start a provider mailbox at the oldest history with no stable anchor."
@@ -27,13 +28,14 @@
                 messages)))
 
 (defn advance-cursor
-  "Advance only complete chunks and retain validated RFC and page resume evidence."
-  [cursor messages {:keys [history-exhausted? errors updated-at next-page page-complete?]}]
+  "Advance a clean chunk, holding a resume envelope when it stopped before a failed read."
+  [cursor messages {:keys [history-exhausted? errors updated-at next-page page-complete? resume-envelope-id]}]
   (if (seq errors)
     cursor
     (let [anchor (rfc-anchor messages)
-          resume-page (some-> next-page str str/trim not-empty)]
-      (cond-> (assoc cursor
+          resume-page (some-> next-page str str/trim not-empty)
+          resume-envelope (some-> resume-envelope-id str str/trim not-empty)]
+      (cond-> (assoc (dissoc cursor :resume-envelope-id)
                      :processed-count (+ (:processed-count cursor) (count messages))
                      :updated-at updated-at)
         anchor (assoc :last-message-id (:message-id anchor)
@@ -41,6 +43,7 @@
         (and resume-page (not history-exhausted?)) (assoc :next-page resume-page
                                                           :page-complete? (true? page-complete?))
         (or history-exhausted? (nil? resume-page)) (dissoc :next-page :page-complete?)
+        (and resume-envelope (not history-exhausted?)) (assoc :resume-envelope-id resume-envelope)
         history-exhausted? (-> (assoc :phase :incremental :complete? true)
                                (dissoc :restarted-after-empty-end?))))))
 
@@ -56,6 +59,55 @@
   (when-not (:restarted-after-empty-end? cursor)
     (assoc (initial-cursor) :restarted-after-empty-end? true)))
 
+(defn retry-missed?
+  "True when a page-top resume read on without attempting the message it stopped at."
+  [{:keys [stopped-envelope-id stopped-message-id page-complete? resume-envelope-id
+           incremental-continuation-envelope-id]}
+   {:keys [attempted-ids attempted-message-ids reached-end?]}]
+  (let [[marker attempted] (if stopped-envelope-id
+                             [stopped-envelope-id attempted-ids]
+                             [stopped-message-id attempted-message-ids])]
+    (boolean (and marker
+                  (true? page-complete?)
+                  (nil? resume-envelope-id)
+                  (nil? incremental-continuation-envelope-id)
+                  (or (seq attempted) reached-end?)
+                  (not (some #{marker} attempted))))))
+
+(defn anonymous-page-top-stop?
+  "True when a read stopped atop a later page at a message with neither ID to retry."
+  [{:keys [stopped? stop-id stop-message-id]} resume]
+  (boolean (and stopped? (nil? stop-id) (nil? stop-message-id)
+                (some? (:page-token resume)) (true? (:page-complete? resume)))))
+
+(def ^:private stop-markers
+  "Cursor keys naming the message a run stopped at, by provider ID or RFC Message-ID."
+  [:stopped-envelope-id :stopped-message-id])
+
+(defn record-stop
+  "Remember the message a run stopped at; a run that read on without stopping forgets it."
+  [cursor {:keys [stopped-envelope-id stopped-message-id attempted?]}]
+  (cond
+    stopped-envelope-id (-> (apply dissoc cursor stop-markers)
+                            (assoc :stopped-envelope-id stopped-envelope-id))
+    stopped-message-id (-> (apply dissoc cursor stop-markers)
+                           (assoc :stopped-message-id stopped-message-id))
+    attempted? (apply dissoc cursor stop-markers)
+    :else cursor))
+
+(defn advanced?
+  "True when a cursor moved, ignoring the marker of where a run stopped."
+  [before after]
+  (not= (apply dissoc before stop-markers) (apply dissoc after stop-markers)))
+
+(defn incremental-window-days
+  "Days an incremental search spans: the overlap, widened back to the checkpoint's date."
+  [overlap-days anchor-sent-at now]
+  (let [anchor (try (Instant/parse anchor-sent-at) (catch Exception _ nil))]
+    (if anchor
+      (max overlap-days (+ 2 (.toDays (Duration/between anchor (Instant/parse now)))))
+      overlap-days)))
+
 (defn restart-incremental-pass
   "Forget a lost page continuation and pending checkpoint; restart the pass at page one."
   [cursor]
@@ -67,12 +119,13 @@
   "Preserve the prior anchor during caps and advance separate page and RFC continuations."
   ([cursor messages errors updated-at]
    (advance-incremental cursor messages errors updated-at {}))
-  ([cursor messages errors updated-at {:keys [next-page page-complete? after-envelope-id]}]
-   (let [capped? (some #(contains? #{"incremental pagination cap reached"
-                                     "pagination cap reached"
-                                     "Provider pagination page cap reached"}
-                                   (:error %))
-                       errors)
+  ([cursor messages errors updated-at {:keys [next-page page-complete? after-envelope-id stopped?]}]
+   (let [capped? (or (true? stopped?)
+                     (some #(contains? #{"incremental pagination cap reached"
+                                         "pagination cap reached"
+                                         "Provider pagination page cap reached"}
+                                       (:error %))
+                           errors))
          newest (->> messages
                      (filter #(and (string? (:message-id %))
                                    (not (str/blank? (:message-id %)))

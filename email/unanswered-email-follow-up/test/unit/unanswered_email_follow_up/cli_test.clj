@@ -875,7 +875,7 @@
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (= 1 (count (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
-(deftest cap-plus-envelope-read-failure-preserves-page-token-for-retry-test
+(deftest cap-plus-envelope-read-failure-advances-to-the-failed-read-and-retries-it-test
   (let [workspace (fixture/workspace! "follow-up-read-token-retry-test")
         config-file (str workspace "/config.edn")
         backfill-file (str workspace "/backfill.edn")
@@ -912,13 +912,14 @@
                              :message-id "<one@example.invalid>" :sent-at "2026-12-01T00:00:00Z"}])
     (cli/main! {:command :backfill :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
-      (is (= 1 (:processed-count cursor)))
-      (is (= "<one@example.invalid>" (:last-message-id cursor)))
+      (is (= 2 (:processed-count cursor)))
+      (is (= "<two@example.invalid>" (:last-message-id cursor)))
       (is (= "1" (:next-page cursor)))
       (is (false? (:page-complete? cursor)))
+      (is (= "two" (:resume-envelope-id cursor)))
       (is (= "<sentinel@example.invalid>" (:incremental-continuation-message-id cursor))))
-    (is (some #(= :read (:phase %))
-              (get-in (store/read-state! (str workspace "/follow-ups.edn")) [:coverage :errors])))
+    (is (some #(= "Read failed; the next run resumes at it" (:note %))
+              (get-in (store/read-state! (str workspace "/follow-ups.edn")) [:coverage :notes])))
     (spit repaired-file "ready")
     (cli/main! {:command :backfill :config config-file})
     (cli/main! {:command :backfill :config config-file})
@@ -959,7 +960,8 @@
                                                     :next-page "1" :page-complete? false
                                                     :incremental-continuation-message-id "<sentinel@example.invalid>")}})
     (cli/main! {:command :backfill :config config-file})
-    (is (some #(= :read (:phase %)) (get-in (store/read-state! state-file) [:coverage :errors])))
+    (is (some #(= "Read failed; the next run resumes at it" (:note %))
+              (get-in (store/read-state! state-file) [:coverage :notes])))
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= "1" (:next-page cursor)))
       (is (= "<sentinel@example.invalid>" (:incremental-continuation-message-id cursor))))
@@ -1593,18 +1595,39 @@
     (spit (str workspace "/" (name provider-id) "-page-" token ".json") (json/write-str payload)))
   {:id provider-id :type :command :mailbox "All Mail"
    :search-command ["bb" "-e"
-                    (str "(let [f (str " (pr-str (str workspace "/" (name provider-id) "-page-"))
+                    (str "(spit " (pr-str (str workspace "/" (name provider-id) "-queries.log"))
+                         " (str (second *command-line-args*) \"\\n\") :append true) "
+                         "(let [f (str " (pr-str (str workspace "/" (name provider-id) "-page-"))
                          " (first *command-line-args*) \".json\")] "
                          "(cond (.exists (java.io.File. f)) (println (slurp f)) "
                          "(= \"refused\" (first *command-line-args*)) "
                          "(do (binding [*out* *err*] (println \"invalid page token\")) (System/exit 4)) "
                          ":else (do (binding [*out* *err*] (println \"connection reset by peer\")) (System/exit 3))))")
-                    "{page}"]
+                    "{page}" "{query}"]
    :read-command ["bb" "-e"
                   (str "(require '[clojure.data.json :as json]) (let [id (first *command-line-args*)] "
-                       "(println (json/write-str {:id id :messageId (str \"<\" id \"@example.invalid>\") "
-                       ":date \"2026-12-01T00:00:00Z\" :from {:email \"friend@example.invalid\"}})))")
+                       "(if (.exists (java.io.File. (str " (pr-str (str workspace "/" (name provider-id) "-unreadable-"))
+                       " id))) (do (binding [*out* *err*] (println \"read failed\")) (System/exit 1)) "
+                       "(println (json/write-str (merge (cond (empty? (str id)) {} "
+                       "(.startsWith (str id) \"<\") {:messageId id} "
+                       ":else {:id id :messageId (str \"<\" id \"@example.invalid>\")}) "
+                       "{:date \"2026-12-01T00:00:00Z\" :from {:email \"friend@example.invalid\"}})))))")
                   "{message-id}"]})
+
+(defn- rfc-only-envelopes
+  "Synthetic search envelopes with RFC Message-IDs and no provider envelope IDs."
+  [& names]
+  (mapv (fn [name] {:messageId (str "<" name "@example.invalid>")}) names))
+
+(def ^:private id-less-envelope
+  "A synthetic search envelope with neither a provider envelope ID nor an RFC Message-ID."
+  {:subject "Synthetic"})
+
+(defn- unreadable!
+  "Make one scripted envelope's read fail until the marker is removed; answer the marker."
+  [workspace provider-id envelope-id]
+  (doto (java.io.File. (str workspace "/" (name provider-id) "-unreadable-" envelope-id))
+    (spit "")))
 
 (defn- envelopes
   "Synthetic search envelopes with RFC Message-IDs derived from their IDs."
@@ -2125,3 +2148,407 @@
     (backfill-run! mailbox)
     (is (= [true 2 {:first-page 1}] ((juxt :complete? :processed-count :skipped-unidentified-pages) (cursor))))
     (is (= [skipped-note] (notes)))))
+
+(defn- read-failures
+  "The read failures a stored coverage reports, by provider and gap."
+  [{:keys [state-file]}]
+  (filterv #(= :message-unreadable (:gap %))
+           (get-in (store/read-state! state-file) [:coverage :errors])))
+
+(defn- stopped-read-notes
+  "The stored coverage notes saying a pass stopped at a failed read."
+  [{:keys [state-file]}]
+  (filterv #(= "Read failed; the next run resumes at it" (:note %))
+           (get-in (store/read-state! state-file) [:coverage :notes])))
+
+(def ^:private archive-stop-note
+  "The note of one archive read that stopped its pass."
+  {:provider :archive :note "Read failed; the next run resumes at it" :count 1})
+
+(deftest backfill-advances-up-to-the-first-failed-read-and-resumes-there-test
+  (let [{:keys [workspace config-file state-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-partial-chunk-test"
+                            {"1" {:envelopes (envelopes "one" "two" "three") :nextPage "2"}
+                             "2" {:envelopes (envelopes "four" "five")}}
+                            200)
+        marker (unreadable! workspace :archive "three")
+        stopped (backfill-run! mailbox)]
+    (is (= {:processed-count 2 :last-message-id "<two@example.invalid>" :resume-envelope-id "two"
+            :complete? false}
+           (select-keys (:cursor stopped) [:processed-count :last-message-id :resume-envelope-id :complete?
+                                           :next-page])))
+    (is (= ["one" "two"] (staged-envelope-ids mailbox)) "nothing after the failed read is read")
+    (is (= [] (read-failures mailbox)))
+    (is (= [archive-stop-note] (stopped-read-notes mailbox)))
+    (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-15T08:00:00Z"}))
+    (is (true? (get-in (store/read-state! state-file) [:pending :follow-up :partial-history?]))
+        "the history read so far refreshes the report")
+    (.delete marker)
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= {:processed-count 5 :complete? true} (select-keys cursor [:processed-count :complete?
+                                                                        :resume-envelope-id])))
+      (is (= [] errors)))
+    (is (= [] (stopped-read-notes mailbox)))
+    (is (= ["one" "two" "three" "four" "five"] (staged-envelope-ids mailbox)))))
+
+(deftest backfill-stopped-on-a-page-s-first-read-resumes-at-that-page-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-partial-page-test"
+                            {"1" {:envelopes (envelopes "one" "two") :nextPage "2"}
+                             "2" {:envelopes (envelopes "three" "four")}}
+                            200)
+        marker (unreadable! workspace :archive "three")
+        {:keys [cursor]} (backfill-run! mailbox)]
+    (is (= {:processed-count 2 :next-page "2" :page-complete? true}
+           (select-keys cursor [:processed-count :next-page :page-complete? :resume-envelope-id])))
+    (.delete marker)
+    (is (= [true 4] ((juxt :complete? :processed-count) (:cursor (backfill-run! mailbox)))))
+    (is (= ["one" "two" "three" "four"] (staged-envelope-ids mailbox)))))
+
+(deftest backfill-whose-first-read-fails-advances-nothing-test
+  (let [{:keys [workspace backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-partial-none-test"
+                            {"1" {:envelopes (envelopes "one" "two")}}
+                            200)
+        _ (unreadable! workspace :archive "one")
+        before (backfill-run! mailbox)
+        again (backfill-run! mailbox)]
+    (is (= [0 0] (mapv #(get-in % [:cursor :processed-count]) [before again])))
+    (is (= (:cursor before) (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])))
+    (is (= [] (staged-envelope-ids mailbox)))
+    (is (= [] (read-failures mailbox)))
+    (is (= [archive-stop-note] (stopped-read-notes mailbox)))))
+
+(deftest incremental-fetch-advances-up-to-the-first-failed-read-test
+  (let [{:keys [workspace backfill-file config-file provider-config] :as mailbox}
+        (empty-end-mailbox! "follow-up-partial-incremental-test"
+                            {"1" {:envelopes (envelopes "newest" "newer" "anchor")}}
+                            200)
+        cursor-key [:archive "All Mail"]
+        marker (unreadable! workspace :archive "newer")
+        fetch! #(with-out-str (cli/main! {:command :fetch :config config-file}))
+        cursor #(get-in (store/read-state! backfill-file) [:cursors cursor-key])]
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key (assoc (backfill/initial-cursor)
+                                                                  :phase :incremental :complete? true
+                                                                  :incremental-last-message-id "<anchor@example.invalid>")}})
+    (fetch!)
+    (is (= {:incremental-last-message-id "<anchor@example.invalid>"
+            :incremental-pending-message-id "<newest@example.invalid>"
+            :incremental-continuation-envelope-id "newest"
+            :page-complete? false}
+           (select-keys (cursor) [:incremental-last-message-id :incremental-pending-message-id
+                                  :incremental-continuation-envelope-id :page-complete?])))
+    (is (= [] (read-failures mailbox)))
+    (is (= [archive-stop-note] (stopped-read-notes mailbox)))
+    (.delete marker)
+    (fetch!)
+    (is (= {:incremental-last-message-id "<newest@example.invalid>"}
+           (select-keys (cursor) [:incremental-last-message-id :incremental-pending-message-id
+                                  :incremental-continuation-envelope-id :page-complete?])))
+    (is (= [] (read-failures mailbox)))
+    (is (= [] (stopped-read-notes mailbox)))))
+
+(deftest a-later-search-failure-still-blocks-a-stopped-chunk-and-the-report-test
+  (let [{:keys [workspace config-file state-file backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-stop-search-failure-test"
+                            {"1" {:envelopes (envelopes "good" "bad") :nextPage "2"}}
+                            200)
+        _ (unreadable! workspace :archive "bad")
+        earlier (report/record-follow-ups {} [{:thread-id "thread-earlier" :subject "Earlier question"}]
+                                          "2026-12-14T08:00:00Z")
+        _ (store/save-state! state-file (select-keys earlier [:pending :threads]))
+        {:keys [cursor]} (backfill-run! mailbox)]
+    (is (= 0 (:processed-count cursor)) "nothing advances past a failed search")
+    (is (= (:cursor (backfill-run! mailbox))
+           (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])))
+    (is (= [[:archive :search :search-failed]]
+           (mapv (juxt :provider :phase :gap) (get-in (store/read-state! state-file) [:coverage :errors]))))
+    (is (= [archive-stop-note] (stopped-read-notes mailbox)))
+    (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-15T08:00:00Z"}))
+    (let [follow-up (get-in (store/read-state! state-file) [:pending :follow-up])]
+      (is (not (:partial-history? follow-up)) "the report does not refresh over a failed search")
+      (is (= ["Earlier question"] (mapv :subject (:candidates follow-up)))))))
+
+(defn- serve-pages!
+  "Replace the scripted archive pages, as a mailbox changed between runs would list them."
+  [workspace pages]
+  (doseq [file (.listFiles (java.io.File. (str workspace)))
+          :when (re-matches #"archive-page-.*\.json" (.getName file))]
+    (.delete file))
+  (doseq [[token payload] pages]
+    (spit (str workspace "/archive-page-" token ".json") (json/write-str payload))))
+
+(deftest a-page-top-stop-retries-exactly-the-failed-message-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-page-top-retry-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g")}}
+                            200)
+        marker (unreadable! workspace :archive "f")
+        {stopped :cursor} (backfill-run! mailbox)]
+    (is (= {:processed-count 2 :next-page "2" :page-complete? true :stopped-envelope-id "f"}
+           (select-keys stopped [:processed-count :next-page :page-complete? :stopped-envelope-id])))
+    (.delete marker)
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= [true 4 nil] ((juxt :complete? :processed-count :stopped-envelope-id) cursor)))
+      (is (= [] errors)))))
+
+(deftest a-failed-message-moved-off-its-page-restarts-the-backfill-before-completion-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-page-top-shift-test"
+                            {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (envelopes "f" "g")}}
+                            200)
+        marker (unreadable! workspace :archive "f")]
+    (backfill-run! mailbox)
+    (.delete marker)
+    (serve-pages! workspace {"1" {:envelopes (envelopes "b" "f") :nextPage "2"}
+                             "2" {:envelopes (envelopes "g")}})
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= [false 0] ((juxt :complete? :processed-count) cursor))
+          "the backfill cannot complete while the failed message is unread")
+      (is (= ["Retried message moved; restarting at page one"] errors)))
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= [true 3] ((juxt :complete? :processed-count) cursor)))
+      (is (= [] errors)))
+    (is (= ["a" "b" "g" "f"] (staged-envelope-ids mailbox)) "f is read once the pass starts over")))
+
+(deftest a-failed-incremental-message-moved-off-its-page-restarts-the-pass-test
+  (let [{:keys [workspace backfill-file config-file provider-config] :as mailbox}
+        (empty-end-mailbox! "follow-up-incremental-shift-test"
+                            {"1" {:envelopes (envelopes "newest" "newer") :nextPage "2"}
+                             "2" {:envelopes (envelopes "failed" "anchor")}}
+                            200)
+        cursor-key [:archive "All Mail"]
+        marker (unreadable! workspace :archive "failed")
+        fetch! #(with-out-str (cli/main! {:command :fetch :config config-file}))
+        cursor #(get-in (store/read-state! backfill-file) [:cursors cursor-key])]
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key (assoc (backfill/initial-cursor)
+                                                                  :phase :incremental :complete? true
+                                                                  :incremental-last-message-id "<anchor@example.invalid>")}})
+    (fetch!)
+    (is (= {:incremental-pending-message-id "<newest@example.invalid>" :next-page "2" :page-complete? true
+            :stopped-envelope-id "failed"}
+           (select-keys (cursor) [:incremental-pending-message-id :next-page :page-complete?
+                                  :stopped-envelope-id])))
+    (.delete marker)
+    (serve-pages! workspace {"1" {:envelopes (envelopes "newest" "failed") :nextPage "2"}
+                             "2" {:envelopes (envelopes "anchor")}})
+    (fetch!)
+    (is (= "<anchor@example.invalid>" (:incremental-last-message-id (cursor)))
+        "the pass does not complete over the message it never read")
+    (is (some #(= "Retried message moved; restarting at page one" (:error %))
+              (get-in (store/read-state! (:state-file mailbox)) [:coverage :errors])))
+    (fetch!)
+    (is (= "<newest@example.invalid>" (:incremental-last-message-id (cursor))))
+    (is (some #{"failed"} (staged-envelope-ids mailbox)))))
+
+(defn- incremental-mailbox!
+  "A scripted mailbox whose archive cursor finished its backfill at the given checkpoint."
+  [prefix pages checkpoint]
+  (let [{:keys [backfill-file provider-config] :as mailbox} (empty-end-mailbox! prefix pages 200)]
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {[:archive "All Mail"]
+                                                (merge (assoc (backfill/initial-cursor) :phase :incremental
+                                                              :complete? true)
+                                                       checkpoint)}})
+    mailbox))
+
+(defn- fetch-at!
+  "Fetch once at the given instant; answer the archive cursor and the coverage errors and notes."
+  [{:keys [config-file backfill-file state-file]} at]
+  (with-out-str (cli/main! {:command :fetch :config config-file :at at}))
+  {:cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])
+   :errors (mapv :error (get-in (store/read-state! state-file) [:coverage :errors]))
+   :notes (mapv :note (get-in (store/read-state! state-file) [:coverage :notes]))})
+
+(deftest a-promoted-checkpoint-that-was-deleted-does-not-stick-the-incremental-pass-test
+  (let [{:keys [workspace] :as mailbox}
+        (incremental-mailbox! "follow-up-gone-checkpoint-test"
+                              {"1" {:envelopes (envelopes "newer" "failed") :nextPage "2"}
+                               "2" {:envelopes (envelopes "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"
+                               :incremental-last-sent-at "2026-11-30T00:00:00Z"})
+        marker (unreadable! workspace :archive "failed")
+        at "2026-12-15T08:00:00Z"]
+    (fetch-at! mailbox at)
+    (.delete marker)
+    (is (= "<newer@example.invalid>" (:incremental-last-message-id (:cursor (fetch-at! mailbox at))))
+        "the resumed pass completes and promotes its pending checkpoint")
+    (serve-pages! workspace {"1" {:envelopes (envelopes "newest" "failed") :nextPage "2"}
+                             "2" {:envelopes (envelopes "anchor")}})
+    (let [{:keys [cursor errors notes]} (fetch-at! mailbox at)]
+      (is (= "<newest@example.invalid>" (:incremental-last-message-id cursor)))
+      (is (= [] errors))
+      (is (= ["Incremental checkpoint no longer found; the pass completed on the history read"] notes)))
+    (is (= {:cursor-last "<newest@example.invalid>" :errors []}
+           (let [{:keys [cursor errors]} (fetch-at! mailbox at)]
+             {:cursor-last (:incremental-last-message-id cursor) :errors errors})))))
+
+(deftest an-incremental-search-reaches-back-to-its-checkpoint-test
+  (let [{:keys [workspace config-file] :as mailbox}
+        (incremental-mailbox! "follow-up-window-test"
+                              {"1" {:envelopes (envelopes "newest" "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"
+                               :incremental-last-sent-at "2026-11-15T08:00:00Z"})]
+    (spit config-file (pr-str (assoc (read-string (slurp config-file)) :incremental-overlap-days 7)))
+    (fetch-at! mailbox "2026-12-15T08:00:00Z")
+    (is (str/includes? (slurp (str workspace "/archive-queries.log")) "date:32d"))))
+
+(deftest pending-and-deliver-hide-candidates-older-than-the-configured-age-test
+  (let [workspace (fixture/workspace! "follow-up-report-age-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        stored (report/record-follow-ups {} [{:thread-id "thread-old" :subject "Old question"
+                                               :latest-sent-at "2025-01-01T00:00:00Z"}
+                                              {:thread-id "thread-new" :subject "New question"
+                                               :latest-sent-at "2026-12-01T00:00:00Z"}]
+                                         "2026-12-14T08:00:00Z")
+        shown (fn [command]
+                (-> (with-out-str (cli/main! {:command command :config config-file
+                                              :at "2026-12-15T08:00:00Z"}))
+                    read-string
+                    :follow-up
+                    ((juxt #(mapv :subject (:candidates %)) :hidden-older-count :report-max-age-days))))]
+    (store/save-state! state-file stored)
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file :report-max-age-days 365}))
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"] :providers []})
+    (is (= [["New question"] 1 365] (shown :pending) (shown :deliver)))
+    (is (= 2 (count (get-in (store/read-state! state-file) [:pending :follow-up :candidates]))))
+    (spit config-file (pr-str (dissoc (read-string (slurp config-file)) :report-max-age-days)))
+    (is (= [["New question"] 1 365] (shown :pending)) "an absent setting keeps the one-year default")
+    (spit config-file (pr-str (assoc (read-string (slurp config-file)) :report-max-age-days nil)))
+    (is (= [["Old question" "New question"] nil nil] (shown :pending)))))
+
+(defn- staged-message-ids
+  "The RFC Message-IDs staged in the backfill collection, in staging order."
+  [{:keys [workspace backfill-file]}]
+  (mapv :message-id (store/read-messages! (str workspace "/messages/"
+                                               (:collection-id (store/read-state! backfill-file))))))
+
+(def ^:private anonymous-restart
+  "The coverage error of a page-top stop at a message that has neither ID."
+  "Failed message has no ID; restarting at page one")
+
+(deftest a-page-top-stop-by-message-id-retries-exactly-that-message-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-message-id-stop-test"
+                            {"1" {:envelopes (rfc-only-envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (rfc-only-envelopes "f" "g")}}
+                            200)
+        marker (unreadable! workspace :archive "<f@example.invalid>")
+        {stopped :cursor} (backfill-run! mailbox)]
+    (is (= {:processed-count 2 :next-page "2" :page-complete? true :stopped-message-id "<f@example.invalid>"}
+           (select-keys stopped [:processed-count :next-page :page-complete? :stopped-envelope-id
+                                 :stopped-message-id])))
+    (.delete marker)
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= [true 4 nil] ((juxt :complete? :processed-count :stopped-message-id) cursor)))
+      (is (= [] errors)))))
+
+(deftest a-message-id-marker-moved-off-its-page-restarts-the-backfill-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-message-id-shift-test"
+                            {"1" {:envelopes (rfc-only-envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes (rfc-only-envelopes "f" "g")}}
+                            200)
+        marker (unreadable! workspace :archive "<f@example.invalid>")]
+    (backfill-run! mailbox)
+    (.delete marker)
+    (serve-pages! workspace {"1" {:envelopes (rfc-only-envelopes "b" "f") :nextPage "2"}
+                             "2" {:envelopes (rfc-only-envelopes "g")}})
+    (let [{:keys [cursor errors]} (backfill-run! mailbox)]
+      (is (= [false 0] ((juxt :complete? :processed-count) cursor)))
+      (is (= ["Retried message moved; restarting at page one"] errors)))
+    (is (= [true 3] ((juxt :complete? :processed-count) (:cursor (backfill-run! mailbox)))))
+    (is (some #{"<f@example.invalid>"} (staged-message-ids mailbox)))))
+
+(deftest an-incremental-page-top-stop-by-message-id-retries-that-message-test
+  (let [{:keys [workspace] :as mailbox}
+        (incremental-mailbox! "follow-up-message-id-incremental-test"
+                              {"1" {:envelopes (rfc-only-envelopes "newest" "newer") :nextPage "2"}
+                               "2" {:envelopes (rfc-only-envelopes "failed" "anchor")}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"})
+        marker (unreadable! workspace :archive "<failed@example.invalid>")
+        at "2026-12-15T08:00:00Z"]
+    (is (= {:next-page "2" :page-complete? true :stopped-message-id "<failed@example.invalid>"}
+           (select-keys (:cursor (fetch-at! mailbox at))
+                        [:next-page :page-complete? :stopped-envelope-id :stopped-message-id])))
+    (.delete marker)
+    (serve-pages! workspace {"1" {:envelopes (rfc-only-envelopes "newest" "failed") :nextPage "2"}
+                             "2" {:envelopes (rfc-only-envelopes "anchor")}})
+    (let [{:keys [cursor errors]} (fetch-at! mailbox at)]
+      (is (= "<anchor@example.invalid>" (:incremental-last-message-id cursor)))
+      (is (= ["Retried message moved; restarting at page one"] errors)))
+    (is (= "<newest@example.invalid>" (:incremental-last-message-id (:cursor (fetch-at! mailbox at)))))
+    (is (some #{"<failed@example.invalid>"} (staged-message-ids mailbox)))))
+
+(deftest an-id-less-page-top-stop-restarts-the-backfill-at-page-one-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-anonymous-stop-test"
+                            {"1" {:envelopes (rfc-only-envelopes "a" "b") :nextPage "2"}
+                             "2" {:envelopes [id-less-envelope]}}
+                            200)
+        marker (unreadable! workspace :archive "")
+        {:keys [cursor errors]} (backfill-run! mailbox)]
+    (is (= {:processed-count 0 :complete? false}
+           (select-keys cursor [:processed-count :complete? :next-page :stopped-envelope-id
+                                :stopped-message-id]))
+        "the position at the top of page 2 is not trusted")
+    (is (= [anonymous-restart] errors))
+    (.delete marker)
+    (is (= [true 3] ((juxt :complete? :processed-count) (:cursor (backfill-run! mailbox)))))))
+
+(deftest an-id-less-page-top-stop-restarts-the-incremental-pass-test
+  (let [{:keys [workspace] :as mailbox}
+        (incremental-mailbox! "follow-up-anonymous-incremental-test"
+                              {"1" {:envelopes (rfc-only-envelopes "newest" "newer") :nextPage "2"}
+                               "2" {:envelopes [id-less-envelope (first (rfc-only-envelopes "anchor"))]}}
+                              {:incremental-last-message-id "<anchor@example.invalid>"})
+        marker (unreadable! workspace :archive "")
+        at "2026-12-15T08:00:00Z"
+        {:keys [cursor errors]} (fetch-at! mailbox at)]
+    (is (= {:incremental-last-message-id "<anchor@example.invalid>"}
+           (select-keys cursor [:incremental-last-message-id :incremental-pending-message-id :next-page
+                                :page-complete? :stopped-envelope-id :stopped-message-id])))
+    (is (= [anonymous-restart] errors))
+    (.delete marker)
+    (is (= "<newest@example.invalid>" (:incremental-last-message-id (:cursor (fetch-at! mailbox at)))))))
+
+(deftest a-stopped-read-defers-the-gone-checkpoint-note-until-its-pass-finishes-test
+  (let [{:keys [workspace] :as mailbox}
+        (incremental-mailbox! "follow-up-gone-checkpoint-stop-test"
+                              {"1" {:envelopes (envelopes "newest" "failed")}}
+                              {:incremental-last-message-id "<gone@example.invalid>"
+                               :incremental-last-sent-at "2026-11-30T00:00:00Z"})
+        marker (unreadable! workspace :archive "failed")
+        at "2026-12-15T08:00:00Z"
+        {:keys [cursor errors notes]} (fetch-at! mailbox at)]
+    (is (= {:incremental-last-message-id "<gone@example.invalid>"
+            :incremental-pending-message-id "<newest@example.invalid>"}
+           (select-keys cursor [:incremental-last-message-id :incremental-pending-message-id]))
+        "the prefix progresses and the old checkpoint stays")
+    (is (= [] errors))
+    (is (= ["Read failed; the next run resumes at it"] notes))
+    (.delete marker)
+    (let [{:keys [cursor errors notes]} (fetch-at! mailbox at)]
+      (is (= "<newest@example.invalid>" (:incremental-last-message-id cursor)))
+      (is (= [] errors))
+      (is (= ["Incremental checkpoint no longer found; the pass completed on the history read"] notes)))))
+
+(deftest a-first-read-failure-reports-no-advance-test
+  (let [{:keys [workspace config-file backfill-file]}
+        (empty-end-mailbox! "follow-up-first-read-advance-test"
+                            {"1" {:envelopes (envelopes "one" "two")}}
+                            200)
+        _ (unreadable! workspace :archive "one")
+        printed (read-string (with-out-str (cli/main! {:command :backfill :config config-file})))]
+    (is (= [false] (mapv :advanced? (:providers printed))))
+    (is (= "one" (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"] :stopped-envelope-id]))
+        "the stop marker is still stored")))

@@ -69,6 +69,26 @@
            (mail/coverage-error {:provider :gmail :gap gap :message-id "<private@example.invalid>"}))
         (str gap))))
 
+(deftest a-checkpoint-proven-gone-becomes-a-note-test
+  (let [gone {:provider :proton :phase :search :gap :stop-anchor-missing
+              :error "Incremental cursor not found within overlap"}
+        failed-search {:provider :proton :phase :search :gap :search-failed :error "Mail command failed"}]
+    (is (= {:errors [failed-search]
+            :notes [{:provider :proton
+                     :note "Incremental checkpoint no longer found; the pass completed on the history read"
+                     :count 1}]}
+           (mail/checkpoint-gone-coverage [gone failed-search])))
+    (is (= {:errors [failed-search] :notes []} (mail/checkpoint-gone-coverage [failed-search])))))
+
+(deftest a-read-that-stopped-the-pass-becomes-a-note-test
+  (let [stopping {:provider :proton :phase :read :gap :message-unreadable :envelope-id "9"
+                  :error "Mail command failed"}
+        failed-search {:provider :proton :phase :search :gap :search-failed :error "Mail command failed"}]
+    (is (= {:errors [failed-search]
+            :notes [{:provider :proton :note "Read failed; the next run resumes at it" :count 1}]}
+           (mail/stopped-read-coverage [stopping failed-search])))
+    (is (= {:errors [failed-search] :notes []} (mail/stopped-read-coverage [failed-search])))))
+
 (deftest undecodable-envelopes-become-notes-and-other-gaps-stay-blocking-test
   (let [skipped (fn [provider envelope-id]
                   {:provider provider :phase :read :gap :envelope-unreadable :envelope-id envelope-id

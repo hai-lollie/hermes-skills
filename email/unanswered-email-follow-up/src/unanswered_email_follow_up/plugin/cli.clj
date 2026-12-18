@@ -26,6 +26,7 @@
   [settings options]
   (merge (select-keys settings [:messages-dir :state-file :unanswered-after-days :own-addresses
                                 :backfill-file :backfill-chunk-size :incremental-overlap-days])
+         {:report-max-age-days (get settings :report-max-age-days 365)}
          {:mail (merge default-mail-limits (:mail settings))
           :config (or (:config options) "config.edn")}
          (select-keys options [:messages-dir :at :report-id :provider-id :collection-id :errors :staged-file])))
@@ -174,7 +175,7 @@
         continuation (when (and unfinished? (not after-envelope))
                        (present (:incremental-continuation-message-id cursor)))
         last-read (present (:incremental-last-message-id cursor))]
-    (cond-> search
+    (cond-> (assoc search :stop-at-unreadable? true)
       page-token (assoc :page-token page-token)
       after-envelope (assoc :after-envelope-id after-envelope)
       continuation (assoc :after-message-id continuation)
@@ -191,18 +192,73 @@
   (into [] (comp (filter #(= :envelope-unreadable (:gap %))) (map #(select-keys % [:envelope-id :page-token])))
         errors))
 
+(defn- progress-errors
+  "Errors that still block a cursor: a read that stopped after progress no longer does."
+  [{:keys [stopped-at-unreadable? messages]} errors]
+  (if (and stopped-at-unreadable? (seq messages))
+    (filterv #(not= :message-unreadable (:gap %)) errors)
+    errors))
+
+(def ^:private retry-moved-error
+  "The coverage error of a page-top retry whose failed message is no longer on its page."
+  "Retried message moved; restarting at page one")
+
+(def ^:private anonymous-stop-error
+  "The coverage error of a page-top stop at a message that has neither ID."
+  "Failed message has no ID; restarting at page one")
+
+(defn- attempts
+  "The message a reading stopped at and every message it attempted, in listing order."
+  [{:keys [messages errors stopped-at-unreadable? stop-message-id anchor-reached? history-exhausted?]}]
+  (let [stop-id (when stopped-at-unreadable?
+                  (some #(when (= :message-unreadable (:gap %)) (:envelope-id %)) errors))
+        stop-message-id (when (and stopped-at-unreadable? (nil? stop-id)) stop-message-id)]
+    {:stopped? (true? stopped-at-unreadable?)
+     :stop-id stop-id
+     :stop-message-id stop-message-id
+     :attempted-ids (cond-> (mapv :envelope-id messages) stop-id (conj stop-id))
+     :attempted-message-ids (cond-> (mapv :message-id messages) stop-message-id (conj stop-message-id))
+     :reached-end? (boolean (or anchor-reached? history-exhausted?))}))
+
+(defn- retry-moved?
+  "True when a cursor's page-top retry read on without its failed message."
+  [cursor reading]
+  (backfill/retry-missed? cursor (attempts reading)))
+
+(defn- anonymous-stop?
+  "True when a reading stopped atop a later page at a message it cannot name."
+  [reading]
+  (backfill/anonymous-page-top-stop? (attempts reading) (:resume reading)))
+
+(defn- remember-stop
+  "Record where a reading stopped, or forget it once a run read on or the pass restarted."
+  [cursor reading restarted?]
+  (let [{:keys [stop-id stop-message-id attempted-ids]} (attempts reading)]
+    (backfill/record-stop cursor {:stopped-envelope-id (when-not restarted? stop-id)
+                                  :stopped-message-id (when-not restarted? stop-message-id)
+                                  :attempted? (boolean (or restarted? (seq attempted-ids)))})))
+
 (defn- incremental-checkpoint
   "Advance one mailbox's incremental cursor, restarting a refused or lost position."
-  [cursor {:keys [messages errors resume skipped]} fetched-at]
-  (let [start (if (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
-                      (some #(= :resume-anchor-missing (:gap %)) errors))
-                (backfill/restart-incremental-pass cursor)
-                cursor)]
-    (-> (backfill/advance-incremental start messages errors fetched-at
+  [cursor {:keys [messages errors resume stopped-at-unreadable? retry-moved? anonymous-stop? checkpoint-gone?]
+           :as reading}
+   fetched-at]
+  (let [restart? (or (and (present (:next-page cursor)) (some :page-token-rejected? errors))
+                     (some #(= :resume-anchor-missing (:gap %)) errors)
+                     retry-moved?
+                     anonymous-stop?)
+        start (if restart? (backfill/restart-incremental-pass cursor) cursor)
+        blocking (cond->> (cond-> (progress-errors reading errors)
+                            retry-moved? (conj {:error retry-moved-error})
+                            anonymous-stop? (conj {:error anonymous-stop-error}))
+                   checkpoint-gone? (filterv #(not= :stop-anchor-missing (:gap %))))]
+    (-> (backfill/advance-incremental start messages blocking fetched-at
                                       {:next-page (:page-token resume)
                                        :page-complete? (:page-complete? resume)
-                                       :after-envelope-id (:after-envelope-id resume)})
-        (backfill/record-skipped-envelopes cursor skipped (map :envelope-id messages)
+                                       :after-envelope-id (:after-envelope-id resume)
+                                       :stopped? (true? stopped-at-unreadable?)})
+        (remember-stop reading (boolean restart?))
+        (backfill/record-skipped-envelopes cursor (:skipped reading) (map :envelope-id messages)
                                            {:pass :incremental}))))
 
 (defn- fetch-mail!
@@ -224,23 +280,59 @@
             search (merge (select-keys (:mail options) [:max-envelopes :max-pages])
                           {:query-terms (search-terms days (:query-terms provider-config))
                            :sort :newest-first})
+            fetched-at (current-instant! options)
             readings (into []
                            (comp (remove #(= :mcp (get-in % [:descriptor :type])))
                                  (map (fn [{:keys [descriptor] :as mailbox}]
                                         (let [cursor-key [(:id descriptor) (:mailbox descriptor)]
                                               cursor (get-in cursor-state [:cursors cursor-key])
+                                              checkpoint-date (present (:incremental-last-sent-at cursor))
+                                              window (when days
+                                                       (backfill/incremental-window-days days checkpoint-date
+                                                                                         fetched-at))
                                               reading (mail-reader/mailbox-mail!
                                                        mailbox
                                                        (cond-> search
-                                                         persistent? (incremental-search cursor))
-                                                       (:own-addresses provider-config))]
+                                                         persistent? (-> (assoc :query-terms
+                                                                                (search-terms
+                                                                                 window
+                                                                                 (:query-terms provider-config)))
+                                                                         (incremental-search cursor)))
+                                                       (:own-addresses provider-config))
+                                              split (mail-content/coverage-notes (:errors reading))
+                                              moved? (boolean (and persistent?
+                                                                   (retry-moved? cursor (merge reading split))))
+                                              anonymous? (boolean (and persistent?
+                                                                       (anonymous-stop? (merge reading split))))
+                                              checkpoint-gone? (boolean
+                                                                (and persistent? checkpoint-date
+                                                                     (some #(= :stop-anchor-missing (:gap %))
+                                                                           (:errors split))))
+                                              stop-split (if (:stopped-at-unreadable? reading)
+                                                           (mail-content/stopped-read-coverage (:errors split))
+                                                           {:errors (:errors split) :notes []})
+                                              gone-split (cond-> (if checkpoint-gone?
+                                                                   (mail-content/checkpoint-gone-coverage
+                                                                    (:errors stop-split))
+                                                                   {:errors (:errors stop-split) :notes []})
+                                                           (:stopped-at-unreadable? reading) (assoc :notes []))
+                                              reported {:errors (cond-> (:errors gone-split)
+                                                                  moved? (conj {:provider (:id descriptor)
+                                                                                :error retry-moved-error})
+                                                                  anonymous? (conj {:provider (:id descriptor)
+                                                                                    :error anonymous-stop-error}))
+                                                        :notes (into (:notes stop-split) (:notes gone-split))}]
                                           (merge reading
-                                                 (mail-content/coverage-notes (:errors reading))
+                                                 split
                                                  {:cursor-key cursor-key
+                                                  :retry-moved? moved?
+                                                  :anonymous-stop? anonymous?
+                                                  :checkpoint-gone? checkpoint-gone?
+                                                  :reported-errors (:errors reported)
+                                                  :stop-notes (:notes reported)
                                                   :skipped (skipped-envelopes (:errors reading))})))))
                            (:mailboxes provider-config))
             messages (vec (mapcat :messages readings))
-            fetched-at (current-instant! options)
             next-cursor-state (when persistent?
                                 (let [readings-by-key (into {} (map (juxt :cursor-key identity)) readings)]
                                   (update cursor-state :cursors
@@ -252,12 +344,14 @@
                                                             (incremental-checkpoint cursor reading fetched-at)
                                                             cursor)]))
                                                   cursors)))))
-            notes (if persistent?
-                    (backfill/skipped-envelope-notes (:cursors next-cursor-state)
-                                                     (mapv (juxt :id :mailbox) (:providers provider-config)))
-                    (vec (mapcat :notes readings)))
+            notes (into (if persistent?
+                          (backfill/skipped-envelope-notes (:cursors next-cursor-state)
+                                                           (mapv (juxt :id :mailbox) (:providers provider-config)))
+                          (vec (mapcat :notes readings)))
+                        (mapcat :stop-notes)
+                        readings)
             mcp-providers (into [] (comp (filter #(= :mcp (:type %))) (map :id)) (:providers provider-config))
-            coverage-errors (vec (concat (mapcat :errors readings)
+            coverage-errors (vec (concat (mapcat :reported-errors readings)
                                          (map (fn [provider-id]
                                                 {:provider provider-id
                                                  :error "MCP mail awaiting staging"})
@@ -331,13 +425,16 @@
   "Build one bounded oldest-first search from a mailbox's backfill cursor."
   [options provider-config cursor]
   (let [page-token (present (:next-page cursor))
-        anchor (when-not (and page-token (true? (:page-complete? cursor)))
+        resume-envelope (present (:resume-envelope-id cursor))
+        anchor (when-not (or resume-envelope (and page-token (true? (:page-complete? cursor))))
                  (present (:last-message-id cursor)))]
     (cond-> {:query-terms (:query-terms provider-config)
              :sort :oldest-first
              :max-envelopes (or (:backfill-chunk-size options) 1000)
-             :max-pages (get-in options [:mail :max-pages])}
+             :max-pages (get-in options [:mail :max-pages])
+             :stop-at-unreadable? true}
       page-token (assoc :page-token page-token)
+      resume-envelope (assoc :after-envelope-id resume-envelope)
       anchor (assoc :after-message-id anchor))))
 
 (defn- provider-backfill!
@@ -366,11 +463,14 @@
             token-rejected? (and (present (:next-page cursor))
                                  (some :page-token-rejected? unexpected-errors))
             anchor-lost? (some anchor-gap? unexpected-errors)
+            moved? (retry-moved? cursor collected)
+            anonymous? (anonymous-stop? collected)
             blank-page-token? (and (contains? cursor :next-page)
                                    (nil? (present (:next-page cursor))))
+            restarting? (boolean (or empty-end-restart token-rejected? anchor-lost? moved? anonymous?))
             cursor-for-advance (cond
                                  empty-end-restart empty-end-restart
-                                 (or token-rejected? anchor-lost?) (backfill/restart-backfill cursor)
+                                 (or token-rejected? anchor-lost? moved? anonymous?) (backfill/restart-backfill cursor)
                                  blank-page-token? (dissoc cursor :next-page :page-complete?)
                                  :else cursor)
             zero-after-filter? (and capped?
@@ -386,6 +486,10 @@
                               anchor-lost?
                               (conj {:provider provider-id
                                      :error "Backfill anchor missing; restarting at page one"})
+                              moved?
+                              (conj {:provider provider-id :error retry-moved-error})
+                              anonymous?
+                              (conj {:provider provider-id :error anonymous-stop-error})
                               blank-page-token?
                               (conj {:provider provider-id
                                      :error "Blank provider page token; recovered at page one"})
@@ -398,20 +502,23 @@
                              {:history-exhausted? (:history-exhausted? collected)
                               :next-page (get-in collected [:resume :page-token])
                               :page-complete? (get-in collected [:resume :page-complete?])
-                              :errors coverage-errors
+                              :resume-envelope-id (when (:stopped-at-unreadable? collected)
+                                                    (get-in collected [:resume :after-envelope-id]))
+                              :errors (progress-errors collected coverage-errors)
                               :updated-at (current-instant! options)})
+                            (remember-stop collected restarting?)
                             (backfill/record-skipped-envelopes cursor
                                                                (skipped-envelopes (:errors collected))
                                                                (map :envelope-id (:messages collected))
                                                                {:pass :backfill
-                                                                :restarting? (boolean (or empty-end-restart
-                                                                                          token-rejected?
-                                                                                          anchor-lost?))}))]
-        {:cursor-key cursor-key
-         :cursor next-cursor
-         :messages-staged staged
-         :advanced? (not= cursor next-cursor)
-         :errors coverage-errors}))))
+                                                                :restarting? restarting?}))]
+        (merge {:cursor-key cursor-key
+                :cursor next-cursor
+                :messages-staged staged
+                :advanced? (backfill/advanced? cursor next-cursor)}
+               (if (:stopped-at-unreadable? collected)
+                 (mail-content/stopped-read-coverage coverage-errors)
+                 {:errors coverage-errors :notes []}))))))
 
 (defn- backfill-mail!
   "Process bounded mailbox chunks and atomically persist cursor coverage."
@@ -444,8 +551,10 @@
                                            :collection-id collection-id
                                            :cursors (merge (:cursors cursor-state) cursors))
                   unexpected-errors (vec (mapcat :errors results))
-                  notes (backfill/skipped-envelope-notes (:cursors next-cursor-state)
-                                                         (mapv (juxt :id :mailbox) (:providers provider-config)))
+                  notes (into (backfill/skipped-envelope-notes (:cursors next-cursor-state)
+                                                               (mapv (juxt :id :mailbox) (:providers provider-config)))
+                              (mapcat :notes)
+                              results)
                   backfill-done? (backfill-complete? next-cursor-state provider-config)
                   complete? (and backfill-done? (empty? unexpected-errors) (empty? notes))
                   progress (mapv (fn [{:keys [id mailbox]}]
@@ -547,11 +656,17 @@
                      :pending (count (:pending consumed-state))
                      :fresh-collection (boolean fresh?)})))))
 
+(defn- report-recency!
+  "The clock instant and configured maximum age that decide which candidates a report shows."
+  [options]
+  {:now (current-instant! options) :max-age-days (:report-max-age-days options)})
+
 (defn- pending!
   "Print the current follow-up report from durable state."
   [options]
   (print-edn! (report/public-report
-               (:pending (store/read-state! (:state-file options))))))
+               (:pending (store/read-state! (:state-file options)))
+               (report-recency! options))))
 
 (defn- deliver-report!
   "Print the pending report without acknowledging transport delivery."
@@ -561,7 +676,7 @@
     (fn []
       (let [pending (:pending (store/read-state! (:state-file options)))]
         (when (seq pending)
-          (print-edn! (report/public-report pending)))))))
+          (print-edn! (report/public-report pending (report-recency! options))))))))
 
 (defn- acknowledge-report!
   "Clear a report only after explicit transport acknowledgement."

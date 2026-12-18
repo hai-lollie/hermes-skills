@@ -63,6 +63,22 @@
       (is (= 1 (setting (config/load-config! (str config-file))))))
     (java.nio.file.Files/deleteIfExists config-file)))
 
+(deftest report-max-age-is-a-year-by-default-and-nil-disables-it-test
+  (let [config-file (java.nio.file.Files/createTempFile
+                     "follow-up-config-age-" ".edn" (make-array java.nio.file.attribute.FileAttribute 0))]
+    (try
+      (is (= 365 (:report-max-age-days (read-string (slurp "config.edn")))))
+      (doseq [invalid [0 -1 1.5 "365"]]
+        (spit (str config-file) (pr-str {:report-max-age-days invalid}))
+        (is (thrown-with-msg? clojure.lang.ExceptionInfo #"positive integer"
+                              (config/load-config! (str config-file)))
+            (pr-str invalid)))
+      (doseq [valid [nil 30]]
+        (spit (str config-file) (pr-str {:report-max-age-days valid}))
+        (is (= valid (:report-max-age-days (config/load-config! (str config-file))))))
+      (finally
+        (java.nio.file.Files/deleteIfExists config-file)))))
+
 (deftest readme-separates-mcp-staging-from-resumable-backfill-test
   (let [readme (slurp "README.md")
         mcp-section (second (re-find #"(?ms)^## Staged MCP workflow\n(.*?)(?=^## )" readme))

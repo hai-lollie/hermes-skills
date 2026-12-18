@@ -62,15 +62,24 @@
                (match? {:processed-count 2 :complete? false :last-message-id "<two@example.invalid>"}
                        (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
                                     [:processed-count :complete? :last-message-id]))
-               (match? false (:complete? (:coverage (store/read-state! state-file))))
-               [state-before-partial-scan (flow/invoke #(store/read-state! state-file))
-                partial-scan-refusal (flow/invoke #(try
-                                                     (cli/main! {:command :scan :config config-file})
-                                                     nil
-                                                     (catch clojure.lang.ExceptionInfo error
-                                                       (ex-message error))))]
-               (match? "Backfill incomplete; resume all providers before scan" partial-scan-refusal)
-               (match? state-before-partial-scan (store/read-state! state-file))
+               (match? {:complete? false :errors []
+                        :backfill [{:provider :command-test :processed-count 2 :complete? false}]}
+                       (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :backfill]))
+               (flow/invoke #(cli/main! {:command :scan :config config-file
+                                         :at "2026-12-14T08:00:30Z"}))
+               [partial-report (flow/invoke #(get-in (store/read-state! state-file) [:pending :follow-up]))
+                pending-output (flow/invoke #(with-out-str (cli/main! {:command :pending :config config-file})))]
+               (match? {:partial-history? true
+                        :candidates [{:subject "Question one"} {:subject "Question two"}]
+                        :coverage {:complete? false
+                                   :backfill [{:provider :command-test :processed-count 2 :complete? false}]}}
+                       partial-report)
+               (match? {:follow-up {:partial-history? true
+                                    :coverage {:complete? false
+                                               :backfill [{:provider :command-test :processed-count 2
+                                                           :complete? false}]}}}
+                       (read-string pending-output))
+               (match? false (get-in (store/read-state! state-file) [:coverage :consumed?]))
                (match? 2 (count (store/read-messages!
                                  (str messages-directory "/"
                                       (:collection-id (store/read-state! backfill-file))))))

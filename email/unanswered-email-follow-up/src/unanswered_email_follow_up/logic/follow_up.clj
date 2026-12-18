@@ -228,6 +228,16 @@
       (subs context (- (count context) 2000))
       context)))
 
+(defn- message-evidence
+  "A read message's identity: RFC Message-ID, else its envelope, time and thread; or nil."
+  [{:keys [message-id provider mailbox envelope-id sent-at] :as message}]
+  (let [present (fn [value] (when (and (string? value) (not (str/blank? value))) value))]
+    (cond
+      (present message-id) [:rfc message-id]
+      (and (present envelope-id) (present sent-at))
+      [:envelope provider mailbox envelope-id sent-at (thread-identity message)]
+      :else nil)))
+
 (defn- candidate
   "Shape one thread's latest incoming request as a follow-up candidate."
   [locale-rules message]
@@ -238,6 +248,7 @@
      :reply-context (bounded-context (:body message))
      :language locale
      :reply-suggestion reply-suggestion
+     :latest-evidence (message-evidence message)
      :latest-message message}))
 
 (defn- best-locale
@@ -278,3 +289,8 @@
                       (candidate (best-locale locales (:body latest)) latest)))))
           (sort-by sent-at)
           vec))))
+
+(defn read-evidence
+  "The evidence of every read message, to test whether a candidate's latest was read."
+  [messages]
+  (into #{} (keep message-evidence) messages))

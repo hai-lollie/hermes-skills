@@ -17,6 +17,12 @@
   (is (= "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
          (:backfill-file (read-string (slurp "config.edn"))))))
 
+(deftest default-budgets-finish-backfill-in-large-chunks-and-keep-incremental-under-its-cap-test
+  (let [settings (read-string (slurp "config.edn"))]
+    (is (= {:backfill-chunk-size 1000 :incremental-overlap-days 7 :max-envelopes 2000}
+           (assoc (select-keys settings [:backfill-chunk-size :incremental-overlap-days])
+                  :max-envelopes (get-in settings [:mail :max-envelopes]))))))
+
 (deftest private-local-config-merges-over-public-mail-settings-test
   (let [workspace (java.nio.file.Files/createTempDirectory
                    "follow-up-config-merge-" (make-array java.nio.file.attribute.FileAttribute 0))
@@ -65,8 +71,9 @@
     (is (string? backfill-section))
     (is (not (str/includes? (str mcp-section) ":backfill")))
     (is (str/includes? (str mcp-section) ":staged-file"))
-    (is (str/includes? (str backfill-section) "`:scan` is refused"))
-    (is (str/includes? (str backfill-section) "until every configured mailbox is complete"))))
+    (is (str/includes? (str backfill-section) "`:scan` reports the history read so far"))
+    (is (str/includes? (str backfill-section) ":partial-history? true"))
+    (is (str/includes? (str backfill-section) "Undecodable envelopes skipped"))))
 
 (deftest lifecycle-example-includes-synthetic-fingerprint-and-collection-test
   (let [example (read-string (slurp "backfill-cursors.example.edn"))]

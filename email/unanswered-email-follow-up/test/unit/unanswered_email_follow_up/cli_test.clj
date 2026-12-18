@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is use-fixtures]]
             [unanswered-email-follow-up.logic.backfill :as backfill]
+            [unanswered-email-follow-up.logic.report :as report]
             [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.cli :as cli]
             [unanswered-email-follow-up.plugin.follow-up-store :as store]))
@@ -1968,3 +1969,159 @@
            (select-keys (:coverage (store/read-state! (str (.getParent (java.io.File. config-file))
                                                            "/follow-ups.edn")))
                         [:pending-providers :complete? :errors])))))
+
+(deftest backfill-skips-an-undecodable-envelope-with-a-visible-note-test
+  (let [{:keys [state-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-undecodable-backfill-test"
+                            {"1" {:envelopes (envelopes "one" "two") :errors [{:id "undecodable"}] :nextPage "2"}
+                             "2" {:envelopes (envelopes "three")}}
+                            200)
+        run (atom nil)
+        printed (with-out-str (reset! run (backfill-run! mailbox)))
+        note {:provider :archive :note "Undecodable envelopes skipped" :count 1}]
+    (is (= {:complete? true :processed-count 3 :last-message-id "<three@example.invalid>"}
+           (select-keys (:cursor @run) [:complete? :processed-count :last-message-id])))
+    (is (= [] (:errors @run)))
+    (is (= ["one" "two" "three"] (staged-envelope-ids mailbox)))
+    (is (= [note] (:notes (read-string printed))))
+    (is (not (str/includes? printed "undecodable\"")))
+    (is (= {:complete? false :errors [] :notes [note]}
+           (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))))
+
+(deftest incremental-fetch-skips-an-undecodable-envelope-with-a-visible-note-test
+  (let [{:keys [state-file backfill-file config-file provider-config]}
+        (empty-end-mailbox! "follow-up-undecodable-incremental-test"
+                            {"1" {:envelopes (envelopes "new" "anchor") :errors [{:id "undecodable"}]}}
+                            200)
+        cursor-key [:archive "All Mail"]
+        note {:provider :archive :note "Undecodable envelopes skipped" :count 1}]
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint provider-config)
+                                      :cursors {cursor-key (assoc (backfill/initial-cursor)
+                                                                  :phase :incremental :complete? true
+                                                                  :incremental-last-message-id "<anchor@example.invalid>")}})
+    (let [printed (with-out-str (cli/main! {:command :fetch :config config-file}))]
+      (is (= [note] (:notes (read-string printed))))
+      (is (= [] (:errors (read-string printed)))))
+    (is (= "<new@example.invalid>"
+           (get-in (store/read-state! backfill-file) [:cursors cursor-key :incremental-last-message-id])))
+    (is (= {:complete? false :errors [] :notes [note]}
+           (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))))
+
+(deftest partial-scan-drops-read-threads-and-carries-unread-candidates-test
+  (let [{:keys [state-file config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-partial-scan-test"
+                            {"1" {:envelopes (envelopes "quiet" "later") :nextPage "2"}
+                             "2" {:envelopes (envelopes "unread")}}
+                            2)
+        _ (backfill-run! mailbox)
+        fingerprint (get-in (store/read-state! state-file) [:coverage :provider-fingerprint])
+        earlier (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint fingerprint}}
+                                          [{:thread-id "<quiet@example.invalid>" :subject "Read since"
+                                            :latest-evidence [:rfc "<quiet@example.invalid>"]}
+                                           {:thread-id "<unread@example.invalid>" :subject "Not read yet"
+                                            :latest-evidence [:rfc "<unread@example.invalid>"]}]
+                                          "2026-12-14T08:00:00Z")
+        _ (store/save-state! state-file (merge (store/read-state! state-file)
+                                               (select-keys earlier [:pending :threads])))
+        _ (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-15T08:00:00Z"}))
+        follow-up (get-in (store/read-state! state-file) [:pending :follow-up])]
+    (is (true? (:partial-history? follow-up)))
+    (is (= [["Not read yet" true]] (mapv (juxt :subject :carried-over?) (:candidates follow-up))))
+    (is (= [{:provider :archive :processed-count 2 :complete? false}] (get-in follow-up [:coverage :backfill])))))
+
+(defn- mixed-collection-with-a-skipped-envelope!
+  "Fetch from a command mailbox that skips one envelope plus a pending MCP provider."
+  [prefix]
+  (let [workspace (fixture/workspace! prefix)
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file state-file}))
+    (fixture/configure-mail! config-file
+                             {:own-addresses ["owner@example.invalid"]
+                              :providers [(scripted-mailbox workspace :archive
+                                                            {"1" {:envelopes (envelopes "one")
+                                                                  :errors [{:id "undecodable"}]}})
+                                          {:id :gmail :type :mcp :mailbox "All Mail"}]})
+    (with-out-str (cli/main! {:command :fetch :config config-file}))
+    {:workspace workspace :config-file config-file :state-file state-file
+     :collection-id (get-in (store/read-state! state-file) [:coverage :collection-id])}))
+
+(def ^:private skipped-note
+  "The coverage note of the one envelope the command mailbox could not decode."
+  {:provider :archive :note "Undecodable envelopes skipped" :count 1})
+
+(deftest staging-the-last-mcp-provider-keeps-skip-notes-and-incomplete-coverage-test
+  (let [{:keys [workspace config-file state-file collection-id]}
+        (mixed-collection-with-a-skipped-envelope! "follow-up-stage-notes-test")
+        staged-file (str workspace "/gmail.staged.json")]
+    (fixture/staged-file! staged-file {:pages [{:envelopes []}] :reads []})
+    (with-out-str (cli/main! {:command :stage :config config-file :provider-id :gmail
+                              :collection-id collection-id :staged-file staged-file}))
+    (is (= {:complete? false :errors [] :pending-providers [] :notes [skipped-note]}
+           (select-keys (:coverage (store/read-state! state-file))
+                        [:complete? :errors :pending-providers :notes])))))
+
+(deftest recording-the-last-mcp-provider-keeps-skip-notes-and-incomplete-coverage-test
+  (let [{:keys [config-file state-file collection-id]}
+        (mixed-collection-with-a-skipped-envelope! "follow-up-record-notes-test")]
+    (with-out-str (cli/main! {:command :record-coverage :config config-file :provider-id :gmail
+                              :collection-id collection-id :errors []}))
+    (is (= {:complete? false :errors [] :pending-providers [] :notes [skipped-note]}
+           (select-keys (:coverage (store/read-state! state-file))
+                        [:complete? :errors :pending-providers :notes])))))
+
+(deftest skipped-envelope-survives-completion-until-it-is-read-test
+  (let [{:keys [workspace state-file backfill-file config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-skip-persist-test"
+                            {"1" {:envelopes (envelopes "one") :errors [{:id "late"}] :nextPage "2"}
+                             "2" {:envelopes (envelopes "two")}}
+                            1)
+        cursor-key [:archive "All Mail"]
+        coverage #(select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])
+        status #(-> (with-out-str (cli/main! {:command :backfill-status :config config-file}))
+                    read-string :cursors vals first :skipped-envelope-count)
+        [first-chunk last-chunk] (vec (repeatedly 2 #(backfill-run! mailbox)))]
+    (is (= [false true] [(get-in first-chunk [:cursor :complete?]) (get-in last-chunk [:cursor :complete?])]))
+    (is (= {:complete? false :errors [] :notes [skipped-note]} (coverage)))
+    (is (= ["late"] (get-in (store/read-state! backfill-file) [:cursors cursor-key :skipped-envelope-ids])))
+    (is (= 1 (status)))
+    (spit (str workspace "/archive-page-1.json") (json/write-str {:envelopes (envelopes "late" "one")}))
+    (with-out-str (cli/main! {:command :fetch :config config-file}))
+    (is (= {:complete? true :errors [] :notes []} (coverage)))
+    (is (nil? (get-in (store/read-state! backfill-file) [:cursors cursor-key :skipped-envelope-ids])))
+    (is (nil? (status)))))
+
+(deftest envelope-skipped-without-an-id-survives-completion-test
+  (let [{:keys [state-file backfill-file config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-idless-skip-test"
+                            {"1" {:envelopes (envelopes "one") :errors [{:id nil :code "decode"}] :nextPage "2"}
+                             "2" {:envelopes (envelopes "two")}}
+                            1)
+        _ (dotimes [_ 2] (backfill-run! mailbox))
+        _ (with-out-str (cli/main! {:command :fetch :config config-file}))
+        cursor (get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])]
+    (is (= {:complete? true :skipped-unidentified-pages {:first-page 1} :skipped-unidentified-count 1}
+           (select-keys cursor [:complete? :skipped-unidentified-count :skipped-unidentified-pages
+                                :skipped-envelope-ids])))
+    (is (= {:complete? false :errors [] :notes [skipped-note]}
+           (select-keys (:coverage (store/read-state! state-file)) [:complete? :errors :notes])))
+    (is (= 1 (-> (with-out-str (cli/main! {:command :backfill-status :config config-file}))
+                 read-string :cursors vals first :skipped-envelope-count)))))
+
+(deftest retried-chunks-count-an-id-less-skip-once-and-keep-it-test
+  (let [{:keys [workspace state-file backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-idless-retry-test"
+                            {"1" {:envelopes (envelopes "one") :errors [{:id nil}] :nextPage "2"}}
+                            200)
+        cursor #(get-in (store/read-state! backfill-file) [:cursors [:archive "All Mail"]])
+        notes #(get-in (store/read-state! state-file) [:coverage :notes])
+        failed-runs (vec (repeatedly 2 #(backfill-run! mailbox)))]
+    (is (= [0 0] (mapv #(get-in % [:cursor :processed-count]) failed-runs)))
+    (is (= {:first-page 1} (:skipped-unidentified-pages (cursor))))
+    (is (= [skipped-note] (notes)) "a failed attempt keeps its note")
+    (spit (str workspace "/archive-page-2.json") (json/write-str {:envelopes (envelopes "two")}))
+    (backfill-run! mailbox)
+    (is (= [true 2 {:first-page 1}] ((juxt :complete? :processed-count :skipped-unidentified-pages) (cursor))))
+    (is (= [skipped-note] (notes)))))

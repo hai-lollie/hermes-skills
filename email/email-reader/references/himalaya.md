@@ -2,7 +2,7 @@
 
 `{:type :himalaya :account "<name>" :mailbox "<mailbox>"}` runs the [himalaya](https://github.com/pimalaya/himalaya) CLI with the shared `:himalaya` settings (`:command`, `:timeout-ms`, `:page-size`).
 
-- Search: `himalaya envelope search --account A --mailbox M --page-size N --sort newest-first --json [--page-token T] -- <terms>`. Exit status 3 means a partial listing: its envelopes are kept and its `errors` become `:envelope-unreadable` gaps.
+- Search: `himalaya envelope search --account A --mailbox M --page-size N --sort newest-first --json [--page-token T] -- <terms>`. Exit status 3 means a partial listing: its envelopes are kept and its `errors` become `:envelope-unreadable` gaps. Each gap carries `:envelope-id` (may be nil: himalaya prints `null` when the ID is unknown) and `:page-token`, the token that listed its page (nil for the first page), so a consumer can count a page's gaps once across retries and resumes. On real Proton mail the named envelope may also be listed on the same page and read normally.
 - Read: `himalaya message read --account A --mailbox M --json <id>`. No `--seen`, so flags stay as they were. A read whose `id` or `messageId` differs from its envelope, or that names no sender, is refused.
 - Attachment: `himalaya attachment download --account A --mailbox M --stdout --json <id> <part-id>`, base64 decoded.
 - Output contracts: `himalaya json-schema himalaya-envelope-search`, `himalaya-message-read`, `himalaya-attachment-download`.

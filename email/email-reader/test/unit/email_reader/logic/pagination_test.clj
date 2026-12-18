@@ -259,6 +259,19 @@
                                               :gaps [{:gap :envelope-unreadable :envelope-id "x"}]}
                                          "2" {:envelopes (envelopes "b")}})))))
 
+(deftest walk-names-the-page-of-each-unlistable-envelope-test
+  (testing "each page gap carries the token that listed its page, nil for the first page"
+    (is (= [{:gap :envelope-unreadable :envelope-id nil :page-token nil}
+            {:gap :envelope-unreadable :envelope-id "y" :page-token "2"}]
+           (:gaps (pagination/walk limits {nil {:envelopes (envelopes "a") :next-page "2"
+                                                :gaps [{:gap :envelope-unreadable :envelope-id nil}]}
+                                           "2" {:envelopes (envelopes "b")
+                                                :gaps [{:gap :envelope-unreadable :envelope-id "y"}]}}))))
+    (is (= [{:gap :envelope-unreadable :envelope-id "z" :page-token "7"}]
+           (:gaps (pagination/walk (assoc limits :page-token "7")
+                                   {"7" {:envelopes (envelopes "c")
+                                         :gaps [{:gap :envelope-unreadable :envelope-id "z"}]}}))))))
+
 (deftest page-token-rejected-test
   (testing "stderr naming a bad, invalid, expired or rejected page token is a rejection"
     (is (true? (pagination/page-token-rejected? "Error: invalid page token")))

@@ -73,18 +73,18 @@ chmod 600 config.local.edn
  :messages-dir "${HERMES_HOME}/unanswered-email-follow-up/messages"
  :state-file "${HERMES_HOME}/unanswered-email-follow-up/follow-ups.edn"
  :backfill-file "${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn"
- :backfill-chunk-size 200
- :incremental-overlap-days 30
+ :backfill-chunk-size 1000
+ :incremental-overlap-days 7
  :own-addresses []
  :mail {:reader-config "../email-reader/config.edn"
         :providers []
         :lookback-days 90
-        :max-envelopes 500
+        :max-envelopes 2000
         :max-pages 100
         :query-terms []}}
 ```
 
-`:reader-config` is resolved relative to `config.edn`. `:max-envelopes` and `:max-pages` bound each provider per fetch; `:backfill-chunk-size` bounds each provider per backfill chunk.
+`:reader-config` is resolved relative to `config.edn`. `:max-envelopes` (2000) and `:max-pages` bound each provider per fetch; `:backfill-chunk-size` (1000) bounds each provider per backfill chunk. After the backfill, each fetch reads back `:incremental-overlap-days` (7) newest-first and stops at the last message already read; the 7-day overlap keeps a busy mailbox well under the 2000-envelope cap, so the incremental pass does not report `pagination cap reached`.
 
 ### Migrating from `providers.local.edn`
 
@@ -118,12 +118,18 @@ clojure -X:run :command :backfill
 clojure -X:run :command :backfill-status
 ```
 
-Do not scan after a partial chunk. `:scan` is refused until every configured mailbox is complete. Only after completion, scan and deliver:
+`:scan` reports the history read so far while the backfill continues, so the report refreshes from the first chunk on. Such a report carries `:partial-history? true` and its coverage lists each provider's `:backfill` progress (`:processed-count` and `:complete?`), so it is never mistaken for full coverage:
 
 ```bash
 clojure -X:run :command :scan
 clojure -X:run :command :deliver
 ```
+
+In a partial-history report, new candidates from the history read so far appear. An earlier candidate is dropped or replaced only when the scan actually read that candidate's latest message: each stored candidate privately keeps that message's identity (`:latest-evidence`: its RFC Message-ID, or, when it has none, its scoped envelope ID together with its sent-at and thread identity, so a renumbered envelope holding another message does not match; a message with neither a Message-ID nor an envelope ID and sent-at has no evidence, and such a candidate is always carried) and the provider fingerprint of the configuration that produced it. Earlier candidates whose latest message has not been read stay, marked `:carried-over? true` (not revalidated), and they take precedence over a fresh candidate for the same thread built only from older messages. Earlier candidates from a different provider configuration (another fingerprint, or older reports with none) are not carried into a partial-history report. A candidate found in old history may still have a reply further on that the backfill has not reached. Real failures (a failed search, or a read that still fails after retries) block like before: the report keeps the earlier candidates and lists the failures, and a stale or mismatched collection is still refused.
+
+An envelope the provider cannot decode (himalaya lists it as an error and exits 3) never blocks a cursor: backfill and incremental passes move past it. Each mailbox cursor in the backfill cursor file records the skipped envelope IDs (`:skipped-envelope-ids`). The list grows with new skips; an ID leaves it only when that envelope is later read successfully. Himalaya can report a skipped envelope without an ID; such skips cannot be matched to a later read, so they are counted per listing page (email-reader tags each gap with its page token). Within a backfill pass, `:skipped-unidentified-pages` keeps the most each page ever showed, so a retried chunk or a capped resume on the same page never counts it twice, while distinct pages add up and a failed attempt's count stays. A restart at page one folds the pass total into `:skipped-unidentified-count` (the highest total seen) and starts a new pass; an incremental run counts its own window and raises that floor only when it saw more. The reported total is the larger of the floor and the current pass, kept until the collection is rebuilt. Restarts keep both records, and only a rebuilt collection (a new fingerprint) starts afresh. Coverage carries a running total per provider, for example `{:provider :proton :note "Undecodable envelopes skipped" :count 1}`, with no message content, and `:backfill-status` shows `:skipped-envelope-count`. While any envelope stays skipped, coverage is not complete, even after the backfill finished, so the report stays a partial-history report: it refreshes everything read and keeps the note visible. The MCP `:stage` and `:record-coverage` paths keep these notes too and never mark coverage complete over them.
+
+Chunks hold `:backfill-chunk-size` messages per provider (1000 by default).
 
 `backfill-cursors.example.edn` is only a synthetic schema example. Do not copy it into the repository or hand-edit a real cursor. The backfill command creates `${HERMES_HOME}/unanswered-email-follow-up/backfill-cursors.edn` by default with owner-only permissions and advances it atomically. A private `config.local.edn` can override that path for another Hermes home. Repeat `:backfill` or `:fetch` until every provider is complete.
 

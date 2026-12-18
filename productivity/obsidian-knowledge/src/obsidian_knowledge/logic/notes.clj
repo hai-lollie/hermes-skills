@@ -11,7 +11,9 @@
       (mapv property-value
             (remove str/blank? (str/split (subs trimmed 1 (dec (count trimmed))) #",")))
 
-      (and (str/starts-with? trimmed "\"") (str/ends-with? trimmed "\""))
+      (and (<= 2 (count trimmed))
+           (str/starts-with? trimmed "\"")
+           (str/ends-with? trimmed "\""))
       (subs trimmed 1 (dec (count trimmed)))
 
       :else trimmed)))

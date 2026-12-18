@@ -105,6 +105,15 @@
                  :tags "[agents"}
                 note))))
 
+(deftest note-from-markdown-keeps-lone-quote-values-unmodified
+  (let [note (notes/note-from-markdown
+              "Permanent/Lone quote.md"
+              (str "---\n"
+                   "id: \"\n"
+                   "tags: [\"]\n"
+                   "---\n# Lone quote\n"))]
+    (is (match? {:id "\"" :tags ["\""]} note))))
+
 (deftest note-from-markdown-falls-back-to-the-filename
   (let [note (notes/note-from-markdown "Permanent/Fallback title.md" "A note without a heading.")]
     (is (= "Fallback title" (:title note)))))

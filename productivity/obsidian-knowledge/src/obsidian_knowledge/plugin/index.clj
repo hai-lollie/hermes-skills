@@ -8,6 +8,8 @@
            [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.security MessageDigest]))
 
+(def ^:private parser-version 1)
+
 (defn canonical-path! [path]
   (let [path-object (if (instance? java.nio.file.Path path) path (.toPath (io/file path)))]
     (.toRealPath path-object (make-array LinkOption 0))))
@@ -76,11 +78,13 @@
   (let [relative-path (relative-note-path vault-path file)
         signature (file-signature! file)
         sha256 (content-sha256! file)]
-    (if (and (= signature (:signature previous-note))
+    (if (and (= parser-version (:parser-version previous-note))
+             (= signature (:signature previous-note))
              (= sha256 (:sha256 previous-note)))
       previous-note
       (merge (notes/note-from-markdown relative-path (slurp file))
-             {:signature signature
+             {:parser-version parser-version
+              :signature signature
               :sha256 sha256
               :indexed-at indexed-at}))))
 

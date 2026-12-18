@@ -83,6 +83,31 @@
       (finally
         (delete-tree! root)))))
 
+(deftest refresh-index-reparses-notes-without-the-current-parser-version
+  (let [root (Files/createTempDirectory "obsidian-knowledge-parser-version-test" (make-array FileAttribute 0))
+        vault (.resolve root "vault")
+        note (.resolve vault "A.md")
+        index-path (.resolve root "index.edn")]
+    (try
+      (Files/createDirectories vault (make-array FileAttribute 0))
+      (spit (.toFile note)
+            "---\r\ntags: [\"agents\", \"memory\"]\r\n---\r\n# Parser fixture\r\n\r\nBody.\r\n")
+      (let [first-index (index/refresh-index! vault index-path (constantly "first"))
+            stale-note (-> (get-in first-index [:notes "A.md"])
+                           (assoc :title "Stale title" :tags ["stale"] :indexed-at "stale")
+                           (dissoc :parser-version))
+            stale-index (assoc-in first-index [:notes "A.md"] stale-note)]
+        (spit (.toFile index-path) (pr-str stale-index))
+        (let [refreshed-note (get-in (index/refresh-index! vault index-path (constantly "fresh"))
+                                     [:notes "A.md"])]
+          (is (match? {:title "Parser fixture"
+                       :tags ["agents" "memory"]
+                       :parser-version 1
+                       :indexed-at "fresh"}
+                      refreshed-note))))
+      (finally
+        (delete-tree! root)))))
+
 (deftest load-index-never-evaluates-edn-forms
   (let [root (Files/createTempDirectory "obsidian-knowledge-reader-test" (make-array FileAttribute 0))
         index-path (.resolve root "index.edn")

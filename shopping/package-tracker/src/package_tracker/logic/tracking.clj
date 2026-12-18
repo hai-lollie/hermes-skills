@@ -1,7 +1,10 @@
 (ns package-tracker.logic.tracking
   (:require [clojure.string :as str]
             [package-tracker.logic.shipment :as shipment]
-            [tick.core :as t]))
+            [tick.core :as t])
+  (:import [java.nio.charset StandardCharsets]
+           [java.security MessageDigest]
+           [java.util HexFormat]))
 
 (def ^:private shipment-fields
   [:merchant :product-name :order-id :carrier :tracking-code :status :estimated-delivery])
@@ -33,6 +36,37 @@
     :else (str "message:" (get-in parcel [:source :provider])
                ":" (get-in parcel [:source :message-id]))))
 
+(defn- identity-hash
+  "Hash one normalized parcel identity for stable comparisons."
+  [identity]
+  (->> (.getBytes identity StandardCharsets/UTF_8)
+       (.digest (MessageDigest/getInstance "SHA-256"))
+       (.formatHex (HexFormat/of))))
+
+(defn- identity-hashes
+  "Derive every independent identity a parcel can share across messages."
+  [parcel]
+  (let [{:keys [merchant order-id tracking-code source]} parcel]
+    (cond-> #{}
+      tracking-code
+      (conj (identity-hash (str "tracking:" (str/upper-case (str/trim tracking-code)))))
+      (and merchant order-id)
+      (conj (identity-hash (str "order:" (str/lower-case (str/trim merchant))
+                                ":" (str/upper-case (str/trim order-id)))))
+      (and (:provider source) (:message-id source))
+      (conj (identity-hash (str "message:" (:provider source) ":" (:message-id source)))))))
+
+(defn- matching-shipment-ids
+  "Find stored parcels sharing any normalized identity with the evidence."
+  [state parcel]
+  (let [incoming-hashes (identity-hashes parcel)]
+    (->> (:shipments state)
+         (sort-by first)
+         (filter (fn [[_ entry]]
+                   (some incoming-hashes (identity-hashes (:shipment entry)))))
+         (map first)
+         vec)))
+
 (defn- sent-at-instant
   "Convert a parcel's sent-at value to an instant or the epoch."
   [parcel]
@@ -49,10 +83,15 @@
   (let [[earlier later] (if (pos? (compare (sent-at-instant existing) (sent-at-instant incoming)))
                           [incoming existing]
                           [existing incoming])
-        merged (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) earlier later)]
-    (if (and (= :delivered (:status existing))
-             (= :user-confirmed (:status-source existing)))
-      (assoc merged :status :delivered :estimated-delivery nil)
+        merged (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) earlier later)
+        confirmed (some #(when (and (= :delivered (:status %))
+                                    (= :user-confirmed (:status-source %)))
+                           %)
+                        [existing incoming])]
+    (if confirmed
+      (assoc merged :status :delivered :estimated-delivery nil
+             :status-source :user-confirmed
+             :status-confirmed-at (:status-confirmed-at confirmed))
       merged)))
 
 (def ^:private pulse-product-name-limit 80)
@@ -107,17 +146,46 @@
     (and (#{:delivered :order-confirmed} (:status parcel))
          (neg? (compare (sent-at-instant parcel) cutoff)))))
 
+(defn- latest-acknowledgement
+  "Choose the most recently acknowledged shipment entry."
+  [entries]
+  (->> entries
+       (filter :last-pulse)
+       (sort-by #(or (get-in % [:last-pulse :acknowledged-at]) ""))
+       last))
+
+(defn- merge-shipment-entries
+  "Consolidate parcel evidence while retaining its acknowledgement history."
+  [entries latest fingerprint]
+  (let [acknowledged (latest-acknowledgement entries)
+        last-notified (if (some #(= fingerprint (:last-notified-fingerprint %)) entries)
+                        fingerprint
+                        (:last-notified-fingerprint acknowledged))
+        merged (apply merge-with (fn [earlier-value later-value] (or later-value earlier-value)) entries)]
+    (cond-> (assoc merged :shipment latest :fingerprint fingerprint)
+      acknowledged (assoc :last-pulse (:last-pulse acknowledged))
+      last-notified (assoc :last-notified-fingerprint last-notified))))
+
 (defn- record-parcel
   "Merge one parcel and enqueue only meaningful notification changes."
   [state parcel scanned-at]
-  (let [parcel-id (shipment-identity parcel)
-        existing (get-in state [:shipments parcel-id])
-        latest (latest-parcel (:shipment existing) parcel)
+  (let [incoming-id (shipment-identity parcel)
+        matches (matching-shipment-ids state parcel)
+        matching-ids (if (seq matches) matches [incoming-id])
+        entries (keep #(get-in state [:shipments %]) matching-ids)
+        latest (reduce latest-parcel nil (conj (mapv :shipment entries) parcel))
+        parcel-id (shipment-identity latest)
         fingerprint (select-keys latest shipment-fields)
-        last-notified (:last-notified-fingerprint existing)
-        pending (get-in state [:pending parcel-id])
-        next-state (assoc-in state [:shipments parcel-id]
-                             (assoc existing :shipment latest :fingerprint fingerprint))]
+        merged-entry (merge-shipment-entries entries latest fingerprint)
+        last-notified (:last-notified-fingerprint merged-entry)
+        pending (->> matching-ids
+                     (keep #(get-in state [:pending %]))
+                     (sort-by #(or (:created-at %) ""))
+                     first)
+        next-state (as-> state tracking-state
+                     (update tracking-state :shipments #(apply dissoc % matching-ids))
+                     (update tracking-state :pending #(apply dissoc % matching-ids))
+                     (assoc-in tracking-state [:shipments parcel-id] merged-entry))]
     (cond
       (= fingerprint last-notified)
       (update next-state :pending dissoc parcel-id)

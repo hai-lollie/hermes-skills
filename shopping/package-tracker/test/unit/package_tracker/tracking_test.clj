@@ -61,6 +61,95 @@
     (is (= 1 (count (:shipments state))))
     (is (= 1 (count (:pending state))))))
 
+(deftest distinct-orders-from-one-merchant-stay-separate-test
+  (let [second-order {:provider :gmail
+                      :message-id "synthetic-second-order"
+                      :subject "Order #B-1002 confirmed"
+                      :sent-at "2026-12-12T08:30:00Z"
+                      :from {:name "Bookstore" :email "orders@example.test"}
+                      :body "Thank you for your order!"}
+        first-order (assoc second-order
+                           :message-id "synthetic-first-order"
+                           :subject "Order #B-1001 confirmed")
+        state (tracking/record-messages locales {} [first-order second-order] "2026-12-12T10:00:00Z")]
+    (is (= #{"order:bookstore:B-1001" "order:bookstore:B-1002"}
+           (set (keys (:shipments state)))))
+    (is (= 2 (count (:pending state))))))
+
+(deftest message-only-parcels-do-not-merge-by-merchant-test
+  (let [first-update (assoc shipped-message
+                            :message-id "synthetic-message-only-1"
+                            :subject "Bookstore: Shipping Confirmation"
+                            :body "Your order shipped.")
+        second-update (assoc first-update :message-id "synthetic-message-only-2")
+        state (tracking/record-messages locales {} [first-update second-update] "2026-12-12T12:00:00Z")]
+    (is (= #{"message::gmail:synthetic-message-only-1" "message::gmail:synthetic-message-only-2"}
+           (set (keys (:shipments state)))))
+    (is (= 2 (count (:pending state))))))
+
+(deftest order-first-and-later-tracking-code-are-one-shipment-test
+  (let [order-message {:provider :gmail
+                       :message-id "synthetic-order-first"
+                       :subject "Order #B-1001 confirmed"
+                       :sent-at "2026-12-12T08:00:00Z"
+                       :from {:name "Bookstore" :email "orders@example.test"}
+                       :body "Thank you for your order!"}
+        first-state (tracking/record-messages locales {} [order-message] "2026-12-12T10:00:00Z")
+        second-state (tracking/record-messages locales first-state [shipped-message] "2026-12-12T15:00:00Z")
+        shipment-id "tracking:AB123456789CD"]
+    (is (= 1 (count (:shipments second-state))))
+    (is (= 1 (count (:pending second-state))))
+    (is (match? {:shipments {shipment-id {:shipment {:order-id "B-1001"
+                                                     :tracking-code "AB123456789CD"
+                                                     :status :shipped}}}
+                 :pending {shipment-id {:created-at "2026-12-12T10:00:00Z"}}}
+                second-state))))
+
+(deftest legacy-duplicates-collapse-without-reopening-an-acknowledged-reminder-test
+  (let [order-message {:provider :gmail
+                       :message-id "synthetic-legacy-order"
+                       :subject "Order #B-1001 confirmed"
+                       :sent-at "2026-12-12T08:00:00Z"
+                       :from {:name "Bookstore" :email "orders@example.test"}
+                       :body "Thank you for your order!"}
+        order-state (tracking/record-messages locales {} [order-message] "2026-12-12T10:00:00Z")
+        shipment-id "tracking:AB123456789CD"
+        tracking-state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+        acknowledged (tracking/acknowledge-pulse tracking-state shipment-id
+                                                 {:id "pulse-legacy-1" :comes-at "2026-12-15"}
+                                                 "2026-12-12T12:01:00Z")
+        legacy-state {:version 1
+                      :shipments (merge (:shipments order-state) (:shipments acknowledged))
+                      :pending (:pending order-state)}
+        consolidated (tracking/record-messages locales legacy-state [shipped-message] "2026-12-12T15:00:00Z")]
+    (is (= 2 (count (:shipments legacy-state))))
+    (is (= 1 (count (:shipments consolidated))))
+    (is (empty? (:pending consolidated)))
+    (is (= "pulse-legacy-1" (get-in consolidated [:shipments shipment-id :last-pulse :id])))))
+
+(deftest legacy-duplicates-preserve-a-tracking-side-confirmed-delivery-test
+  (let [order-message {:provider :gmail
+                       :message-id "synthetic-confirmed-order"
+                       :subject "Order #B-1001 confirmed"
+                       :sent-at "2026-12-13T08:00:00Z"
+                       :from {:name "Bookstore" :email "orders@example.test"}
+                       :body "Thank you for your order!"}
+        order-state (tracking/record-messages locales {} [order-message] "2026-12-13T10:00:00Z")
+        shipment-id "tracking:AB123456789CD"
+        tracking-state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
+        confirmed (tracking/confirm-delivery tracking-state shipment-id "2026-12-17T12:00:00Z")
+        legacy-state {:version 1
+                      :shipments (merge (:shipments order-state) (:shipments confirmed))
+                      :pending (:pending order-state)}
+        consolidated (tracking/record-messages locales legacy-state [shipped-message] "2026-12-17T15:00:00Z")]
+    (is (= 1 (count (:shipments consolidated))))
+    (is (match? {:status :delivered
+                 :estimated-delivery nil
+                 :status-source :user-confirmed
+                 :status-confirmed-at "2026-12-17T12:00:00Z"}
+                (get-in consolidated [:shipments shipment-id :shipment])))
+    (is (empty? (:pending consolidated)))))
+
 (deftest historical-delivered-mail-is-baselined-without-pulse-spam-test
   (let [old-delivered (assoc shipped-message
                              :subject "Bookstore: Delivered"

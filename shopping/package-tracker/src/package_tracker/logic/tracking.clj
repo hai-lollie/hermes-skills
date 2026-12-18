@@ -226,24 +226,30 @@
         latest (reduce latest-parcel nil (conj (mapv :shipment entries) parcel))
         parcel-id (shipment-identity latest)
         fingerprint (select-keys latest shipment-fields)
-        merged-entry (merge-shipment-entries entries latest fingerprint)
+        merged-entry (let [merged (merge-shipment-entries entries latest fingerprint)]
+                       (assoc merged :shipment-aliases
+                              (into #{} (concat (mapcat :shipment-aliases entries)
+                                                (remove #{parcel-id} matching-ids)))))
         last-notified (:last-notified-fingerprint merged-entry)
-        pending (->> matching-ids
-                     (keep #(get-in state [:pending %]))
-                     (sort-by #(or (:created-at %) ""))
-                     first)
+        pending-candidates (->> matching-ids
+                                (keep #(get-in state [:pending %]))
+                                (sort-by #(or (:created-at %) "")))
+        pending (first pending-candidates)
+        current-pending (->> pending-candidates
+                             (filter #(= fingerprint (:fingerprint %)))
+                             first)
         next-state (as-> state tracking-state
                      (update tracking-state :shipments #(apply dissoc % matching-ids))
                      (update tracking-state :pending #(apply dissoc % matching-ids))
                      (assoc-in tracking-state [:shipments parcel-id] merged-entry))]
     (cond
       (= fingerprint last-notified)
-      (retain-pending-reminder next-state parcel-id fingerprint pending)
+      (retain-pending-reminder next-state parcel-id fingerprint current-pending)
 
       (historical-update? latest scanned-at)
       (retain-pending-reminder
        (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
-       parcel-id fingerprint pending)
+       parcel-id fingerprint current-pending)
 
       :else
       (assoc-in next-state [:pending parcel-id]
@@ -260,10 +266,20 @@
           (assoc (or state {}) :version 1)
           messages))
 
+(defn- stored-shipment-id
+  "Resolve a consolidated alias to its current durable shipment ID."
+  [state parcel-id]
+  (or (when (contains? (:shipments state) parcel-id) parcel-id)
+      (some (fn [[shipment-id entry]]
+              (when (contains? (:shipment-aliases entry) parcel-id)
+                shipment-id))
+            (sort-by first (:shipments state)))))
+
 (defn confirm-delivery
   "Record a user-confirmed delivery and suppress its obsolete reminder."
   [state parcel-id confirmed-at]
-  (let [existing (get-in state [:shipments parcel-id])]
+  (let [shipment-id (stored-shipment-id state parcel-id)
+        existing (get-in state [:shipments shipment-id])]
     (when-not existing
       (throw (ex-info "No shipment matches the supplied ID" {:shipment-id parcel-id})))
     (let [confirmed (assoc (:shipment existing)
@@ -273,18 +289,19 @@
                            :status-confirmed-at confirmed-at)
           fingerprint (select-keys confirmed shipment-fields)]
       (-> state
-          (assoc-in [:shipments parcel-id :shipment] confirmed)
-          (assoc-in [:shipments parcel-id :fingerprint] fingerprint)
-          (assoc-in [:shipments parcel-id :last-notified-fingerprint] fingerprint)
-          (update :pending dissoc parcel-id)))))
+          (assoc-in [:shipments shipment-id :shipment] confirmed)
+          (assoc-in [:shipments shipment-id :fingerprint] fingerprint)
+          (assoc-in [:shipments shipment-id :last-notified-fingerprint] fingerprint)
+          (update :pending dissoc shipment-id)))))
 
 (defn acknowledge-pulse
   "Mark a pending shipment fingerprint as accepted by Pulse."
   [state parcel-id pulse-response acknowledged-at]
-  (if-let [pending (get-in state [:pending parcel-id])]
-    (-> state
-        (assoc-in [:shipments parcel-id :last-notified-fingerprint] (:fingerprint pending))
-        (assoc-in [:shipments parcel-id :last-pulse]
-                  (assoc pulse-response :acknowledged-at acknowledged-at))
-        (update :pending dissoc parcel-id))
-    (throw (ex-info "No pending Pulse reminder for shipment" {:shipment-id parcel-id}))))
+  (let [shipment-id (stored-shipment-id state parcel-id)]
+    (if-let [pending (get-in state [:pending shipment-id])]
+      (-> state
+          (assoc-in [:shipments shipment-id :last-notified-fingerprint] (:fingerprint pending))
+          (assoc-in [:shipments shipment-id :last-pulse]
+                    (assoc pulse-response :acknowledged-at acknowledged-at))
+          (update :pending dissoc shipment-id))
+      (throw (ex-info "No pending Pulse reminder for shipment" {:shipment-id parcel-id})))))

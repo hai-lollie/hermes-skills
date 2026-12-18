@@ -133,3 +133,56 @@
   [errors]
   (gap-as-note errors :stop-anchor-missing
                "Incremental checkpoint no longer found; the pass completed on the history read"))
+
+(defn- present-id
+  "The trimmed text of an identifier, or nil when it is absent or blank."
+  [value]
+  (some-> value str str/trim not-empty))
+
+(defn- digest-hex
+  "The SHA-256 of a text as lowercase hex."
+  [text]
+  (let [digest (.digest (java.security.MessageDigest/getInstance "SHA-256") (.getBytes ^String text "UTF-8"))]
+    (apply str (map #(format "%02x" (bit-and % 0xff)) digest))))
+
+(defn read-identity
+  "Identify a listed message: its envelope ID, else its RFC Message-ID, else a digest."
+  [envelope]
+  (let [envelope-id (present-id (:id envelope))
+        message-id (some present-id [(:messageId envelope) (:message-id envelope)])]
+    (cond
+      envelope-id [:envelope envelope-id]
+      message-id [:message message-id]
+      :else [:digest (digest-hex (pr-str (into (sorted-map) (dissoc envelope :flags))))])))
+
+(defn counted-stop
+  "The message a reading stopped at, when nothing but that read failed; else nil."
+  [{:keys [stopped-at-unreadable? stop-identity errors]}]
+  (when (and stopped-at-unreadable?
+             (every? #(contains? #{:message-unreadable :envelope-unreadable} (:gap %)) errors))
+    stop-identity))
+
+(def ^:private position-keys
+  "Search options that place a search in the listing."
+  [:page-token :after-envelope-id :after-message-id])
+
+(defn continuation-search
+  "The search that reads on from where a stopped reading resumes, within what is left."
+  [search {:keys [messages resume]}]
+  (cond-> (merge (apply dissoc search position-keys)
+                 (into {} (filter (comp some? val)) (select-keys resume position-keys)))
+    (:max-envelopes search) (assoc :max-envelopes (max 1 (- (:max-envelopes search) (count messages) 1)))))
+
+(defn skip-past
+  "Join a reading stopped at a stuck read with the continuation that read past it."
+  [reading continuation]
+  (let [resumed-page (:page-token (:resume reading))
+        relisted? #(and (= :envelope-unreadable (:gap %)) (= resumed-page (:page-token %)))]
+    (merge (select-keys continuation [:resume :anchor-reached? :history-exhausted? :stopped-at-unreadable?
+                                      :stop-identity :stop-message-id])
+           {:messages (into (vec (:messages reading)) (:messages continuation))
+            :errors (into (filterv #(not= :message-unreadable (:gap %)) (:errors reading))
+                          (remove relisted?)
+                          (:errors continuation))
+            :read-identities (into (vec (:read-identities reading)) (:read-identities continuation))
+            :skipped-reads (conj (vec (:skipped-reads reading)) (:stop-identity reading))})))

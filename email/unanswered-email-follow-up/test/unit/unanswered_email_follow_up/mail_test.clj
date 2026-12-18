@@ -102,3 +102,68 @@
            (mail/coverage-notes [(skipped :proton "1") unreadable (skipped :gmail "2")
                                  failed-search (skipped :proton "3")])))
     (is (= {:errors [] :notes []} (mail/coverage-notes [])))))
+
+(deftest a-listed-message-is-identified-by-its-ids-else-by-a-digest-test
+  (is (= [:envelope "12"] (mail/read-identity {:id "12" :messageId "<a@example.invalid>"})))
+  (is (= [:envelope "12"] (mail/read-identity {:id 12})))
+  (is (= [:message "<a@example.invalid>"] (mail/read-identity {:messageId "<a@example.invalid>"})))
+  (is (= [:message "<a@example.invalid>"] (mail/read-identity {:message-id "<a@example.invalid>" :id " "})))
+  (let [[kind digest] (mail/read-identity {:subject "Synthetic" :date "2026-12-01T00:00:00Z"})]
+    (is (= :digest kind))
+    (is (re-matches #"[0-9a-f]{64}" digest)))
+  (is (= (mail/read-identity {:subject "Synthetic" :flags ["Seen"]})
+         (mail/read-identity {:subject "Synthetic" :flags []}))
+      "flags change as mail is read, so they are not part of the digest")
+  (is (not= (mail/read-identity {:subject "One"}) (mail/read-identity {:subject "Two"}))))
+
+(def ^:private stuck-read
+  {:provider :proton :phase :read :gap :message-unreadable :envelope-id "f" :error "Mail command failed"})
+
+(deftest only-a-stop-with-nothing-else-blocking-counts-as-stuck-test
+  (let [stopped {:stopped-at-unreadable? true :stop-identity [:envelope "f"]
+                 :errors [stuck-read {:provider :proton :phase :read :gap :envelope-unreadable :envelope-id "u"}]}]
+    (is (= [:envelope "f"] (mail/counted-stop stopped)))
+    (is (nil? (mail/counted-stop (update stopped :errors conj {:provider :proton :phase :search
+                                                               :gap :search-failed :error "Mail command failed"})))
+        "an outage elsewhere in the run never counts")
+    (is (nil? (mail/counted-stop (assoc stopped :stopped-at-unreadable? false))))
+    (is (nil? (mail/counted-stop (dissoc stopped :stop-identity))))))
+
+(deftest a-continuation-starts-where-the-stopped-reading-would-resume-test
+  (let [search {:query-terms ["date:7d"] :sort :newest-first :max-envelopes 10 :page-token "1"
+                :after-message-id "<old@example.invalid>" :until-message-id "<last@example.invalid>"
+                :stop-at-unreadable? true}]
+    (is (= {:query-terms ["date:7d"] :sort :newest-first :max-envelopes 7 :page-token "2"
+            :after-envelope-id "b" :until-message-id "<last@example.invalid>" :stop-at-unreadable? true}
+           (mail/continuation-search search {:messages [{} {}]
+                                             :resume {:page-token "2" :page-complete? false
+                                                      :after-envelope-id "b" :after-message-id nil}})))
+    (is (= {:query-terms ["date:7d"] :sort :newest-first :max-envelopes 1
+            :until-message-id "<last@example.invalid>" :stop-at-unreadable? true}
+           (mail/continuation-search (assoc search :max-envelopes 2)
+                                     {:messages [{} {}] :resume {:page-token nil :page-complete? true}}))
+        "a skip always leaves room to read past the skipped message")))
+
+(deftest skipping-past-a-stuck-read-joins-both-readings-test
+  (let [undecodable (fn [id page] {:provider :proton :phase :read :gap :envelope-unreadable
+                                   :envelope-id id :page-token page})
+        first-reading {:messages [{:envelope-id "a"}] :errors [(undecodable "u" "2") stuck-read]
+                       :resume {:page-token "2" :page-complete? false :after-envelope-id "a"}
+                       :stopped-at-unreadable? true :stop-identity [:envelope "f"]
+                       :read-identities [[:envelope "a"]]}
+        continuation {:messages [{:envelope-id "g"}] :errors [(undecodable "u" "2") (undecodable "v" "3")]
+                      :resume nil :history-exhausted? true :anchor-reached? false
+                      :stopped-at-unreadable? false :read-identities [[:envelope "g"]]}]
+    (is (= {:messages [{:envelope-id "a"} {:envelope-id "g"}]
+            :errors [(undecodable "u" "2") (undecodable "v" "3")]
+            :resume nil :history-exhausted? true :anchor-reached? false :stopped-at-unreadable? false
+            :read-identities [[:envelope "a"] [:envelope "g"]]
+            :skipped-reads [[:envelope "f"]]}
+           (mail/skip-past first-reading continuation)))
+    (is (= [[:envelope "f"] [:envelope "h"]]
+           (:skipped-reads (mail/skip-past (mail/skip-past first-reading
+                                                           (assoc continuation :stopped-at-unreadable? true
+                                                                  :stop-identity [:envelope "h"]
+                                                                  :errors [(assoc stuck-read :envelope-id "h")]))
+                                           (assoc continuation :resume nil))))
+        "a run can skip more than one stuck read")))

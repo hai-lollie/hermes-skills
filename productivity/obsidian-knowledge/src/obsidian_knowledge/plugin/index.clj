@@ -19,16 +19,24 @@
   (let [marker (.resolve (.toPath file) ".obsidian-knowledge-ignore")]
     (Files/exists marker (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))))
 
+(defn- directory-listing! [directory]
+  (let [files (.listFiles directory)]
+    (when (nil? files)
+      (throw (ex-info "Cannot list vault directory" {:directory (str directory)})))
+    (sort-by #(.getName %) files)))
+
 (defn- note-files! [directory]
-  (mapcat (fn [file]
-            (let [path (.toPath file)]
-              (cond
-                (or (hidden-file? file) (excluded-directory?! file)) []
-                (Files/isDirectory path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])) (note-files! file)
-                (and (Files/isRegularFile path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
-                     (str/ends-with? (str/lower-case (.getName file)) ".md")) [file]
-                :else [])))
-          (sort-by #(.getName %) (.listFiles directory))))
+  (if (excluded-directory?! directory)
+    []
+    (mapcat (fn [file]
+              (let [path (.toPath file)]
+                (cond
+                  (or (hidden-file? file) (excluded-directory?! file)) []
+                  (Files/isDirectory path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])) (note-files! file)
+                  (and (Files/isRegularFile path (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
+                       (str/ends-with? (str/lower-case (.getName file)) ".md")) [file]
+                  :else [])))
+            (directory-listing! directory))))
 
 (defn- relative-note-path [vault-path file]
   (str/replace (str (.relativize vault-path (.toPath file))) "\\" "/"))
@@ -47,11 +55,16 @@
     (edn/read-string (slurp (.toFile index-path)))))
 
 (defn- save-index! [index-path catalog]
-  (Files/createDirectories (.getParent index-path) (make-array FileAttribute 0))
-  (Files/setPosixFilePermissions (.getParent index-path) (PosixFilePermissions/fromString "rwx------"))
+  (Files/createDirectories (.getParent index-path)
+                           (into-array FileAttribute
+                                       [(PosixFilePermissions/asFileAttribute
+                                         (PosixFilePermissions/fromString "rwx------"))]))
   (let [temporary-path (.resolveSibling index-path (str ".index-" (random-uuid) ".edn"))]
+    (Files/createFile temporary-path
+                      (into-array FileAttribute
+                                  [(PosixFilePermissions/asFileAttribute
+                                    (PosixFilePermissions/fromString "rw-------"))]))
     (spit (.toFile temporary-path) (pr-str catalog))
-    (Files/setPosixFilePermissions temporary-path (PosixFilePermissions/fromString "rw-------"))
     (try
       (Files/move temporary-path index-path
                   (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
@@ -61,12 +74,14 @@
 
 (defn- indexed-note! [vault-path file previous-note indexed-at]
   (let [relative-path (relative-note-path vault-path file)
-        signature (file-signature! file)]
-    (if (= signature (:signature previous-note))
+        signature (file-signature! file)
+        sha256 (content-sha256! file)]
+    (if (and (= signature (:signature previous-note))
+             (= sha256 (:sha256 previous-note)))
       previous-note
       (merge (notes/note-from-markdown relative-path (slurp file))
              {:signature signature
-              :sha256 (content-sha256! file)
+              :sha256 sha256
               :indexed-at indexed-at}))))
 
 (defn refresh-index! [vault-root index-path now!]

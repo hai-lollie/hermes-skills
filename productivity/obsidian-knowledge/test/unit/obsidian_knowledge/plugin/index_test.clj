@@ -4,7 +4,7 @@
             [matcher-combinators.test :refer [match?]]
             [obsidian-knowledge.plugin.index :as index])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute FileTime PosixFilePermissions]))
 
 (defn- delete-tree! [root]
   (when (Files/exists root (make-array java.nio.file.LinkOption 0))
@@ -56,6 +56,33 @@
       (finally
         (delete-tree! root)))))
 
+(deftest refresh-index-detects-same-size-content-with-a-preserved-timestamp
+  (let [root (Files/createTempDirectory "obsidian-knowledge-refresh-test" (make-array FileAttribute 0))
+        vault (.resolve root "vault")
+        note (.resolve vault "A.md")
+        index-path (.resolve root "index.edn")
+        modified-time (FileTime/fromMillis 1700000000000)]
+    (try
+      (Files/createDirectories vault (make-array FileAttribute 0))
+      (spit (.toFile note) (markdown "A" "Before"))
+      (Files/setLastModifiedTime note modified-time)
+      (let [first-index (index/refresh-index! vault index-path (constantly "first"))
+            first-note (get-in first-index [:notes "A.md"])]
+        (spit (.toFile note) (markdown "A" "After!"))
+        (Files/setLastModifiedTime note modified-time)
+        (let [second-index (index/refresh-index! vault index-path (constantly "second"))
+              second-note (get-in second-index [:notes "A.md"])]
+          (is (match? {:same-signature true
+                       :hash-changed true
+                       :summary "After!"
+                       :indexed-at "second"}
+                      {:same-signature (= (:signature first-note) (:signature second-note))
+                       :hash-changed (not= (:sha256 first-note) (:sha256 second-note))
+                       :summary (:summary second-note)
+                       :indexed-at (:indexed-at second-note)}))))
+      (finally
+        (delete-tree! root)))))
+
 (deftest load-index-never-evaluates-edn-forms
   (let [root (Files/createTempDirectory "obsidian-knowledge-reader-test" (make-array FileAttribute 0))
         index-path (.resolve root "index.edn")
@@ -92,5 +119,66 @@
       (spit (.toFile (.resolve private "Health.md")) "# Synthetic private fixture\n")
       (let [catalog (index/refresh-index! vault index-path (constantly "now"))]
         (is (= #{"Public.md"} (set (keys (:notes catalog))))))
+      (finally
+        (delete-tree! root)))))
+
+(deftest ignore-marker-on-the-vault-root-excludes-every-note
+  (let [root (Files/createTempDirectory "obsidian-knowledge-root-privacy-test" (make-array FileAttribute 0))
+        vault (.resolve root "vault")
+        index-path (.resolve root "index.edn")]
+    (try
+      (Files/createDirectories (.resolve vault "Permanent") (make-array FileAttribute 0))
+      (spit (.toFile (.resolve vault "Public.md")) "# Root fixture\n")
+      (spit (.toFile (.resolve vault "Permanent/A.md")) "# Nested fixture\n")
+      (spit (.toFile (.resolve vault ".obsidian-knowledge-ignore")) "")
+      (let [catalog (index/refresh-index! vault index-path (constantly "now"))]
+        (is (= {} (:notes catalog))))
+      (finally
+        (delete-tree! root)))))
+
+(deftest invalid-vault-listing-preserves-the-existing-index
+  (let [root (Files/createTempDirectory "obsidian-knowledge-listing-test" (make-array FileAttribute 0))
+        vault (.resolve root "vault")
+        note (.resolve vault "A.md")
+        index-path (.resolve root "index.edn")]
+    (try
+      (Files/createDirectories vault (make-array FileAttribute 0))
+      (spit (.toFile note) "# Original fixture\n")
+      (let [original (index/refresh-index! vault index-path (constantly "original"))]
+        (Files/delete note)
+        (Files/delete vault)
+        (spit (.toFile vault) "A regular file is not a vault")
+        (is (thrown? clojure.lang.ExceptionInfo
+                     (index/refresh-index! vault index-path (constantly "replacement"))))
+        (is (= original (index/load-index! index-path))))
+      (finally
+        (delete-tree! root)))))
+
+(deftest save-index-protects-new-parents-without-chmodding-shared-ones
+  (let [root (Files/createTempDirectory "obsidian-knowledge-permissions-test" (make-array FileAttribute 0))
+        vault (.resolve root "vault")
+        shared-parent (.resolve root "shared")
+        dedicated-parent (.resolve root "private/indexes")
+        shared-index (.resolve shared-parent "index.edn")
+        dedicated-index (.resolve dedicated-parent "index.edn")]
+    (try
+      (Files/createDirectories vault (make-array FileAttribute 0))
+      (Files/createDirectories shared-parent (make-array FileAttribute 0))
+      (Files/setPosixFilePermissions shared-parent (PosixFilePermissions/fromString "rwxrwxrwx"))
+      (spit (.toFile (.resolve vault "A.md")) "# Permission fixture\n")
+      (index/refresh-index! vault dedicated-index (constantly "dedicated"))
+      (index/refresh-index! vault shared-index (constantly "shared"))
+      (is (match? {:dedicated-parent "rwx------"
+                   :shared-parent "rwxrwxrwx"
+                   :index-file "rw-------"}
+                  {:dedicated-parent (PosixFilePermissions/toString
+                                      (Files/getPosixFilePermissions dedicated-parent
+                                                                     (make-array java.nio.file.LinkOption 0)))
+                   :shared-parent (PosixFilePermissions/toString
+                                   (Files/getPosixFilePermissions shared-parent
+                                                                  (make-array java.nio.file.LinkOption 0)))
+                   :index-file (PosixFilePermissions/toString
+                                (Files/getPosixFilePermissions shared-index
+                                                               (make-array java.nio.file.LinkOption 0)))}))
       (finally
         (delete-tree! root)))))

@@ -160,11 +160,16 @@
                                (assoc :page-token next-page)
                                (update :seen-tokens conj next-page))))))))))
 
+(def ^:private moot-after-stop
+  "Walk gaps about the walk's end that a read stopped before that end no longer reaches."
+  #{:envelope-cap-reached :page-cap-reached :resume-anchor-unavailable :resume-anchor-ambiguous})
+
 (defn- listed-gap?
   "True for a walk gap that still holds once reading stops on the given listed pages."
   [listed-pages {:keys [gap page-token]}]
-  (or (= :resume-anchor-missing gap)
-      (and (= :envelope-unreadable gap) (contains? listed-pages page-token))))
+  (if (= :envelope-unreadable gap)
+    (contains? listed-pages page-token)
+    (not (contains? moot-after-stop gap))))
 
 (defn stop-before-unreadable
   "Cut a walk before its read at index failed: the envelopes kept and where to resume."

@@ -30,6 +30,22 @@
                                         :when "2026-12-15"}}}
                 state))))
 
+(deftest amazon-delivery-pulse-text-keeps-product-before-status-test
+  (let [message {:provider :proton
+                 :message-id "synthetic-amazon-delivered"
+                 :subject "Delivery estimate update: Example Books"
+                 :sent-at "2026-12-18T10:00:00Z"
+                 :from {:name "Amazon.com" :email "no-reply@amazon.com"}
+                 :body (str "Your package was delivered.\n"
+                            "Ordered Shipped Out for delivery Delivered\n"
+                            "1 item: Example Books\n"
+                            "Order # 112-0000000-0000001")}
+        state (tracking/record-messages locales {} [message] "2026-12-18T12:00:00Z")
+        shipment-id "order:amazon.com:112-0000000-0000001"]
+    (is (match? {:pending {shipment-id
+                           {:what "Amazon.com order 112-0000000-0000001: Example Books. Delivered."}}}
+                state))))
+
 (deftest repeated-scan-does-not-duplicate-a-pending-reminder-test
   (let [first-state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
         second-state (tracking/record-messages locales first-state [shipped-message] "2026-12-12T15:00:00Z")]

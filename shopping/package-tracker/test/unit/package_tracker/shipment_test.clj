@@ -185,6 +185,25 @@
                            "Pedido feito Enviado Saiu para entrega Entregue Chega em 23 dezembro "
                            "Pedido nº 701-0000000-0000001")}))))
 
+(deftest amazon-progress-labels-alone-are-not-a-delivery-event-test
+  (is (match? {:product-name "Example Books"
+               :order-id "112-0000000-0000001"
+               :status nil
+               :estimated-delivery "2027-02-18"}
+              (shipment/shipment-from-message
+               locales
+               {:provider :proton
+                :message-id "synthetic-amazon-estimate"
+                :subject "Delivery estimate update: Example Books"
+                :sent-at "2026-12-17T23:44:23Z"
+                :from {:name "Amazon.com" :email "no-reply@amazon.com"}
+                :body (str "Delivery Estimate Update\n"
+                           "We have received new release date information related to the order.\n"
+                           "Ordered Shipped Out for delivery Delivered\n"
+                           "Now Arriving Thursday, February 18, 2027\n"
+                           "1 item: Example Books\n"
+                           "Order # 112-0000000-0000001")}))))
+
 (deftest product-names-come-from-shipment-subjects-and-order-summaries-test
   (doseq [[subject body expected-product]
           [["Enviado: \"Produto Exemplo\""

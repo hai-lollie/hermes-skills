@@ -154,6 +154,17 @@
                                                  :body (str "Your order shipped. " sentence)}))
         (str "delivery estimate in " (pr-str sentence)))))
 
+(deftest marketing-release-date-alone-is-not-a-shipment-test
+  (is (nil? (shipment/shipment-from-message
+             locales
+             {:provider :proton
+              :message-id "synthetic-marketing-release"
+              :subject "The Classical Heroine Story Begins"
+              :from {:name "axes femme from JAPAN" :email "news@example.test"}
+              :body (str "Make a wish and mark your calendar for December 12, 12:00PM JST. "
+                         "A frilly jumper skirt and ribbon headdress are arriving soon. "
+                         "December 12, 2026 at 12:00 PM JST. Set your reminder now.")}))))
+
 (deftest english-and-portuguese-delivery-milestones-are-normalized-test
   (doseq [[sentence expected-status]
           [["Your package was delivered" :delivered]

@@ -145,7 +145,7 @@
         parcel-code (tracking-code locales text)
         delivery-date (estimated-delivery locales text message)
         carrier-name (or (carrier locales text) (sender-brand message))]
-    (when (or status parcel-code delivery-date)
+    (when (or status parcel-code)
       (assoc (select-keys message [:provider :mailbox :message-id :subject :sent-at])
              :merchant (merchant message)
              :product-name (product-name locales text)

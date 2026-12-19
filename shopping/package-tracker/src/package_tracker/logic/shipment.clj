@@ -68,15 +68,24 @@
   (some #(first-capture (re-pattern %) text)
         (locale-patterns locales :product-name-patterns)))
 
+(defn- without-progress-timelines
+  "Remove marketplace milestone graphics from delivery status evidence."
+  [locales text]
+  (reduce (fn [remaining-text pattern]
+            (str/replace remaining-text (re-pattern pattern) " "))
+          text
+          (locale-patterns locales :progress-timeline-patterns)))
+
 (defn- delivery-status
   "Match the first delivery milestone declared with shipment context."
   [locales text]
-  (let [shipment-sentences (if (tracking-code locales text)
-                             [text]
+  (let [status-text (without-progress-timelines locales text)
+        shipment-sentences (if (tracking-code locales status-text)
+                             [status-text]
                              (filter (fn [sentence]
                                        (some #(re-find (re-pattern %) sentence)
                                              (locale-patterns locales :shipment-context-patterns)))
-                                     (str/split text #"(?<=[.!?])\s+|[\r\n]+")))]
+                                     (str/split status-text #"(?<=[.!?])\s+|[\r\n]+")))]
     (some (fn [rule]
             (when (some (fn [sentence]
                           (some #(re-find (re-pattern %) sentence) (:patterns rule)))

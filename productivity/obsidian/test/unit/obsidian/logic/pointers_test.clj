@@ -31,6 +31,14 @@
   (is (thrown? ExceptionInfo
                (pointers/pointer-line {:topic "Home" :date "2026-12-21" :path "../Home.md"}))))
 
+(deftest pointer-line-rejects-record-delimiters
+  (doseq [pointer [{:topic "A | B" :date "2026-12-21" :path "Maps/Home.md"}
+                   {:topic "A\nB" :date "2026-12-21" :path "Maps/Home.md"}
+                   {:topic "Home" :date "2026-12-21" :path "Maps|Home.md"}
+                   {:topic "Home" :date "2026-12-21" :path "Maps/Home\n.md"}]]
+    (is (thrown? ExceptionInfo (pointers/pointer-line pointer))
+        (pr-str pointer))))
+
 (deftest resolve-note-path-joins-a-validated-note-to-its-vault
   (is (= "/tmp/synthetic-vault/Maps/Home.md"
          (pointers/resolve-note-path "/tmp/synthetic-vault" "Maps/Home.md")))

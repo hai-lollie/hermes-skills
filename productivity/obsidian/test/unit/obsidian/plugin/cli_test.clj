@@ -29,6 +29,7 @@
 (deftest commands-reject-missing-arguments-and-unknown-verbs
   (doseq [arguments [["resolve"]
                      ["pointer" "Topic"]
+                     ["validate-config" "unexpected"]
                      ["unknown"]]]
     (is (match? {:exit 2}
                 (cli/run-command! {:vault "/synthetic/vault"} arguments))

@@ -1,6 +1,8 @@
-# Shared-memory migration
+# Migrating an agent context layer
 
-Use this procedure when moving durable information from shared-memory Markdown files into an Obsidian vault.
+Here, **shared memory** means any compact, agent-facing Markdown context layer used across agents or sessions. It could be a team runbook, a project context index, operational notes or a personal knowledge pointer file. The pattern is not tied to one person, folder layout or agent harness.
+
+Use this procedure when moving durable information from that context layer into an Obsidian vault.
 
 1. **Back up source files outside the vault.** Keep the backup until pointer resolution and content checks are complete.
 2. **Audit every source section and read candidate destinations.** Use `KEEP` for runtime identity and safety rules, `MIGRATE` for durable details and `AMBIGUOUS` for stale, conflicting or ownership-unclear claims. Do not classify content as duplicated from a filename or search hit alone.

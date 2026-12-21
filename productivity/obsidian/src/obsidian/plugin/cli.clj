@@ -9,10 +9,12 @@
 (defn run-command! [settings [command & args]]
   (case command
     "validate-config"
-    {:exit 0
-     :output (pr-str {:valid true
-                      :private-directories (count (:private-directories settings))
-                      :maps (count (:maps settings))})}
+    (if (empty? args)
+      {:exit 0
+       :output (pr-str {:valid true
+                        :private-directories (count (:private-directories settings))
+                        :maps (count (:maps settings))})}
+      {:exit 2 :output usage})
 
     "resolve"
     (if (= 1 (count args))

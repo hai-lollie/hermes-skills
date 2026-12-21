@@ -10,9 +10,11 @@ A filesystem-first Hermes skill for reading, searching, creating and editing Obs
 
 ## Install
 
-Clone this repository and link the skill and command while preserving the skill's relative path:
+Clone this repository, enter the clone, then link the skill and command while preserving the skill's relative path:
 
 ```bash
+git clone <repository-url> hermes-skills
+cd hermes-skills
 mkdir -p ~/.hermes/skills/productivity
 ln -s "$PWD/productivity/obsidian" ~/.hermes/skills/productivity/obsidian
 mkdir -p ~/.local/bin
@@ -23,9 +25,15 @@ Ask Hermes to reload its skills. Keep `~/.local/bin` on `PATH` for the command w
 
 ## Configure
 
+Shared memory means any compact Markdown context layer shared across agents or sessions, such as a team runbook, project index or operational notes. It is not tied to one personal setup.
+
+Preserve an existing `config.local.edn`. Only create it from the template when absent:
+
 ```bash
-cp productivity/obsidian/config.template.edn \
-  productivity/obsidian/config.local.edn
+if [ ! -f productivity/obsidian/config.local.edn ]; then
+  cp productivity/obsidian/config.template.edn \
+    productivity/obsidian/config.local.edn
+fi
 chmod 600 productivity/obsidian/config.local.edn
 ```
 
@@ -51,6 +59,8 @@ The pointer command prints:
 ```text
 - Example topic | 2026-12-21 | Maps/Home.md
 ```
+
+To preserve this three-field record, topics and paths containing `|` or line breaks are rejected.
 
 The command validates configuration, resolves vault-relative note paths and formats pointers. It does not index note content. Use Hermes file tools for note reading and editing.
 

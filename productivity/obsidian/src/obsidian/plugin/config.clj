@@ -17,7 +17,8 @@
 
 (defn expand-runtime-path [path environment]
   (let [home (get environment "HOME")
-        hermes-home (or (get environment "HERMES_HOME")
+        hermes-home (or (let [value (get environment "HERMES_HOME")]
+                          (when-not (str/blank? value) value))
                         (when home (str home "/.hermes")))]
     (when (and (string? path)
                (str/includes? path "${HERMES_HOME}")

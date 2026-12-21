@@ -36,6 +36,14 @@
     (throw (ex-info "Pointer date must be an ISO calendar date" {:date date})))
   (when-not (note-path? path)
     (throw (ex-info "Pointer path must be a vault-relative Markdown note" {:path path})))
+  (when (or (str/includes? topic "|")
+            (str/includes? topic "\n")
+            (str/includes? topic "\r")
+            (str/includes? path "|")
+            (str/includes? path "\n")
+            (str/includes? path "\r"))
+    (throw (ex-info "Pointer fields cannot contain record delimiters"
+                    {:topic topic :path path})))
   (format "- %s | %s | %s" (str/trim topic) date path))
 
 (defn resolve-note-path [vault path]

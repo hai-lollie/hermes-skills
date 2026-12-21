@@ -17,7 +17,9 @@ Use this skill for filesystem-first Obsidian work: reading notes, listing notes,
 
 ## Resolve configuration
 
-Copy `config.template.edn` to `config.local.edn` and replace its generic values. Every environment-specific setting is documented there. Local values recursively override `config.edn`.
+If `config.local.edn` is absent, copy `config.template.edn` to create it and replace the generic values. If it already exists, preserve it and read its existing settings. Never overwrite local configuration during setup.
+
+Every environment-specific setting is documented in the template. Local values recursively override `config.edn`.
 
 The vault and shared-memory roots must be absolute paths. Note pointers are always vault-relative Markdown paths. Private directories, topic maps and access notes are configurable, not hardcoded.
 
@@ -39,7 +41,9 @@ obsidian pointer "Example topic" "2026-12-21" "Maps/Home.md"
 
 ## Shared-memory source of truth
 
-Obsidian Markdown is canonical for information stored in the vault. Shared memory holds runtime rules and pointers, not parallel summaries.
+Shared memory here means any compact, agent-facing Markdown context layer used across agents or sessions. Team runbooks, project context indexes and operational notes all fit the same pattern.
+
+Obsidian Markdown is canonical for information stored in the vault. The shared context layer holds runtime rules and pointers, not parallel summaries.
 
 For migrated information, keep only a topic label, original relevant date and exact vault-relative path in shared memory. Read and update details in the canonical Obsidian note. A pointer is an access route, not evidence that information is missing.
 

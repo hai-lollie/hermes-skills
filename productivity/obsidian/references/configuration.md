@@ -11,7 +11,7 @@ Local settings recursively override public settings. A local scalar can replace 
 | Key | Required shape | Meaning |
 |---|---|---|
 | `:vault` | Absolute path string | Root used to resolve vault-relative notes. |
-| `:shared-memory-root` | Absolute path string | Location of shared-memory index files. |
+| `:shared-memory-root` | Absolute path string | Location of the agent-facing context or index files. |
 | `:private-directories` | Vector of relative directory strings | Private subtrees that may be excluded from indexes. |
 | `:maps` | Map of keyword labels to relative `.md` paths | Topic-map discovery notes. |
 | `:agent-access-note` | Relative `.md` path | Instructions for agents entering through shared memory. |
@@ -19,7 +19,7 @@ Local settings recursively override public settings. A local scalar can replace 
 
 Relative note paths cannot be absolute, contain backslashes, contain empty or `.` or `..` segments, or end in anything other than `.md`.
 
-`${HERMES_HOME}` expands in `:vault` and `:shared-memory-root`. If it is unset, `HOME` supplies the path to `~/.hermes`.
+`${HERMES_HOME}` expands in `:vault` and `:shared-memory-root`. If it is unset or blank, `HOME` supplies the path to `~/.hermes`.
 
 ## Configuration-file selection
 

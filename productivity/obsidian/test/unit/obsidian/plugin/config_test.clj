@@ -61,6 +61,10 @@
   (is (= "/home/synthetic/.hermes/vault"
          (config/expand-runtime-path "${HERMES_HOME}/vault"
                                      {"HOME" "/home/synthetic"})))
+  (is (= "/home/synthetic/.hermes/vault"
+         (config/expand-runtime-path "${HERMES_HOME}/vault"
+                                     {"HERMES_HOME" ""
+                                      "HOME" "/home/synthetic"})))
   (is (nil? (config/expand-runtime-path nil {"HERMES_HOME" "/hermes"}))))
 
 (deftest validate-settings-checks-roots-collections-and-note-paths

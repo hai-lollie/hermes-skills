@@ -1,0 +1,13 @@
+{:paths ["src"]
+ :deps {org.clojure/clojure {:mvn/version "1.12.3"}}
+ :aliases
+ {:test {:extra-paths ["test/unit" "test/integration" "test/fixtures"]
+         :extra-deps {lambdaisland/kaocha {:mvn/version "1.91.1392"}
+                      nubank/matcher-combinators {:mvn/version "3.9.2"}}
+         :main-opts ["-m" "kaocha.runner"]}
+  :nrepl {:extra-deps {nrepl/nrepl {:mvn/version "1.4.0"}}
+          :main-opts ["-m" "nrepl.cmdline"]}
+  :mutate {:extra-deps {clj-mutate/clj-mutate
+                        {:git/url "https://github.com/unclebob/clj-mutate"
+                         :git/sha "cea397da5b10b27372e36b6764728c952058e802"}}
+           :main-opts ["-m" "clj-mutate.core"]}}}

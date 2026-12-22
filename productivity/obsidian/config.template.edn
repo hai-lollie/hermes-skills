@@ -1,0 +1,12 @@
+;; Copy this file to config.local.edn beside config.edn.
+;; Replace every example value with your own paths. The local file is gitignored.
+{:vault "/absolute/path/to/your/vault"
+ :shared-memory-root "/absolute/path/to/your/shared-memory"
+ :private-directories ["Private"]
+ :maps {:home "Maps/Home.md"
+        :preferences "Maps/Preferences.md"
+        :projects "Maps/Projects.md"
+        :agent-environment "Maps/Agent_Environment.md"
+        :engineering-practice "Maps/Engineering_Practice.md"}
+ :agent-access-note "System/Agent_Access.md"
+ :private-entry-note "Private/START_HERE.md"}

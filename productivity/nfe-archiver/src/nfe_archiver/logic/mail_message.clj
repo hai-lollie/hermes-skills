@@ -65,6 +65,22 @@
   (boolean (or (some #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message))
                (seq (fiscal-links message)))))
 
+(defn- quoted-term
+  "Quote a search term as one phrase, refusing characters that would end the quoting."
+  [term]
+  (when (re-find #"[\"\\]" term)
+    (throw (ex-info "A :mail :search-terms entry cannot hold quotes or backslashes"
+                    {:reason :invalid-search-term})))
+  (str "\"" term "\""))
+
+(defn search-queries
+  "The configured queries plus each search term in the sender, subject and body."
+  [queries search-terms]
+  (vec (distinct (concat queries
+                         (for [term (remove str/blank? search-terms)
+                               field ["from" "subject" "body"]]
+                           (str field ":" (quoted-term term)))))))
+
 (defn name-fiscal-document
   "Apply configured friendly names to one fiscal document."
   [document message naming-rules]

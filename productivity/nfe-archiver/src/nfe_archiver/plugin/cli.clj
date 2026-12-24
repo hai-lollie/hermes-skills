@@ -142,6 +142,16 @@
      :challenges (:challenges links)
      :errors (into (:errors attachments) (:errors links))}))
 
+(defn- keep-pending-copy!
+  "Reuse an intact pending download, since one fiscal ID is one document."
+  [state {:keys [fiscal-id] :as entry}]
+  (let [{:keys [local-path sha256]} (get-in state [:pending fiscal-id])]
+    (if (and local-path
+             (.exists (io/file local-path))
+             (= sha256 (store/file-sha256! local-path)))
+      (assoc entry :local-path local-path :sha256 sha256)
+      entry)))
+
 (defn- clean-superseded-files!
   "Delete duplicate downloads that are no longer pending uploads."
   [entries state]
@@ -172,7 +182,9 @@
                            (mail-reader/configured-providers! (:mail settings)))
         handler (destination/destination-handler settings options)
         collected (mail-reader/fiscal-candidates! mail-providers
-                                                  (get-in settings [:mail :queries])
+                                                  (mail-message/search-queries
+                                                   (get-in settings [:mail :queries])
+                                                   (get-in settings [:mail :search-terms]))
                                                   (or (get-in settings [:mail :max-envelopes]) default-max-envelopes))
         collected-files (mapv #(message-files! settings %) (:candidates collected))
         outcomes (vec (mapcat (fn [{:keys [message paths]}]
@@ -187,9 +199,10 @@
     (let [state (store/with-state-lock!
                   (:state-file settings)
                   (fn []
-                    (let [next-state (reduce archive/record-document
-                                             (store/read-state! (:state-file settings))
-                                             entries)]
+                    (let [current-state (store/read-state! (:state-file settings))
+                          next-state (reduce archive/record-document
+                                             current-state
+                                             (mapv #(keep-pending-copy! current-state %) entries))]
                       (store/save-state! (:state-file settings) (:tempfile settings) next-state)
                       (clean-superseded-files! entries next-state)
                       (write-plan! settings next-state challenges)
@@ -365,9 +378,9 @@
                                      :else {:status :needs-review :reason reason})))))))
                        pending)
         plan-error (record-delivery-statuses! settings (map (fn [document outcome]
-                                                     [(:fiscal-id document) (:status outcome)])
-                                                   pending
-                                                   outcomes))
+                                                              [(:fiscal-id document) (:status outcome)])
+                                                            pending
+                                                            outcomes))
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))
                          :browser-required (count (filter #(= :browser-required (:status %)) outcomes))

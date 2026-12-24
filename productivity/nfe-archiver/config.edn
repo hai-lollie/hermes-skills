@@ -1,7 +1,9 @@
 {:mail {:reader-config "../../email/email-reader/config.edn"
         :providers [:proton]
         :max-envelopes 5000
-        :queries ["subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]}
+        :queries ["from:nfe" "from:danfe" "from:nota"
+                  "subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]
+        :search-terms []}
  :destination {:type :proton-drive :override false}
  :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina"]}
  :runtime-dir "${HERMES_HOME}/nfe-archiver"

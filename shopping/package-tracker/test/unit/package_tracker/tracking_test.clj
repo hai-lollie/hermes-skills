@@ -361,6 +361,34 @@
     (is (nil? (get-in rescanned [:shipments shipment-id :shipment :estimated-delivery])))
     (is (empty? (:pending rescanned)))))
 
+(deftest carrier-enrichment-does-not-requeue-a-user-confirmed-delivery-test
+  (let [base-locales (mapv (fn [locale]
+                             (if (= "en-US" (:locale locale))
+                               (update locale :carrier-patterns
+                                       (fn [patterns]
+                                         (mapv #(str/replace % "|YunExpress" "") patterns)))
+                               locale))
+                           locales)
+        shipping-update {:provider :proton
+                         :message-id "synthetic-yunexpress-upgrade"
+                         :subject "Your shipping status has been updated"
+                         :sent-at "2026-12-23T00:03:09Z"
+                         :from {:name "By Coquette" :email "store@example.invalid"}
+                         :body "ORDER #1001\nYunExpress tracking number: YT1000000000000000"}
+        shipment-id "tracking:YT1000000000000000"
+        before-upgrade (tracking/record-messages
+                        base-locales {} [shipping-update] "2026-12-23T01:00:00Z")
+        confirmed (tracking/confirm-delivery before-upgrade shipment-id "2026-12-23T02:00:00Z")
+        after-upgrade (tracking/record-messages
+                       locales confirmed [shipping-update] "2026-12-24T01:00:00Z")]
+    (is (nil? (get-in before-upgrade [:shipments shipment-id :shipment :carrier])))
+    (is (empty? (:pending confirmed)))
+    (is (match? {:status :delivered
+                 :status-source :user-confirmed
+                 :carrier "YunExpress"}
+                (get-in after-upgrade [:shipments shipment-id :shipment])))
+    (is (empty? (:pending after-upgrade)))))
+
 (deftest confirm-delivery-refuses-an-unknown-shipment-test
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No shipment matches the supplied ID"
                         (tracking/confirm-delivery {:shipments {}} "tracking:XX000000000XX" "2026-12-17T12:00:00Z"))))

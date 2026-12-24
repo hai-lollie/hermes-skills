@@ -6,7 +6,7 @@
 (deftest a-fiscal-document-has-one-pending-outbox-entry-test
   (let [document {:fiscal-id "00000000000000000000000000000000000000000000"
                   :local-path "/runtime/health.pdf"
-                  :remote-path "Invoices/2026/health/00000000000-Nov24-clinic-nfe.pdf"
+                  :remote-path "Invoices/2026/health/00000000000-Fev02-ExampleIssuer-nfe.pdf"
                   :sha256 "abc123"}
         state (archive/record-document {} document)]
     (is (match? {:pending {(:fiscal-id document) document}}

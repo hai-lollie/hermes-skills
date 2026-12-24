@@ -1,4 +1,6 @@
+;; Example values only: copy to config.local.edn and replace every one of them.
+;; A :health-terms list replaces the public one, so keep the public terms you need.
 {:destination {:type :proton-drive :root "Invoices" :override false}
- :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina" "fisioterapia"]}
- :naming {:issuer-names {"00000000000100" "clinic"}
+ :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina" "example health term"]}
+ :naming {:issuer-names {"00000000000100" "ExampleIssuer"}
           :subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}

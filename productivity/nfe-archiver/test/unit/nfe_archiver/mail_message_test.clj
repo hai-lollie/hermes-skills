@@ -31,8 +31,8 @@
 (deftest issuer-rule-names-a-recurring-medical-document-test
   (let [document {:fiscal-id "00000000000000000000000000000000000000000000000000"
                   :issuer-id "00000000000100"}
-        naming-rules {:issuer-names {"00000000000100" "clinic"}}]
-    (is (= "clinic"
+        naming-rules {:issuer-names {"00000000000100" "ExampleIssuer"}}]
+    (is (= "ExampleIssuer"
            (:friendly-name (mail-message/name-fiscal-document document {} naming-rules))))))
 
 (deftest subject-rule-names-a-purchase-from-mail-evidence-test
@@ -54,7 +54,7 @@
    :envelope-id "41"
    :message-id "<synthetic-invoice@example.invalid>"
    :thread-id nil
-   :sent-at "2026-12-07T10:00:00Z"
+   :sent-at "2026-03-03T10:00:00Z"
    :from {:name "Loja Exemplo" :email "loja@example.invalid"}
    :to [{:email "owner@example.invalid"}]
    :cc []
@@ -69,7 +69,7 @@
   (is (= {:provider :proton
           :envelope-id "41"
           :message-id "<synthetic-invoice@example.invalid>"
-          :sent-at "2026-12-07T10:00:00Z"
+          :sent-at "2026-03-03T10:00:00Z"
           :from {:name "Loja Exemplo" :email "loja@example.invalid"}
           :subject "Sua nota fiscal"
           :text "Segue a nota."

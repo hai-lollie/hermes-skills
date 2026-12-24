@@ -20,7 +20,7 @@
                 (str "Chave de acesso " access-key)
                 "Destinatário/Remetente"
                 "Nome / Razão Social CNPJ / CPF Data de emissão"
-                "Cliente Exemplo 000.000.000-00 07/12/2026"
+                "Cliente Exemplo 000.000.000-00 03/03/2026"
                 "Itens da nota fiscal"
                 "Código Descrição do produto/serviço"
                 "PROD1 Produto Exemplo"]
@@ -67,7 +67,7 @@
               _run (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! (:state-file settings)))]
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "2026/health/00000000000-Dez07-ExampleGadget-nfe.pdf"}}}
+                                {:remote-path "2026/health/00000000000-Mar03-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defflow attachment-to-pending-upload-and-verified-archive-flow

@@ -44,7 +44,7 @@ Library callers can supply `:destination-handler` with their own implementation,
 Naming rules are optional:
 
 ```clojure
-{:naming {:issuer-names {"00000000000100" "clinic"}
+{:naming {:issuer-names {"00000000000100" "ExampleIssuer"}
           :subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}
 ```
 
@@ -54,8 +54,8 @@ Without a `root`, paths start at the year:
 
 ```text
 2026/shopping/00000000000-ExampleGadget-nfe.pdf
-2026/health/00000000000-Nov24-clinic-nfe.pdf
-2026/health/00000000000-Dez11-lab-nfe.pdf
+2026/health/00000000000-Fev02-ExampleIssuer-nfe.pdf
+2026/health/00000000000-Mar03-AnotherIssuer-nfe.pdf
 ```
 
 All identifiers above are synthetic examples.

@@ -10,3 +10,8 @@
     "The decoded bytes of one attachment of the envelope's message.")
   (page-support? [provider]
     "True when the provider can continue a search past its first page."))
+
+(defprotocol MailMarker
+  "The one write a mail provider may offer; reading never needs it."
+  (mark-read! [marker envelope]
+    "Add the seen flag to the envelope's message, refusing an id that holds another one."))

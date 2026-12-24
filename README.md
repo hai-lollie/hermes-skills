@@ -8,7 +8,7 @@ This repository mirrors Hermes's skills-directory layout. Each skill contains it
 
 | Skill | Path | Requires | Description |
 | --- | --- | --- | --- |
-| [Email Reader](email/email-reader/README.md) | `email/email-reader` | | Searches and reads mail read-only through injected providers (himalaya, staged MCP output, or any command), returning provider-neutral messages, resumable pagination and every coverage gap. |
+| [Email Reader](email/email-reader/README.md) | `email/email-reader` | | Searches and reads mail (marking as read only on opt-in) through injected providers (himalaya, staged MCP output, or any command), returning provider-neutral messages, resumable pagination and every coverage gap. |
 | [Newsletter Unsubscribe](email/newsletter-unsubscribe/README.md) | `email/newsletter-unsubscribe` | Email Reader | Finds newsletter senders with Clojure using configurable lookback and rolling frequency windows, extracts verified unsubscribe links, and prepares an approval report for unsubscribe or Trash actions. |
 | [Unanswered Email Follow-up](email/unanswered-email-follow-up/README.md) | `email/unanswered-email-follow-up` | Email Reader | Finds older unanswered email threads with transitive Clojure thread assembly, then prepares language-matching summaries and reply drafts without sending or modifying mail. |
 | [Package Tracker](shopping/package-tracker/README.md) | `shopping/package-tracker` | Email Reader | Reads shipping email through Email Reader, extracts delivery updates with Clojure, deduplicates shipment state and delivers only new or changed notifications. |

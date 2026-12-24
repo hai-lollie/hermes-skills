@@ -18,16 +18,20 @@
               (json/read-str (str stdout) :key-fn keyword)
               (catch Exception _ nil)))))
 
+(defn- himalaya!
+  "Run one himalaya subcommand for the account and answer what it printed."
+  [{:keys [command timeout-ms retry]} subcommand arguments accepted-exits refused?]
+  (retry/with-retry! retry
+    #(retry/marking-page-token-refusal!
+      refused?
+      (fn []
+        (process/command-output! (into [command] (concat subcommand arguments))
+                                 {:timeout-ms timeout-ms :accepted-exits accepted-exits})))))
+
 (defn- himalaya-json!
   "Run one read-only himalaya subcommand for the account and decode its JSON output."
-  [{:keys [command timeout-ms retry]} subcommand arguments accepted-exits refused?]
-  (json/read-str (retry/with-retry! retry
-                   #(retry/marking-page-token-refusal!
-                     refused?
-                     (fn []
-                       (process/command-output! (into [command] (concat subcommand arguments))
-                                                {:timeout-ms timeout-ms :accepted-exits accepted-exits}))))
-                 :key-fn keyword))
+  [cli subcommand arguments accepted-exits refused?]
+  (json/read-str (himalaya! cli subcommand arguments accepted-exits refused?) :key-fn keyword))
 
 (defrecord HimalayaProvider [account mailbox cli]
   provider/MailProvider
@@ -54,7 +58,15 @@
                                #{0}
                                (constantly false))]
       (.decode (Base64/getDecoder) ^String (:data part))))
-  (page-support? [_] true))
+  (page-support? [_] true)
+  provider/MailMarker
+  (mark-read! [this envelope]
+    (provider/read-message this envelope) ; refuses an id that now holds another message
+    (himalaya! cli ["flag" "add"]
+               ["--account" account "--mailbox" mailbox "--flag" "seen" "--json" (str (:id envelope))]
+               #{0}
+               (constantly false))
+    nil))
 
 (defn himalaya-provider
   "A provider for one himalaya account and mailbox, with shared CLI and retry settings."

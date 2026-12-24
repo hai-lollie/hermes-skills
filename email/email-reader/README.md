@@ -1,6 +1,6 @@
 # Email Reader for Hermes Agent
 
-A shared, read-only mail reader for Hermes skills. Skills name a configured provider and receive provider-neutral messages with every coverage gap reported, so search, paging, reading and privacy rules live in one place.
+A shared mail reader for Hermes skills. Reading is read-only; the one opt-in write marks a message as read. Skills name a configured provider and receive provider-neutral messages with every coverage gap reported, so search, paging, reading and privacy rules live in one place.
 
 ## What it does
 

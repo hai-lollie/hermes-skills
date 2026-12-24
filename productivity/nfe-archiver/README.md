@@ -27,6 +27,8 @@ Supported sources are PDF attachments (`application/pdf`), direct PDF links, and
 
 The default destination is `{:type :proton-drive :override false}`. It sets no `:root`, so documents go under Proton Drive's root folder, as `<year>/<shopping|health>/<file>.pdf`. To file them under a folder, set `{:destination {:root "Invoices"}}` in `config.local.edn`.
 
+**Upgrading:** earlier versions built in a destination folder and more health terms. Before the next `archive` run, set `:destination :root` to the folder that holds your earlier uploads, or new documents land at the drive root. List every health term you need in `:classification :health-terms`.
+
 The browser upload procedure applies `:override`. With `false`, an existing file is left untouched and the entry stays pending unless the SHA-256 checksums match. With `true`, identical content counts as uploaded and different content replaces the file after verification. `:injected` destinations always report `:override false`, and their `upload!` handles duplicates.
 
 With Proton Drive, `:deliver` uploads nothing by itself from the command line: entries stay pending for the browser procedure, followed by `ack`. Library users can pass a custom `Destination` implementation as `:destination-handler`, or select `{:type :injected :root "InjectedRoot"}` and inject `:upload!` and `:verify!` functions into `main!`. The `:deliver` command uses those effects and archives only verified documents.

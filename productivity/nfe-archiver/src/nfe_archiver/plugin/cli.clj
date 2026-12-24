@@ -136,10 +136,10 @@
   "Unlock and read one downloaded PDF: an outbox entry, or why it needs the operator."
   [settings handler message pdf-path]
   (let [sender (if (sequential? (:from message)) (first (:from message)) (:from message))
-        password (when (pdf/locked? pdf-path)
+        locked (pdf/locked? pdf-path)
+        password (when locked
                    (bill/sender-rule (:pdf-passwords settings) sender))
-        still-locked? (and (pdf/locked? pdf-path)
-                           (not (and password (pdf/unlock! pdf-path password))))
+        still-locked? (and locked (not (and password (pdf/unlock! pdf-path password))))
         never-filed? (and still-locked?
                           (bill/excluded? "" (:subject message) (:bill-exclusions settings)))
         operator-note {:message-id (:message-id message) :sender (:email sender)}

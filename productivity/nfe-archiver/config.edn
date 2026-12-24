@@ -11,5 +11,10 @@
  :state-file "${HERMES_HOME}/nfe-archiver/archive.edn"
  :tempfile "${HERMES_HOME}/nfe-archiver/archive.edn.tmp"
  :plan-file "${HERMES_HOME}/nfe-archiver/pending.edn"
+ :bills {}
+ :bill-exclusions ["nota de negociação" "nota de corretagem" "informe de rendimentos"
+                   "extrato de conta" "extrato da conta" "extrato de investimentos" "extrato mensal"
+                   "comprovante de pagamento" "comprovante de transferência"]
+ :pdf-passwords {}
  :naming {:issuer-names {}
           :subject-names []}}

@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [clojure.walk :as walk]
             [nfe-archiver.logic.archive :as archive]
+            [nfe-archiver.logic.bill :as bill]
             [nfe-archiver.logic.fiscal-document :as fiscal-document]
             [nfe-archiver.logic.mail-message :as mail-message]
             [nfe-archiver.plugin.destination :as destination]
@@ -107,29 +108,58 @@
      :challenges (vec (keep :challenge attempts))
      :errors (vec (keep :error attempts))}))
 
+(defn- read-document!
+  "Read one opened PDF as an invoice or a bill, placed by its sender's rule."
+  [settings message pdf-path]
+  (let [text (pdf/read-pdf-text! pdf-path)
+        rule (bill/sender-rule (:bills settings) (:from message))]
+    (if-let [invoice (fiscal-document/read-fiscal-document
+                      text (get-in settings [:classification :health-terms]))]
+      (cond-> (mail-message/name-fiscal-document invoice message (:naming settings))
+        rule (merge (bill/rule-placement rule)))
+      (when-not (bill/excluded? text (:subject message) (:bill-exclusions settings))
+        (or (when rule
+              (bill/read-bill text rule (:owner-tax-id settings) (:sent-at message)))
+            (when (bill/bill-like? text)
+              :unclassified))))))
+
+(defn- outbox-entry!
+  "The pending entry for one named document."
+  [handler named pdf-path]
+  (merge (destination/upload-policy handler)
+         (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :recipient-id :category :friendly-name])
+                :local-path pdf-path
+                :remote-path (destination/remote-path handler named)
+                :sha256 (store/file-sha256! pdf-path))))
+
 (defn- archive-pdf!
-  "Turn one downloaded PDF into a named outbox entry when fiscal."
+  "Unlock and read one downloaded PDF: an outbox entry, or why it needs the operator."
   [settings handler message pdf-path]
-  (when-let [document (fiscal-document/read-fiscal-document
-                       (pdf/read-pdf-text! pdf-path)
-                       (get-in settings [:classification :health-terms]))]
-    (let [named (mail-message/name-fiscal-document document message (:naming settings))]
-      (merge (destination/upload-policy handler)
-             (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :recipient-id :category :friendly-name])
-                    :local-path pdf-path
-                    :remote-path (destination/remote-path handler named)
-                    :sha256 (store/file-sha256! pdf-path))))))
+  (let [sender (if (sequential? (:from message)) (first (:from message)) (:from message))
+        password (when (pdf/locked? pdf-path)
+                   (bill/sender-rule (:pdf-passwords settings) sender))
+        still-locked? (and (pdf/locked? pdf-path)
+                           (not (and password (pdf/unlock! pdf-path password))))
+        never-filed? (and still-locked?
+                          (bill/excluded? "" (:subject message) (:bill-exclusions settings)))
+        operator-note {:message-id (:message-id message) :sender (:email sender)}
+        document (when-not still-locked? (read-document! settings message pdf-path))]
+    (cond
+      never-filed? {:delete-path pdf-path}
+      still-locked? {:locked operator-note :delete-path pdf-path}
+      (= :unclassified document) {:unclassified operator-note :delete-path pdf-path}
+      document {:entry (outbox-entry! handler document pdf-path)}
+      :else {:delete-path pdf-path})))
 
 (defn- archive-file-safely!
   "Isolate one unreadable or non-fiscal PDF from the rest of the sweep."
   [settings handler message pdf-path]
   (try
-    (if-let [entry (archive-pdf! settings handler message pdf-path)]
-      {:entry entry}
-      {:delete-path pdf-path})
-    (catch Exception _
+    (archive-pdf! settings handler message pdf-path)
+    (catch Exception exception
       {:delete-path pdf-path
-       :error {:message-id (:message-id message) :reason :invalid-pdf}})))
+       :error {:message-id (:message-id message)
+               :reason (or (:reason (ex-data exception)) :invalid-pdf)}})))
 
 (defn- message-files!
   "Collect attached and direct-link PDFs for one candidate message."
@@ -193,20 +223,19 @@
             :when (not (contains? active-paths pdf-path))]
       (io/delete-file pdf-path true))))
 
-(defn- plan-challenges!
-  "Read preserved challenge references from the current private plan."
+(defn- plan-notes!
+  "Read what the current private plan still asks of the operator."
   [settings]
   (if (.exists (io/file (:plan-file settings)))
-    (:challenges (edn/read-string (slurp (:plan-file settings))))
-    []))
+    (select-keys (edn/read-string (slurp (:plan-file settings))) [:challenges :locked :unclassified])
+    {:challenges []}))
 
 (defn- write-plan!
-  "Write the current pending entries and preserved challenges."
-  [settings state challenges]
+  "Write the current pending entries and what still needs the operator."
+  [settings state notes]
   (store/save-state! (:plan-file settings)
                      (str (:plan-file settings) ".tmp")
-                     {:pending (vec (vals (:pending state)))
-                      :challenges challenges}))
+                     (merge {:pending (vec (vals (:pending state)))} notes)))
 
 (defn- archive-mail!
   "Collect fiscal PDFs and persist the pending browser-upload plan."
@@ -226,6 +255,12 @@
                                       paths))
                               collected-files))
         {:keys [challenges covered] :as links} (unresolved-links collected-files outcomes)
+        notes (reduce (fn [notes kind]
+                        (if-let [found (seq (distinct (keep kind outcomes)))]
+                          (assoc notes kind (vec found))
+                          notes))
+                      {:challenges challenges}
+                      [:locked :unclassified])
         errors (into (:errors collected)
                      (concat (mapcat :errors collected-files) (:errors links) (keep :error outcomes)))]
     (doseq [pdf-path (keep :delete-path outcomes)]
@@ -239,14 +274,16 @@
                          (clean-superseded-files! (concat (:superseded recorded)
                                                           (keep (comp :local-path :entry) outcomes))
                                                   next-state)
-                         (write-plan! settings next-state challenges)
+                         (write-plan! settings next-state notes)
                          recorded)))
           summary (cond-> {:pending (count (:pending (:state recorded)))
                            :challenges (count challenges)
                            :errors (into errors (:errors recorded))
                            :coverage (:coverage collected)}
                     (pos? (:revised recorded)) (assoc :revised (:revised recorded))
-                    (pos? covered) (assoc :covered-links covered))]
+                    (pos? covered) (assoc :covered-links covered)
+                    (:locked notes) (assoc :locked (count (:locked notes)))
+                    (:unclassified notes) (assoc :unclassified (count (:unclassified notes))))]
       (println (pr-str summary))
       summary)))
 
@@ -330,7 +367,7 @@
                           next-state (archive/acknowledge-document state fiscal-id verification)]
                       (store/save-state! (:state-file settings) (:tempfile settings) next-state)
                       (try
-                        (write-plan! settings next-state (plan-challenges! settings))
+                        (write-plan! settings next-state (plan-notes! settings))
                         (catch Exception _
                           (reset! plan-error :write-failed)))
                       (delete-archived-pdf! local-path expected-sha256)
@@ -357,7 +394,7 @@
                                  undelivered)]
           (store/save-state! (:state-file settings) (:tempfile settings) next-state)
           (try
-            (write-plan! settings next-state (plan-challenges! settings))
+            (write-plan! settings next-state (plan-notes! settings))
             nil
             (catch Exception _
               :write-failed)))))))

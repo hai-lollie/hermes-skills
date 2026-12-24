@@ -4,5 +4,8 @@
  :destination {:type :proton-drive :root "Invoices" :override false}
  :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina"
                                  "farmacia" "drogaria" "laboratorio" "clinica" "example health term"]}
+ :bills {"gas.example" {:company "example-gas" :category "utility-bills"}}
+ :pdf-passwords {"gas.example" "000"}
+ :owner-tax-id "000.000.000-00"
  :naming {:issuer-names {"00000000000100" "ExampleIssuer"}
           :subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}

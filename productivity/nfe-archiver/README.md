@@ -23,8 +23,9 @@ Run `clojure -X:run :command :archive` from the skill directory. Then run `deliv
 
 Supported sources are PDF attachments (declared `application/pdf`, or named `.pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
 
-## Destination handlers
+Only invoices and things to pay are filed; everything else is dropped, and `:bill-exclusions` lists phrases that are never filed. Recurring bills without an access key, and password-protected PDFs, work from private per-sender rules (`:bills`, `:pdf-passwords`, `:owner-tax-id`); see "Bills and locked files" in `SKILL.md`. Unlocked PDFs are stored without their password.
 
+## Destination handlers
 The default destination is `{:type :proton-drive :override false}`. It sets no `:root`, so documents go under Proton Drive's root folder, as `<year>/<shopping|health>/<file>.pdf`. To file them under a folder, set `{:destination {:root "Invoices"}}` in `config.local.edn`.
 
 **Upgrading:** earlier versions built in a destination folder and more health terms. Health terms now match whole words, so write a stem with a trailing `*`. File names are now the same for every category; documents already uploaded keep their old names. Before the next `archive` run, set `:destination :root` to the folder that holds your earlier uploads, or new documents land at the drive root. List every health term you need in `:classification :health-terms`.

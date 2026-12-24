@@ -52,6 +52,15 @@
                                 "00.000.000/0001-00 CHAVE " access-key " Emissão 07/03/2026")
                            []))))))
 
+(deftest a-bank-slip-barcode-is-not-an-access-key-test
+  (let [barcode "9999 9999 9999 9999 9999 9999 9999 9999 9999 9999 9999"
+        read-text (fn [digits]
+                    (fiscal-document/read-fiscal-document
+                     (str "Boleto " digits " CPF 000.000.000-00 Data de emissão 07/03/2026") []))]
+    (is (nil? (read-text barcode)))
+    (is (some? (read-text access-key)) "a key with a real state, month and model needs no label")
+    (is (some? (read-text (str "CHAVE DE ACESSO " barcode))) "a labelled key is trusted")))
+
 (deftest health-terms-match-whole-words-ignoring-case-and-accents-test
   (let [category (fn [printed terms]
                    (:category (fiscal-document/read-fiscal-document

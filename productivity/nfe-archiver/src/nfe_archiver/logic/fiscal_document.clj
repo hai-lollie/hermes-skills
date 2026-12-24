@@ -108,9 +108,9 @@
                        str/lower-case)]
     (str " " (str/join " " (re-seq #"[a-z0-9]+" unaccented)) " ")))
 
-(defn- health-service?
-  "True when a health term appears as whole words; a trailing * matches a stem."
-  [text health-terms]
+(defn mentions-any?
+  "True when a term appears as whole words; a trailing * matches a stem."
+  [text terms]
   (let [words (plain-words text)
         mentions? (fn [term]
                     (let [stem? (str/ends-with? term "*")
@@ -119,7 +119,22 @@
                       (and (not (str/blank? phrase))
                            (or (str/includes? words sought)
                                (str/includes? words (str (str/trimr phrase) "s "))))))]
-    (boolean (some mentions? health-terms))))
+    (boolean (some mentions? terms))))
+
+(def ^:private state-codes
+  #{"11" "12" "13" "14" "15" "16" "17" "21" "22" "23" "24" "25" "26" "27" "28" "29" "31" "32" "33" "35"
+    "41" "42" "43" "50" "51" "52" "53"})
+
+(def ^:private fiscal-models
+  #{"55" "57" "59" "62" "63" "65" "66" "67" "76"})
+
+(defn- access-key?
+  "True when 44 digits are labelled an access key, or name a real state, month and model."
+  [text digits]
+  (boolean (or (re-find #"(?i)chave\s+de\s+acesso" text)
+               (and (state-codes (subs digits 0 2))
+                    (re-matches #"0[1-9]|1[0-2]" (subs digits 4 6))
+                    (fiscal-models (subs digits 20 22))))))
 
 (defn read-fiscal-document
   "Read archive metadata from one fiscal document's extracted text."
@@ -127,7 +142,8 @@
   (let [normalized (str/replace pdf-text #"\s+" " ")
         [_ access-key] (re-find #"(\d{44}|\d{4}(?: \d{4}){10})" normalized)
         [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
-        fiscal-id (or national-id (some-> access-key (str/replace #"\D" "")))
+        key-digits (some-> access-key (str/replace #"\D" ""))
+        fiscal-id (or national-id (when (and key-digits (access-key? normalized key-digits)) key-digits))
         encoded (some-> fiscal-id key-fields)
         danfe-issuer (field-after-label normalized "Inscrição Estadual" tax-id-pattern
                                         ["Destinatário/Remetente"])
@@ -147,7 +163,7 @@
                    (:issuer-id encoded)
                    (some-> danfe-issuer (str/replace #"\D" "")))
         issuer-name (legal-name pdf-text)
-        category (if (health-service? normalized health-terms) :health :shopping)]
+        category (if (mentions-any? normalized health-terms) :health :shopping)]
     (when (and fiscal-id recipient issued-on)
       (cond-> {:fiscal-id fiscal-id
                :issuer-id issuer

@@ -12,6 +12,15 @@
     (is (= "CustomRoot/2026/shopping/00000000000-MopShark-nfe.pdf"
            (destination/remote-path handler document)))))
 
+(deftest proton-drive-defaults-to-the-drive-root-test
+  (let [handler (destination/destination-handler {:destination {:type :proton-drive}} {})
+        document {:issued-on "2026-12-14"
+                  :recipient-id "00000000000"
+                  :category :shopping
+                  :friendly-name "MopShark"}]
+    (is (= "2026/shopping/00000000000-MopShark-nfe.pdf"
+           (destination/remote-path handler document)))))
+
 (deftest proton-drive-exposes-its-duplicate-policy-test
   (let [handler (destination/destination-handler
                  {:destination {:type :proton-drive :root "77_NFe" :override true}} {})]

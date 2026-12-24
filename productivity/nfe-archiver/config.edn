@@ -2,7 +2,7 @@
         :providers [:proton]
         :max-envelopes 5000
         :queries ["subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]}
- :destination {:type :proton-drive :root "77_NFe" :override false}
+ :destination {:type :proton-drive :override false}
  :runtime-dir "${HERMES_HOME}/nfe-archiver"
  :state-file "${HERMES_HOME}/nfe-archiver/archive.edn"
  :tempfile "${HERMES_HOME}/nfe-archiver/archive.edn.tmp"

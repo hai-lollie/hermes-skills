@@ -6,13 +6,14 @@ Archive Brazilian NF-e and NFS-e PDFs from read-only email into a year- and cate
 
 Prerequisites:
 
-- Clojure CLI and a Java runtime
-- The [Email Reader](../../email/email-reader/README.md) skill, installed at `email/email-reader` beside this skill's `productivity/` directory, with a `:proton` provider (himalaya 3.x)
+- Clojure CLI, a Java runtime and `curl`
+- The [Email Reader](../../email/email-reader/README.md) skill, installed at `email/email-reader` beside this skill's `productivity/` directory, with a `:proton` provider of type `:himalaya` (himalaya 3.x). Email Reader ships no providers, so define it in its `config.local.edn`
+- The [Proton Drive Handler](../../file-management/proton-drive-handler/README.md) skill for the browser upload
 - Hermes with a managed browser and, for unattended upload, a Proton Drive login in the browser vault
 
-Link this skill **and Email Reader** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming and account overrides in `config.local.edn`. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`; change `root` for another Proton Drive folder. `override false` ignores an existing file, while `override true` compares SHA-256 checksums before storing different content. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
+Link this skill **and Email Reader** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming, destination and provider selection overrides in `config.local.edn`. Mail accounts belong in Email Reader's configuration. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
 
-`:mail` names the Email Reader providers to read (`[:proton]` by default; add `:gmail` or another configured provider with a `config.local.edn` override), the date-free `:queries`, each run separately, and `:max-envelopes` per provider and query (5000), beyond which the summary reports a coverage gap.
+`:mail` names the Email Reader providers to read (`[:proton]` by default; a `config.local.edn` value replaces the whole list, for example `[:proton :gmail]`; only `:himalaya` providers can download attachments), the date-free `:queries`, each run separately, and `:max-envelopes` per provider and query (5000), beyond which the summary reports a coverage gap.
 
 No schedule or lookback is installed. Define timing only in your Hermes cron configuration.
 
@@ -20,15 +21,19 @@ No schedule or lookback is installed. Define timing only in your Hermes cron con
 
 Run `clojure -X:run :command :archive` from the skill directory. Follow `references/browser-upload.md` for the pending plan, then acknowledge each verified destination as documented in `command.md`.
 
-Supported sources are PDF attachments, direct PDF links, and São Paulo NFS-e pages with a PDF iframe. Anti-bot challenges and pages without a direct PDF are reported separately and are not bypassed.
+Supported sources are PDF attachments (`application/pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
 
 ## Destination handlers
 
-The default handler is Proton Drive with root `77_NFe`. Change `root` in `config.local.edn` for another Proton folder. Library users can pass a custom `Destination` implementation as `:destination-handler`, or select `{:type :injected :root "InjectedRoot"}` and inject `:upload!` and `:verify!` functions into `main!`. The `:deliver` command uses those effects and archives only verified documents.
+The default destination is `{:type :proton-drive :override false}`. It sets no `:root`, so documents go under Proton Drive's root folder, as `<year>/<shopping|health>/<file>.pdf`. To file them under a folder, set `{:destination {:root "Invoices"}}` in `config.local.edn`.
+
+The browser upload procedure applies `:override`. With `false`, an existing file is left untouched and the entry stays pending unless the SHA-256 checksums match. With `true`, identical content counts as uploaded and different content replaces the file after verification. `:injected` destinations always report `:override false`, and their `upload!` handles duplicates.
+
+With Proton Drive, `:deliver` uploads nothing by itself from the command line: entries stay pending for the browser procedure, followed by `ack`. Library users can pass a custom `Destination` implementation as `:destination-handler`, or select `{:type :injected :root "InjectedRoot"}` and inject `:upload!` and `:verify!` functions into `main!`. The `:deliver` command uses those effects and archives only verified documents.
 
 ## Architecture
 
-Pure extraction, naming and outbox transitions live under `logic/`. Mail commands, validated HTTP, PDF reading, locked filesystem state and the CLI live under `plugin/`. Side-effecting functions and their callers use `!` names. The pending outbox is written before upload; acknowledgement requires destination verification and removes the local PDF. Archive and acknowledgement share a JVM and interprocess lock, with unique atomic tempfiles for every state write.
+Pure extraction, naming and outbox transitions live under `logic/`. The Email Reader adapter, validated HTTP, PDF reading, locked filesystem state and the CLI live under `plugin/`. Side-effecting functions and their callers use `!` names. The pending outbox is written before upload; acknowledgement requires destination verification and removes the local PDF. Archive and acknowledgement share a JVM and interprocess lock, with unique atomic tempfiles for every state write.
 
 Tests use synthetic data only. Unit tests are offline under `test/unit`. Integration tests use real temporary files, generated PDFs, a local HTTP server and injected mail providers under `test/integration`.
 

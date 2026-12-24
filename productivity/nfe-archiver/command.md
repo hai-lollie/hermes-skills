@@ -35,7 +35,7 @@ Replace the synthetic fiscal ID, SHA-256 fingerprint, destination path, timestam
 clojure -X:run :command :ack \
   :fiscal-id '"00000000000000000000000000000000000000000000"' \
   :sha256 '"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"' \
-  :remote-path '"77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"' \
+  :remote-path '"2026/shopping/00000000000-MopShark-nfe.pdf"' \
   :destination-confirmed true \
   :verified-at '"2026-12-14T18:00:00-03:00"' \
   :size 12345

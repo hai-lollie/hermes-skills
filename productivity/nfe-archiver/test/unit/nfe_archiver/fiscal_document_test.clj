@@ -10,6 +10,15 @@
     (is (= "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"
            (fiscal-document/archive-path "77_NFe" document)))))
 
+(deftest archive-path-without-a-root-starts-at-the-year-test
+  (let [document {:issued-on "2026-12-14"
+                  :recipient-id "00000000000"
+                  :category :shopping
+                  :friendly-name "MopShark"}]
+    (doseq [archive-root [nil ""]]
+      (is (= "2026/shopping/00000000000-MopShark-nfe.pdf"
+             (fiscal-document/archive-path archive-root document))))))
+
 (deftest archive-path-includes-health-service-day-test
   (let [document {:issued-on "2026-11-24"
                   :service-on "2026-11-24"

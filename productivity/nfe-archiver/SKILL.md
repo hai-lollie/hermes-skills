@@ -39,7 +39,7 @@ Library callers can supply `:destination-handler` with their own implementation,
 
 ## Configuration
 
-`config.edn` contains the mail settings, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :root "77_NFe" :override false}`. Change `root` to use another Proton Drive folder. `override false` never uploads over an existing file; a checksum match can archive after verification, while different or unverified content remains pending. `override true` requires matching SHA-256 verification before storing different content. `config.local.edn` is ignored by git and recursively overrides nested settings without discarding their public siblings. Runtime paths expand `${HERMES_HOME}`.
+`config.edn` contains the mail settings, date-free query terms, destination handler, runtime paths and empty naming rules. The default destination is `{:type :proton-drive :override false}`. It sets no `root`, so documents go under Proton Drive's root folder; set `root` to use a folder. `override false` never uploads over an existing file; a checksum match can archive after verification, while different or unverified content remains pending. `override true` requires matching SHA-256 verification before storing different content. `config.local.edn` is ignored by git and recursively overrides nested settings without discarding their public siblings. Runtime paths expand `${HERMES_HOME}`.
 
 Naming rules are optional:
 
@@ -50,12 +50,12 @@ Naming rules are optional:
 
 Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the filename uses `NFe-` plus the first eight fiscal-ID characters. Different invoices never share a destination path.
 
-The default root is `77_NFe`, producing paths such as:
+Without a `root`, paths start at the year:
 
 ```text
-77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf
-77_NFe/2026/health/00000000000-Nov24-psiquiatra-nfe.pdf
-77_NFe/2026/health/00000000000-Dez11-therapy-nfe.pdf
+2026/shopping/00000000000-MopShark-nfe.pdf
+2026/health/00000000000-Nov24-psiquiatra-nfe.pdf
+2026/health/00000000000-Dez11-therapy-nfe.pdf
 ```
 
 All identifiers above are synthetic examples.

@@ -70,7 +70,7 @@
   [settings options]
   (or (:destination-handler options)
       (let [{:keys [type root override]
-             :or {type :proton-drive root "77_NFe" override false}} (:destination settings)]
+             :or {type :proton-drive override false}} (:destination settings)]
         (case type
           :proton-drive (->ProtonDriveDestination root (:upload! options) (:verify! options) override)
           :injected (->InjectedDestination root (:upload! options) (:verify! options))

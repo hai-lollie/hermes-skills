@@ -187,15 +187,22 @@
      :covered (count (mapcat #(concat (:challenges %) (:link-errors %))
                              (filter covered? collected-files)))}))
 
+(defn- changed-pdf!
+  "True when the local file no longer holds the content it had."
+  [local-path sha256]
+  (not= sha256 (store/file-sha256! local-path)))
+
 (defn- pending-copy!
   "How a new download relates to the pending PDF of the same fiscal ID."
-  [state {:keys [fiscal-id local-path]}]
+  [state {:keys [fiscal-id local-path sha256]}]
   (let [{old-path :local-path old-sha256 :sha256} (get-in state [:pending fiscal-id])]
     (cond
       (not (and old-path (.exists (io/file old-path)))) :new
-      (not= old-sha256 (store/file-sha256! old-path)) :changed
-      (fiscal-document/same-printed-content? (pdf/read-pdf-text! old-path)
-                                             (pdf/read-pdf-text! local-path)) :same
+      (changed-pdf! old-path old-sha256) :changed
+      (or (= old-sha256 sha256)
+          (and (fiscal-document/same-printed-content? (pdf/read-pdf-text! old-path)
+                                                      (pdf/read-pdf-text! local-path))
+               (pdf/same-drawing! old-path local-path))) :same
       :else :revised)))
 
 (defn- record-entries!
@@ -209,19 +216,23 @@
                          entry)]
               (cond-> (update result :state archive/record-document kept)
                 (= :revised relation) (-> (update :revised inc)
-                                          (update :superseded conj (:local-path pending)))
+                                          (update :superseded conj (assoc pending :message-id message-id)))
                 (= :changed relation) (update :errors conj {:message-id message-id
                                                             :reason :changed-local-pdf}))))
           {:state state :revised 0 :superseded [] :errors []}
           (filter :entry outcomes)))
 
 (defn- clean-superseded-files!
-  "Delete downloads that are no longer pending uploads."
-  [paths state]
+  "Delete downloads no longer pending; report, and keep, those edited since read."
+  [downloads state]
   (let [active-paths (into #{} (map :local-path) (vals (:pending state)))]
-    (doseq [pdf-path (set paths)
-            :when (not (contains? active-paths pdf-path))]
-      (io/delete-file pdf-path true))))
+    (into []
+          (keep (fn [{:keys [local-path sha256 message-id]}]
+                  (when (and (not (active-paths local-path)) (.exists (io/file local-path)))
+                    (if (changed-pdf! local-path sha256)
+                      {:message-id message-id :reason :changed-local-pdf}
+                      (do (io/delete-file local-path true) nil)))))
+          downloads)))
 
 (defn- plan-notes!
   "Read what the current private plan still asks of the operator."
@@ -269,13 +280,15 @@
                      (:state-file settings)
                      (fn []
                        (let [{next-state :state :as recorded}
-                             (record-entries! (store/read-state! (:state-file settings)) outcomes)]
+                             (record-entries! (store/read-state! (:state-file settings)) outcomes)
+                             downloads (concat (:superseded recorded)
+                                               (for [{:keys [entry message-id]} outcomes
+                                                     :when entry]
+                                                 (assoc entry :message-id message-id)))]
                          (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-                         (clean-superseded-files! (concat (:superseded recorded)
-                                                          (keep (comp :local-path :entry) outcomes))
-                                                  next-state)
-                         (write-plan! settings next-state notes)
-                         recorded)))
+                         (let [edited (clean-superseded-files! downloads next-state)]
+                           (write-plan! settings next-state notes)
+                           (update recorded :errors into edited)))))
           summary (cond-> {:pending (count (:pending (:state recorded)))
                            :challenges (count challenges)
                            :errors (into errors (:errors recorded))
@@ -296,11 +309,6 @@
          true
          (catch java.time.format.DateTimeParseException _
            false))))
-
-(defn- changed-pdf!
-  "True when the local file no longer holds the uploaded content."
-  [local-path sha256]
-  (not= sha256 (store/file-sha256! local-path)))
 
 (defn- delete-archived-pdf!
   "Delete a committed local PDF, keeping one that changed since its upload."

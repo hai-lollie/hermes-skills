@@ -4,35 +4,47 @@
             [clojure.string :as str]
             [clojure.test :refer [deftest is testing]]
             [nfe-archiver.plugin.cli :as cli]
+            [nfe-archiver.plugin.pdf :as pdf]
             [nfe-archiver.plugin.state-store :as store]
             [nfe-archiver.scripted-mail :as scripted-mail]
             [nfe-archiver.workspace :as workspace])
   (:import [org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream]
-           [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]))
+           [org.apache.pdfbox.pdmodel.common PDRectangle]
+           [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]
+           [org.apache.pdfbox.pdmodel.interactive.annotation PDAnnotationSquare]))
 
 (defn- invoice-bytes
-  "A synthetic DANFE with one product line and a printed regeneration stamp."
-  [product stamp]
-  (let [output (java.io.ByteArrayOutputStream.)]
-    (with-open [document (PDDocument.)]
-      (.addPage document (PDPage.))
-      (with-open [content (PDPageContentStream. document (.getPage document 0))]
-        (.beginText content)
-        (.setFont content (PDType1Font. Standard14Fonts$FontName/HELVETICA) 10)
-        (.setLeading content 14)
-        (.newLineAtOffset content 40 760)
-        (doseq [line ["DANFE Documento Auxiliar da Nota Fiscal Eletrônica"
-                      "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
-                      "Destinatário/Remetente"
-                      "Nome / Razão Social CNPJ / CPF Data de emissão"
-                      "Cliente Exemplo 000.000.000-00 03/03/2026"
-                      (str "PROD1 " product)
-                      (str stamp "u00000000000100")]]
-          (.showText content line)
-          (.newLine content))
-        (.endText content))
-      (.save document output))
-    (.toByteArray output)))
+  "A synthetic DANFE with one product line and a printed regeneration stamp.
+  `:bar` fills a rectangle that wide; `:note` pins a square annotation that wide."
+  ([product stamp] (invoice-bytes product stamp {}))
+  ([product stamp {:keys [bar note]}]
+   (let [output (java.io.ByteArrayOutputStream.)]
+     (with-open [document (PDDocument.)]
+       (let [page (PDPage.)]
+         (.addPage document page)
+         (with-open [content (PDPageContentStream. document page)]
+           (.beginText content)
+           (.setFont content (PDType1Font. Standard14Fonts$FontName/HELVETICA) 10)
+           (.setLeading content 14)
+           (.newLineAtOffset content 40 760)
+           (doseq [line ["DANFE Documento Auxiliar da Nota Fiscal Eletrônica"
+                         "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
+                         "Destinatário/Remetente"
+                         "Nome / Razão Social CNPJ / CPF Data de emissão"
+                         "Cliente Exemplo 000.000.000-00 03/03/2026"
+                         (str "PROD1 " product)
+                         (str stamp "u00000000000100")]]
+             (.showText content line)
+             (.newLine content))
+           (.endText content)
+           (when bar
+             (.addRect content 40 500 bar 10)
+             (.fill content)))
+         (when note
+           (.setAnnotations page [(doto (PDAnnotationSquare.)
+                                    (.setRectangle (PDRectangle. 40 400 note 10)))])))
+       (.save document output))
+     (.toByteArray output))))
 
 (defn- mailbox-holding
   "A scripted mailbox whose single attachment is read from `attachment` on each sweep."
@@ -68,13 +80,20 @@
        (map str)
        set))
 
-(deftest a-new-regeneration-stamp-keeps-the-first-copy
+(defn- resweep!
+  "Sweep one attachment, then its replacement; both results and the settings."
+  [original replacement]
   (let [settings (sweep-settings)
-        attachment (atom (invoice-bytes "Original product" "20260101"))
+        attachment (atom original)
         mail (mailbox-holding attachment)
         first-run (sweep! mail settings)
-        _ (reset! attachment (invoice-bytes "Original product" "20260202"))
-        again (sweep! mail settings)]
+        _ (reset! attachment replacement)]
+    {:settings settings :mail mail :first-run first-run :again (sweep! mail settings)}))
+
+(deftest a-new-regeneration-stamp-keeps-the-first-copy
+  (let [{:keys [settings first-run again]}
+        (resweep! (invoice-bytes "Original product" "20260101" {:bar 100})
+                  (invoice-bytes "Original product" "20260202" {:bar 100}))]
     (is (= (:pending first-run) (:pending again)))
     (is (= #{(:local-path (:pending first-run))} (downloads settings)))
     (is (nil? (:revised (:summary again))))))
@@ -90,6 +109,45 @@
     (is (= #{(:local-path (:pending again))} (downloads settings))
         "the superseded download is removed")
     (is (= 1 (:revised (:summary again))))))
+
+(deftest a-correction-drawn-outside-the-text-is-reported
+  (let [{:keys [settings first-run again]}
+        (resweep! (invoice-bytes "Original product" "20260101" {:bar 100})
+                  (invoice-bytes "Original product" "20260101" {:bar 200}))]
+    (is (= 1 (:revised (:summary again))))
+    (is (not= (:sha256 (:pending first-run)) (:sha256 (:pending again))))
+    (is (= #{(:local-path (:pending again))} (downloads settings)))))
+
+(deftest an-annotated-pdf-is-a-revision-unless-its-bytes-are-unchanged
+  (let [changed (invoice-bytes "Original product" "20260202" {:note 100})
+        {:keys [settings mail again]}
+        (resweep! (invoice-bytes "Original product" "20260101" {:note 100}) changed)
+        unchanged (sweep! mail settings)]
+    (is (= 1 (:revised (:summary again))))
+    (is (nil? (:revised (:summary unchanged))))
+    (is (= (:pending again) (:pending unchanged)))))
+
+(deftest a-pdf-that-cannot-be-drawn-is-kept-as-a-revision
+  (with-redefs [pdf/drawing! (fn [_path] (throw (java.io.IOException. "synthetic render failure")))]
+    (let [{:keys [again]} (resweep! (invoice-bytes "Original product" "20260101")
+                                    (invoice-bytes "Original product" "20260202"))]
+      (is (= 1 (:revised (:summary again))))
+      (is (= [] (:errors (:summary again)))))))
+
+(deftest a-superseded-pdf-edited-during-the-sweep-is-kept-and-reported
+  (let [settings (sweep-settings)
+        attachment (atom (invoice-bytes "Original product" "20260101"))
+        mail (mailbox-holding attachment)
+        first-path (:local-path (:pending (sweep! mail settings)))
+        _ (reset! attachment (invoice-bytes "Corrected product" "20260101"))
+        save! store/save-state!
+        {:keys [summary]} (with-redefs [store/save-state! (fn [path tempfile state]
+                                                            (save! path tempfile state)
+                                                            (when (= path (:state-file settings))
+                                                              (spit first-path "edited by hand")))]
+                            (sweep! mail settings))]
+    (is (= "edited by hand" (slurp first-path)))
+    (is (= [{:message-id "rfc-1" :reason :changed-local-pdf}] (:errors summary)))))
 
 (deftest a-pending-pdf-changed-on-disk-is-kept-and-reported
   (let [settings (sweep-settings)

@@ -115,8 +115,7 @@
                        (get-in settings [:classification :health-terms]))]
     (let [named (mail-message/name-fiscal-document document message (:naming settings))]
       (merge (destination/upload-policy handler)
-             (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id
-                                        :category :friendly-name])
+             (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :recipient-id :category :friendly-name])
                     :local-path pdf-path
                     :remote-path (destination/remote-path handler named)
                     :sha256 (store/file-sha256! pdf-path))))))

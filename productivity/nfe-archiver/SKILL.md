@@ -18,8 +18,8 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-re
 - Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
 - Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.
 - Require HTTPS for downloads. Validate scheme, host and resolved public addresses on every manual redirect, require the `%PDF-` signature regardless of declared MIME type, limit response bytes, and never execute page scripts in the downloader.
-- Classify from PDF content: a document mentioning any non-blank `:classification :health-terms` entry (case ignored) is `health`; every other fiscal document is `shopping`. The public list holds generic medical terms. A `config.local.edn` list replaces it, so repeat the public terms you keep.
-- Use the issue year and recipient tax ID from the PDF. Health filenames also use the NFS-e issue date in `MMMdd` form with Portuguese month abbreviations.
+- Classify from PDF content: a document mentioning any `:classification :health-terms` entry is `health`; every other fiscal document is `shopping`. A term matches whole words (a plural `s` allowed), ignoring case and accents, so `clinica` does not match "clinicamente"; end it with `*` to match a stem (`radiolog*`). The public list holds generic medical services, pharmacies, laboratories and clinics. A `config.local.edn` list replaces it, so repeat the public terms you keep.
+- Use the issue year and recipient tax ID from the PDF. The issue date is the one that agrees with the month inside the access key or national identifier; the issuer and invoice number come from that key too. A recipient section wins; otherwise the document's only CPF is the recipient, and a document naming two is skipped.
 - Keep mail bodies in memory. Persist only pending document metadata, challenge references and verified archive state. Do not print the plan, recipient IDs or health details in chat or cron reports.
 - Never acknowledge an upload until its exact Proton Drive destination is visible and verified, with an ISO-8601 offset timestamp. Require the expected SHA-256 fingerprint to match both pending state and local bytes. Archive and acknowledgement share a JVM and interprocess state lock, and every state write uses a unique atomic tempfile.
 
@@ -48,14 +48,14 @@ Naming rules are optional:
           :subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}
 ```
 
-Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the filename uses `NFe-` plus the first eight fiscal-ID characters. Different invoices never share a destination path.
+Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the name is the company that most likely issued the document: the legal name printed on it (receipt stub or service provider block, or the brand in its trailing parentheses), else the sender's display name, else the sender's own domain. It is shortened to at most four lowercase words without legal suffixes. Billing and free-mail senders are never used as the company. After a sweep, check the inferred names and add an `:issuer-names` rule for any that read badly. Different invoices never share a destination path.
 
-Without a `root`, paths start at the year:
+Month abbreviations are Portuguese. Every document, health and shopping alike, is `{tax-id}-NFe-{Month}-{day}-{company}-{invoice number}-nfe.pdf`, the number padded to six digits and any unknown part left out. Without a `root`, paths start at the year:
 
 ```text
-2026/shopping/00000000000-ExampleGadget-nfe.pdf
-2026/health/00000000000-Fev02-ExampleIssuer-nfe.pdf
-2026/health/00000000000-Mar03-AnotherIssuer-nfe.pdf
+2026/shopping/00000000000-NFe-Dez-07-example-000123-nfe.pdf
+2026/health/00000000000-NFe-Fev-02-ExampleIssuer-000099-nfe.pdf
+2026/health/00000000000-NFe-Mar-03-AnotherIssuer-000100-nfe.pdf
 ```
 
 All identifiers above are synthetic examples.

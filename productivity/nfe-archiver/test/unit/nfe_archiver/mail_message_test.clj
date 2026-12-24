@@ -44,10 +44,9 @@
     (is (= "ExampleGadget"
            (:friendly-name (mail-message/name-fiscal-document document message naming-rules))))))
 
-(deftest unnamed-document-falls-back-to-a-unique-fiscal-label-test
+(deftest unnamed-document-without-any-company-stays-unnamed-test
   (let [document {:fiscal-id "12345678901234567890123456789012345678901234"}]
-    (is (= "NFe-12345678"
-           (:friendly-name (mail-message/name-fiscal-document document {} {}))))))
+    (is (nil? (:friendly-name (mail-message/name-fiscal-document document {} {}))))))
 
 (def ^:private canonical
   {:provider :proton

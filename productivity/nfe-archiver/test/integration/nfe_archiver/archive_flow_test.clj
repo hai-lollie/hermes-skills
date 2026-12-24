@@ -68,7 +68,7 @@
               _run (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! (:state-file settings)))]
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "2026/health/00000000000-Mar03-ExampleGadget-nfe.pdf"}}}
+                                {:remote-path "2026/health/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defflow attachment-to-pending-upload-and-verified-archive-flow
@@ -102,7 +102,7 @@
              (match? {:pending 1 :challenges 0 :errors []} first-run)
              (match? {:pending 1 :challenges 0 :errors []} second-run)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "Invoices/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
+                                {:remote-path "Invoices/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"
                                  :override false :sha256 string?}}
                       :archived {}}
                      state)
@@ -253,7 +253,7 @@
              (match? {:pending {"00000000000000000000000000000000000000000000"
                                 {:friendly-name "ExampleGadget"
                                  :override true
-                                 :remote-path "CustomRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"}}}
+                                 :remote-path "CustomRoot/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defn- downloaded-pdfs
@@ -398,7 +398,7 @@
              (match? 0 @verification-clock)
              (match? {:pending {}
                       :archived {"00000000000000000000000000000000000000000000"
-                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
+                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"
                                   :verified-at "2026-12-14T18:01:00-03:00"}}}
                      state)))
 
@@ -440,7 +440,7 @@
                                 {:message-id "rfc-1" :reason :attachment-failed}])}
                      summary)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "Invoices/2026/shopping/00000000000-ExampleGadget-nfe.pdf"}}}
+                                {:remote-path "Invoices/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defflow acknowledgement-rejects-a-different-pending-fingerprint-flow

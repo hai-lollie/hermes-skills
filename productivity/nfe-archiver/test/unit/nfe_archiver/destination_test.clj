@@ -9,7 +9,7 @@
                   :recipient-id "00000000000"
                   :category :shopping
                   :friendly-name "ExampleGadget"}]
-    (is (= "CustomRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
+    (is (= "CustomRoot/2026/shopping/00000000000-NFe-Dez-14-ExampleGadget-nfe.pdf"
            (destination/remote-path handler document)))))
 
 (deftest proton-drive-defaults-to-the-drive-root-test
@@ -18,7 +18,7 @@
                   :recipient-id "00000000000"
                   :category :shopping
                   :friendly-name "ExampleGadget"}]
-    (is (= "2026/shopping/00000000000-ExampleGadget-nfe.pdf"
+    (is (= "2026/shopping/00000000000-NFe-Dez-14-ExampleGadget-nfe.pdf"
            (destination/remote-path handler document)))))
 
 (deftest proton-drive-exposes-its-duplicate-policy-test

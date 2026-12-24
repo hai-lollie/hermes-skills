@@ -5,7 +5,8 @@
                   "subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]
         :search-terms []}
  :destination {:type :proton-drive :override false}
- :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina"]}
+ :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina"
+                                 "farmacia" "drogaria" "laboratorio" "clinica"]}
  :runtime-dir "${HERMES_HOME}/nfe-archiver"
  :state-file "${HERMES_HOME}/nfe-archiver/archive.edn"
  :tempfile "${HERMES_HOME}/nfe-archiver/archive.edn.tmp"

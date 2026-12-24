@@ -1,5 +1,6 @@
 (ns proton-drive.drive-cli-flow-test
-  (:require [proton-drive.fake-drive :as fake-drive]
+  (:require [clojure.java.io :as io]
+            [proton-drive.fake-drive :as fake-drive]
             [proton-drive.plugin.drive-cli :as drive-cli]
             [proton-drive.plugin.handler :as drive]
             [state-flow.api :as flow :refer [defflow]]
@@ -283,3 +284,86 @@
                       :downloaded {:local-path (str workspace "/copy.pdf")
                                    :sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}
                      {:files files :downloaded downloaded})))
+
+(defn- cluttering-runner
+  "Wrap a fake Drive CLI so an upload leaves a locked entry in its transfer workspace."
+  [drive locked]
+  (let [runner (fake-drive/fake-drive-runner! drive (atom []))]
+    (fn [{:keys [arguments] :as request}]
+      (let [outcome (runner request)]
+        (when (= "upload" (second arguments))
+          (let [staged (some #(let [file (java.io.File. ^String %)] (when (.isFile file) file)) arguments)
+                folder (java.io.File. (.getParentFile ^java.io.File staged) "stuck")]
+            (.mkdir folder)
+            (spit (java.io.File. folder "partial") "x")
+            (.setWritable folder false false)
+            (reset! locked folder)))
+        outcome))))
+
+(defflow a-workspace-that-cannot-be-removed-is-reported-flow
+  {:init #(local-invoice! "abc")}
+  (flow/flow "a leftover plaintext copy is refused loudly, naming the folder that holds it"
+             [local-path (flow/get-state :local-path)
+              workspace (flow/get-state :workspace)
+              staging-dir (flow/return (str workspace "/leftover/staging"))
+              locked (flow/invoke #(atom nil))
+              effects (flow/invoke #(drive-cli/drive-cli-effects!
+                                     (assoc cli-settings :override false :staging-dir staging-dir)
+                                     (cluttering-runner (fake-drive/drive-with
+                                                         {"/my-files/Invoices" {:type :folder}})
+                                                        locked)))
+              refusal (flow/invoke #(try ((:store! effects) local-path "Invoices/invoice.pdf")
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))
+              reported (flow/invoke #(directories? (:workspaces refusal)))
+              _ (flow/invoke #(.setWritable ^java.io.File @locked true true))]
+             (match? {:reason :workspace-not-removed} refusal)
+             (match? [true] reported)))
+
+(defn- refusal-while-deletes-fail!
+  "Run an effect while `fails?` breaks file deletion; return the refusal's data."
+  [effect! fails?]
+  (let [delete-file io/delete-file]
+    (with-redefs [io/delete-file (fn [file & more]
+                                   (if (fails?)
+                                     (throw (java.io.IOException. "synthetic delete failure"))
+                                     (apply delete-file file more)))]
+      (try (effect!)
+           (catch clojure.lang.ExceptionInfo e (ex-data e))))))
+
+(defflow a-cleanup-refusal-names-a-folder-that-still-exists-flow
+  {:init #(local-invoice! "abc")}
+  (flow/flow "a delete that fails once is reported without a retry that empties the report"
+             [local-path (flow/get-state :local-path)
+              workspace (flow/get-state :workspace)
+              staging-dir (flow/return (str workspace "/transient/staging"))
+              effects (flow/invoke #(drive-cli/drive-cli-effects!
+                                     (assoc cli-settings :override false :staging-dir staging-dir)
+                                     (fake-drive/fake-drive-runner!
+                                      (fake-drive/drive-with {"/my-files/Invoices" {:type :folder}})
+                                      (atom []))))
+              refusal (flow/invoke #(let [calls (atom 0)]
+                                      (refusal-while-deletes-fail!
+                                       (fn [] ((:store! effects) local-path "Invoices/invoice.pdf"))
+                                       (fn [] (= 1 (swap! calls inc))))))
+              reported (flow/invoke #(directories? (:workspaces refusal)))]
+             (match? {:reason :workspace-not-removed} refusal)
+             (match? [true] reported)))
+
+(defflow every-leftover-workspace-is-reported-flow
+  {:init #(local-invoice! "abc")}
+  (flow/flow "a checksum download that cannot clean up names its inner and outer folders"
+             [workspace (flow/get-state :workspace)
+              staging-dir (flow/return (str workspace "/nested/staging"))
+              effects (flow/invoke #(drive-cli/drive-cli-effects!
+                                     (assoc cli-settings :override true :staging-dir staging-dir)
+                                     (fake-drive/fake-drive-runner!
+                                      (fake-drive/drive-with
+                                       {"/my-files/Invoices" {:type :folder}
+                                        "/my-files/Invoices/invoice.pdf" {:type :file :content "old"}})
+                                      (atom []))))
+              refusal (flow/invoke #(refusal-while-deletes-fail!
+                                     (fn [] ((:remote-metadata! effects) "Invoices/invoice.pdf"))
+                                     (constantly true)))
+              reported (flow/invoke #(directories? (:workspaces refusal)))]
+             (match? {:reason :workspace-not-removed} refusal)
+             (match? [true true] reported)))

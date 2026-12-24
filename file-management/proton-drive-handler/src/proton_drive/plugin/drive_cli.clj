@@ -21,24 +21,41 @@
       (str (Files/createTempDirectory "proton-drive-cli" owner-only-attribute)))))
 
 (defn- remove-workspace!
-  "Delete a staging directory and everything inside it."
+  "Delete a staging directory and everything inside it, refusing to leave a copy behind."
   [workspace]
-  (doseq [entry (reverse (file-seq (io/file workspace)))]
-    (io/delete-file entry true)))
+  (try
+    (doseq [entry (reverse (file-seq (io/file workspace)))]
+      (io/delete-file entry))
+    (catch java.io.IOException failure
+      (throw (ex-info "A Drive CLI transfer workspace could not be removed"
+                      {:reason :workspace-not-removed :workspaces [workspace]}
+                      failure)))))
+
+(defn- rethrow-after-cleanup!
+  "Rethrow a work failure, naming every workspace that may still be on disk."
+  [workspace failure]
+  (let [leftover (fn [cause]
+                   (ex-info (ex-message failure)
+                            (update (ex-data failure) :workspaces (fnil conj []) workspace)
+                            cause))]
+    (when (= :cleanup-failed (:reason (ex-data failure)))
+      (throw (leftover failure)))
+    (try
+      (remove-workspace! workspace)
+      (catch clojure.lang.ExceptionInfo cleanup
+        (throw (doto (leftover failure) (.addSuppressed cleanup)))))
+    (throw failure)))
 
 (defn- with-workspace!
   "Run work in a private workspace; keep it only while a command may still write to it."
   [settings work]
-  (let [workspace (private-workspace! settings)]
-    (try
-      (let [outcome (work workspace)]
-        (remove-workspace! workspace)
-        outcome)
-      (catch Exception failure
-        (if (= :cleanup-failed (:reason (ex-data failure)))
-          (throw (ex-info (ex-message failure) (update (ex-data failure) :workspaces (fnil conj []) workspace) failure))
-          (do (remove-workspace! workspace)
-              (throw failure)))))))
+  (let [workspace (private-workspace! settings)
+        outcome (try
+                  (work workspace)
+                  (catch Exception failure
+                    (rethrow-after-cleanup! workspace failure)))]
+    (remove-workspace! workspace)
+    outcome))
 
 (defn- run-drive!
   "Run one Drive CLI command, refusing when the CLI is missing or signed out."

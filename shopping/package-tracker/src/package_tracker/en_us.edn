@@ -7,7 +7,7 @@
                      "(?i)\\bOrder\\s+([A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
  :carrier-patterns ["(?i)Shipping method\\s*[:#]?\\s*([^\\r\\n]+)"
                     "(?i)Carrier\\s*[:#]?\\s*([^\\r\\n]+)"
-                    "(?i)\\b(FedEx|Global-e)\\s+tracking number\\b"]
+                    "(?i)\\b(FedEx|Global-e|YunExpress)\\s+tracking number\\b"]
  :product-name-patterns ["(?im)^\\s*(?:Shipped(?:\\s+\\d+\\s+items?)?|Delivery attempt|Possible delivery problem|Delivery estimate update)\\s*:(?!\\s*\\\"?Your package was shipped\\b)\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
                          "(?im)^\\s*Order summary\\s*\\r?\\n(?!\\s*This email\\b)\\s*([^\\r\\n]+)"]
  :progress-timeline-patterns ["(?i)\\bOrdered\\s+Shipped\\s+Out for delivery\\s+Delivered\\b"]

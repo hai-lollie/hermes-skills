@@ -17,7 +17,7 @@
                            locales
                            (mail/tracker-message (message/canonical-message provider message message))))
                         messages)]
-    (is (= 11 (count shipments)))
+    (is (= 12 (count shipments)))
     (is (match? [{:merchant "Amazon.com.br"
                   :product-name "Livro de exemplo"
                   :order-id "702-0000000-0000000"
@@ -37,6 +37,11 @@
                   :order-id "1001"
                   :tracking-code nil
                   :status :order-confirmed}
+                 {:merchant "By Coquette"
+                  :order-id "1001"
+                  :carrier "YunExpress"
+                  :tracking-code "YT1000000000000000"
+                  :status nil}
                  {:merchant "Cafellow"
                   :order-id "10001"
                   :tracking-code "CFFLW000000"

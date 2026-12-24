@@ -37,6 +37,24 @@
                                                :from {:name "By Coquette"}
                                                :body "Thank you for your order!"}))))
 
+(deftest shipping-update-identifies-yunexpress-without-inventing-status-test
+  (is (match? {:merchant "By Coquette"
+               :order-id "1001"
+               :carrier "YunExpress"
+               :tracking-code "YT1000000000000000"
+               :status nil}
+              (shipment/shipment-from-message
+               locales
+               {:provider :proton
+                :message-id "synthetic-yunexpress-shipping-update"
+                :subject "Your shipping status has been updated"
+                :from {:name "By Coquette" :email "store@example.invalid"}
+                :body (str "ORDER #1001\n"
+                           "The following items have been updated with new shipping information.\n"
+                           "View your order\n"
+                           "Track order with shop\n"
+                           "YunExpress tracking number: YT1000000000000000")}))))
+
 (deftest portuguese-order-confirmation-keeps-store-and-pre-shipment-status-test
   (is (match? {:merchant "Loja Exemplo"
                :order-id "10001"

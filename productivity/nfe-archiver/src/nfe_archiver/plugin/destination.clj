@@ -1,5 +1,10 @@
 (ns nfe-archiver.plugin.destination
-  (:require [nfe-archiver.logic.fiscal-document :as fiscal-document]))
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [nfe-archiver.logic.fiscal-document :as fiscal-document]
+            [proton-drive.plugin.cli :as drive])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
 
 (defprotocol Destination
   "Deliver and verify fiscal documents at one configured destination."
@@ -22,22 +27,71 @@
       status
       :needs-review)))
 
-(defn- proton-upload!
-  "Use an injected Proton upload or request the browser workflow."
-  [upload-fn handler override document]
-  (let [outcome (if upload-fn
-                  (upload-fn document)
-                  {:action :browser-required :handler handler
-                   :remote-path (:remote-path document) :override override})]
-    (assoc outcome :status (delivery-status outcome))))
+(defn- drive-request!
+  "Run one Drive Handler command in the file's own folder, keeping paths off stdout."
+  [{:keys [settings run-command!]} command file-path local-path]
+  (let [folder-end (str/last-index-of file-path "/")]
+    (binding [*out* (java.io.StringWriter.)]
+      (drive/main! (cond-> {:command command
+                            :settings (assoc settings :root (subs file-path 0 folder-end))
+                            :remote-path (subs file-path (inc folder-end))
+                            :local-path local-path}
+                     run-command! (assoc :run-command! run-command!))))))
 
-(defn- proton-verify!
-  "Use an injected verifier or require explicit browser confirmation."
-  [verify-fn evidence]
-  (if verify-fn
-    (verify-fn evidence)
-    {:verified (true? (:destination-confirmed evidence))
-     :size (:size evidence)}))
+(defn- remove-verification-copy!
+  "Delete the downloaded plaintext copy, refusing to continue if it stays behind."
+  [directory copy]
+  (try
+    (Files/deleteIfExists (.toPath (io/file copy)))
+    (Files/delete directory)
+    (catch java.io.IOException exception
+      (throw (ex-info "A verification copy could not be removed"
+                      {:reason :cleanup-failed} exception)))))
+
+(defn- remote-sha256!
+  "Fingerprint the Drive copy through a private download; nil if unavailable."
+  [{{:keys [runtime-dir]} :settings :as proton-drive} file-path]
+  (let [no-attributes (make-array FileAttribute 0)
+        parent (Files/createDirectories (.toPath (io/file runtime-dir)) no-attributes)
+        directory (Files/createTempDirectory parent "verify" no-attributes)
+        copy (io/file (str directory) "copy.pdf")]
+    (try
+      (let [{:keys [action sha256]} (drive-request! proton-drive :download file-path (str copy))]
+        (when (= :browser-required action)
+          (throw (ex-info "The Drive CLI became unavailable before the checksum download"
+                          {:reason :drive-cli-unavailable})))
+        sha256)
+      (finally
+        (remove-verification-copy! directory copy)))))
+
+(defn- drive-upload!
+  "Upload through the Drive Handler; an identical existing file counts as uploaded."
+  [proton-drive {:keys [local-path sha256 override] file-path :remote-path}]
+  (let [queued (assoc-in proton-drive [:settings :override] (true? override))
+        outcome (drive-request! queued :upload file-path local-path)]
+    (if (and (= :override-disabled (:reason outcome))
+             (= sha256 (remote-sha256! proton-drive file-path)))
+      (assoc outcome :reason :checksum-match)
+      outcome)))
+
+(defn- confirmed-by-operator
+  "Verify only on an explicit destination confirmation."
+  [{:keys [destination-confirmed size]}]
+  {:verified (true? destination-confirmed)
+   :size size})
+
+(defn- drive-verify!
+  "Check a CLI delivery by checksum; a manual acknowledgement needs confirmation."
+  [proton-drive {:keys [delivery document] :as evidence}]
+  (if delivery
+    {:verified (= (:sha256 document) (remote-sha256! proton-drive (:remote-path document)))}
+    (confirmed-by-operator evidence)))
+
+(defn- proton-upload!
+  "Upload one document and attach its delivery status."
+  [upload-fn document]
+  (let [outcome (upload-fn document)]
+    (assoc outcome :status (delivery-status outcome))))
 
 (defrecord ProtonDriveDestination [root upload-fn verify-fn override]
   Destination
@@ -46,9 +100,9 @@
   (upload-policy [_]
     {:override override})
   (upload! [_ document]
-    (proton-upload! upload-fn :proton-drive override document))
+    (proton-upload! upload-fn document))
   (verify! [_ evidence]
-    (proton-verify! verify-fn evidence)))
+    (verify-fn evidence)))
 
 (defrecord InjectedDestination [root upload-fn verify-fn]
   Destination
@@ -65,13 +119,27 @@
       (throw (ex-info "An injected destination requires verify-fn" {:reason :missing-verification})))
     (verify-fn evidence)))
 
+(defn- proton-destination
+  "Proton Drive through the Drive Handler, unless the caller injects its own effects."
+  [{:keys [destination runtime-dir]} options]
+  (let [{:keys [root override] :or {override false}} destination
+        proton-drive {:settings (assoc (select-keys destination [:effects-provider :drive-cli :sign-in])
+                                       :override override
+                                       :runtime-dir (str runtime-dir "/proton-drive"))
+                      :run-command! (:run-command! options)}]
+    (->ProtonDriveDestination
+     root
+     (or (:upload! options) (partial drive-upload! proton-drive))
+     (or (:verify! options)
+         (if (:upload! options) confirmed-by-operator (partial drive-verify! proton-drive)))
+     override)))
+
 (defn destination-handler
   "Choose Proton Drive by default or return an injected destination."
   [settings options]
   (or (:destination-handler options)
-      (let [{:keys [type root override]
-             :or {type :proton-drive root "77_NFe" override false}} (:destination settings)]
+      (let [{:keys [type root] :or {type :proton-drive}} (:destination settings)]
         (case type
-          :proton-drive (->ProtonDriveDestination root (:upload! options) (:verify! options) override)
+          :proton-drive (proton-destination settings options)
           :injected (->InjectedDestination root (:upload! options) (:verify! options))
           (throw (ex-info "Unknown fiscal destination" {:reason :unknown-destination}))))))

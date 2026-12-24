@@ -16,9 +16,9 @@ clojure -X:run :command :archive :config '"/absolute/path/to/config.edn"'
 
 This command is read-only for the mailbox. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
 
-## Deliver through an injected destination
+## Deliver pending documents
 
-`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure. `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. A checksum-matched ignore is treated as already uploaded and can archive after verification. Only an uploaded or checksum-matched result can enter verified acknowledgement.
+`deliver` uploads every pending entry. Proton Drive uses the Drive CLI (`proton-drive`), then downloads the stored copy and archives the entry only when its SHA-256 matches. Sign in once with `PROTON_DRIVE_CREDENTIALS_STORE=pass proton-drive auth login`. When the CLI is missing or signed out, entries stay pending, counted under `:browser-required` and `:drive-cli-unavailable`, for [the browser procedure](references/browser-upload.md). `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. A checksum-matched ignore is treated as already uploaded and can archive after verification. A `:cleanup-failed` count means a local PDF, a verification copy or a Drive transfer copy is still under `runtime-dir`: a PDF that changed after its upload is kept on purpose. Verification copies sit in `proton-drive/verify*` and transfer copies in `proton-drive/staging`; delete transfer copies only as the [Drive Handler](../../file-management/proton-drive-handler/SKILL.md) describes. Injected destinations call their own `upload!` and `verify!` effects.
 
 ```bash
 clojure -X:run :command :deliver \
@@ -35,7 +35,7 @@ Replace the synthetic fiscal ID, SHA-256 fingerprint, destination path, timestam
 clojure -X:run :command :ack \
   :fiscal-id '"00000000000000000000000000000000000000000000"' \
   :sha256 '"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"' \
-  :remote-path '"77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"' \
+  :remote-path '"2026/shopping/00000000000-ExampleGadget-nfe.pdf"' \
   :destination-confirmed true \
   :verified-at '"2026-12-14T18:00:00-03:00"' \
   :size 12345

@@ -110,7 +110,9 @@
 (defn- archive-pdf!
   "Turn one downloaded PDF into a named outbox entry when fiscal."
   [settings handler message pdf-path]
-  (when-let [document (fiscal-document/read-fiscal-document (pdf/read-pdf-text! pdf-path))]
+  (when-let [document (fiscal-document/read-fiscal-document
+                       (pdf/read-pdf-text! pdf-path)
+                       (get-in settings [:classification :health-terms]))]
     (let [named (mail-message/name-fiscal-document document message (:naming settings))]
       (merge (destination/upload-policy handler)
              (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id
@@ -209,10 +211,18 @@
          (catch java.time.format.DateTimeParseException _
            false))))
 
+(defn- changed-pdf!
+  "True when the local file no longer holds the uploaded content."
+  [local-path sha256]
+  (not= sha256 (store/file-sha256! local-path)))
+
 (defn- delete-archived-pdf!
-  "Delete a committed local PDF or report incomplete cleanup."
-  [local-path]
+  "Delete a committed local PDF, keeping one that changed since its upload."
+  [local-path sha256]
   (when (and local-path (.exists (io/file local-path)))
+    (when (changed-pdf! local-path sha256)
+      (throw (ex-info "The archived local PDF changed and was kept"
+                      {:reason :changed-local-pdf})))
     (try
       (io/delete-file local-path)
       (catch Exception exception
@@ -247,7 +257,7 @@
                                (= expected-remote-path (:remote-path pending)))
                   (throw (ex-info "The pending fiscal document version has changed"
                                   {:reason :changed-pending-document})))
-                (when (and local-path (not= expected-sha256 (store/file-sha256! local-path)))
+                (when (and local-path (changed-pdf! local-path expected-sha256))
                   (throw (ex-info "The pending fiscal PDF content has changed"
                                   {:reason :changed-pending-document})))
                 (let [handler (destination/destination-handler settings options)
@@ -257,6 +267,9 @@
                   (when-not (true? (:verified verification-result))
                     (throw (ex-info "The destination has not verified this fiscal document"
                                     {:reason :unverified-destination})))
+                  (when (and local-path (changed-pdf! local-path expected-sha256))
+                    (throw (ex-info "The pending fiscal PDF changed during verification"
+                                    {:reason :changed-pending-document})))
                   (let [verified-at (if-let [verification-time! (:verification-time! options)]
                                       (verification-time!)
                                       (:verified-at options))]
@@ -271,13 +284,34 @@
                         (write-plan! settings next-state (plan-challenges! settings))
                         (catch Exception _
                           (reset! plan-error :write-failed)))
-                      (delete-archived-pdf! local-path)
+                      (delete-archived-pdf! local-path expected-sha256)
                       next-state))))))
           summary (cond-> {:pending (count (:pending next-state))
                            :archived (count (:archived next-state))}
                     @plan-error (assoc :plan-error @plan-error))]
       (println (pr-str summary))
       summary)))
+
+(defn- record-delivery-statuses!
+  "Keep undelivered statuses in the private state and plan; return any write error."
+  [settings statuses]
+  (when-let [undelivered (seq (remove (comp #{:delivered} second) statuses))]
+    (store/with-state-lock!
+      (:state-file settings)
+      (fn []
+        (let [state (store/read-state! (:state-file settings))
+              next-state (reduce (fn [current [fiscal-id status]]
+                                   (cond-> current
+                                     (get-in current [:pending fiscal-id])
+                                     (assoc-in [:pending fiscal-id :delivery-status] status)))
+                                 state
+                                 undelivered)]
+          (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+          (try
+            (write-plan! settings next-state (plan-challenges! settings))
+            nil
+            (catch Exception _
+              :write-failed)))))))
 
 (defn- deliver-pending!
   "Deliver pending entries through the configured destination handler."
@@ -301,7 +335,8 @@
                                                                            #(str (java.time.OffsetDateTime/now))))
                                                                 settings)
                                            {:status :delivered})
-                               :browser-required {:status :browser-required}
+                               :browser-required (cond-> {:status :browser-required}
+                                                   (:fallback delivery) (assoc :fallback true))
                                :ignored {:status :ignored}
                                {:status :needs-review}))
                            (catch Exception exception
@@ -311,20 +346,37 @@
                                         (= (:remote-path document) (:remote-path archived-document)))
                                  (try
                                    (when (:local-path document)
-                                     (delete-archived-pdf! (:local-path document)))
+                                     (delete-archived-pdf! (:local-path document) (:sha256 document)))
                                    {:status :delivered}
                                    (catch Exception cleanup-exception
                                      {:status :delivered
                                       :cleanup-error {:reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)
                                                       :local-path (:local-path document)}}))
-                                 {:status :needs-review
-                                  :reason (or (:reason (ex-data exception)) :delivery-failed)})))))
+                                 (let [reason (or (:reason (ex-data exception)) :delivery-failed)]
+                                   (cond
+                                     (= :drive-cli-unavailable reason) {:status :browser-required
+                                                                        :fallback true}
+                                     (or (= :cleanup-failed reason)
+                                         (:workspaces (ex-data exception)))
+                                     {:status :needs-review
+                                      :cleanup-error (assoc (select-keys (ex-data exception)
+                                                                         [:workspaces :process-group])
+                                                            :reason reason)}
+                                     :else {:status :needs-review :reason reason})))))))
                        pending)
+        plan-error (record-delivery-statuses! settings (map (fn [document outcome]
+                                                     [(:fiscal-id document) (:status outcome)])
+                                                   pending
+                                                   outcomes))
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))
                          :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
                          :pending (count (:pending final-state))
                          :archived (count (:archived final-state))}
+                  plan-error
+                  (assoc :plan-error plan-error)
+                  (some :fallback outcomes)
+                  (assoc :drive-cli-unavailable (count (filter :fallback outcomes)))
                   (some #(= :ignored (:status %)) outcomes)
                   (assoc :ignored (count (filter #(= :ignored (:status %)) outcomes)))
                   (some #(= :needs-review (:status %)) outcomes)
@@ -333,7 +385,7 @@
                   (assoc :cleanup-failed (count (filter :cleanup-error outcomes)))
                   (some :cleanup-error outcomes)
                   (assoc :cleanup-errors (vec (keep :cleanup-error outcomes))))]
-    (println (pr-str summary))
+    (println (pr-str (dissoc summary :cleanup-errors)))
     summary))
 
 (defn main!

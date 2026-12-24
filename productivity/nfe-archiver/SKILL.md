@@ -9,7 +9,7 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 
 ## Requires
 
-The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `email/email-reader` beside this skill's `productivity/` directory. Load it together with this skill. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md. `:mail :providers` names the email-reader providers to read: `[:proton]` by default, and more can be added through `config.local.edn` (for example `{:mail {:providers [:proton :gmail]}}`). Each query runs separately, up to `:max-envelopes` per provider and query. A message found by several queries is archived once. The `archive` summary lists unread mail under `:errors` and caps under `:coverage`; report both.
+The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-reader` and the [`proton-drive-handler`](../../file-management/proton-drive-handler/SKILL.md) skill at `file-management/proton-drive-handler`, both beside this skill's `productivity/` directory. Load them together with this skill. `Local lib proton-drive-handler/proton-drive-handler not found` means the handler is missing: install it first. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md. `:mail :providers` names the email-reader providers to read: `[:proton]` by default, and more can be added through `config.local.edn` (for example `{:mail {:providers [:proton :gmail]}}`). Each query runs separately, up to `:max-envelopes` per provider and query. A message found by several queries is archived once. The `archive` summary lists unread mail under `:errors` and caps under `:coverage`; report both.
 
 ## Scope and safety
 
@@ -62,7 +62,7 @@ All identifiers above are synthetic examples.
 
 ## Cron boundary
 
-Create or edit the cron entry at the cron configuration level, using the user's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["email-reader", "nfe-archiver"]`, `catch_up: false`, and a prompt such as:
+Create or edit the cron entry at the cron configuration level, using the user's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["email-reader", "proton-drive-handler", "nfe-archiver"]`, `catch_up: false`, and a prompt such as:
 
 > Run one NFe archiver sweep exactly as defined in the loaded skill. Use read-only mail access. Run `archive`, then `deliver`. Use Proton Drive's web app with the browser vault only for entries `deliver` reports as browser-required, verify each destination, then acknowledge it. Finish [SILENT] when there are no pending uploads, challenges or errors. Report only counts, never plan contents or recipient identifiers.
 

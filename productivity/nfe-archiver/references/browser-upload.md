@@ -8,7 +8,7 @@
 4. Apply the pending entry's `override` policy before uploading. With `override false`, ignore an existing destination without accepting an overwrite alert and leave it pending unless its remote SHA-256 matches the plan. With `override true`, download and compare SHA-256 checksums: treat identical content as already uploaded, store only different content, and stop for review when the remote checksum is unavailable. Upload from `local-path` only when the policy returns `store`.
 5. Verify the exact filename in its destination folder and require the remote SHA-256 to match the pending entry. Filename or byte size alone is never sufficient, especially for an ignored upload. If verification is unavailable, leave the entry pending and report the limitation.
 6. Only after verification, run the `ack` command from [command.md](../command.md) with the entry's `fiscal-id`, `sha256`, `remote-path`, `:destination-confirmed true`, the current ISO-8601 timestamp and the local byte size. Read the updated state or pending count to confirm acknowledgement succeeded.
-7. Continue with the next pending entry. Report only uploaded, pending, challenge and error counts in chat or cron output.
+7. Continue with the next pending entry. Report only uploaded, pending, challenge, cleanup-failure and error counts in chat or cron output.
 
 A missing vault entry, sign-in challenge or unverifiable destination blocks only the affected upload. It must never cause an acknowledgement.
 

@@ -38,16 +38,27 @@
                             :local-path local-path}
                      run-command! (assoc :run-command! run-command!))))))
 
+(defn- remove-verification-copy!
+  "Delete the downloaded plaintext copy, refusing to continue if it stays behind."
+  [directory copy]
+  (try
+    (Files/deleteIfExists (.toPath (io/file copy)))
+    (Files/delete directory)
+    (catch java.io.IOException exception
+      (throw (ex-info "A verification copy could not be removed"
+                      {:reason :cleanup-failed} exception)))))
+
 (defn- remote-sha256!
-  "Fingerprint the Drive copy through a private throwaway download; nil if unavailable."
-  [proton-drive file-path]
-  (let [directory (str (Files/createTempDirectory "nfe-verify" (make-array FileAttribute 0)))
-        copy (io/file directory "copy.pdf")]
+  "Fingerprint the Drive copy through a private download; nil if unavailable."
+  [{{:keys [runtime-dir]} :settings :as proton-drive} file-path]
+  (let [no-attributes (make-array FileAttribute 0)
+        parent (Files/createDirectories (.toPath (io/file runtime-dir)) no-attributes)
+        directory (Files/createTempDirectory parent "verify" no-attributes)
+        copy (io/file (str directory) "copy.pdf")]
     (try
       (:sha256 (drive-request! proton-drive :download file-path (str copy)))
       (finally
-        (io/delete-file copy true)
-        (io/delete-file directory true)))))
+        (remove-verification-copy! directory copy)))))
 
 (defn- drive-upload!
   "Upload through the Drive Handler; an identical existing file counts as uploaded."

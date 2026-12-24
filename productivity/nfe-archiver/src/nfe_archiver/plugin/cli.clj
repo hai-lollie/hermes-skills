@@ -211,10 +211,18 @@
          (catch java.time.format.DateTimeParseException _
            false))))
 
+(defn- changed-pdf!
+  "True when the local file no longer holds the uploaded content."
+  [local-path sha256]
+  (not= sha256 (store/file-sha256! local-path)))
+
 (defn- delete-archived-pdf!
-  "Delete a committed local PDF or report incomplete cleanup."
-  [local-path]
+  "Delete a committed local PDF, keeping one that changed since its upload."
+  [local-path sha256]
   (when (and local-path (.exists (io/file local-path)))
+    (when (changed-pdf! local-path sha256)
+      (throw (ex-info "The archived local PDF changed and was kept"
+                      {:reason :changed-local-pdf})))
     (try
       (io/delete-file local-path)
       (catch Exception exception
@@ -249,7 +257,7 @@
                                (= expected-remote-path (:remote-path pending)))
                   (throw (ex-info "The pending fiscal document version has changed"
                                   {:reason :changed-pending-document})))
-                (when (and local-path (not= expected-sha256 (store/file-sha256! local-path)))
+                (when (and local-path (changed-pdf! local-path expected-sha256))
                   (throw (ex-info "The pending fiscal PDF content has changed"
                                   {:reason :changed-pending-document})))
                 (let [handler (destination/destination-handler settings options)
@@ -259,6 +267,9 @@
                   (when-not (true? (:verified verification-result))
                     (throw (ex-info "The destination has not verified this fiscal document"
                                     {:reason :unverified-destination})))
+                  (when (and local-path (changed-pdf! local-path expected-sha256))
+                    (throw (ex-info "The pending fiscal PDF changed during verification"
+                                    {:reason :changed-pending-document})))
                   (let [verified-at (if-let [verification-time! (:verification-time! options)]
                                       (verification-time!)
                                       (:verified-at options))]
@@ -273,7 +284,7 @@
                         (write-plan! settings next-state (plan-challenges! settings))
                         (catch Exception _
                           (reset! plan-error :write-failed)))
-                      (delete-archived-pdf! local-path)
+                      (delete-archived-pdf! local-path expected-sha256)
                       next-state))))))
           summary (cond-> {:pending (count (:pending next-state))
                            :archived (count (:archived next-state))}
@@ -314,14 +325,16 @@
                                         (= (:remote-path document) (:remote-path archived-document)))
                                  (try
                                    (when (:local-path document)
-                                     (delete-archived-pdf! (:local-path document)))
+                                     (delete-archived-pdf! (:local-path document) (:sha256 document)))
                                    {:status :delivered}
                                    (catch Exception cleanup-exception
                                      {:status :delivered
                                       :cleanup-error {:reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)
                                                       :local-path (:local-path document)}}))
-                                 {:status :needs-review
-                                  :reason (or (:reason (ex-data exception)) :delivery-failed)})))))
+                                 (let [reason (or (:reason (ex-data exception)) :delivery-failed)]
+                                   (cond-> {:status :needs-review :reason reason}
+                                     (= :cleanup-failed reason)
+                                     (assoc :cleanup-error {:reason reason}))))))))
                        pending)
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))
@@ -338,7 +351,7 @@
                   (assoc :cleanup-failed (count (filter :cleanup-error outcomes)))
                   (some :cleanup-error outcomes)
                   (assoc :cleanup-errors (vec (keep :cleanup-error outcomes))))]
-    (println (pr-str summary))
+    (println (pr-str (dissoc summary :cleanup-errors)))
     summary))
 
 (defn main!

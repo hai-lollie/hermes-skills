@@ -72,17 +72,21 @@
                         :archived {}})
     {:settings settings :local-path local-path}))
 
-(defn- deliver!
-  [settings runner]
+(defn- deliver-with!
+  [settings effects]
   (let [output (java.io.StringWriter.)
         summary (binding [*out* output]
-                  (cli/main! {:command :deliver
-                              :settings settings
-                              :verified-at "2026-12-14T18:00:00-03:00"
-                              :run-command! runner}))]
+                  (cli/main! (merge {:command :deliver
+                                     :settings settings
+                                     :verified-at "2026-12-14T18:00:00-03:00"}
+                                    effects)))]
     {:summary summary
      :output (str output)
      :state (store/read-state! (:state-file settings))}))
+
+(defn- deliver!
+  [settings runner]
+  (deliver-with! settings {:run-command! runner}))
 
 (deftest drive-cli-uploads-verifies-the-checksum-and-archives
   (let [{:keys [settings local-path]} (pending-invoice!)
@@ -138,3 +142,44 @@
                                     (fake-drive-runner (atom {}) calls identity))]
     (is (= {:delivered 0 :browser-required 1 :pending 1 :archived 0} summary))
     (is (empty? @calls))))
+
+(deftest a-pdf-changed-during-verification-is-neither-archived-nor-deleted
+  (let [{:keys [settings local-path]} (pending-invoice!)
+        {:keys [summary state]} (deliver-with! settings
+                                               {:upload! (fn [_document] {:status :uploaded})
+                                                :verify! (fn [_evidence]
+                                                           (spit local-path "rewritten while verifying")
+                                                           {:verified true})})]
+    (is (= {:delivered 0 :browser-required 0 :pending 1 :archived 0 :needs-review 1} summary))
+    (is (contains? (:pending state) fiscal-id))
+    (is (.exists (io/file local-path)))))
+
+(deftest a-pdf-changed-after-verification-is-kept-and-reported-without-its-path
+  (let [{:keys [settings local-path]} (pending-invoice!)
+        {:keys [summary output]} (deliver-with! settings
+                                                {:upload! (fn [_document] {:status :uploaded})
+                                                 :verify! (fn [_evidence] {:verified true})
+                                                 :verification-time! (fn []
+                                                                       (spit local-path "rewritten late")
+                                                                       "2026-12-14T18:00:00-03:00")})]
+    (is (= "rewritten late" (slurp local-path)))
+    (is (= 1 (:cleanup-failed summary)))
+    (is (not (str/includes? output local-path))
+        "cron output carries counts and reasons, never a local path")))
+
+(deftest a-verification-copy-that-cannot-be-removed-blocks-the-acknowledgement
+  (let [{:keys [settings local-path]} (pending-invoice!)
+        drive (atom {"/my-files" :folder drive-path content})
+        fake (fake-drive-runner drive (atom []) identity)
+        verification-folders #(->> (.listFiles (io/file (:runtime-dir settings) "proton-drive"))
+                                   (filter (fn [file] (str/starts-with? (.getName file) "verify"))))
+        cluttering-runner (fn [{[_ action] :arguments :as request}]
+                            (when (= "download" action)
+                              (doseq [folder (verification-folders)]
+                                (spit (io/file folder "stuck") "x")))
+                            (fake request))
+        {:keys [summary state]} (deliver! settings cluttering-runner)]
+    (is (= {:delivered 0 :pending 1 :archived 0 :needs-review 1 :cleanup-failed 1}
+           (select-keys summary [:delivered :pending :archived :needs-review :cleanup-failed])))
+    (is (contains? (:pending state) fiscal-id))
+    (is (.exists (io/file local-path)))))

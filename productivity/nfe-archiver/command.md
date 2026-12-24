@@ -16,9 +16,9 @@ clojure -X:run :command :archive :config '"/absolute/path/to/config.edn"'
 
 This command is read-only for the mailbox. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
 
-## Deliver through an injected destination
+## Deliver pending documents
 
-`deliver` calls the configured `upload!` and `verify!` effects for every pending entry. Proton Drive's default handler returns `:browser-required` and leaves entries pending for the browser procedure. `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. A checksum-matched ignore is treated as already uploaded and can archive after verification. Only an uploaded or checksum-matched result can enter verified acknowledgement.
+`deliver` uploads every pending entry. Proton Drive uses the Drive CLI (`proton-drive`), then downloads the stored copy and archives the entry only when its SHA-256 matches. Sign in once with `PROTON_DRIVE_CREDENTIALS_STORE=pass proton-drive auth login`. When the CLI is missing or signed out, entries stay pending, counted under `:browser-required` and `:drive-cli-unavailable`, for [the browser procedure](references/browser-upload.md). `:ignored` and `:needs-review` outcomes also remain pending with their local PDFs. A checksum-matched ignore is treated as already uploaded and can archive after verification. Injected destinations call their own `upload!` and `verify!` effects.
 
 ```bash
 clojure -X:run :command :deliver \

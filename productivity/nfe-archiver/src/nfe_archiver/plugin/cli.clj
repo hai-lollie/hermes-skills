@@ -303,7 +303,8 @@
                                                                            #(str (java.time.OffsetDateTime/now))))
                                                                 settings)
                                            {:status :delivered})
-                               :browser-required {:status :browser-required}
+                               :browser-required (cond-> {:status :browser-required}
+                                                   (:fallback delivery) (assoc :fallback true))
                                :ignored {:status :ignored}
                                {:status :needs-review}))
                            (catch Exception exception
@@ -327,6 +328,8 @@
                          :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
                          :pending (count (:pending final-state))
                          :archived (count (:archived final-state))}
+                  (some :fallback outcomes)
+                  (assoc :drive-cli-unavailable (count (filter :fallback outcomes)))
                   (some #(= :ignored (:status %)) outcomes)
                   (assoc :ignored (count (filter #(= :ignored (:status %)) outcomes)))
                   (some #(= :needs-review (:status %)) outcomes)

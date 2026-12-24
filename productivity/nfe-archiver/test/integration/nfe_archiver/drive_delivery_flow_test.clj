@@ -1,0 +1,140 @@
+(ns nfe-archiver.drive-delivery-flow-test
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [nfe-archiver.plugin.cli :as cli]
+            [nfe-archiver.plugin.state-store :as store]
+            [nfe-archiver.workspace :as workspace])
+  (:import [java.nio.file Files]
+           [java.util Arrays]))
+
+(def ^:private fiscal-id "00000000000000000000000000000000000000000000")
+
+(def ^:private remote-path "2026/shopping/00000000000-ExampleGadget-nfe.pdf")
+
+(def ^:private drive-path (str "/my-files/" remote-path))
+
+(def ^:private content
+  "Bytes a text round trip would corrupt."
+  (byte-array [37 80 68 70 45 -30 -29 -49 -45 0 10]))
+
+(defn- read-bytes [path]
+  (Files/readAllBytes (.toPath (io/file path))))
+
+(defn- node [drive path]
+  (let [bytes (get @drive path)
+        node-name (last (str/split path #"/"))]
+    (cond-> {"name" {"value" node-name} "type" (if (= :folder bytes) "folder" "file")}
+      (not= :folder bytes) (assoc "activeRevision" {"claimedSize" (alength ^bytes bytes)}))))
+
+(defn- ok [value]
+  {:exit 0 :out (json/write-str value) :err ""})
+
+(defn- fake-drive-runner
+  "An in-memory Proton Drive CLI; `stored` alters the bytes an upload keeps."
+  [drive calls stored]
+  (fn [{[_ action & options] :arguments}]
+    (swap! calls conj action)
+    (let [paths (remove #(or (str/starts-with? % "-") (#{"merge" "skip" "replace" "remove"} %)) options)]
+      (case action
+        "info" (if (contains? @drive (last paths))
+                 (ok (node drive (last paths)))
+                 {:exit 1 :out "" :err "Node not found: x\n"})
+        "create-folder" (let [[parent folder] paths]
+                          (swap! drive assoc (str parent "/" folder) :folder)
+                          (ok {}))
+        "upload" (let [[local parent] paths
+                       target (str parent "/" (.getName (io/file local)))]
+                   (if (contains? @drive target)
+                     (ok {"transferredItems" 0 "failedItems" 0})
+                     (do (swap! drive assoc target (stored (read-bytes local)))
+                         (ok {"transferredItems" 1 "failedItems" 0}))))
+        "download" (let [[remote folder] paths]
+                     (io/copy (get @drive remote) (io/file folder (last (str/split remote #"/"))))
+                     (ok {"transferredItems" 1 "failedItems" 0}))))))
+
+(defn- pending-invoice! []
+  (let [directory (workspace/workspace! "nfe-drive")
+        local-path (str directory "/invoice.pdf")
+        settings {:destination {:type :proton-drive}
+                  :runtime-dir directory
+                  :state-file (str directory "/archive.edn")
+                  :tempfile (str directory "/archive.edn.tmp")
+                  :plan-file (str directory "/pending.edn")}]
+    (io/copy content (io/file local-path))
+    (store/save-state! (:state-file settings) (:tempfile settings)
+                       {:pending {fiscal-id {:fiscal-id fiscal-id
+                                             :local-path local-path
+                                             :remote-path remote-path
+                                             :override false
+                                             :sha256 (store/file-sha256! local-path)}}
+                        :archived {}})
+    {:settings settings :local-path local-path}))
+
+(defn- deliver!
+  [settings runner]
+  (let [output (java.io.StringWriter.)
+        summary (binding [*out* output]
+                  (cli/main! {:command :deliver
+                              :settings settings
+                              :verified-at "2026-12-14T18:00:00-03:00"
+                              :run-command! runner}))]
+    {:summary summary
+     :output (str output)
+     :state (store/read-state! (:state-file settings))}))
+
+(deftest drive-cli-uploads-verifies-the-checksum-and-archives
+  (let [{:keys [settings local-path]} (pending-invoice!)
+        drive (atom {"/my-files" :folder})
+        calls (atom [])
+        {:keys [summary output state]} (deliver! settings (fake-drive-runner drive calls identity))]
+    (is (= {:delivered 1 :browser-required 0 :pending 0 :archived 1} summary))
+    (is (Arrays/equals ^bytes content ^bytes (get @drive drive-path)))
+    (is (= "download" (last (remove #{"info"} @calls)))
+        "the remote copy is fingerprinted before acknowledging")
+    (is (contains? (:archived state) fiscal-id))
+    (is (not (.exists (io/file local-path))))
+    (is (not (re-find #"ExampleGadget|00000000000|my-files" output))
+        "the command prints only counts, never a destination path")))
+
+(deftest a-stored-copy-that-differs-is-never-acknowledged
+  (let [{:keys [settings local-path]} (pending-invoice!)
+        drive (atom {"/my-files" :folder})
+        same-size-other-bytes (fn [bytes] (byte-array (reverse bytes)))
+        {:keys [summary state]} (deliver! settings (fake-drive-runner drive (atom []) same-size-other-bytes))]
+    (is (= {:delivered 0 :browser-required 0 :pending 1 :archived 0 :needs-review 1} summary))
+    (is (contains? (:pending state) fiscal-id))
+    (is (.exists (io/file local-path)))))
+
+(deftest an-existing-remote-file-is-archived-only-when-its-checksum-matches
+  (testing "identical content, for example from an interrupted earlier run"
+    (let [{:keys [settings]} (pending-invoice!)
+          drive (atom {"/my-files" :folder drive-path content})
+          calls (atom [])
+          {:keys [summary]} (deliver! settings (fake-drive-runner drive calls identity))]
+      (is (= {:delivered 1 :browser-required 0 :pending 0 :archived 1} summary))
+      (is (not-any? #{"upload"} @calls))))
+  (testing "different content stays untouched and pending"
+    (let [{:keys [settings local-path]} (pending-invoice!)
+          other (.getBytes "another invoice" "UTF-8")
+          drive (atom {"/my-files" :folder drive-path other})
+          {:keys [summary]} (deliver! settings (fake-drive-runner drive (atom []) identity))]
+      (is (= {:delivered 0 :browser-required 0 :pending 1 :archived 0 :ignored 1} summary))
+      (is (identical? other (get @drive drive-path)))
+      (is (.exists (io/file local-path))))))
+
+(deftest a-signed-out-cli-falls-back-to-the-browser-and-says-so
+  (let [{:keys [settings local-path]} (pending-invoice!)
+        signed-out (fn [_request] {:exit 1 :out "" :err "You need to login first\n"})
+        {:keys [summary]} (deliver! settings signed-out)]
+    (is (= {:delivered 0 :browser-required 1 :pending 1 :archived 0 :drive-cli-unavailable 1} summary))
+    (is (.exists (io/file local-path)))))
+
+(deftest the-browser-provider-never-runs-the-cli
+  (let [{:keys [settings]} (pending-invoice!)
+        calls (atom [])
+        {:keys [summary]} (deliver! (assoc-in settings [:destination :effects-provider] :browser)
+                                    (fake-drive-runner (atom {}) calls identity))]
+    (is (= {:delivered 0 :browser-required 1 :pending 1 :archived 0} summary))
+    (is (empty? @calls))))

@@ -24,9 +24,7 @@
 (deftest proton-drive-exposes-its-duplicate-policy-test
   (let [handler (destination/destination-handler
                  {:destination {:type :proton-drive :root "Invoices" :override true}} {})]
-    (is (= {:override true} (destination/upload-policy handler)))
-    (is (= :browser-required
-           (:status (destination/upload! handler {:remote-path "Invoices/2026/health/invoice.pdf"}))))))
+    (is (= {:override true} (destination/upload-policy handler)))))
 
 (deftest proton-upload-normalizes-unexpected-statuses-to-needs-review-test
   (let [handler (destination/destination-handler

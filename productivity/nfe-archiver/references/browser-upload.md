@@ -1,6 +1,6 @@
 # Proton Drive browser upload
 
-Use this procedure for every entry in the private pending plan. Do not paste the plan into chat.
+**Fallback only.** `deliver` uploads and verifies with the Proton Drive CLI. Use this procedure only for entries it reports as `:browser-required` (CLI missing, signed out or disabled). Do not paste the pending plan into chat.
 
 1. Open `https://drive.proton.me/` in the managed browser.
 2. If sign-in is required, call the browser vault's `list` action and fill a matching Proton login. If none exists, stop and ask the user whether they want a masked save-login prompt. Never request or accept a password or two-factor code in chat.

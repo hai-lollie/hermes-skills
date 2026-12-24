@@ -1,6 +1,6 @@
 # NFe Archiver
 
-Archive Brazilian NF-e and NFS-e PDFs from read-only email into a year- and category-organized Proton Drive tree. The implementation uses Clojure and Apache PDFBox, reads mail through the [Email Reader](../../email/email-reader/README.md) skill, and keeps a durable pending outbox between download and browser upload.
+Archive Brazilian NF-e and NFS-e PDFs from read-only email into a year- and category-organized Proton Drive tree. The implementation uses Clojure and Apache PDFBox, reads mail through the [Email Reader](../../email/email-reader/README.md) skill, and keeps a durable pending outbox between download and verified upload.
 
 ## Install
 
@@ -8,10 +8,10 @@ Prerequisites:
 
 - Clojure CLI, a Java runtime and `curl`
 - The [Email Reader](../../email/email-reader/README.md) skill, installed at `email/email-reader` beside this skill's `productivity/` directory, with a `:proton` provider of type `:himalaya` (himalaya 3.x). Email Reader ships no providers, so define it in its `config.local.edn`
-- The [Proton Drive Handler](../../file-management/proton-drive-handler/README.md) skill for the browser upload
-- Hermes with a managed browser and, for unattended upload, a Proton Drive login in the browser vault
+- The [Proton Drive Handler](../../file-management/proton-drive-handler/README.md) skill, installed at `file-management/proton-drive-handler` the same way, and the Proton Drive CLI (`proton-drive`) signed in with `PROTON_DRIVE_CREDENTIALS_STORE=pass`
+- Only for the browser fallback: Hermes with a managed browser and a Proton Drive login in the browser vault
 
-Link this skill **and Email Reader** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming, classification, destination and provider selection overrides in `config.local.edn`. Mail accounts belong in Email Reader's configuration. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
+Link this skill, **Email Reader and Proton Drive Handler** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming, classification, destination and provider selection overrides in `config.local.edn`. Mail accounts belong in Email Reader's configuration. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
 
 `:mail` names the Email Reader providers to read (`[:proton]` by default; a `config.local.edn` value replaces the whole list, for example `[:proton :gmail]`; only `:himalaya` providers can download attachments), the date-free `:queries`, each run separately, and `:max-envelopes` per provider and query (5000), beyond which the summary reports a coverage gap.
 
@@ -19,7 +19,7 @@ No schedule or lookback is installed. Define timing only in your Hermes cron con
 
 ## Use
 
-Run `clojure -X:run :command :archive` from the skill directory. Follow `references/browser-upload.md` for the pending plan, then acknowledge each verified destination as documented in `command.md`.
+Run `clojure -X:run :command :archive` from the skill directory. Then run `deliver` (see `command.md`): the Proton Drive CLI uploads each pending file and archives it once the stored copy's SHA-256 matches. `references/browser-upload.md` is the fallback for entries reported as `:browser-required`.
 
 Supported sources are PDF attachments (`application/pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
 
@@ -29,9 +29,9 @@ The default destination is `{:type :proton-drive :override false}`. It sets no `
 
 **Upgrading:** earlier versions built in a destination folder and more health terms. Before the next `archive` run, set `:destination :root` to the folder that holds your earlier uploads, or new documents land at the drive root. List every health term you need in `:classification :health-terms`.
 
-The browser upload procedure applies `:override`. With `false`, an existing file is left untouched and the entry stays pending unless the SHA-256 checksums match. With `true`, identical content counts as uploaded and different content replaces the file after verification. `:injected` destinations always report `:override false`, and their `upload!` handles duplicates.
+Both the CLI and the browser procedure apply `:override`. With `false`, an existing file is left untouched and the entry stays pending unless the SHA-256 checksums match. With `true`, identical content counts as uploaded and different content replaces the file after verification. `:injected` destinations always report `:override false`, and their `upload!` handles duplicates.
 
-With Proton Drive, `:deliver` uploads nothing by itself from the command line: entries stay pending for the browser procedure, followed by `ack`. Library users can pass a custom `Destination` implementation as `:destination-handler`, or select `{:type :injected :root "InjectedRoot"}` and inject `:upload!` and `:verify!` functions into `main!`. The `:deliver` command uses those effects and archives only verified documents.
+With Proton Drive, `:deliver` falls back to `:browser-required` when the CLI is missing or signed out, or when the destination sets `:effects-provider :browser`. Those entries stay pending for the browser procedure, followed by `ack`. Library users can pass a custom `Destination` implementation as `:destination-handler`, or select `{:type :injected :root "InjectedRoot"}` and inject `:upload!` and `:verify!` functions into `main!`. The `:deliver` command uses those effects and archives only verified documents.
 
 ## Architecture
 

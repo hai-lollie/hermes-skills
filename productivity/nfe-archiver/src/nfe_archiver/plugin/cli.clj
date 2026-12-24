@@ -292,6 +292,27 @@
       (println (pr-str summary))
       summary)))
 
+(defn- record-delivery-statuses!
+  "Keep undelivered statuses in the private state and plan; return any write error."
+  [settings statuses]
+  (when-let [undelivered (seq (remove (comp #{:delivered} second) statuses))]
+    (store/with-state-lock!
+      (:state-file settings)
+      (fn []
+        (let [state (store/read-state! (:state-file settings))
+              next-state (reduce (fn [current [fiscal-id status]]
+                                   (cond-> current
+                                     (get-in current [:pending fiscal-id])
+                                     (assoc-in [:pending fiscal-id :delivery-status] status)))
+                                 state
+                                 undelivered)]
+          (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+          (try
+            (write-plan! settings next-state (plan-challenges! settings))
+            nil
+            (catch Exception _
+              :write-failed)))))))
+
 (defn- deliver-pending!
   "Deliver pending entries through the configured destination handler."
   [options settings]
@@ -332,15 +353,24 @@
                                       :cleanup-error {:reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)
                                                       :local-path (:local-path document)}}))
                                  (let [reason (or (:reason (ex-data exception)) :delivery-failed)]
-                                   (cond-> {:status :needs-review :reason reason}
-                                     (= :cleanup-failed reason)
-                                     (assoc :cleanup-error {:reason reason}))))))))
+                                   (cond
+                                     (= :drive-cli-unavailable reason) {:status :browser-required
+                                                                        :fallback true}
+                                     (= :cleanup-failed reason) {:status :needs-review
+                                                                 :cleanup-error {:reason reason}}
+                                     :else {:status :needs-review :reason reason})))))))
                        pending)
+        plan-error (record-delivery-statuses! settings (map (fn [document outcome]
+                                                     [(:fiscal-id document) (:status outcome)])
+                                                   pending
+                                                   outcomes))
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))
                          :browser-required (count (filter #(= :browser-required (:status %)) outcomes))
                          :pending (count (:pending final-state))
                          :archived (count (:archived final-state))}
+                  plan-error
+                  (assoc :plan-error plan-error)
                   (some :fallback outcomes)
                   (assoc :drive-cli-unavailable (count (filter :fallback outcomes)))
                   (some #(= :ignored (:status %)) outcomes)

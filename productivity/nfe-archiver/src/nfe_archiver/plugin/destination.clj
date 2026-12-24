@@ -56,14 +56,19 @@
         directory (Files/createTempDirectory parent "verify" no-attributes)
         copy (io/file (str directory) "copy.pdf")]
     (try
-      (:sha256 (drive-request! proton-drive :download file-path (str copy)))
+      (let [{:keys [action sha256]} (drive-request! proton-drive :download file-path (str copy))]
+        (when (= :browser-required action)
+          (throw (ex-info "The Drive CLI became unavailable before the checksum download"
+                          {:reason :drive-cli-unavailable})))
+        sha256)
       (finally
         (remove-verification-copy! directory copy)))))
 
 (defn- drive-upload!
   "Upload through the Drive Handler; an identical existing file counts as uploaded."
-  [proton-drive {:keys [local-path sha256] file-path :remote-path}]
-  (let [outcome (drive-request! proton-drive :upload file-path local-path)]
+  [proton-drive {:keys [local-path sha256 override] file-path :remote-path}]
+  (let [queued (assoc-in proton-drive [:settings :override] (true? override))
+        outcome (drive-request! queued :upload file-path local-path)]
     (if (and (= :override-disabled (:reason outcome))
              (= sha256 (remote-sha256! proton-drive file-path)))
       (assoc outcome :reason :checksum-match)

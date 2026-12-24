@@ -45,7 +45,8 @@
   "True when the document text mentions any configured health term."
   [text health-terms]
   (let [lower (str/lower-case text)]
-    (boolean (some #(str/includes? lower (str/lower-case %)) health-terms))))
+    (boolean (some #(str/includes? lower (str/lower-case %))
+                   (remove str/blank? health-terms)))))
 
 (defn read-fiscal-document
   "Read archive metadata from one fiscal document's extracted text."

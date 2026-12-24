@@ -183,3 +183,42 @@
            (select-keys summary [:delivered :pending :archived :needs-review :cleanup-failed])))
     (is (contains? (:pending state) fiscal-id))
     (is (.exists (io/file local-path)))))
+
+(deftest the-queued-override-policy-wins-over-a-later-config-change
+  (testing "queued as never overwrite"
+    (let [{:keys [settings]} (pending-invoice!)
+          other (.getBytes "another invoice" "UTF-8")
+          drive (atom {"/my-files" :folder drive-path other})
+          {:keys [summary]} (deliver! (assoc-in settings [:destination :override] true)
+                                      (fake-drive-runner drive (atom []) identity))]
+      (is (= 1 (:ignored summary)))
+      (is (identical? other (get @drive drive-path))))))
+
+(deftest a-cli-signed-out-before-the-checksum-download-reports-the-browser-fallback
+  (doseq [seeded [{"/my-files" :folder drive-path content} {"/my-files" :folder}]]
+    (let [{:keys [settings local-path]} (pending-invoice!)
+          fake (fake-drive-runner (atom seeded) (atom []) identity)
+          expiring (fn [{[_ action] :arguments :as request}]
+                     (if (= "download" action)
+                       {:exit 1 :out "" :err "You need to login first\n"}
+                       (fake request)))
+          {:keys [summary]} (deliver! settings expiring)]
+      (is (= {:delivered 0 :browser-required 1 :pending 1 :archived 0 :drive-cli-unavailable 1}
+             summary))
+      (is (.exists (io/file local-path))))))
+
+(deftest the-private-plan-says-which-entry-may-use-the-browser
+  (let [{:keys [settings]} (pending-invoice!)
+        plan-status #(mapv :delivery-status (:pending (store/read-state! (:plan-file settings))))]
+    (deliver! settings (fn [_request] {:exit 1 :out "" :err "You need to login first\n"}))
+    (is (= [:browser-required] (plan-status)))
+    (deliver! settings (fake-drive-runner (atom {"/my-files" :folder drive-path (.getBytes "x" "UTF-8")})
+                                          (atom []) identity))
+    (is (= [:ignored] (plan-status)))))
+
+(deftest a-plan-that-cannot-be-rewritten-is-reported-with-the-delivery-counts
+  (let [{:keys [settings]} (pending-invoice!)
+        {:keys [summary]} (deliver! (assoc settings :plan-file (:runtime-dir settings))
+                                    (fn [_request] {:exit 1 :out "" :err "You need to login first\n"}))]
+    (is (= :write-failed (:plan-error summary)))
+    (is (= 1 (:browser-required summary)))))

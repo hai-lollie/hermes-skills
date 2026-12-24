@@ -170,7 +170,9 @@
                   "DISCRIMINAÇÃO DE SERVIÇOS SERVIÇO DE EXEMPLO ESPECIAL")]
     (doseq [[terms category] [[["Exemplo Especial"] :health]
                               [["consulta médica"] :shopping]
-                              [nil :shopping]]]
+                              [nil :shopping]
+                              [["" " "] :shopping]
+                              [["" "Exemplo Especial"] :health]]]
       (is (= category (:category (fiscal-document/read-fiscal-document text terms)))
           (pr-str terms)))))
 

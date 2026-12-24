@@ -216,6 +216,15 @@
                                           (atom []) identity))
     (is (= [:ignored] (plan-status)))))
 
+(deftest a-transfer-copy-left-by-the-drive-handler-counts-as-a-cleanup-failure
+  (doseq [reason [:workspace-not-removed :download-failed]]
+    (let [{:keys [settings]} (pending-invoice!)
+          refusal (ex-info "synthetic refusal" {:reason reason :workspaces ["/tmp/synthetic"]})
+          {:keys [summary]} (deliver-with! settings {:upload! (fn [_document] (throw refusal))})]
+      (is (= {:needs-review 1 :cleanup-failed 1}
+             (select-keys summary [:needs-review :cleanup-failed]))
+          (pr-str reason)))))
+
 (deftest a-plan-that-cannot-be-rewritten-is-reported-with-the-delivery-counts
   (let [{:keys [settings]} (pending-invoice!)
         {:keys [summary]} (deliver! (assoc settings :plan-file (:runtime-dir settings))

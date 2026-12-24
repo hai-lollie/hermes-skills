@@ -52,3 +52,9 @@
   "The bytes of one attachment, read from the provider that listed the candidate."
   [{:keys [message mail]} attachment]
   (provider/attachment-bytes mail {:id (:envelope-id message)} (:id attachment)))
+
+(defn mark-read!
+  "Flag one queued message as read through the provider that listed it."
+  [mail-providers {:keys [provider envelope-id message-id]}]
+  (let [listed-by (first (filter #(= provider (get-in % [:descriptor :id])) mail-providers))]
+    (provider/mark-read! (:provider listed-by) {:id envelope-id :message-id message-id})))

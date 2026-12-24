@@ -1,6 +1,6 @@
 # NFe Archiver
 
-Archive Brazilian NF-e and NFS-e PDFs from read-only email into a year- and category-organized Proton Drive tree. The implementation uses Clojure and Apache PDFBox, reads mail through the [Email Reader](../../email/email-reader/README.md) skill, and keeps a durable pending outbox between download and verified upload.
+Archive Brazilian NF-e and NFS-e PDFs from email (marking it as read only if you opt in) into a year- and category-organized Proton Drive tree. The implementation uses Clojure and Apache PDFBox, reads mail through the [Email Reader](../../email/email-reader/README.md) skill, and keeps a durable pending outbox between download and verified upload.
 
 ## Install
 
@@ -24,6 +24,8 @@ Run `clojure -X:run :command :archive` from the skill directory. Then run `deliv
 Supported sources are PDF attachments (declared `application/pdf`, or named `.pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key (with a valid check digit) or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
 
 Only invoices and things to pay are filed; everything else is dropped, and `:bill-exclusions` lists phrases that keep a non-invoice from being filed. Recurring bills without an access key, and password-protected PDFs, work from private per-sender rules (`:bills`, `:pdf-passwords`, `:owner-tax-id`); see "Bills and locked files" in `SKILL.md`. Unlocked PDFs are stored without their password.
+
+Set `{:mail {:mark-read? true}}` to mark mail as read once its documents are verified in the destination. Bills that do not state automatic debit stay unread until a payment reminder exists; see "Mark saved mail as read" in `SKILL.md`.
 
 ## Destination handlers
 

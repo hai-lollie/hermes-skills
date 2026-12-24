@@ -38,3 +38,53 @@
     (-> state
         (update :pending dissoc fiscal-id)
         (update :archived (fnil assoc {}) fiscal-id (merge (dissoc document :local-path) verification)))))
+
+(defn saved-mail
+  "A ref for each swept message with documents read and nothing left to handle."
+  [messages outcomes troubled]
+  (let [held (set (map :message-id troubled))
+        documents (group-by :message-id (filter :entry outcomes))]
+    (for [{:keys [message-id] :as message} messages
+          :let [found (documents message-id)]
+          :when (and found (not (held message-id)))]
+      (assoc (select-keys message [:provider :envelope-id :message-id])
+             :fiscal-ids (set (map (comp :fiscal-id :entry) found))))))
+
+(defn queue-mail
+  "Queue saved mail never marked, dropping swept mail that now needs handling."
+  [{:keys [marked-mail] :as state} swept refs]
+  (let [queued (apply dissoc (:mail-to-mark state {}) (map :message-id swept))
+        unmarked (remove (comp (set marked-mail) :message-id) refs)]
+    (assoc state :mail-to-mark (into queued (map (juxt :message-id identity)) unmarked))))
+
+(defn ready-mail
+  "Queued mail whose documents are all archived and await no reminder."
+  [{:keys [mail-to-mark archived]}]
+  (let [settled? (fn [fiscal-id]
+                   (let [document (get archived fiscal-id)]
+                     (and document (not (:remind? document)))))]
+    (filter (comp #(every? settled? %) :fiscal-ids) (vals mail-to-mark))))
+
+(defn mail-marked
+  "Forget queued mail once flagged, remembering never to flag it again."
+  [state message-ids]
+  (-> state
+      (update :mail-to-mark #(apply dissoc % message-ids))
+      (update :marked-mail (fnil into #{}) message-ids)))
+
+(defn reminders
+  "Delivered bills that still owe their owner a payment reminder."
+  [{:keys [archived mail-to-mark]}]
+  (vec (for [[fiscal-id {:keys [remind?] :as document}] archived
+             :when remind?]
+         (assoc (select-keys document [:friendly-name :category :issued-on :remote-path])
+                :fiscal-id fiscal-id
+                :mail (some #(when ((:fiscal-ids %) fiscal-id) (dissoc % :fiscal-ids))
+                            (vals mail-to-mark))))))
+
+(defn reminded
+  "Record that the reminder for one delivered bill now exists."
+  [state fiscal-id]
+  (when-not (get-in state [:archived fiscal-id :remind?])
+    (throw (ex-info "No payment reminder is owed for this document" {:reason :no-reminder})))
+  (update-in state [:archived fiscal-id] dissoc :remind?))

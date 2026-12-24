@@ -119,16 +119,22 @@
         rule (merge (bill/rule-placement rule)))
       (when-not (bill/excluded? text (:subject message)
                                 (:bill-exclusions settings) (:subject-exclusions settings))
-        (or (when rule
-              (bill/read-bill text rule (:owner-tax-id settings) (:sent-at message)))
-            (when (bill/bill-like? text)
-              :unclassified))))))
+        (if-let [owed (when rule
+                        (bill/read-bill text rule (:owner-tax-id settings) (:sent-at message)))]
+          (cond-> owed
+            (and (get-in settings [:mail :mark-read?])
+                 (not (bill/automatic-debit?
+                       (str (:subject message) ". " (mail-message/body-text message) ". " text))))
+            (assoc :remind? true))
+          (when (bill/bill-like? text)
+            :unclassified))))))
 
 (defn- outbox-entry!
   "The pending entry for one named document."
   [handler named pdf-path]
   (merge (destination/upload-policy handler)
-         (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :recipient-id :category :friendly-name])
+         (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :recipient-id :category
+                                    :friendly-name :remind?])
                 :local-path pdf-path
                 :remote-path (destination/remote-path handler named)
                 :sha256 (store/file-sha256! pdf-path))))
@@ -249,7 +255,19 @@
   [settings state notes]
   (store/save-state! (:plan-file settings)
                      (str (:plan-file settings) ".tmp")
-                     (merge {:pending (vec (vals (:pending state)))} notes)))
+                     (merge {:pending (vec (vals (:pending state)))}
+                            (when-let [owed (seq (archive/reminders state))]
+                              {:reminders (vec owed)})
+                            notes)))
+
+(defn- queue-saved-mail
+  "When the owner opted in, queue the swept mail whose documents were all read."
+  [state settings collected-files outcomes troubled]
+  (if (get-in settings [:mail :mark-read?])
+    (let [swept (map :message collected-files)
+          held (concat troubled (filter (some-fn :locked :unclassified) outcomes))]
+      (archive/queue-mail state swept (archive/saved-mail swept outcomes held)))
+    state))
 
 (defn- archive-mail!
   "Collect fiscal PDFs and persist the pending browser-upload plan."
@@ -282,8 +300,10 @@
     (let [recorded (store/with-state-lock!
                      (:state-file settings)
                      (fn []
-                       (let [{next-state :state :as recorded}
+                       (let [{:keys [state] :as recorded}
                              (record-entries! (store/read-state! (:state-file settings)) outcomes)
+                             next-state (queue-saved-mail state settings collected-files outcomes
+                                                          (concat challenges errors (:errors recorded)))
                              downloads (concat (:superseded recorded)
                                                (for [{:keys [entry message-id]} outcomes
                                                      :when entry]
@@ -291,7 +311,9 @@
                          (store/save-state! (:state-file settings) (:tempfile settings) next-state)
                          (let [edited (clean-superseded-files! downloads next-state)]
                            (write-plan! settings next-state notes)
-                           (update recorded :errors into edited)))))
+                           (-> recorded
+                               (assoc :state next-state)
+                               (update :errors into edited))))))
           summary (cond-> {:pending (count (:pending (:state recorded)))
                            :challenges (count challenges)
                            :errors (into errors (:errors recorded))
@@ -485,12 +507,56 @@
     (println (pr-str (dissoc summary :cleanup-errors)))
     summary))
 
+(defn- remind-recorded!
+  "Record that one bill's reminder exists, so its mail can be marked."
+  [{:keys [fiscal-id]} settings]
+  (let [next-state (store/with-state-lock!
+                     (:state-file settings)
+                     (fn []
+                       (let [next-state (archive/reminded (store/read-state! (:state-file settings)) fiscal-id)]
+                         (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                         (write-plan! settings next-state (plan-notes! settings))
+                         next-state)))
+        summary {:archived (count (:archived next-state))}]
+    (println (pr-str summary))
+    summary))
+
+(defn- mark-saved-mail!
+  "Flag delivered mail that owes no reminder; count it and the reminders owed."
+  [options {:keys [state-file tempfile] :as settings}]
+  (when (get-in settings [:mail :mark-read?])
+    (let [state (store/read-state! state-file)
+          mail-providers (delay (or (:mail-providers options)
+                                    (mail-reader/configured-providers! (:mail settings))))
+          attempts (mapv (fn [queued]
+                           (try
+                             (mail-reader/mark-read! @mail-providers queued)
+                             {:marked (:message-id queued)}
+                             (catch Exception _
+                               {:failed (:message-id queued)})))
+                         (archive/ready-mail state))
+          marked (keep :marked attempts)
+          counts (into {} (filter (comp pos? val))
+                       {:marked-read (count marked)
+                        :mark-read-failed (count (keep :failed attempts))
+                        :to-remind (count (archive/reminders state))})]
+      (when (seq marked)
+        (store/with-state-lock!
+          state-file
+          #(store/save-state! state-file tempfile (archive/mail-marked (store/read-state! state-file) marked))))
+      (when (seq counts)
+        (println (pr-str counts)))
+      counts)))
+
 (defn main!
-  "Run archive, destination delivery or verified acknowledgement."
+  "Run a command, then mark read whatever mail is now fully saved."
   [{:keys [command] :as options}]
-  (let [settings (or (:settings options) (load-settings! (or (:config options) "config.edn")))]
-    (case command
-      :archive (archive-mail! options settings)
-      :deliver (deliver-pending! options settings)
-      :ack (acknowledge-upload! options settings)
-      (throw (ex-info "Unknown command. Use archive, deliver or ack." {:command command})))))
+  (let [settings (or (:settings options) (load-settings! (or (:config options) "config.edn")))
+        run! (case command
+               :archive archive-mail!
+               :deliver deliver-pending!
+               :ack acknowledge-upload!
+               :reminded remind-recorded!
+               (throw (ex-info "Unknown command. Use archive, deliver, ack or reminded." {:command command})))
+        summary (run! options settings)]
+    (merge summary (mark-saved-mail! options settings))))

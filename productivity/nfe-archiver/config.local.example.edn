@@ -1,6 +1,7 @@
 ;; Example values only: copy to config.local.edn and replace every one of them.
 ;; A :health-terms list replaces the public one, so keep the public terms you need.
-{:mail {:search-terms ["Example Clinic"]}
+{:mail {:mark-read? false
+        :search-terms ["Example Clinic"]}
  :destination {:type :proton-drive :root "Invoices" :override false}
  :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina"
                                  "farmacia" "drogaria" "laboratorio" "clinica" "example health term"]}

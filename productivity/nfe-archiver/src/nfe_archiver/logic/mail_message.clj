@@ -45,6 +45,11 @@
        distinct
        vec))
 
+(defn body-text
+  "The words of a mail body, plain and HTML alike, without markup."
+  [{:keys [text html]}]
+  (str text " " (str/replace (str html) #"(?is)<(style|script)\b.*?</\1>|<[^>]*>" " ")))
+
 (defn fiscal-message
   "Keep the archive fields of one canonical message, never recipients or headers."
   [message]

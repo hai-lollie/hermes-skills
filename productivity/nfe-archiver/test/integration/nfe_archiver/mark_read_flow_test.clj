@@ -47,14 +47,14 @@
         mail (scripted-mail/mail-provider
               {:envelopes (mapv (fn [id] {:id id}) (sort (keys messages)))
                :read (fn [{:keys [id]}]
-                       (let [{:keys [pdfs subject text]} (messages id)]
-                         {:messageId (str "rfc-" id)
-                          :date "2026-03-10T12:00:00Z"
-                          :from [{:email "billing@gas.example"}]
-                          :subject (or subject "Synthetic")
-                          :text text
-                          :parts (mapv (fn [index] {:id (str index) :role "attachment" :mime "application/pdf"})
-                                       (range (count pdfs)))}))
+                       (let [{:keys [pdfs subject text anonymous?]} (messages id)]
+                         (cond-> {:date "2026-03-10T12:00:00Z"
+                                  :from [{:email "billing@gas.example"}]
+                                  :subject (or subject "Synthetic")
+                                  :text text
+                                  :parts (mapv (fn [index] {:id (str index) :role "attachment" :mime "application/pdf"})
+                                               (range (count pdfs)))}
+                           (not anonymous?) (assoc :messageId (str "rfc-" id)))))
                :attachment (fn [{:keys [id]} {part :id}]
                              (nth (:pdfs (messages id)) (parse-long part)))
                :mark (fn [envelope]
@@ -168,10 +168,14 @@
     "CONTA EM DÉBITO AUTOMÁTICO Banco 000" true
     "Sua fatura será debitada em débito automático." true
     "Será pago por débito automático" true
+    "O débito automático está ativado. A fatura anterior foi paga." true
     "Cadastre o pagamento da fatura em débito automático." false
     "Cadastre sua conta em débito automático" false
     "Caso sua fatura esteja em débito automático, desconsidere" false
     "Se o débito automático está ativado, ignore" false
+    "A fatura anterior tinha débito automático programado." false
+    "Débito automático programado na fatura passada" false
+    "Na última conta em débito automático" false
     "Débito automático conta de gás 01/2000 liquidada" false
     "Para cadastramento em Débito Automático: Banco 000" false
     "Deixe sua conta em débito automático" false
@@ -202,3 +206,38 @@
     (reset! (:refuse box) false)
     (is (= 1 (:marked-read (run!! box {:command :archive}))))
     (is (= [["1" "rfc-1"]] (marked box)))))
+
+(deftest a-bill-archived-before-the-option-stays-unread
+  (let [box (mailbox {"1" {:pdfs [(gas-bill)]}})
+        off (assoc-in box [:settings :mail :mark-read?] false)]
+    (run!! off {:command :archive})
+    (ack! off)
+    (run!! box {:command :archive})
+    (is (= [] (marked box)) "nobody checked whether it needs a reminder")))
+
+(deftest a-revised-document-holds-every-mail-that-carries-it
+  (let [revised (pdf-bytes ["DANFE" "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
+                            "CPF 000.000.000-00" "Data de emissão 03/03/2026" "Item corrigido"])
+        box (mailbox {"1" {:pdfs [@invoice]}})
+        both (assoc box :mail (:mail (mailbox {"1" {:pdfs [@invoice]} "2" {:pdfs [revised]}})))]
+    (run!! box {:command :archive})
+    (is (= 1 (:revised (run!! both {:command :archive}))))
+    (ack! box)
+    (is (= [] (marked box)))
+    (is (empty? (:mail-to-mark (state box))))))
+
+(deftest a-different-copy-of-an-archived-document-stays-unread
+  (let [box (mailbox {"1" {:pdfs [@invoice]}})
+        corrected (mailbox {"2" {:pdfs [(pdf-bytes ["DANFE" "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
+                                                    "CPF 000.000.000-00" "Data de emissão 03/03/2026" "Carta de correção"])]}})
+        later (assoc box :mail (:mail corrected))]
+    (run!! box {:command :archive})
+    (ack! box)
+    (run!! later {:command :archive})
+    (is (= [] (marked corrected)) "its content was not stored")))
+
+(deftest mail-without-its-own-message-id-is-never-queued
+  (let [box (mailbox {"1" {:pdfs [@invoice] :anonymous? true}})]
+    (run!! box {:command :archive})
+    (is (nil? (:mark-read-failed (first (ack! box)))))
+    (is (= [] (marked box)))))

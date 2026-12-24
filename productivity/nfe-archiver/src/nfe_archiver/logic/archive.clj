@@ -1,5 +1,6 @@
 (ns nfe-archiver.logic.archive
-  (:require [clojure.string :as str]))
+  (:require [clojure.string :as str]
+            [nfe-archiver.logic.bill :as bill]))
 
 (defn- suffixed-destination
   "Append a fiscal ID before the destination extension without stalling."
@@ -44,25 +45,41 @@
   [messages outcomes troubled]
   (let [held (set (map :message-id troubled))
         documents (group-by :message-id (filter :entry outcomes))]
-    (for [{:keys [message-id] :as message} messages
+    (for [{:keys [provider envelope-id message-id] :as message} messages
           :let [found (documents message-id)]
-          :when (and found (not (held message-id)))]
+          :when (and found
+                     (not (held message-id))
+                     ;; a stand-in id cannot prove which message would be marked
+                     (not= message-id (str (subs (str provider) 1) ":" envelope-id)))]
       (assoc (select-keys message [:provider :envelope-id :message-id])
              :fiscal-ids (set (map (comp :fiscal-id :entry) found))))))
 
+(defn unstored
+  "Outcomes whose content will not be what the archive holds: revised or discarded copies."
+  [{:keys [archived]} outcomes revised-ids]
+  (filter (fn [{{:keys [fiscal-id sha256]} :entry}]
+            (or (revised-ids fiscal-id)
+                (some-> (get archived fiscal-id) :sha256 (not= sha256))))
+          outcomes))
+
 (defn queue-mail
-  "Queue saved mail never marked, dropping swept mail that now needs handling."
-  [{:keys [marked-mail] :as state} swept refs]
-  (let [queued (apply dissoc (:mail-to-mark state {}) (map :message-id swept))
+  "Queue saved mail never marked, dropping swept or revised mail now to be handled."
+  [{:keys [marked-mail] :as state} swept refs revised-ids]
+  (let [queued (into {}
+                     (remove (fn [[_ {:keys [fiscal-ids]}]] (some revised-ids fiscal-ids)))
+                     (apply dissoc (:mail-to-mark state {}) (map :message-id swept)))
         unmarked (remove (comp (set marked-mail) :message-id) refs)]
     (assoc state :mail-to-mark (into queued (map (juxt :message-id identity)) unmarked))))
 
 (defn ready-mail
-  "Queued mail whose documents are all archived and await no reminder."
+  "Queued mail whose documents are archived, its bills known to owe no reminder."
   [{:keys [mail-to-mark archived]}]
   (let [settled? (fn [fiscal-id]
                    (let [document (get archived fiscal-id)]
-                     (and document (not (:remind? document)))))]
+                     (and document
+                          (if (bill/bill-id? fiscal-id)
+                            (false? (:remind? document))
+                            true))))]
     (filter (comp #(every? settled? %) :fiscal-ids) (vals mail-to-mark))))
 
 (defn mail-marked
@@ -87,4 +104,4 @@
   [state fiscal-id]
   (when-not (get-in state [:archived fiscal-id :remind?])
     (throw (ex-info "No payment reminder is owed for this document" {:reason :no-reminder})))
-  (update-in state [:archived fiscal-id] dissoc :remind?))
+  (assoc-in state [:archived fiscal-id :remind?] false))

@@ -122,10 +122,9 @@
         (if-let [owed (when rule
                         (bill/read-bill text rule (:owner-tax-id settings) (:sent-at message)))]
           (cond-> owed
-            (and (get-in settings [:mail :mark-read?])
-                 (not (bill/automatic-debit?
-                       (str (:subject message) ". " (mail-message/body-text message) ". " text))))
-            (assoc :remind? true))
+            (get-in settings [:mail :mark-read?])
+            (assoc :remind? (not (bill/automatic-debit?
+                                  (str (:subject message) ". " (mail-message/body-text message) ". " text)))))
           (when (bill/bill-like? text)
             :unclassified))))))
 
@@ -261,12 +260,15 @@
                             notes)))
 
 (defn- queue-saved-mail
-  "When the owner opted in, queue the swept mail whose documents were all read."
-  [state settings collected-files outcomes troubled]
+  "When the owner opted in, queue the swept mail whose documents will be stored."
+  [state settings collected-files outcomes {:keys [superseded troubled]}]
   (if (get-in settings [:mail :mark-read?])
     (let [swept (map :message collected-files)
-          held (concat troubled (filter (some-fn :locked :unclassified) outcomes))]
-      (archive/queue-mail state swept (archive/saved-mail swept outcomes held)))
+          revised-ids (set (map :fiscal-id superseded))
+          held (concat troubled
+                       (filter (some-fn :locked :unclassified) outcomes)
+                       (archive/unstored state (filter :entry outcomes) revised-ids))]
+      (archive/queue-mail state swept (archive/saved-mail swept outcomes held) revised-ids))
     state))
 
 (defn- archive-mail!
@@ -303,7 +305,8 @@
                        (let [{:keys [state] :as recorded}
                              (record-entries! (store/read-state! (:state-file settings)) outcomes)
                              next-state (queue-saved-mail state settings collected-files outcomes
-                                                          (concat challenges errors (:errors recorded)))
+                                                          {:superseded (:superseded recorded)
+                                                           :troubled (concat challenges errors (:errors recorded))})
                              downloads (concat (:superseded recorded)
                                                (for [{:keys [entry message-id]} outcomes
                                                      :when entry]

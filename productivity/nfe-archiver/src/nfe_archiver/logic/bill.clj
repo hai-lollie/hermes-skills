@@ -34,6 +34,36 @@
   [fiscal-id]
   (str/starts-with? (str fiscal-id) "bill-"))
 
+(def ^:private debit-statement
+  "Wording that states a payment is on automatic debit, not that it could be."
+  (re-pattern (str "(?iu)d[éeÉ]bito autom[áaÁ]tico (est[áaÁ] (ativado|ativo|programado|agendado)|programado|agendado)"
+                   "|conta em d[éeÉ]bito autom[áaÁ]tico"
+                   "|(ser[áaÁ]|vai ser) (debitad[ao]|pag[ao]) (automaticamente|(por|via|em|no) d[éeÉ]bito autom[áaÁ]tico)")))
+
+(def ^:private offer-or-condition
+  "Words before a statement that make it an offer or a condition."
+  #"(?iu)(?<![\p{L}])(caso|se|cadastr\p{L}*|coloque|colocar|inclua|ative|deixe|quer)(?![\p{L}])[^.!?]{0,60}$")
+
+(def ^:private about-another-bill
+  "Words around a statement that make it about an earlier bill."
+  #"(?iu)(?<![\p{L}])(anterior|anteriores|passad[oa]s?|[úUÚ]ltim[oa]s?)(?![\p{L}])")
+
+(defn automatic-debit?
+  "True when the text states this payment is on automatic debit."
+  [text]
+  (let [plain (str/replace (str text) #"\s+" " ")
+        matcher (re-matcher debit-statement plain)]
+    (loop []
+      (if-not (.find matcher)
+        false
+        (let [before (subs plain 0 (.start matcher))
+              sentence (str (re-find #"[^.!?]{0,60}$" before)
+                            (re-find #"^[^.!?]{0,60}" (subs plain (.start matcher))))]
+          (if (or (re-find offer-or-condition before)
+                  (re-find about-another-bill sentence))
+            (recur)
+            true))))))
+
 (defn excluded?
   "True when the text or subject names an exclusion, or the subject a paid one."
   [pdf-text subject exclusions subject-exclusions]

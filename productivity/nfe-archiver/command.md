@@ -14,7 +14,7 @@ Use an explicit configuration:
 clojure -X:run :command :archive :config '"/absolute/path/to/config.edn"'
 ```
 
-This command is read-only for the mailbox. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
+This command only reads the mailbox, unless `:mail :mark-read?` is on: then every command finishes by marking fully archived mail as read. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
 
 ## Deliver pending documents
 
@@ -42,6 +42,14 @@ clojure -X:run :command :ack \
 ```
 
 Acknowledgement requires a pending fiscal ID, its exact SHA-256 fingerprint and destination path, a valid ISO-8601 offset verification timestamp and destination-handler verification. The fingerprint and destination must still match pending state, and the fingerprint must match the local PDF. For Proton Drive, `:destination-confirmed true` is the operator's attestation that the remote checksum was actually checked by following [the browser upload procedure](references/browser-upload.md); it is not a substitute for that check. The command moves the document to archived state and deletes its local PDF. Do not use it to bypass destination verification.
+
+## Record a payment reminder
+
+Only with `:mail :mark-read?` on. After creating the reminder for one bill listed under `:reminders` in the plan:
+
+```bash
+clojure -X:run :command :reminded :fiscal-id '"bill-00000000000000000000000000000000"'
+```
 
 ## Development commands
 

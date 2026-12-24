@@ -14,7 +14,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-re
 ## Scope and safety
 
 - Support PDF attachments (declared `application/pdf`, or any type with a `.pdf` file name, always verified by the `%PDF-` signature and the fiscal content), direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF. When a mail's attachment is read as an invoice, its links that fail are counted under `:covered-links`, not as challenges or errors.
-- Read mail only. Never mark seen, move, delete, flag or answer messages.
+- Read mail only, except to mark saved mail as read when the owner turned `:mail :mark-read?` on (see "Mark saved mail as read"). Never move, delete, answer or otherwise flag messages, and never mark mail by hand.
 - Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
 - Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.
 - Require HTTPS for downloads. Validate scheme, host and resolved public addresses on every manual redirect, require the `%PDF-` signature regardless of declared MIME type, limit response bytes, and never execute page scripts in the downloader.
@@ -57,6 +57,17 @@ The plan lists only what the latest sweep saw: after a sweep with `:errors` or c
 1. **`:locked`** (a password is missing or wrong). Read the whole body of that mail with email-reader and look for the rule, in any wording, for example "informe os cinco primeiros dígitos do seu CPF" or "composta pelos 03 primeiros dígitos". Do not only search for "senha". Work out the value from the owner's own data, add it under `:pdf-passwords`, keep the file at mode `0600`, and run `archive` again. Never guess or try combinations the mail does not state. Never print a password or tax ID in chat, reports or commits. If the mail states no rule, report the sender and stop. A locked file that is not an invoice or a bill (a statement, a trade note) needs no password: skip it.
 2. **`:unclassified`** (a bill with no rule). Identify the issuer from the sender domain and the company printed in the PDF. Search the web when what it does is not obvious. Add a `:bills` rule (and the sender domain to `:mail :search-terms`, so later sweeps find its mail): `utility-bills` (power, water, gas, telephone, internet), `credit-card-bills` (card statements a bank asks you to pay), or a new category for another kind of bill. Leave a payment slip for an invoice already filed without a rule, and say which you skipped.
 
+## Mark saved mail as read
+
+Off by default: `{:mail {:mark-read? true}}` in `config.local.edn` turns it on. After every command, mail is marked read once every document read from it is archived, which means its stored copy was verified. Mail with a locked or unclassified file, a failed link, a challenge or an error stays unread; links covered by an attached invoice do not count. So does mail whose copy is not the one stored: a revised document (every mail carrying it), or a later, different copy of an archived one. Mail without its own Message-ID is never marked. Each message is normally marked once, so the owner can set it unread again (a crash between flagging and saving could flag it a second time). Turning the option on also marks invoice mail archived earlier, on the next `archive`; bill mail archived before stays unread, since nothing checked whether it needs a reminder. The summary counts `:marked-read` and `:mark-read-failed` (retried by the next command).
+
+**Bills not on automatic debit.** A bill whose mail and PDF do not state automatic debit stays unread, counted under `:to-remind`, until the owner has a reminder. An advert to enrol, an "if you use automatic debit" line, or a note that an earlier bill was debited is not a statement. When several bills are owed at once, one reminder listing them is enough; say which are already past due. For each entry under `:reminders` in the private plan:
+
+1. Create a reminder for the next day that names the company and says to pay the bill. Add the due date and amount when the mail or PDF states them clearly; never guess them. Use Pulse (`conduit_pulse_add` with tomorrow's date) when it is available. Otherwise schedule a one-time job for the next morning with `deliver: "inbox"` that says the same, so it lands in the owner's Inbox. In a run that cannot do either, list the bills in your final answer and leave them owed.
+2. Only after the reminder is confirmed, run `clojure -X:run :command :reminded :fiscal-id '"<id from the plan>"'`. It clears the entry and marks the mail.
+
+Reminders are only owed for bills archived while the option is on.
+
 ## Destination dependency injection
 
 `plugin.destination/Destination` defines `remote-path`, `upload-policy`, `upload!` and `verify!`. Proton Drive is the default implementation, and it runs through [`proton-drive-handler`](../../file-management/proton-drive-handler/SKILL.md), a code dependency at `file-management/proton-drive-handler`: the Proton Drive CLI first, the browser only when the CLI is missing, signed out or disabled with `:effects-provider :browser`. A browser upload requires explicit destination confirmation before acknowledgement.
@@ -90,7 +101,7 @@ All identifiers above are synthetic examples.
 
 Create or edit the cron entry at the cron configuration level, using the user's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["email-reader", "proton-drive-handler", "nfe-archiver"]`, `catch_up: false`, and a prompt such as:
 
-> Run one NFe archiver sweep exactly as defined in the loaded skill. Use read-only mail access. Run `archive`, then `deliver`. Use Proton Drive's web app with the browser vault only for entries `deliver` reports as browser-required, verify each destination, then acknowledge it. Finish [SILENT] when there are no pending uploads, challenges or errors. Report only counts, never plan contents or recipient identifiers.
+> Run one NFe archiver sweep exactly as defined in the loaded skill. Read mail only, except for the marking the skill itself does. Run `archive`, then `deliver`, then create the reminders the plan lists and run `reminded` for each. Use Proton Drive's web app with the browser vault only for entries `deliver` reports as browser-required, verify each destination, then acknowledge it. Finish [SILENT] when there are no pending uploads, challenges, errors or owed reminders. Report only counts, never plan contents or recipient identifiers.
 
 If the CLI is unavailable and Proton Drive has no saved login, stop scheduled uploads and ask for a masked vault entry. Anti-bot challenge links remain pending review and must not block other documents.
 

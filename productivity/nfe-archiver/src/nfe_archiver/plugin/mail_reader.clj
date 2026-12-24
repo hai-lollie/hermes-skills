@@ -15,22 +15,23 @@
     (mapv #(reader-config/configured-provider reader %) providers)))
 
 (defn- query-collection!
-  "One provider's canonical messages for one query, with that query's gaps."
-  [{:keys [descriptor provider]} query max-envelopes]
+  "One provider's messages for one query; gaps name the query only by its position."
+  [{:keys [descriptor provider]} [query-number query] max-envelopes]
   (try
     (let [collected (mailbox/collect! provider descriptor {:query-terms [query]
                                                            :max-envelopes max-envelopes
                                                            :max-pages 100})]
       {:messages (:messages collected)
-       :gaps (mapv #(assoc % :query query) (:gaps collected))})
+       :gaps (mapv #(assoc % :query-number query-number) (:gaps collected))})
     (catch Exception failure
-      {:gaps [{:provider (:id descriptor) :query query :gap :search-failed :error (ex-message failure)}]})))
+      {:gaps [{:provider (:id descriptor) :query-number query-number
+               :gap :search-failed :error (ex-message failure)}]})))
 
 (defn fiscal-candidates!
   "Fiscal candidates from every provider and query, once each, with errors and coverage."
   [mail-providers queries max-envelopes]
   (let [attempts (for [mail mail-providers
-                       query queries]
+                       query (map-indexed (fn [index text] [(inc index) text]) queries)]
                    (assoc (query-collection! mail query max-envelopes) :mail (:provider mail)))
         candidates (for [{:keys [messages mail]} attempts
                          message (map mail-message/fiscal-message messages)

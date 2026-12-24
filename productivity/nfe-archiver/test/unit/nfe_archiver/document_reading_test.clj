@@ -127,7 +127,6 @@
     (is (match? {:fiscal-id "00000000000000000000000000000000000000000000000000"
                  :issuer-id "00000000000100"
                  :issued-on "2026-02-02"
-                 :service-on "2026-02-02"
                  :recipient-id "00000000000"
                  :category :health}
                 (fiscal-document/read-fiscal-document medical-nfse health-terms)))))

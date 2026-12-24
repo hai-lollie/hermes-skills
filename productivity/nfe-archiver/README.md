@@ -13,7 +13,7 @@ Prerequisites:
 
 Link this skill, **Email Reader and Proton Drive Handler** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming, classification, destination and provider selection overrides in `config.local.edn`. Mail accounts belong in Email Reader's configuration. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
 
-`:mail` names the Email Reader providers to read (`[:proton]` by default; a `config.local.edn` value replaces the whole list, for example `[:proton :gmail]`; only `:himalaya` providers can download attachments), the date-free `:queries`, each run separately, and `:max-envelopes` per provider and query (5000), beyond which the summary reports a coverage gap.
+`:mail` names the Email Reader providers to read (`[:proton]` by default; a `config.local.edn` value replaces the whole list, for example `[:proton :gmail]`; only `:himalaya` providers can download attachments), `:search-terms` (names searched in sender, subject and body, for issuers whose invoices come from a billing system), the date-free `:queries`, each run separately, and `:max-envelopes` per provider and query (5000), beyond which the summary reports a coverage gap.
 
 No schedule or lookback is installed. Define timing only in your Hermes cron configuration.
 
@@ -21,13 +21,15 @@ No schedule or lookback is installed. Define timing only in your Hermes cron con
 
 Run `clojure -X:run :command :archive` from the skill directory. Then run `deliver` (see `command.md`): the Proton Drive CLI uploads each pending file and archives it once the stored copy's SHA-256 matches. `references/browser-upload.md` is the fallback for entries reported as `:browser-required`.
 
-Supported sources are PDF attachments (`application/pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
+Supported sources are PDF attachments (declared `application/pdf`, or named `.pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key (with a valid check digit) or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
+
+Only invoices and things to pay are filed; everything else is dropped, and `:bill-exclusions` lists phrases that keep a non-invoice from being filed. Recurring bills without an access key, and password-protected PDFs, work from private per-sender rules (`:bills`, `:pdf-passwords`, `:owner-tax-id`); see "Bills and locked files" in `SKILL.md`. Unlocked PDFs are stored without their password.
 
 ## Destination handlers
 
 The default destination is `{:type :proton-drive :override false}`. It sets no `:root`, so documents go under Proton Drive's root folder, as `<year>/<shopping|health>/<file>.pdf`. To file them under a folder, set `{:destination {:root "Invoices"}}` in `config.local.edn`.
 
-**Upgrading:** earlier versions built in a destination folder and more health terms. Before the next `archive` run, set `:destination :root` to the folder that holds your earlier uploads, or new documents land at the drive root. List every health term you need in `:classification :health-terms`.
+**Upgrading:** earlier versions built in a destination folder and more health terms. Health terms now match whole words, so write a stem with a trailing `*`. File names are now the same for every category; documents already uploaded keep their old names. Before the next `archive` run, set `:destination :root` to the folder that holds your earlier uploads, or new documents land at the drive root. List every health term you need in `:classification :health-terms`.
 
 Both the CLI and the browser procedure apply `:override`. With `false`, an existing file is left untouched and the entry stays pending unless the SHA-256 checksums match. With `true`, identical content counts as uploaded and different content replaces the file after verification. `:injected` destinations always report `:override false`, and their `upload!` handles duplicates.
 

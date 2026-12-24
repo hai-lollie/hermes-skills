@@ -1,5 +1,6 @@
 (ns nfe-archiver.mail-message-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is]]
             [nfe-archiver.logic.mail-message :as mail-message]))
 
 (deftest fiscal-links-select-the-invoice-and-decode-html-entities-test
@@ -43,10 +44,9 @@
     (is (= "ExampleGadget"
            (:friendly-name (mail-message/name-fiscal-document document message naming-rules))))))
 
-(deftest unnamed-document-falls-back-to-a-unique-fiscal-label-test
+(deftest unnamed-document-without-any-company-stays-unnamed-test
   (let [document {:fiscal-id "12345678901234567890123456789012345678901234"}]
-    (is (= "NFe-12345678"
-           (:friendly-name (mail-message/name-fiscal-document document {} {}))))))
+    (is (nil? (:friendly-name (mail-message/name-fiscal-document document {} {}))))))
 
 (def ^:private canonical
   {:provider :proton
@@ -88,3 +88,23 @@
               {:parts [] :text "Nota https://nfe.sf.prefeitura.sp.gov.br/nfe.aspx?ccm=1&nf=2&cod=X"})))
   (is (false? (mail-message/fiscal-candidate?
                {:parts [{:id "2" :role "inline" :mime "application/pdf"}] :text "Newsletter"}))))
+
+(deftest search-terms-look-at-the-sender-subject-and-body-test
+  (is (= ["subject:nota"
+          "from:\"Example Clinic\"" "subject:\"Example Clinic\"" "body:\"Example Clinic\""]
+         (mail-message/search-queries ["subject:nota"] ["Example Clinic" " " ""])))
+  (is (= ["subject:nota"] (mail-message/search-queries ["subject:nota"] nil)))
+  (is (= ["from:\"nfe\"" "subject:\"nfe\"" "body:\"nfe\""]
+         (mail-message/search-queries ["from:\"nfe\""] ["nfe"]))
+      "a query listed twice runs once"))
+
+(deftest public-queries-look-at-the-sender-as-well-as-the-content-test
+  (let [queries (set (get-in (edn/read-string (slurp "config.edn")) [:mail :queries]))]
+    (doseq [query ["from:nfe" "from:danfe" "from:nota" "subject:nfe" "body:nfe"]]
+      (is (contains? queries query) query))))
+
+(deftest a-search-term-that-would-break-its-quoting-is-refused-test
+  (doseq [term ["say \"hi\"" "back\\slash"]]
+    (is (= :invalid-search-term
+           (try (mail-message/search-queries [] [term])
+                (catch clojure.lang.ExceptionInfo failure (:reason (ex-data failure))))))))

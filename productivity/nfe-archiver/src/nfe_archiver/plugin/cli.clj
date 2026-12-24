@@ -4,6 +4,7 @@
             [clojure.string :as str]
             [clojure.walk :as walk]
             [nfe-archiver.logic.archive :as archive]
+            [nfe-archiver.logic.bill :as bill]
             [nfe-archiver.logic.fiscal-document :as fiscal-document]
             [nfe-archiver.logic.mail-message :as mail-message]
             [nfe-archiver.plugin.destination :as destination]
@@ -62,7 +63,7 @@
 (defn- pdf-attachments
   "Select only attached PDF parts from one message."
   [message]
-  (filter #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message)))
+  (filter mail-message/pdf-attachment? (:parts message)))
 
 (defn- download-path!
   "Reserve a unique immutable PDF path for one download version."
@@ -107,30 +108,60 @@
      :challenges (vec (keep :challenge attempts))
      :errors (vec (keep :error attempts))}))
 
+(defn- read-document!
+  "Read one opened PDF as an invoice or a bill, placed by its sender's rule."
+  [settings message pdf-path]
+  (let [text (pdf/read-pdf-text! pdf-path)
+        rule (bill/sender-rule (:bills settings) (:from message))]
+    (if-let [invoice (fiscal-document/read-fiscal-document
+                      text (get-in settings [:classification :health-terms]))]
+      (cond-> (mail-message/name-fiscal-document invoice message (:naming settings))
+        rule (merge (bill/rule-placement rule)))
+      (when-not (bill/excluded? text (:subject message)
+                                (:bill-exclusions settings) (:subject-exclusions settings))
+        (or (when rule
+              (bill/read-bill text rule (:owner-tax-id settings) (:sent-at message)))
+            (when (bill/bill-like? text)
+              :unclassified))))))
+
+(defn- outbox-entry!
+  "The pending entry for one named document."
+  [handler named pdf-path]
+  (merge (destination/upload-policy handler)
+         (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :recipient-id :category :friendly-name])
+                :local-path pdf-path
+                :remote-path (destination/remote-path handler named)
+                :sha256 (store/file-sha256! pdf-path))))
+
 (defn- archive-pdf!
-  "Turn one downloaded PDF into a named outbox entry when fiscal."
+  "Unlock and read one downloaded PDF: an outbox entry, or why it needs the operator."
   [settings handler message pdf-path]
-  (when-let [document (fiscal-document/read-fiscal-document
-                       (pdf/read-pdf-text! pdf-path)
-                       (get-in settings [:classification :health-terms]))]
-    (let [named (mail-message/name-fiscal-document document message (:naming settings))]
-      (merge (destination/upload-policy handler)
-             (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id
-                                        :category :friendly-name])
-                    :local-path pdf-path
-                    :remote-path (destination/remote-path handler named)
-                    :sha256 (store/file-sha256! pdf-path))))))
+  (let [sender (if (sequential? (:from message)) (first (:from message)) (:from message))
+        locked (pdf/locked? pdf-path)
+        password (when locked
+                   (bill/sender-rule (:pdf-passwords settings) sender))
+        still-locked? (and locked (not (and password (pdf/unlock! pdf-path password))))
+        never-filed? (and still-locked?
+                          (bill/excluded? "" (:subject message)
+                                          (:bill-exclusions settings) (:subject-exclusions settings)))
+        operator-note {:message-id (:message-id message) :sender (:email sender)}
+        document (when-not still-locked? (read-document! settings message pdf-path))]
+    (cond
+      never-filed? {:delete-path pdf-path}
+      still-locked? {:locked operator-note :delete-path pdf-path}
+      (= :unclassified document) {:unclassified operator-note :delete-path pdf-path}
+      document {:entry (outbox-entry! handler document pdf-path)}
+      :else {:delete-path pdf-path})))
 
 (defn- archive-file-safely!
   "Isolate one unreadable or non-fiscal PDF from the rest of the sweep."
   [settings handler message pdf-path]
   (try
-    (if-let [entry (archive-pdf! settings handler message pdf-path)]
-      {:entry entry}
-      {:delete-path pdf-path})
-    (catch Exception _
+    (archive-pdf! settings handler message pdf-path)
+    (catch Exception exception
       {:delete-path pdf-path
-       :error {:message-id (:message-id message) :reason :invalid-pdf}})))
+       :error {:message-id (:message-id message)
+               :reason (or (:reason (ex-data exception)) :invalid-pdf)}})))
 
 (defn- message-files!
   "Collect attached and direct-link PDFs for one candidate message."
@@ -139,31 +170,86 @@
         links (link-files! settings message)]
     {:message message
      :paths (into (:paths attachments) (:paths links))
+     :attached (:paths attachments)
      :challenges (:challenges links)
-     :errors (into (:errors attachments) (:errors links))}))
+     :link-errors (:errors links)
+     :errors (:errors attachments)}))
+
+(defn- unresolved-links
+  "Link problems, setting aside mail whose attached invoice was already read."
+  [collected-files outcomes]
+  (let [attached (into #{} (mapcat :attached) collected-files)
+        read-ids (set (for [{:keys [entry message-id]} outcomes
+                            :when (and (attached (:local-path entry))
+                                       (not (bill/bill-id? (:fiscal-id entry))))]
+                        message-id))
+        covered? (comp read-ids :message-id :message)
+        open (remove covered? collected-files)]
+    {:challenges (vec (mapcat :challenges open))
+     :errors (vec (mapcat :link-errors open))
+     :covered (count (mapcat #(concat (:challenges %) (:link-errors %))
+                             (filter covered? collected-files)))}))
+
+(defn- changed-pdf!
+  "True when the local file no longer holds the content it had."
+  [local-path sha256]
+  (not= sha256 (store/file-sha256! local-path)))
+
+(defn- pending-copy!
+  "How a new download relates to the pending PDF of the same fiscal ID."
+  [state {:keys [fiscal-id local-path sha256]}]
+  (let [{old-path :local-path old-sha256 :sha256} (get-in state [:pending fiscal-id])]
+    (cond
+      (not (and old-path (.exists (io/file old-path)))) :new
+      (changed-pdf! old-path old-sha256) :changed
+      (or (= old-sha256 sha256)
+          (and (fiscal-document/same-printed-content? (pdf/read-pdf-text! old-path)
+                                                      (pdf/read-pdf-text! local-path))
+               (pdf/same-drawing! old-path local-path))) :same
+      :else :revised)))
+
+(defn- record-entries!
+  "Add downloads to the outbox, keeping an equal pending copy and reporting changed ones."
+  [state outcomes]
+  (reduce (fn [result {:keys [entry message-id]}]
+            (let [relation (pending-copy! (:state result) entry)
+                  pending (get-in result [:state :pending (:fiscal-id entry)])
+                  kept (if (= :same relation)
+                         (merge entry (select-keys pending [:local-path :sha256]))
+                         entry)]
+              (cond-> (update result :state archive/record-document kept)
+                (= :revised relation) (-> (update :revised inc)
+                                          (update :superseded conj (assoc pending :message-id message-id)))
+                (= :changed relation) (update :errors conj {:message-id message-id
+                                                            :reason :changed-local-pdf}))))
+          {:state state :revised 0 :superseded [] :errors []}
+          (filter :entry outcomes)))
 
 (defn- clean-superseded-files!
-  "Delete duplicate downloads that are no longer pending uploads."
-  [entries state]
+  "Delete downloads no longer pending; report, and keep, those edited since read."
+  [downloads state]
   (let [active-paths (into #{} (map :local-path) (vals (:pending state)))]
-    (doseq [pdf-path (set (map :local-path entries))
-            :when (not (contains? active-paths pdf-path))]
-      (io/delete-file pdf-path true))))
+    (into []
+          (keep (fn [{:keys [local-path sha256 message-id]}]
+                  (when (and (not (active-paths local-path)) (.exists (io/file local-path)))
+                    (if (changed-pdf! local-path sha256)
+                      {:message-id message-id :reason :changed-local-pdf}
+                      (do (io/delete-file local-path true) nil)))))
+          downloads)))
 
-(defn- plan-challenges!
-  "Read preserved challenge references from the current private plan."
+(defn- plan-notes!
+  "Read what the current private plan still asks of the operator."
   [settings]
   (if (.exists (io/file (:plan-file settings)))
-    (:challenges (edn/read-string (slurp (:plan-file settings))))
-    []))
+    (select-keys (edn/read-string (slurp (:plan-file settings))) [:challenges :locked :unclassified])
+    {:challenges []}))
 
 (defn- write-plan!
-  "Write the current pending entries and preserved challenges."
-  [settings state challenges]
+  "Write the current pending entries and what still needs the operator."
+  [settings state notes]
   (store/save-state! (:plan-file settings)
                      (str (:plan-file settings) ".tmp")
-                     {:pending (vec (vals (:pending state)))
-                      :challenges challenges}))
+                     (merge {:pending (vec (vals (:pending state)))} notes)))
 
 (defn- archive-mail!
   "Collect fiscal PDFs and persist the pending browser-upload plan."
@@ -172,32 +258,48 @@
                            (mail-reader/configured-providers! (:mail settings)))
         handler (destination/destination-handler settings options)
         collected (mail-reader/fiscal-candidates! mail-providers
-                                                  (get-in settings [:mail :queries])
+                                                  (mail-message/search-queries
+                                                   (get-in settings [:mail :queries])
+                                                   (get-in settings [:mail :search-terms]))
                                                   (or (get-in settings [:mail :max-envelopes]) default-max-envelopes))
         collected-files (mapv #(message-files! settings %) (:candidates collected))
         outcomes (vec (mapcat (fn [{:keys [message paths]}]
-                                (mapv #(archive-file-safely! settings handler message %) paths))
+                                (mapv #(assoc (archive-file-safely! settings handler message %)
+                                              :message-id (:message-id message))
+                                      paths))
                               collected-files))
-        entries (vec (keep :entry outcomes))
-        challenges (vec (mapcat :challenges collected-files))
+        {:keys [challenges covered] :as links} (unresolved-links collected-files outcomes)
+        notes (reduce (fn [notes kind]
+                        (if-let [found (seq (distinct (keep kind outcomes)))]
+                          (assoc notes kind (vec found))
+                          notes))
+                      {:challenges challenges}
+                      [:locked :unclassified])
         errors (into (:errors collected)
-                     (concat (mapcat :errors collected-files) (keep :error outcomes)))]
+                     (concat (mapcat :errors collected-files) (:errors links) (keep :error outcomes)))]
     (doseq [pdf-path (keep :delete-path outcomes)]
       (io/delete-file pdf-path true))
-    (let [state (store/with-state-lock!
-                  (:state-file settings)
-                  (fn []
-                    (let [next-state (reduce archive/record-document
-                                             (store/read-state! (:state-file settings))
-                                             entries)]
-                      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-                      (clean-superseded-files! entries next-state)
-                      (write-plan! settings next-state challenges)
-                      next-state)))
-          summary {:pending (count (:pending state))
-                   :challenges (count challenges)
-                   :errors errors
-                   :coverage (:coverage collected)}]
+    (let [recorded (store/with-state-lock!
+                     (:state-file settings)
+                     (fn []
+                       (let [{next-state :state :as recorded}
+                             (record-entries! (store/read-state! (:state-file settings)) outcomes)
+                             downloads (concat (:superseded recorded)
+                                               (for [{:keys [entry message-id]} outcomes
+                                                     :when entry]
+                                                 (assoc entry :message-id message-id)))]
+                         (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                         (let [edited (clean-superseded-files! downloads next-state)]
+                           (write-plan! settings next-state notes)
+                           (update recorded :errors into edited)))))
+          summary (cond-> {:pending (count (:pending (:state recorded)))
+                           :challenges (count challenges)
+                           :errors (into errors (:errors recorded))
+                           :coverage (:coverage collected)}
+                    (pos? (:revised recorded)) (assoc :revised (:revised recorded))
+                    (pos? covered) (assoc :covered-links covered)
+                    (:locked notes) (assoc :locked (count (:locked notes)))
+                    (:unclassified notes) (assoc :unclassified (count (:unclassified notes))))]
       (println (pr-str summary))
       summary)))
 
@@ -210,11 +312,6 @@
          true
          (catch java.time.format.DateTimeParseException _
            false))))
-
-(defn- changed-pdf!
-  "True when the local file no longer holds the uploaded content."
-  [local-path sha256]
-  (not= sha256 (store/file-sha256! local-path)))
 
 (defn- delete-archived-pdf!
   "Delete a committed local PDF, keeping one that changed since its upload."
@@ -281,7 +378,7 @@
                           next-state (archive/acknowledge-document state fiscal-id verification)]
                       (store/save-state! (:state-file settings) (:tempfile settings) next-state)
                       (try
-                        (write-plan! settings next-state (plan-challenges! settings))
+                        (write-plan! settings next-state (plan-notes! settings))
                         (catch Exception _
                           (reset! plan-error :write-failed)))
                       (delete-archived-pdf! local-path expected-sha256)
@@ -308,7 +405,7 @@
                                  undelivered)]
           (store/save-state! (:state-file settings) (:tempfile settings) next-state)
           (try
-            (write-plan! settings next-state (plan-challenges! settings))
+            (write-plan! settings next-state (plan-notes! settings))
             nil
             (catch Exception _
               :write-failed)))))))
@@ -365,9 +462,9 @@
                                      :else {:status :needs-review :reason reason})))))))
                        pending)
         plan-error (record-delivery-statuses! settings (map (fn [document outcome]
-                                                     [(:fiscal-id document) (:status outcome)])
-                                                   pending
-                                                   outcomes))
+                                                              [(:fiscal-id document) (:status outcome)])
+                                                            pending
+                                                            outcomes))
         final-state (store/read-state! (:state-file settings))
         summary (cond-> {:delivered (count (filter #(= :delivered (:status %)) outcomes))
                          :browser-required (count (filter #(= :browser-required (:status %)) outcomes))

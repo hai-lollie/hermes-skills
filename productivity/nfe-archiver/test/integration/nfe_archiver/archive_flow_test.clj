@@ -1,5 +1,6 @@
 (ns nfe-archiver.archive-flow-test
   (:require [clojure.java.io :as io]
+            [clojure.test :refer [deftest is testing]]
             [matcher-combinators.matchers :as matchers]
             [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.plugin.state-store :as store]
@@ -45,13 +46,13 @@
            (let [workspace (workspace/workspace! "nfe-health-terms")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  provider (scripted-mail/mail-provider
-                            {:envelopes [{:id "1"}]
-                             :read (fn [_envelope]
-                                     {:messageId "rfc-1"
-                                      :subject "Seu pedido de Example Gadget foi faturado"
-                                      :parts [{:id "5" :role "attachment" :mime "application/pdf"}]})
-                             :attachment (fn [_message _attachment]
-                                           (Files/readAllBytes (.toPath (io/file source-pdf))))})
+                           {:envelopes [{:id "1"}]
+                            :read (fn [_envelope]
+                                    {:messageId "rfc-1"
+                                     :subject "Seu pedido de Example Gadget foi faturado"
+                                     :parts [{:id "5" :role "attachment" :mime "application/pdf"}]})
+                            :attachment (fn [_message _attachment]
+                                          (Files/readAllBytes (.toPath (io/file source-pdf))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive}
                            :classification {:health-terms ["produto exemplo"]}
@@ -67,7 +68,7 @@
               _run (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! (:state-file settings)))]
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "2026/health/00000000000-Mar03-ExampleGadget-nfe.pdf"}}}
+                                {:remote-path "2026/health/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defflow attachment-to-pending-upload-and-verified-archive-flow
@@ -79,10 +80,10 @@
                           :subject "Seu pedido de Example Gadget Deluxe foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf" :filename "invoice.pdf"}]}
                  provider (scripted-mail/mail-provider
-                            {:envelopes [envelope]
-                             :read (fn [_envelope] message)
-                             :attachment (fn [_message _attachment]
-                                                (Files/readAllBytes (.toPath (io/file source-pdf))))})
+                           {:envelopes [envelope]
+                            :read (fn [_envelope] message)
+                            :attachment (fn [_message _attachment]
+                                          (Files/readAllBytes (.toPath (io/file source-pdf))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
@@ -101,7 +102,7 @@
              (match? {:pending 1 :challenges 0 :errors []} first-run)
              (match? {:pending 1 :challenges 0 :errors []} second-run)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "Invoices/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
+                                {:remote-path "Invoices/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"
                                  :override false :sha256 string?}}
                       :archived {}}
                      state)
@@ -184,7 +185,7 @@
            (let [workspace (workspace/workspace! "nfe-multi-archive")
                  first-pdf (write-shopping-pdf! (str workspace "/first.pdf"))
                  second-pdf (write-shopping-pdf! (str workspace "/second.pdf")
-                                                 "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0001")
+                                                 "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0019")
                  envelopes [{:id "1"} {:id "2"}]
                  messages {"1" {:messageId "rfc-1"
                                 :subject "Example Gadget foi faturado"
@@ -193,11 +194,11 @@
                                 :subject "Other Shop foi faturado"
                                 :parts [{:id "6" :role "attachment" :mime "application/pdf"}]}}
                  provider (scripted-mail/mail-provider
-                            {:envelopes envelopes
-                             :read (fn [envelope] (get messages (:id envelope)))
-                             :attachment (fn [message _attachment]
-                                                (Files/readAllBytes
-                                                 (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))})
+                           {:envelopes envelopes
+                            :read (fn [envelope] (get messages (:id envelope)))
+                            :attachment (fn [message _attachment]
+                                          (Files/readAllBytes
+                                           (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
@@ -214,7 +215,7 @@
               _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "ExampleGadget"}
-                                "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
+                                "00000000000000000000000000000000000000000019" {:friendly-name "OtherShop"}}}
                      state)))
 
 (defflow local-config-preserves-nested-public-settings-flow
@@ -234,10 +235,10 @@
                           :subject "Example Gadget foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
                  provider (scripted-mail/mail-provider
-                            {:envelopes [envelope]
-                             :read (fn [_envelope] message)
-                             :attachment (fn [_message _attachment]
-                                                (Files/readAllBytes (.toPath (io/file source-pdf))))})]
+                           {:envelopes [envelope]
+                            :read (fn [_envelope] message)
+                            :attachment (fn [_message _attachment]
+                                          (Files/readAllBytes (.toPath (io/file source-pdf))))})]
              (spit config-path (pr-str public-config))
              (spit (str workspace "/config.local.edn")
                    (pr-str {:destination {:override true}
@@ -252,24 +253,30 @@
              (match? {:pending {"00000000000000000000000000000000000000000000"
                                 {:friendly-name "ExampleGadget"
                                  :override true
-                                 :remote-path "CustomRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"}}}
+                                 :remote-path "CustomRoot/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"}}}
                      state)))
 
-(defflow revised-attachment-never-overwrites-a-pending-download-flow
+(defn- downloaded-pdfs
+  "Every PDF kept under one runtime directory."
+  [directory]
+  (->> (file-seq (io/file directory "downloads"))
+       (filter #(.isFile ^java.io.File %))
+       (map str)))
+
+(defflow a-later-download-never-overwrites-or-duplicates-a-pending-one-flow
   {:init (fn []
            (let [workspace (workspace/workspace! "nfe-versioned")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  first-bytes (Files/readAllBytes (.toPath (io/file source-pdf)))
                  second-bytes (byte-array (concat (seq first-bytes) [10]))
                  attachment-bytes (atom first-bytes)
-                 envelope {:id "1"}
                  message {:messageId "rfc-versioned"
                           :subject "Example Gadget foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
                  provider (scripted-mail/mail-provider
-                            {:envelopes [envelope]
-                             :read (fn [_envelope] message)
-                             :attachment (fn [_message _attachment] @attachment-bytes)})
+                           {:envelopes [{:id "1"}]
+                            :read (fn [_envelope] message)
+                            :attachment (fn [_message _attachment] @attachment-bytes)})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
@@ -279,7 +286,7 @@
                            :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}]
              {:first-bytes first-bytes :second-bytes second-bytes
               :attachment-bytes attachment-bytes :provider provider :settings settings}))}
-  (flow/flow "the second download version receives a distinct immutable path"
+  (flow/flow "the same fiscal ID keeps the first copy, even when the site renders new bytes"
              [first-bytes (flow/get-state :first-bytes)
               second-bytes (flow/get-state :second-bytes)
               attachment-bytes (flow/get-state :attachment-bytes)
@@ -293,12 +300,12 @@
               _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               second-path (flow/invoke #(get-in (store/read-state! state-file)
                                                 [:pending "00000000000000000000000000000000000000000000" :local-path]))]
-             (match? {:distinct-paths true
-                      :first-version (vec first-bytes)
-                      :second-version (vec second-bytes)}
-                     {:distinct-paths (not= first-path second-path)
-                      :first-version (vec (Files/readAllBytes (.toPath (io/file first-path))))
-                      :second-version (vec (Files/readAllBytes (.toPath (io/file second-path))))})))
+             (match? {:same-path true
+                      :on-disk (vec first-bytes)
+                      :downloads 1}
+                     {:same-path (= first-path second-path)
+                      :on-disk (vec (Files/readAllBytes (.toPath (io/file first-path))))
+                      :downloads (count (downloaded-pdfs (:runtime-dir settings)))})))
 
 (defflow injected-destination-delivers-and-verifies-flow
   {:init (fn []
@@ -309,10 +316,10 @@
                           :subject "Example Gadget foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
                  provider (scripted-mail/mail-provider
-                            {:envelopes [envelope]
-                             :read (fn [_envelope] message)
-                             :attachment (fn [_message _attachment]
-                                                (Files/readAllBytes (.toPath (io/file source-pdf))))})
+                           {:envelopes [envelope]
+                            :read (fn [_envelope] message)
+                            :attachment (fn [_message _attachment]
+                                          (Files/readAllBytes (.toPath (io/file source-pdf))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :injected :root "InjectedRoot"}
                            :runtime-dir workspace
@@ -391,7 +398,7 @@
              (match? 0 @verification-clock)
              (match? {:pending {}
                       :archived {"00000000000000000000000000000000000000000000"
-                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
+                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"
                                   :verified-at "2026-12-14T18:01:00-03:00"}}}
                      state)))
 
@@ -406,13 +413,13 @@
                                   {:id "bad" :role "attachment" :mime "application/pdf"}
                                   {:id "failed" :role "attachment" :mime "application/pdf"}]}
                  provider (scripted-mail/mail-provider
-                            {:envelopes [envelope]
-                             :read (fn [_envelope] message)
-                             :attachment (fn [_message attachment]
-                                                (case (:id attachment)
-                                                  "bad" (.getBytes "not a pdf" java.nio.charset.StandardCharsets/UTF_8)
-                                                  "failed" (throw (ex-info "provider unavailable" {:provider :test}))
-                                                  (Files/readAllBytes (.toPath (io/file source-pdf)))))})
+                           {:envelopes [envelope]
+                            :read (fn [_envelope] message)
+                            :attachment (fn [_message attachment]
+                                          (case (:id attachment)
+                                            "bad" (.getBytes "not a pdf" java.nio.charset.StandardCharsets/UTF_8)
+                                            "failed" (throw (ex-info "provider unavailable" {:provider :test}))
+                                            (Files/readAllBytes (.toPath (io/file source-pdf)))))})
                  settings {:mail {:queries ["nfe"]}
                            :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
@@ -433,7 +440,7 @@
                                 {:message-id "rfc-1" :reason :attachment-failed}])}
                      summary)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "Invoices/2026/shopping/00000000000-ExampleGadget-nfe.pdf"}}}
+                                {:remote-path "Invoices/2026/shopping/00000000000-NFe-Mar-03-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defflow acknowledgement-rejects-a-different-pending-fingerprint-flow
@@ -645,3 +652,60 @@
              (match? 5 (count (:pending plan)))
              (match? [true true true true true]
                      (mapv #(.exists (io/file (:local-path %))) documents))))
+
+(defn- invoice-mail
+  "A scripted mailbox holding one attached invoice; `queries` records every search."
+  [source-pdf queries]
+  (scripted-mail/mail-provider
+   {:search (fn [query-terms _page-token]
+              (swap! queries into query-terms)
+              {:envelopes [{:id "1"}] :next-page nil :gaps []})
+    :read (fn [_envelope]
+            {:messageId "rfc-1"
+             :subject "Seu pedido de Example Gadget foi faturado"
+             :parts [{:id "5" :role "attachment" :mime "application/pdf"}]})
+    :attachment (fn [_message _attachment]
+                  (Files/readAllBytes (.toPath (io/file source-pdf))))}))
+
+(defn- sweep-settings [directory]
+  {:mail {:queries ["subject:nfe"]}
+   :destination {:type :proton-drive}
+   :runtime-dir directory
+   :state-file (str directory "/archive.edn")
+   :tempfile (str directory "/archive.edn.tmp")
+   :plan-file (str directory "/pending.edn")})
+
+(defn- sweep!
+  "Run one archive and return its pending document."
+  [mail settings]
+  (binding [*out* (java.io.StringWriter.)]
+    (cli/main! {:command :archive :mail-providers [mail] :settings settings}))
+  (first (vals (:pending (store/read-state! (:state-file settings))))))
+
+(deftest configured-search-terms-are-searched-in-sender-subject-and-body
+  (let [directory (workspace/workspace! "nfe-search-terms")
+        queries (atom [])
+        mail (invoice-mail (write-shopping-pdf! (str directory "/source.pdf")) queries)]
+    (sweep! mail (assoc-in (sweep-settings directory) [:mail :search-terms] ["Example Clinic"]))
+    (is (= ["subject:nfe"
+            "from:\"Example Clinic\"" "subject:\"Example Clinic\"" "body:\"Example Clinic\""]
+           @queries))))
+
+(deftest a-repeated-sweep-keeps-one-copy-of-a-pending-invoice
+  (let [directory (workspace/workspace! "nfe-repeat")
+        mail (invoice-mail (write-shopping-pdf! (str directory "/source.pdf")) (atom []))
+        settings (sweep-settings directory)
+        first-copy (sweep! mail settings)]
+    (testing "the first copy stays, so an interrupted upload can still match its checksum"
+      (let [again (sweep! mail (assoc settings :naming {:subject-names [{:pattern "Example Gadget"
+                                                                         :name "ExampleGadget"}]}))]
+        (is (= (select-keys first-copy [:local-path :sha256])
+               (select-keys again [:local-path :sha256])))
+        (is (= [(:local-path first-copy)] (downloaded-pdfs directory)))
+        (is (re-find #"ExampleGadget" (:remote-path again))
+            "new naming rules still apply")))
+    (testing "a lost copy is replaced by the new download"
+      (io/delete-file (:local-path first-copy))
+      (let [replaced (sweep! mail settings)]
+        (is (not= (:local-path first-copy) (:local-path replaced)))
+        (is (= [(:local-path replaced)] (downloaded-pdfs directory)))))))

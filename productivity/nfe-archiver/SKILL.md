@@ -1,6 +1,6 @@
 ---
 name: nfe-archiver
-description: Use when archiving Brazilian NF-e/NFS-e email to Proton Drive.
+description: Use when archiving Brazilian invoices and bills.
 ---
 
 # NFe Archiver
@@ -9,17 +9,17 @@ Read Brazilian fiscal documents from email and archive their PDFs under a Proton
 
 ## Requires
 
-The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-reader` and the [`proton-drive-handler`](../../file-management/proton-drive-handler/SKILL.md) skill at `file-management/proton-drive-handler`, both beside this skill's `productivity/` directory. Load them together with this skill. `Local lib proton-drive-handler/proton-drive-handler not found` means the handler is missing: install it first. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md. `:mail :providers` names the email-reader providers to read: `[:proton]` by default, and more can be added through `config.local.edn` (for example `{:mail {:providers [:proton :gmail]}}`). Each query runs separately, up to `:max-envelopes` per provider and query. A message found by several queries is archived once. The `archive` summary lists unread mail under `:errors` and caps under `:coverage`; report both.
+The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-reader` and the [`proton-drive-handler`](../../file-management/proton-drive-handler/SKILL.md) skill at `file-management/proton-drive-handler`, both beside this skill's `productivity/` directory. Load them together with this skill. `Local lib proton-drive-handler/proton-drive-handler not found` means the handler is missing: install it first. If `clojure` reports `Local lib email-reader/email-reader not found`, install email-reader first, following its SKILL.md. `:mail :providers` names the email-reader providers to read: `[:proton]` by default, and more can be added through `config.local.edn` (for example `{:mail {:providers [:proton :gmail]}}`). `:mail :queries` are provider search queries; the public list looks at senders, subjects and bodies. `:mail :search-terms` lists names to look for in all three, for issuers whose invoices arrive from a city or billing system: put their legal name or address in `config.local.edn`. A term cannot hold quotes or backslashes. Each query runs separately, up to `:max-envelopes` per provider and query. A message found by several queries is archived once. The `archive` summary lists unread mail under `:errors` and caps under `:coverage`; report both. Both name a query only by `:query-number`, so configured names never reach reports. It counts from 1 through `:queries` followed by the `from:`, `subject:` and `body:` searches of each non-blank term, a repeated query keeping only its first place. An empty search configuration is refused.
 
 ## Scope and safety
 
-- Support PDF attachments, direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF.
+- Support PDF attachments (declared `application/pdf`, or any type with a `.pdf` file name, always verified by the `%PDF-` signature and the fiscal content), direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF. When a mail's attachment is read as an invoice, its links that fail are counted under `:covered-links`, not as challenges or errors.
 - Read mail only. Never mark seen, move, delete, flag or answer messages.
 - Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
 - Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.
 - Require HTTPS for downloads. Validate scheme, host and resolved public addresses on every manual redirect, require the `%PDF-` signature regardless of declared MIME type, limit response bytes, and never execute page scripts in the downloader.
-- Classify from PDF content: a document mentioning any non-blank `:classification :health-terms` entry (case ignored) is `health`; every other fiscal document is `shopping`. The public list holds generic medical terms. A `config.local.edn` list replaces it, so repeat the public terms you keep.
-- Use the issue year and recipient tax ID from the PDF. Health filenames also use the NFS-e issue date in `MMMdd` form with Portuguese month abbreviations.
+- Classify from PDF content: a document mentioning any `:classification :health-terms` entry is `health`; every other fiscal document is `shopping`. A term matches whole words (a plural `s` allowed), ignoring case and accents, so `clinica` does not match "clinicamente"; end it with `*` to match a stem (`radiolog*`). The public list holds generic medical services, pharmacies, laboratories and clinics. A `config.local.edn` list replaces it, so repeat the public terms you keep.
+- Use the issue year and recipient tax ID from the PDF. A 44-digit access key needs a valid check digit, plus either a real state, month and model or a "chave de acesso" label. The issue date is preferably the one that agrees with the month inside the access key or national identifier, else the one after the emission label; the issuer and invoice number come from that key too. A recipient section wins; otherwise the document's only CPF is the recipient, and a document naming two is skipped.
 - Keep mail bodies in memory. Persist only pending document metadata, challenge references and verified archive state. Do not print the plan, recipient IDs or health details in chat or cron reports.
 - Never acknowledge an upload until its exact Proton Drive destination is visible and verified, with an ISO-8601 offset timestamp. Require the expected SHA-256 fingerprint to match both pending state and local bytes. Archive and acknowledgement share a JVM and interprocess state lock, and every state write uses a unique atomic tempfile.
 
@@ -29,7 +29,33 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-re
 2. The command searches the configured mailbox, downloads candidates, reads PDF text, applies naming rules, and atomically writes the outbox and private pending plan.
 3. Run `deliver`. It uploads every pending entry with the Proton Drive CLI, downloads the stored copy, and archives an entry only when its SHA-256 matches. No browser is needed.
 4. Only when the summary reports `:browser-required`, follow [references/browser-upload.md](references/browser-upload.md) only for plan entries whose `:delivery-status` is `:browser-required` (`local-path`, `remote-path`, `fiscal-id`, `sha256`). A `:plan-error` in the summary means the plan is stale: upload nothing from it. `:drive-cli-unavailable` means the CLI is missing or signed out: report that too. Report `:needs-review` and `:ignored` entries, which stay pending, instead of uploading them another way.
-5. Re-run `archive` after a failure. A pending fiscal ID has one outbox entry; an archived fiscal ID does not return to the outbox. A colliding destination receives a fiscal-ID suffix rather than overwriting another invoice.
+5. Re-run `archive` after a failure. A pending fiscal ID has one outbox entry and keeps its first downloaded PDF while that file is intact and the new download is byte for byte the same, or prints the same text (only print stamps may differ: the date stamped before the issuer CNPJ, or an "Impresso em <date> às <time>" line) and draws the same: images, lines, and where and in what colour the text is painted (text used as a clip, like annotations, cannot be compared). An interrupted upload can then still match its checksum. Anything else replaces it and is counted under `:revised`, including a changed download with annotations or over 50 pages, which cannot be compared: tell the user. A pending PDF changed on disk is kept and reported under `:errors` as `:changed-local-pdf`; an archived fiscal ID does not return to the outbox: a later download of it is discarded, even a corrected one. A colliding destination receives a fiscal-ID suffix rather than overwriting another invoice.
+
+## What is filed, and exclusions
+
+Only two kinds of document are ever uploaded:
+
+- **Invoices**: NF-e, NFS-e and DANFE, recognised by their access key or national identifier.
+- **Things to pay**: utility bills, credit card bills and other bills, recognised by a due date **and** wording that asks for payment (a total to pay, a payment slip or barcode, automatic debit).
+
+**Exclusions.** Everything else is dropped: bank and investment statements, brokerage trade notes, payment receipts and transfer confirmations, income reports, contracts, policies, terms and marketing. `:bill-exclusions` lists phrases that drop a non-invoice even when its sender has a `:bills` rule (a document with a valid access key or national identifier is an invoice and is always filed); `:subject-exclusions` does the same from the mail subject only, for paid slips: a bill may mention an earlier paid one inside. A `config.local.edn` list replaces the public one, so repeat the entries you keep. Never add a `:bills` rule, or remove an exclusion, to get something in that the owner does not have to pay. When unsure, do not upload: ask.
+
+## Bills and locked files
+
+Invoices need no setup. Recurring bills and password-protected PDFs need a rule in `config.local.edn`, and writing those rules is the operator's job: the commands only apply them.
+
+```clojure
+{:bills {"gas.example" {:company "example-gas" :category "utility-bills"}}
+ :pdf-passwords {"gas.example" "000"}
+ :owner-tax-id "000.000.000-00"}
+```
+
+Rules are keyed by sender domain (subdomains included, the most specific one wins). They trust the From address, which can be forged: check a bill with the company before paying it. A sender with a `:bills` rule has its PDFs filed under `<year>/<category>/`, invoices included; a bill is a PDF with a due date (`vencimento`) that asks for payment, filed by the day its mail arrived (Brazil time), the only CPF it prints, formatted or bare after "CPF" (else `:owner-tax-id`) and the rule's company. `:category` and `:company` are lowercase words joined by hyphens; a new category's folder is created on upload. Each company's bills are identified apart, so renaming a rule's `:company` makes its bills look new. A password-protected PDF is opened with its sender's `:pdf-passwords` entry and stored **without** a password.
+
+The plan lists only what the latest sweep saw: after a sweep with `:errors` or capped `:coverage`, run it again. After each `archive`, work through the private plan:
+
+1. **`:locked`** (a password is missing or wrong). Read the whole body of that mail with email-reader and look for the rule, in any wording, for example "informe os cinco primeiros dígitos do seu CPF" or "composta pelos 03 primeiros dígitos". Do not only search for "senha". Work out the value from the owner's own data, add it under `:pdf-passwords`, keep the file at mode `0600`, and run `archive` again. Never guess or try combinations the mail does not state. Never print a password or tax ID in chat, reports or commits. If the mail states no rule, report the sender and stop. A locked file that is not an invoice or a bill (a statement, a trade note) needs no password: skip it.
+2. **`:unclassified`** (a bill with no rule). Identify the issuer from the sender domain and the company printed in the PDF. Search the web when what it does is not obvious. Add a `:bills` rule (and the sender domain to `:mail :search-terms`, so later sweeps find its mail): `utility-bills` (power, water, gas, telephone, internet), `credit-card-bills` (card statements a bank asks you to pay), or a new category for another kind of bill. Leave a payment slip for an invoice already filed without a rule, and say which you skipped.
 
 ## Destination dependency injection
 
@@ -48,14 +74,14 @@ Naming rules are optional:
           :subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}
 ```
 
-Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the filename uses `NFe-` plus the first eight fiscal-ID characters. Different invoices never share a destination path.
+Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the name is the company that most likely issued the document: the legal name printed on it (receipt stub or service provider block, or the brand in its trailing parentheses), else the sender's display name, else the sender's own domain. It is shortened to at most four lowercase words without legal suffixes. Billing and free-mail senders are never used as the company. After a sweep, check the inferred names and add an `:issuer-names` rule for any that read badly. Different invoices never share a destination path.
 
-Without a `root`, paths start at the year:
+Month abbreviations are Portuguese. Every document, health and shopping alike, is `{tax-id}-NFe-{Month}-{day}-{company}-{invoice number}-nfe.pdf`, the number padded to six digits and any unknown part left out. Without a `root`, paths start at the year:
 
 ```text
-2026/shopping/00000000000-ExampleGadget-nfe.pdf
-2026/health/00000000000-Fev02-ExampleIssuer-nfe.pdf
-2026/health/00000000000-Mar03-AnotherIssuer-nfe.pdf
+2026/shopping/00000000000-NFe-Dez-07-example-000123-nfe.pdf
+2026/health/00000000000-NFe-Fev-02-ExampleIssuer-000099-nfe.pdf
+2026/health/00000000000-NFe-Mar-03-AnotherIssuer-000100-nfe.pdf
 ```
 
 All identifiers above are synthetic examples.

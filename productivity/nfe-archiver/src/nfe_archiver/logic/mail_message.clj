@@ -59,14 +59,97 @@
    :html (:html message)
    :parts (:parts message)})
 
+(defn pdf-attachment?
+  "True for an attached PDF, by its declared type or its file name."
+  [{:keys [role mime filename]}]
+  (and (= "attachment" role)
+       (or (= "application/pdf" mime)
+           (str/ends-with? (str/lower-case (str filename)) ".pdf"))))
+
 (defn fiscal-candidate?
   "True when a message carries a PDF attachment or a fiscal-document link."
   [message]
-  (boolean (or (some #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message))
+  (boolean (or (some pdf-attachment? (:parts message))
                (seq (fiscal-links message)))))
 
+(defn- quoted-term
+  "Quote a search term as one phrase, refusing characters that would end the quoting."
+  [term]
+  (when (re-find #"[\"\\]" term)
+    (throw (ex-info "A :mail :search-terms entry cannot hold quotes or backslashes"
+                    {:reason :invalid-search-term})))
+  (str "\"" term "\""))
+
+(defn search-queries
+  "The configured queries plus each search term in the sender, subject and body."
+  [queries search-terms]
+  (let [all-queries (vec (distinct (concat queries
+                                           (for [term (remove str/blank? search-terms)
+                                                 field ["from" "subject" "body"]]
+                                             (str field ":" (quoted-term term))))))]
+    (when (empty? all-queries)
+      (throw (ex-info "Set :mail :queries or :search-terms; there is nothing to search"
+                      {:reason :no-search-queries})))
+    all-queries))
+
+(def ^:private legal-words
+  #{"ltda" "s" "sa" "eireli" "me" "epp" "mei" "comercio" "industria" "servicos" "distribuidora"
+    "importacao" "exportacao"})
+
+(def ^:private connectors
+  #{"e" "de" "da" "do"})
+
+(defn- name-slug
+  "Shorten a printed or sender name to a few file-safe words."
+  [printed-name]
+  (when printed-name
+    (let [brand (or (second (re-find #"\(([^()]+)\)\s*$" printed-name)) printed-name)
+          words (-> (java.text.Normalizer/normalize brand java.text.Normalizer$Form/NFD)
+                    (str/replace #"\p{M}" "")
+                    str/lower-case
+                    (->> (re-seq #"[a-z0-9]+")))
+          distinctive (->> words
+                           (take-while (complement legal-words))
+                           (take 4)
+                           reverse
+                           (drop-while connectors)
+                           reverse)
+          chosen (if (seq distinctive) distinctive (take 3 words))]
+      (when (seq chosen)
+        (str/join "-" chosen)))))
+
+(def ^:private billing-senders
+  #"(?i)nfe|nota fiscal|fiscal flow|prefeitura")
+
+(def ^:private shared-domains
+  #{"acras" "bling" "linx" "olist" "amazonses" "outlook" "hotmail" "gmail" "yahoo" "terra" "prefeitura"})
+
+(defn- sender-domain
+  "The sender's own domain label, ignoring billing and free-mail hosts."
+  [email]
+  (when-let [host (second (str/split (or email "") #"@"))]
+    (let [labels (->> (str/split (str/lower-case host) #"\.")
+                      butlast
+                      (remove #{"com" "net" "org" "gov" "sp"}))]
+      (when-not (some shared-domains labels)
+        (last labels)))))
+
+(defn company-name
+  "The issuer as a short file-name part: its printed name, else its own sender."
+  [legal-name sender]
+  (let [{sender-name :name email :email} (if (sequential? sender) (first sender) sender)
+        display (name-slug sender-name)
+        service (first (str/split (str display) #"-"))]
+    (or (name-slug legal-name)
+        (when-not (or (re-find billing-senders (or sender-name ""))
+                      ;; a shared service signing its own mail, not a shop with a similar name
+                      (and (shared-domains service)
+                           (some #{service} (str/split (str email) #"[@.]"))))
+          display)
+        (name-slug (sender-domain email)))))
+
 (defn name-fiscal-document
-  "Apply configured friendly names to one fiscal document."
+  "Apply a configured friendly name, else the issuer's own company name."
   [document message naming-rules]
   (let [subject (or (:subject message) "")
         subject-name (some (fn [{:keys [pattern] :as rule}]
@@ -75,4 +158,4 @@
     (assoc document :friendly-name
            (or (get-in naming-rules [:issuer-names (:issuer-id document)])
                subject-name
-               (str "NFe-" (subs (:fiscal-id document) 0 8))))))
+               (company-name (:legal-name document) (:from message))))))

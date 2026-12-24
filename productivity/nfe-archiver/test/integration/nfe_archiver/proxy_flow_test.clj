@@ -15,7 +15,8 @@
     (.createContext proxy "/"
                     (reify com.sun.net.httpserver.HttpHandler
                       (handle [_ exchange]
-                        (swap! proxy-requests inc)
+                        (when (.isAbsolute (.getRequestURI exchange)) ; only proxied requests, not local port probes
+                          (swap! proxy-requests inc))
                         (let [bytes (.getBytes "%PDF-1.7 proxy")]
                           (.set (.getResponseHeaders exchange) "Content-Type" "application/pdf")
                           (.sendResponseHeaders exchange 200 (count bytes))

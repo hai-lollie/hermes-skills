@@ -1,12 +1,21 @@
 {:mail {:reader-config "../../email/email-reader/config.edn"
         :providers [:proton]
         :max-envelopes 5000
-        :queries ["subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]}
+        :queries ["from:nfe" "from:danfe" "from:nota"
+                  "subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]
+        :search-terms []}
  :destination {:type :proton-drive :override false}
- :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina"]}
+ :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina"
+                                 "farmacia" "drogaria" "laboratorio" "clinica"]}
  :runtime-dir "${HERMES_HOME}/nfe-archiver"
  :state-file "${HERMES_HOME}/nfe-archiver/archive.edn"
  :tempfile "${HERMES_HOME}/nfe-archiver/archive.edn.tmp"
  :plan-file "${HERMES_HOME}/nfe-archiver/pending.edn"
+ :bills {}
+ :bill-exclusions ["nota de negociação" "nota de corretagem" "informe de rendimentos"
+                   "extrato de conta" "extrato da conta" "extrato de investimentos" "extrato mensal"
+                   "comprovante de pagamento" "comprovante de transferência"]
+ :subject-exclusions ["boleto quitado" "boleto pago" "fatura quitada"]
+ :pdf-passwords {}
  :naming {:issuer-names {}
           :subject-names []}}

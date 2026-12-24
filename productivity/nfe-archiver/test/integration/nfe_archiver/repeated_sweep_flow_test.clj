@@ -1,0 +1,117 @@
+;; Append the review-driven tests; structural edits follow with clojure-mcp.
+(ns nfe-archiver.repeated-sweep-flow-test
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [nfe-archiver.plugin.cli :as cli]
+            [nfe-archiver.plugin.state-store :as store]
+            [nfe-archiver.scripted-mail :as scripted-mail]
+            [nfe-archiver.workspace :as workspace])
+  (:import [org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream]
+           [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]))
+
+(defn- invoice-bytes
+  "A synthetic DANFE with one product line and a printed regeneration stamp."
+  [product stamp]
+  (let [output (java.io.ByteArrayOutputStream.)]
+    (with-open [document (PDDocument.)]
+      (.addPage document (PDPage.))
+      (with-open [content (PDPageContentStream. document (.getPage document 0))]
+        (.beginText content)
+        (.setFont content (PDType1Font. Standard14Fonts$FontName/HELVETICA) 10)
+        (.setLeading content 14)
+        (.newLineAtOffset content 40 760)
+        (doseq [line ["DANFE Documento Auxiliar da Nota Fiscal Eletrônica"
+                      "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
+                      "Destinatário/Remetente"
+                      "Nome / Razão Social CNPJ / CPF Data de emissão"
+                      "Cliente Exemplo 000.000.000-00 03/03/2026"
+                      (str "PROD1 " product)
+                      (str stamp "u00000000000100")]]
+          (.showText content line)
+          (.newLine content))
+        (.endText content))
+      (.save document output))
+    (.toByteArray output)))
+
+(defn- mailbox-holding
+  "A scripted mailbox whose single attachment is read from `attachment` on each sweep."
+  [attachment]
+  (scripted-mail/mail-provider
+   {:envelopes [{:id "1"}]
+    :read (fn [_envelope]
+            {:messageId "rfc-1"
+             :subject "Synthetic invoice"
+             :parts [{:id "5" :role "attachment" :mime "application/pdf"}]})
+    :attachment (fn [_message _attachment] @attachment)}))
+
+(defn- sweep-settings []
+  (let [directory (workspace/workspace! "nfe-review")]
+    {:mail {:queries ["subject:nfe"]}
+     :destination {:type :proton-drive}
+     :runtime-dir directory
+     :state-file (str directory "/archive.edn")
+     :tempfile (str directory "/archive.edn.tmp")
+     :plan-file (str directory "/pending.edn")}))
+
+(defn- sweep! [mail settings]
+  (let [output (java.io.StringWriter.)
+        summary (binding [*out* output]
+                  (cli/main! {:command :archive :mail-providers [mail] :settings settings}))]
+    {:summary summary
+     :output (str output)
+     :pending (first (vals (:pending (store/read-state! (:state-file settings)))))}))
+
+(defn- downloads [settings]
+  (->> (file-seq (io/file (:runtime-dir settings) "downloads"))
+       (filter #(.isFile ^java.io.File %))
+       (map str)
+       set))
+
+(deftest a-new-regeneration-stamp-keeps-the-first-copy
+  (let [settings (sweep-settings)
+        attachment (atom (invoice-bytes "Original product" "20260101"))
+        mail (mailbox-holding attachment)
+        first-run (sweep! mail settings)
+        _ (reset! attachment (invoice-bytes "Original product" "20260202"))
+        again (sweep! mail settings)]
+    (is (= (:pending first-run) (:pending again)))
+    (is (= #{(:local-path (:pending first-run))} (downloads settings)))
+    (is (nil? (:revised (:summary again))))))
+
+(deftest a-corrected-invoice-replaces-the-pending-copy-and-is-reported
+  (let [settings (sweep-settings)
+        attachment (atom (invoice-bytes "Original product" "20260101"))
+        mail (mailbox-holding attachment)
+        first-run (sweep! mail settings)
+        _ (reset! attachment (invoice-bytes "Corrected product" "20260101"))
+        again (sweep! mail settings)]
+    (is (not= (:sha256 (:pending first-run)) (:sha256 (:pending again))))
+    (is (= #{(:local-path (:pending again))} (downloads settings))
+        "the superseded download is removed")
+    (is (= 1 (:revised (:summary again))))))
+
+(deftest a-pending-pdf-changed-on-disk-is-kept-and-reported
+  (let [settings (sweep-settings)
+        mail (mailbox-holding (atom (invoice-bytes "Original product" "20260101")))
+        first-path (:local-path (:pending (sweep! mail settings)))
+        _ (spit first-path "edited by hand")
+        {:keys [summary pending]} (sweep! mail settings)]
+    (is (not= first-path (:local-path pending)))
+    (is (= "edited by hand" (slurp first-path)))
+    (is (= [{:message-id "rfc-1" :reason :changed-local-pdf}] (:errors summary)))))
+
+(deftest a-failed-search-never-prints-the-configured-names
+  (let [settings (assoc-in (sweep-settings) [:mail :search-terms] ["Private Clinic Name"])
+        mail (scripted-mail/mail-provider
+              {:search (fn [_terms _token] (throw (ex-info "provider unavailable" {})))})
+        {:keys [summary output]} (sweep! mail settings)]
+    (is (not (str/includes? output "Private Clinic Name")))
+    (is (= [1 2 3 4] (mapv :query-number (:errors summary))))))
+
+(deftest a-sweep-with-nothing-to-search-is-refused
+  (testing "blank terms and no queries would otherwise report a healthy empty sweep"
+    (let [settings (assoc (sweep-settings) :mail {:queries [] :search-terms ["" " "]})]
+      (is (= :no-search-queries
+             (try (sweep! (mailbox-holding (atom nil)) settings)
+                  (catch clojure.lang.ExceptionInfo failure (:reason (ex-data failure)))))))))

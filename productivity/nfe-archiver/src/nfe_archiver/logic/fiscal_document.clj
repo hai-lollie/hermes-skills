@@ -87,3 +87,9 @@
     (str/join "/" (remove str/blank?
                           [archive-root (subs issued-on 0 4) (name category)
                            (str recipient-id "-" date-label friendly-name "-nfe.pdf")]))))
+
+(defn same-printed-content?
+  "True when two renderings differ only in the date stamped before the issuer CNPJ."
+  [pdf-text other-pdf-text]
+  (let [unstamped #(str/replace % #"(?m)^\d{8}(?=u\d{14}\s*$)" "")]
+    (= (unstamped pdf-text) (unstamped other-pdf-text))))

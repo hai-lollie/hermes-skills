@@ -42,7 +42,7 @@
       (is (= "1/5" (String. ^bytes (mail-reader/attachment-bytes! candidate {:id "5"})))))))
 
 (deftest failures-and-caps-stay-visible-test
-  (testing "a failed query is an error naming the query; a reached cap is coverage"
+  (testing "a failed query is an error and a reached cap is coverage, each by query number"
     (let [mail (scripted-mail/mail-provider
                 {:search (fn [terms _]
                            (if (= ["body:nfe"] terms)
@@ -50,9 +50,9 @@
                              {:envelopes [{:id "1"} {:id "2"}] :next-page "2" :gaps []}))
                  :read invoice-read})]
       (is (match? {:candidates [{:message {:envelope-id "1"}}]
-                   :errors [{:provider :scripted :query "body:nfe" :gap :search-failed
+                   :errors [{:provider :scripted :query-number 2 :gap :search-failed
                              :error "Mail command timed out"}]
-                   :coverage [{:provider :scripted :query "subject:nfe" :gap :envelope-cap-reached}]}
+                   :coverage [{:provider :scripted :query-number 1 :gap :envelope-cap-reached}]}
                   (mail-reader/fiscal-candidates! [mail] ["subject:nfe" "body:nfe"] 2))))))
 
 (deftest envelope-ids-are-scoped-to-their-provider-test

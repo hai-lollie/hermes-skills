@@ -76,10 +76,14 @@
 (defn search-queries
   "The configured queries plus each search term in the sender, subject and body."
   [queries search-terms]
-  (vec (distinct (concat queries
-                         (for [term (remove str/blank? search-terms)
-                               field ["from" "subject" "body"]]
-                           (str field ":" (quoted-term term)))))))
+  (let [all-queries (vec (distinct (concat queries
+                                           (for [term (remove str/blank? search-terms)
+                                                 field ["from" "subject" "body"]]
+                                             (str field ":" (quoted-term term))))))]
+    (when (empty? all-queries)
+      (throw (ex-info "Set :mail :queries or :search-terms; there is nothing to search"
+                      {:reason :no-search-queries})))
+    all-queries))
 
 (defn name-fiscal-document
   "Apply configured friendly names to one fiscal document."

@@ -142,21 +142,39 @@
      :challenges (:challenges links)
      :errors (into (:errors attachments) (:errors links))}))
 
-(defn- keep-pending-copy!
-  "Reuse an intact pending download, since one fiscal ID is one document."
-  [state {:keys [fiscal-id] :as entry}]
-  (let [{:keys [local-path sha256]} (get-in state [:pending fiscal-id])]
-    (if (and local-path
-             (.exists (io/file local-path))
-             (= sha256 (store/file-sha256! local-path)))
-      (assoc entry :local-path local-path :sha256 sha256)
-      entry)))
+(defn- pending-copy!
+  "How a new download relates to the pending PDF of the same fiscal ID."
+  [state {:keys [fiscal-id local-path]}]
+  (let [{old-path :local-path old-sha256 :sha256} (get-in state [:pending fiscal-id])]
+    (cond
+      (not (and old-path (.exists (io/file old-path)))) :new
+      (not= old-sha256 (store/file-sha256! old-path)) :changed
+      (fiscal-document/same-printed-content? (pdf/read-pdf-text! old-path)
+                                             (pdf/read-pdf-text! local-path)) :same
+      :else :revised)))
+
+(defn- record-entries!
+  "Add downloads to the outbox, keeping an equal pending copy and reporting changed ones."
+  [state outcomes]
+  (reduce (fn [result {:keys [entry message-id]}]
+            (let [relation (pending-copy! (:state result) entry)
+                  pending (get-in result [:state :pending (:fiscal-id entry)])
+                  kept (if (= :same relation)
+                         (merge entry (select-keys pending [:local-path :sha256]))
+                         entry)]
+              (cond-> (update result :state archive/record-document kept)
+                (= :revised relation) (-> (update :revised inc)
+                                          (update :superseded conj (:local-path pending)))
+                (= :changed relation) (update :errors conj {:message-id message-id
+                                                            :reason :changed-local-pdf}))))
+          {:state state :revised 0 :superseded [] :errors []}
+          (filter :entry outcomes)))
 
 (defn- clean-superseded-files!
-  "Delete duplicate downloads that are no longer pending uploads."
-  [entries state]
+  "Delete downloads that are no longer pending uploads."
+  [paths state]
   (let [active-paths (into #{} (map :local-path) (vals (:pending state)))]
-    (doseq [pdf-path (set (map :local-path entries))
+    (doseq [pdf-path (set paths)
             :when (not (contains? active-paths pdf-path))]
       (io/delete-file pdf-path true))))
 
@@ -188,29 +206,31 @@
                                                   (or (get-in settings [:mail :max-envelopes]) default-max-envelopes))
         collected-files (mapv #(message-files! settings %) (:candidates collected))
         outcomes (vec (mapcat (fn [{:keys [message paths]}]
-                                (mapv #(archive-file-safely! settings handler message %) paths))
+                                (mapv #(assoc (archive-file-safely! settings handler message %)
+                                              :message-id (:message-id message))
+                                      paths))
                               collected-files))
-        entries (vec (keep :entry outcomes))
         challenges (vec (mapcat :challenges collected-files))
         errors (into (:errors collected)
                      (concat (mapcat :errors collected-files) (keep :error outcomes)))]
     (doseq [pdf-path (keep :delete-path outcomes)]
       (io/delete-file pdf-path true))
-    (let [state (store/with-state-lock!
-                  (:state-file settings)
-                  (fn []
-                    (let [current-state (store/read-state! (:state-file settings))
-                          next-state (reduce archive/record-document
-                                             current-state
-                                             (mapv #(keep-pending-copy! current-state %) entries))]
-                      (store/save-state! (:state-file settings) (:tempfile settings) next-state)
-                      (clean-superseded-files! entries next-state)
-                      (write-plan! settings next-state challenges)
-                      next-state)))
-          summary {:pending (count (:pending state))
-                   :challenges (count challenges)
-                   :errors errors
-                   :coverage (:coverage collected)}]
+    (let [recorded (store/with-state-lock!
+                     (:state-file settings)
+                     (fn []
+                       (let [{next-state :state :as recorded}
+                             (record-entries! (store/read-state! (:state-file settings)) outcomes)]
+                         (store/save-state! (:state-file settings) (:tempfile settings) next-state)
+                         (clean-superseded-files! (concat (:superseded recorded)
+                                                          (keep (comp :local-path :entry) outcomes))
+                                                  next-state)
+                         (write-plan! settings next-state challenges)
+                         recorded)))
+          summary (cond-> {:pending (count (:pending (:state recorded)))
+                           :challenges (count challenges)
+                           :errors (into errors (:errors recorded))
+                           :coverage (:coverage collected)}
+                    (pos? (:revised recorded)) (assoc :revised (:revised recorded)))]
       (println (pr-str summary))
       summary)))
 

@@ -22,6 +22,8 @@ Try these sources in order and stop at the first page that answers:
 3. **Known carrier templates.** The carrier rules in SKILL.md's "Courier status lookups".
 4. **Web search.** Search for the carrier name plus `rastreamento` or `tracking`, and use only the carrier's own domain or the domain its mail links to.
 
+A Shop app interstitial is not parcel evidence. A `shop.com` or `open.shop.app` page containing only **Download Shop**, a QR code, app-store badges or generic marketing is `no events`, even when reached from a merchant's tracking button. Do not cache that interstitial as `tracking_url`; continue to the next source and use the exact tracking code with the official carrier. Only an order-specific Shop page with the exact order or parcel identity and actual events can count as a marketplace result.
+
 Third-party aggregators are allowed only under the rules in SKILL.md (for example Ship24 for Correios). Cite them as the retrieval source.
 
 ## 3. Read the page

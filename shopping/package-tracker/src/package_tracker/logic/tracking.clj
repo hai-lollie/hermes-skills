@@ -246,6 +246,12 @@
       (= fingerprint last-notified)
       (retain-pending-reminder next-state parcel-id fingerprint current-pending)
 
+      (and (= :delivered (:status latest))
+           (= :user-confirmed (:status-source latest)))
+      (retain-pending-reminder
+       (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
+       parcel-id fingerprint current-pending)
+
       (historical-update? latest scanned-at)
       (retain-pending-reminder
        (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)

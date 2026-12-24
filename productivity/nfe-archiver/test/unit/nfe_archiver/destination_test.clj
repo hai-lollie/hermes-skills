@@ -23,17 +23,17 @@
 
 (deftest proton-drive-exposes-its-duplicate-policy-test
   (let [handler (destination/destination-handler
-                 {:destination {:type :proton-drive :root "77_NFe" :override true}} {})]
+                 {:destination {:type :proton-drive :root "Invoices" :override true}} {})]
     (is (= {:override true} (destination/upload-policy handler)))
     (is (= :browser-required
-           (:status (destination/upload! handler {:remote-path "77_NFe/2026/health/invoice.pdf"}))))))
+           (:status (destination/upload! handler {:remote-path "Invoices/2026/health/invoice.pdf"}))))))
 
 (deftest proton-upload-normalizes-unexpected-statuses-to-needs-review-test
   (let [handler (destination/destination-handler
-                 {:destination {:type :proton-drive :root "77_NFe"}}
+                 {:destination {:type :proton-drive :root "Invoices"}}
                  {:upload! (fn [_document] {:status :unexpected})})]
     (is (= :needs-review
-           (:status (destination/upload! handler {:remote-path "77_NFe/2026/health/invoice.pdf"}))))))
+           (:status (destination/upload! handler {:remote-path "Invoices/2026/health/invoice.pdf"}))))))
 
 (deftest checksum-matched-duplicate-is-an-uploaded-equivalent-test
   (is (= :uploaded

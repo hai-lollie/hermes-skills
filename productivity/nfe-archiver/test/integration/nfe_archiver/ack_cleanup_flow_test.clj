@@ -15,7 +15,7 @@
         parent (if plan-directory? workspace (str workspace "/pdf"))
         local-path (str parent "/invoice.pdf")
         state-file (str workspace "/archive.edn")
-        settings {:destination {:type :proton-drive :root "77_NFe"}
+        settings {:destination {:type :proton-drive :root "Invoices"}
                   :runtime-dir workspace
                   :state-file state-file
                   :tempfile (str workspace "/archive.edn.tmp")
@@ -26,7 +26,7 @@
           state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
                                         :local-path local-path
                                         :sha256 fingerprint
-                                        :remote-path "77_NFe/invoice.pdf"}}
+                                        :remote-path "Invoices/invoice.pdf"}}
                  :archived {}}]
       (store/save-state! state-file (:tempfile settings) state)
       {:workspace workspace :settings settings :state-file state-file
@@ -41,7 +41,7 @@
               fingerprint (flow/get-state :fingerprint)
               summary (flow/invoke #(cli/main!
                                      {:command :ack :fiscal-id "fiscal-id"
-                                      :sha256 fingerprint :remote-path "77_NFe/invoice.pdf"
+                                      :sha256 fingerprint :remote-path "Invoices/invoice.pdf"
                                       :verified-at "2026-12-14T18:00:00-03:00"
                                       :destination-confirmed true :settings settings}))]
              (match? {:pending 0 :archived 1 :plan-error :write-failed} summary)
@@ -63,7 +63,7 @@
               refusal (flow/invoke #(try
                                       (cli/main!
                                        {:command :ack :fiscal-id "fiscal-id"
-                                        :sha256 fingerprint :remote-path "77_NFe/invoice.pdf"
+                                        :sha256 fingerprint :remote-path "Invoices/invoice.pdf"
                                         :verified-at "2026-12-14T18:00:00-03:00"
                                         :destination-confirmed true :settings settings})
                                       (catch clojure.lang.ExceptionInfo exception
@@ -82,7 +82,7 @@
                  blocked-path (str workspace "/blocked/invoice.pdf")
                  good-path (str workspace "/good.pdf")
                  state-file (str workspace "/archive.edn")
-                 settings {:destination {:type :injected :root "77_NFe"}
+                 settings {:destination {:type :injected :root "Invoices"}
                            :runtime-dir workspace
                            :state-file state-file
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -93,10 +93,10 @@
              (let [state {:pending (array-map
                                     "blocked" {:fiscal-id "blocked" :local-path blocked-path
                                                :sha256 (store/file-sha256! blocked-path)
-                                               :remote-path "77_NFe/blocked.pdf"}
+                                               :remote-path "Invoices/blocked.pdf"}
                                     "good" {:fiscal-id "good" :local-path good-path
                                             :sha256 (store/file-sha256! good-path)
-                                            :remote-path "77_NFe/good.pdf"})
+                                            :remote-path "Invoices/good.pdf"})
                           :archived {}}]
                (store/save-state! state-file (:tempfile settings) state)
                (Files/setPosixFilePermissions (.toPath (io/file workspace "blocked"))

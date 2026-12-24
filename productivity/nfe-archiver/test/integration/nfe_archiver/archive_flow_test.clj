@@ -54,7 +54,7 @@
                              :attachment (fn [_message _attachment]
                                                 (Files/readAllBytes (.toPath (io/file source-pdf))))})
                  settings {:mail {:queries ["nfe"]}
-                           :destination {:type :proton-drive :root "77_NFe"}
+                           :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -71,7 +71,7 @@
              (match? {:pending 1 :challenges 0 :errors []} first-run)
              (match? {:pending 1 :challenges 0 :errors []} second-run)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"
+                                {:remote-path "Invoices/2026/shopping/00000000000-MopShark-nfe.pdf"
                                  :override false :sha256 string?}}
                       :archived {}}
                      state)
@@ -169,7 +169,7 @@
                                                 (Files/readAllBytes
                                                  (.toPath (io/file (if (= "1" (:id message)) first-pdf second-pdf)))))})
                  settings {:mail {:queries ["nfe"]}
-                           :destination {:type :proton-drive :root "77_NFe"}
+                           :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -241,7 +241,7 @@
                              :read (fn [_envelope] message)
                              :attachment (fn [_message _attachment] @attachment-bytes)})
                  settings {:mail {:queries ["nfe"]}
-                           :destination {:type :proton-drive :root "77_NFe"}
+                           :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -384,7 +384,7 @@
                                                   "failed" (throw (ex-info "provider unavailable" {:provider :test}))
                                                   (Files/readAllBytes (.toPath (io/file source-pdf)))))})
                  settings {:mail {:queries ["nfe"]}
-                           :destination {:type :proton-drive :root "77_NFe"}
+                           :destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -403,7 +403,7 @@
                                 {:message-id "rfc-1" :reason :attachment-failed}])}
                      summary)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "77_NFe/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
+                                {:remote-path "Invoices/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
                      state)))
 
 (defflow acknowledgement-rejects-a-different-pending-fingerprint-flow
@@ -412,7 +412,7 @@
                  old-path (str workspace "/old.pdf")
                  new-path (str workspace "/new.pdf")
                  state-file (str workspace "/archive.edn")
-                 settings {:destination {:type :proton-drive :root "77_NFe"}
+                 settings {:destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
                            :state-file state-file
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -420,7 +420,7 @@
                  state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
                                                :local-path new-path
                                                :sha256 "new-fingerprint"
-                                               :remote-path "77_NFe/new.pdf"}}
+                                               :remote-path "Invoices/new.pdf"}}
                         :archived {}}]
              (spit old-path "old")
              (spit new-path "new")
@@ -433,7 +433,7 @@
               refusal (flow/invoke #(try
                                       (cli/main! {:command :ack :fiscal-id "fiscal-id"
                                                   :sha256 "old-fingerprint"
-                                                  :remote-path "77_NFe/new.pdf"
+                                                  :remote-path "Invoices/new.pdf"
                                                   :verified-at "2026-12-14T18:00:00-03:00"
                                                   :destination-confirmed true
                                                   :settings settings})
@@ -449,7 +449,7 @@
            (let [workspace (workspace/workspace! "nfe-ack-destination")
                  local-path (str workspace "/invoice.pdf")
                  state-file (str workspace "/archive.edn")
-                 settings {:destination {:type :proton-drive :root "77_NFe"}
+                 settings {:destination {:type :proton-drive :root "Invoices"}
                            :runtime-dir workspace
                            :state-file state-file
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -459,7 +459,7 @@
                    state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
                                                  :local-path local-path
                                                  :sha256 fingerprint
-                                                 :remote-path "77_NFe/new.pdf"}}
+                                                 :remote-path "Invoices/new.pdf"}}
                           :archived {}}]
                (store/save-state! state-file (:tempfile settings) state)
                {:settings settings :state-file state-file :local-path local-path
@@ -472,14 +472,14 @@
               refusal (flow/invoke #(try
                                       (cli/main! {:command :ack :fiscal-id "fiscal-id"
                                                   :sha256 fingerprint
-                                                  :remote-path "77_NFe/old.pdf"
+                                                  :remote-path "Invoices/old.pdf"
                                                   :verified-at "2026-12-14T18:00:00-03:00"
                                                   :destination-confirmed true
                                                   :settings settings})
                                       (catch clojure.lang.ExceptionInfo exception
                                         (ex-data exception))))]
              (match? {:reason :changed-pending-document} refusal)
-             (match? {:pending {"fiscal-id" {:remote-path "77_NFe/new.pdf"}} :archived {}}
+             (match? {:pending {"fiscal-id" {:remote-path "Invoices/new.pdf"}} :archived {}}
                      (store/read-state! state-file))
              (match? true (.exists (io/file local-path)))))
 
@@ -496,15 +496,15 @@
              (let [state {:pending (array-map
                                     "io" {:fiscal-id "io" :local-path io-path
                                           :sha256 (store/file-sha256! io-path)
-                                          :remote-path "77_NFe/io.pdf"}
+                                          :remote-path "Invoices/io.pdf"}
                                     "bad" {:fiscal-id "bad" :local-path bad-path
                                            :sha256 (store/file-sha256! bad-path)
-                                           :remote-path "77_NFe/bad.pdf"}
+                                           :remote-path "Invoices/bad.pdf"}
                                     "good" {:fiscal-id "good" :local-path good-path
                                             :sha256 (store/file-sha256! good-path)
-                                            :remote-path "77_NFe/good.pdf"})
+                                            :remote-path "Invoices/good.pdf"})
                           :archived {}}
-                   settings {:destination {:type :injected :root "77_NFe"}
+                   settings {:destination {:type :injected :root "Invoices"}
                              :runtime-dir workspace
                              :state-file state-file
                              :tempfile (str workspace "/archive.edn.tmp")
@@ -541,7 +541,7 @@
            (let [workspace (workspace/workspace! "nfe-plan-failure")
                  local-path (str workspace "/invoice.pdf")
                  state-file (str workspace "/archive.edn")
-                 settings {:destination {:type :injected :root "77_NFe"}
+                 settings {:destination {:type :injected :root "Invoices"}
                            :runtime-dir workspace
                            :state-file state-file
                            :tempfile (str workspace "/archive.edn.tmp")
@@ -549,7 +549,7 @@
                  state {:pending {"fiscal-id" {:fiscal-id "fiscal-id"
                                                :local-path local-path
                                                :sha256 nil
-                                               :remote-path "77_NFe/invoice.pdf"}}
+                                               :remote-path "Invoices/invoice.pdf"}}
                         :archived {}}]
              (spit local-path "content")
              (let [state (assoc-in state [:pending "fiscal-id" :sha256]
@@ -579,9 +579,9 @@
                                      (spit local-path fiscal-id)
                                      {:fiscal-id fiscal-id
                                       :local-path local-path
-                                      :remote-path (str "77_NFe/2026/health/" fiscal-id ".pdf")}))
+                                      :remote-path (str "Invoices/2026/health/" fiscal-id ".pdf")}))
                                  ["browser" "ignore" "review" "unknown" "failed"])
-                 settings {:destination {:type :injected :root "77_NFe" :override true}
+                 settings {:destination {:type :injected :root "Invoices" :override true}
                            :state-file state-file
                            :tempfile (str workspace "/archive.edn.tmp")
                            :plan-file (str workspace "/pending.edn")}

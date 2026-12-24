@@ -555,11 +555,11 @@
   "Run a command, then mark read whatever mail is now fully saved."
   [{:keys [command] :as options}]
   (let [settings (or (:settings options) (load-settings! (or (:config options) "config.edn")))
-        run! (case command
-               :archive archive-mail!
-               :deliver deliver-pending!
-               :ack acknowledge-upload!
-               :reminded remind-recorded!
-               (throw (ex-info "Unknown command. Use archive, deliver, ack or reminded." {:command command})))
-        summary (run! options settings)]
+        command! (case command
+                   :archive archive-mail!
+                   :deliver deliver-pending!
+                   :ack acknowledge-upload!
+                   :reminded remind-recorded!
+                   (throw (ex-info "Unknown command. Use archive, deliver, ack or reminded." {:command command})))
+        summary (command! options settings)]
     (merge summary (mark-saved-mail! options settings))))

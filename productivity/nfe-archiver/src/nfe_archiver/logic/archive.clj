@@ -75,11 +75,9 @@
   "Queued mail whose documents are archived, its bills known to owe no reminder."
   [{:keys [mail-to-mark archived]}]
   (let [settled? (fn [fiscal-id]
-                   (let [document (get archived fiscal-id)]
-                     (and document
-                          (if (bill/bill-id? fiscal-id)
-                            (false? (:remind? document))
-                            true))))]
+                   (when-let [document (get archived fiscal-id)]
+                     (or (not (bill/bill-id? fiscal-id))
+                         (false? (:remind? document)))))]
     (filter (comp #(every? settled? %) :fiscal-ids) (vals mail-to-mark))))
 
 (defn mail-marked

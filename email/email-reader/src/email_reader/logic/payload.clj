@@ -39,3 +39,8 @@
                    (every? #(or (nil? %) (string? %)) ((juxt :text :html :body) payload)))
       (throw (ex-info "Invalid mail message payload" {:payload-type (type payload)})))
     payload))
+
+(defn identified?
+  "True when both the read message and its envelope name an RFC Message-ID."
+  [payload envelope]
+  (boolean (and (rfc-message-id payload) (rfc-message-id envelope))))

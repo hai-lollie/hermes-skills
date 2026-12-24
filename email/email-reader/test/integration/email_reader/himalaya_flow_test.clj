@@ -118,6 +118,19 @@
               failure (flow/invoke #(refusal (fn [] (provider/mark-read! (proton! dir) sent-message))))]
              (match? "Mail command failed" failure)))
 
+(defflow mark-read-refuses-a-message-it-cannot-identify-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "without a Message-ID on both sides nothing is flagged"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "read-7" (dissoc sent-message :messageId)))
+              unsent (flow/invoke #(refusal (fn [] (provider/mark-read! (proton! dir) sent-message))))
+              unnamed (flow/invoke #(refusal (fn [] (provider/mark-read! (proton! dir) {:id "7"}))))]
+             (match? "Cannot confirm the message identity" unsent)
+             (match? "Cannot confirm the message identity" unnamed)
+             (match? ["message read --account proton --mailbox All Mail --json 7"
+                      "message read --account proton --mailbox All Mail --json 7"]
+                     (flow/invoke #(fake-mail/calls dir)))))
+
 (defflow read-message-refuses-another-message-flow
   {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
   (flow/flow "a read whose identity differs from its envelope is refused"

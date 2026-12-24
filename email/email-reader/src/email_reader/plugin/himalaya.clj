@@ -61,7 +61,9 @@
   (page-support? [_] true)
   provider/MailMarker
   (mark-read! [this envelope]
-    (provider/read-message this envelope) ; refuses an id that now holds another message
+    ;; the read refuses an id that now holds another message; a write also needs both to be named
+    (when-not (payload/identified? (provider/read-message this envelope) envelope)
+      (throw (ex-info "Cannot confirm the message identity" {:envelope-id (:id envelope)})))
     (himalaya! cli ["flag" "add"]
                ["--account" account "--mailbox" mailbox "--flag" "seen" "--json" (str (:id envelope))]
                #{0}

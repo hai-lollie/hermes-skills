@@ -283,3 +283,37 @@
                       :downloaded {:local-path (str workspace "/copy.pdf")
                                    :sha256 "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"}}
                      {:files files :downloaded downloaded})))
+
+(defn- cluttering-runner
+  "Wrap a fake Drive CLI so an upload leaves a locked entry in its transfer workspace."
+  [drive locked]
+  (let [runner (fake-drive/fake-drive-runner! drive (atom []))]
+    (fn [{:keys [arguments] :as request}]
+      (let [outcome (runner request)]
+        (when (= "upload" (second arguments))
+          (let [staged (some #(let [file (java.io.File. ^String %)] (when (.isFile file) file)) arguments)
+                folder (java.io.File. (.getParentFile ^java.io.File staged) "stuck")]
+            (.mkdir folder)
+            (spit (java.io.File. folder "partial") "x")
+            (.setWritable folder false false)
+            (reset! locked folder)))
+        outcome))))
+
+(defflow a-workspace-that-cannot-be-removed-is-reported-flow
+  {:init #(local-invoice! "abc")}
+  (flow/flow "a leftover plaintext copy is refused loudly, naming the folder that holds it"
+             [local-path (flow/get-state :local-path)
+              workspace (flow/get-state :workspace)
+              staging-dir (flow/return (str workspace "/leftover/staging"))
+              locked (flow/invoke #(atom nil))
+              effects (flow/invoke #(drive-cli/drive-cli-effects!
+                                     (assoc cli-settings :override false :staging-dir staging-dir)
+                                     (cluttering-runner (fake-drive/drive-with
+                                                         {"/my-files/Invoices" {:type :folder}})
+                                                        locked)))
+              refusal (flow/invoke #(try ((:store! effects) local-path "Invoices/invoice.pdf")
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))
+              reported (flow/invoke #(directories? (:workspaces refusal)))
+              _ (flow/invoke #(.setWritable ^java.io.File @locked true true))]
+             (match? {:reason :workspace-not-removed} refusal)
+             (match? [true] reported)))

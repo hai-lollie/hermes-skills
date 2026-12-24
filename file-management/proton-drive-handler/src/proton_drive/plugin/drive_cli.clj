@@ -21,10 +21,15 @@
       (str (Files/createTempDirectory "proton-drive-cli" owner-only-attribute)))))
 
 (defn- remove-workspace!
-  "Delete a staging directory and everything inside it."
+  "Delete a staging directory and everything inside it, refusing to leave a copy behind."
   [workspace]
-  (doseq [entry (reverse (file-seq (io/file workspace)))]
-    (io/delete-file entry true)))
+  (try
+    (doseq [entry (reverse (file-seq (io/file workspace)))]
+      (io/delete-file entry))
+    (catch java.io.IOException failure
+      (throw (ex-info "A Drive CLI transfer workspace could not be removed"
+                      {:reason :workspace-not-removed :workspaces [workspace]}
+                      failure)))))
 
 (defn- with-workspace!
   "Run work in a private workspace; keep it only while a command may still write to it."

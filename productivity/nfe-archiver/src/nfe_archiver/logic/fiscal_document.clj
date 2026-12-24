@@ -41,9 +41,15 @@
            first
            second))
 
+(defn- health-service?
+  "True when the document text mentions any configured health term."
+  [text health-terms]
+  (let [lower (str/lower-case text)]
+    (boolean (some #(str/includes? lower (str/lower-case %)) health-terms))))
+
 (defn read-fiscal-document
   "Read archive metadata from one fiscal document's extracted text."
-  [pdf-text]
+  [pdf-text health-terms]
   (let [normalized (str/replace pdf-text #"\s+" " ")
         tax-id-pattern #"(\d{3}\.\d{3}\.\d{3}-\d{2}|\d{2}\.\d{3}\.\d{3}/\d{4}-\d{2})"
         date-pattern #"(\d{2})/(\d{2})/(\d{4})"
@@ -61,10 +67,7 @@
         [_ day month year] (when-let [date-label (earliest-label normalized ["Data de emissão" "Data e Hora de Emissão"])]
                              (match-after-label normalized date-label date-pattern))
         issued-on (when year (str/join "-" [year month day]))
-        category (if (re-find #"(?i)consulta médica|serviços médicos|medicina e biomedicina|psiquiatr|psicoterap"
-                              (str/lower-case normalized))
-                   :health
-                   :shopping)]
+        category (if (health-service? normalized health-terms) :health :shopping)]
     (when (and (or access-key national-id) (or danfe-recipient nfse-recipient) issued-on)
       (cond-> {:fiscal-id (or national-id (str/replace access-key #"\D" ""))
                :issuer-id (some-> (or nfse-issuer danfe-issuer) (str/replace #"\D" ""))

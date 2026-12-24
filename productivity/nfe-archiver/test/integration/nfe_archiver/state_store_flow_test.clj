@@ -11,7 +11,7 @@
              [workspace (flow/get-state :workspace)
               state-path (flow/return (str workspace "/archive.edn"))
               tempfile (flow/return (str workspace "/archive.edn.tmp"))
-              document (flow/return {:fiscal-id "invoice-1" :remote-path "Proton/NFe/2026/shopping/invoice.pdf"})
+              document (flow/return {:fiscal-id "invoice-1" :remote-path "Invoices/2026/shopping/invoice.pdf"})
               _ (flow/invoke #(store/save-state! state-path tempfile
                                                  {:pending {"invoice-1" document} :archived {}}))
               restored (flow/invoke #(store/read-state! state-path))]

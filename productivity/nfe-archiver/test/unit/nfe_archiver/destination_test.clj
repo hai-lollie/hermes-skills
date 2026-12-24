@@ -8,8 +8,8 @@
         document {:issued-on "2026-12-14"
                   :recipient-id "00000000000"
                   :category :shopping
-                  :friendly-name "MopShark"}]
-    (is (= "CustomRoot/2026/shopping/00000000000-MopShark-nfe.pdf"
+                  :friendly-name "ExampleGadget"}]
+    (is (= "CustomRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
            (destination/remote-path handler document)))))
 
 (deftest proton-drive-defaults-to-the-drive-root-test
@@ -17,8 +17,8 @@
         document {:issued-on "2026-12-14"
                   :recipient-id "00000000000"
                   :category :shopping
-                  :friendly-name "MopShark"}]
-    (is (= "2026/shopping/00000000000-MopShark-nfe.pdf"
+                  :friendly-name "ExampleGadget"}]
+    (is (= "2026/shopping/00000000000-ExampleGadget-nfe.pdf"
            (destination/remote-path handler document)))))
 
 (deftest proton-drive-exposes-its-duplicate-policy-test

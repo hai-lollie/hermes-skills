@@ -1,3 +1,4 @@
 {:destination {:type :proton-drive :root "Invoices" :override false}
- :naming {:issuer-names {"00000000000100" "psiquiatra"}
-          :subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}
+ :classification {:health-terms ["consulta médica" "serviços médicos" "medicina e biomedicina" "fisioterapia"]}
+ :naming {:issuer-names {"00000000000100" "clinic"}
+          :subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}

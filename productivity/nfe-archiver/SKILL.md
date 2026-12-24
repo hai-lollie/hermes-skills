@@ -18,7 +18,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
 - Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
 - Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.
 - Require HTTPS for downloads. Validate scheme, host and resolved public addresses on every manual redirect, require the `%PDF-` signature regardless of declared MIME type, limit response bytes, and never execute page scripts in the downloader.
-- Classify from PDF content: medical-care evidence selects `health`; purchase and other service documents select `shopping`.
+- Classify from PDF content: a document mentioning any `:classification :health-terms` entry (case ignored) is `health`; every other fiscal document is `shopping`. The public list holds generic medical terms. A `config.local.edn` list replaces it, so repeat the public terms you keep.
 - Use the issue year and recipient tax ID from the PDF. Health filenames also use the NFS-e issue date in `MMMdd` form with Portuguese month abbreviations.
 - Keep mail bodies in memory. Persist only pending document metadata, challenge references and verified archive state. Do not print the plan, recipient IDs or health details in chat or cron reports.
 - Never acknowledge an upload until its exact Proton Drive destination is visible and verified, with an ISO-8601 offset timestamp. Require the expected SHA-256 fingerprint to match both pending state and local bytes. Archive and acknowledgement share a JVM and interprocess state lock, and every state write uses a unique atomic tempfile.
@@ -44,8 +44,8 @@ Library callers can supply `:destination-handler` with their own implementation,
 Naming rules are optional:
 
 ```clojure
-{:naming {:issuer-names {"00000000000100" "psiquiatra"}
-          :subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}
+{:naming {:issuer-names {"00000000000100" "clinic"}
+          :subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}
 ```
 
 Issuer rules support recurring documents from one provider. Subject rules support purchases whose product name appears in email. Without a rule, the filename uses `NFe-` plus the first eight fiscal-ID characters. Different invoices never share a destination path.
@@ -53,9 +53,9 @@ Issuer rules support recurring documents from one provider. Subject rules suppor
 Without a `root`, paths start at the year:
 
 ```text
-2026/shopping/00000000000-MopShark-nfe.pdf
-2026/health/00000000000-Nov24-psiquiatra-nfe.pdf
-2026/health/00000000000-Dez11-therapy-nfe.pdf
+2026/shopping/00000000000-ExampleGadget-nfe.pdf
+2026/health/00000000000-Nov24-clinic-nfe.pdf
+2026/health/00000000000-Dez11-lab-nfe.pdf
 ```
 
 All identifiers above are synthetic examples.

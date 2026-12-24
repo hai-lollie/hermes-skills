@@ -40,13 +40,43 @@
        (finally (.close document)))
      pdf-path)))
 
+(defflow configured-health-terms-file-a-document-under-health-flow
+  {:init (fn []
+           (let [workspace (workspace/workspace! "nfe-health-terms")
+                 source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
+                 provider (scripted-mail/mail-provider
+                            {:envelopes [{:id "1"}]
+                             :read (fn [_envelope]
+                                     {:messageId "rfc-1"
+                                      :subject "Seu pedido de Example Gadget foi faturado"
+                                      :parts [{:id "5" :role "attachment" :mime "application/pdf"}]})
+                             :attachment (fn [_message _attachment]
+                                           (Files/readAllBytes (.toPath (io/file source-pdf))))})
+                 settings {:mail {:queries ["nfe"]}
+                           :destination {:type :proton-drive}
+                           :classification {:health-terms ["produto exemplo"]}
+                           :runtime-dir workspace
+                           :state-file (str workspace "/archive.edn")
+                           :tempfile (str workspace "/archive.edn.tmp")
+                           :plan-file (str workspace "/pending.edn")
+                           :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}]
+             {:provider provider :settings settings}))}
+  (flow/flow "the settings decide which documents are health documents"
+             [provider (flow/get-state :provider)
+              settings (flow/get-state :settings)
+              _run (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
+              state (flow/invoke #(store/read-state! (:state-file settings)))]
+             (match? {:pending {"00000000000000000000000000000000000000000000"
+                                {:remote-path "2026/health/00000000000-Dez07-ExampleGadget-nfe.pdf"}}}
+                     state)))
+
 (defflow attachment-to-pending-upload-and-verified-archive-flow
   {:init (fn []
            (let [workspace (workspace/workspace! "nfe-archive")
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  envelope {:id "1"}
                  message {:messageId "rfc-1"
-                          :subject "Seu pedido de Mop Shark Steam Vapor foi faturado"
+                          :subject "Seu pedido de Example Gadget Deluxe foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf" :filename "invoice.pdf"}]}
                  provider (scripted-mail/mail-provider
                             {:envelopes [envelope]
@@ -59,7 +89,7 @@
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
                            :plan-file (str workspace "/pending.edn")
-                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+                           :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}]
              {:workspace workspace :provider provider :settings settings}))}
   (flow/flow "an attached DANFE becomes one durable pending upload"
              [provider (flow/get-state :provider)
@@ -71,7 +101,7 @@
              (match? {:pending 1 :challenges 0 :errors []} first-run)
              (match? {:pending 1 :challenges 0 :errors []} second-run)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "Invoices/2026/shopping/00000000000-MopShark-nfe.pdf"
+                                {:remote-path "Invoices/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
                                  :override false :sha256 string?}}
                       :archived {}}
                      state)
@@ -157,7 +187,7 @@
                                                  "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0001")
                  envelopes [{:id "1"} {:id "2"}]
                  messages {"1" {:messageId "rfc-1"
-                                :subject "Mop Shark foi faturado"
+                                :subject "Example Gadget foi faturado"
                                 :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
                            "2" {:messageId "rfc-2"
                                 :subject "Other Shop foi faturado"
@@ -174,7 +204,7 @@
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
                            :plan-file (str workspace "/pending.edn")
-                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}
+                           :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}
                                                     {:pattern "Other Shop" :name "OtherShop"}]}}]
              {:provider provider :settings settings}))}
   (flow/flow "each attachment inherits only its own message's naming evidence"
@@ -183,7 +213,7 @@
               state-file (flow/return (:state-file settings))
               _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! state-file))]
-             (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "MopShark"}
+             (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "ExampleGadget"}
                                 "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
                      state)))
 
@@ -198,10 +228,10 @@
                                 :state-file (str workspace "/archive.edn")
                                 :tempfile (str workspace "/archive.edn.tmp")
                                 :plan-file (str workspace "/pending.edn")
-                                :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}
+                                :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}
                  envelope {:id "1"}
                  message {:messageId "rfc-config"
-                          :subject "Mop Shark foi faturado"
+                          :subject "Example Gadget foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
                  provider (scripted-mail/mail-provider
                             {:envelopes [envelope]
@@ -220,9 +250,9 @@
               _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :config config-path}))
               state (flow/invoke #(store/read-state! (str workspace "/archive.edn")))]
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:friendly-name "MopShark"
+                                {:friendly-name "ExampleGadget"
                                  :override true
-                                 :remote-path "CustomRoot/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
+                                 :remote-path "CustomRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defflow revised-attachment-never-overwrites-a-pending-download-flow
@@ -234,7 +264,7 @@
                  attachment-bytes (atom first-bytes)
                  envelope {:id "1"}
                  message {:messageId "rfc-versioned"
-                          :subject "Mop Shark foi faturado"
+                          :subject "Example Gadget foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
                  provider (scripted-mail/mail-provider
                             {:envelopes [envelope]
@@ -246,7 +276,7 @@
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
                            :plan-file (str workspace "/pending.edn")
-                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+                           :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}]
              {:first-bytes first-bytes :second-bytes second-bytes
               :attachment-bytes attachment-bytes :provider provider :settings settings}))}
   (flow/flow "the second download version receives a distinct immutable path"
@@ -276,7 +306,7 @@
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  envelope {:id "1"}
                  message {:messageId "rfc-1"
-                          :subject "Mop Shark foi faturado"
+                          :subject "Example Gadget foi faturado"
                           :parts [{:id "5" :role "attachment" :mime "application/pdf"}]}
                  provider (scripted-mail/mail-provider
                             {:envelopes [envelope]
@@ -289,7 +319,7 @@
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
                            :plan-file (str workspace "/pending.edn")
-                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+                           :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}]
              {:workspace workspace :provider provider :settings settings}))}
   (flow/flow "injected effects deliver and verify the pending invoice"
              [provider (flow/get-state :provider)
@@ -361,7 +391,7 @@
              (match? 0 @verification-clock)
              (match? {:pending {}
                       :archived {"00000000000000000000000000000000000000000000"
-                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-MopShark-nfe.pdf"
+                                 {:remote-path "InjectedRoot/2026/shopping/00000000000-ExampleGadget-nfe.pdf"
                                   :verified-at "2026-12-14T18:01:00-03:00"}}}
                      state)))
 
@@ -371,7 +401,7 @@
                  source-pdf (write-shopping-pdf! (str workspace "/source.pdf"))
                  envelope {:id "1"}
                  message {:messageId "rfc-1"
-                          :subject "Mop Shark foi faturado"
+                          :subject "Example Gadget foi faturado"
                           :parts [{:id "good" :role "attachment" :mime "application/pdf"}
                                   {:id "bad" :role "attachment" :mime "application/pdf"}
                                   {:id "failed" :role "attachment" :mime "application/pdf"}]}
@@ -389,7 +419,7 @@
                            :state-file (str workspace "/archive.edn")
                            :tempfile (str workspace "/archive.edn.tmp")
                            :plan-file (str workspace "/pending.edn")
-                           :naming {:subject-names [{:pattern "Mop Shark" :name "MopShark"}]}}]
+                           :naming {:subject-names [{:pattern "Example Gadget" :name "ExampleGadget"}]}}]
              {:provider provider :settings settings}))}
   (flow/flow "one malformed attachment is isolated from the valid invoice"
              [provider (flow/get-state :provider)
@@ -403,7 +433,7 @@
                                 {:message-id "rfc-1" :reason :attachment-failed}])}
                      summary)
              (match? {:pending {"00000000000000000000000000000000000000000000"
-                                {:remote-path "Invoices/2026/shopping/00000000000-MopShark-nfe.pdf"}}}
+                                {:remote-path "Invoices/2026/shopping/00000000000-ExampleGadget-nfe.pdf"}}}
                      state)))
 
 (defflow acknowledgement-rejects-a-different-pending-fingerprint-flow

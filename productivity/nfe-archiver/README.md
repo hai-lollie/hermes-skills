@@ -11,7 +11,7 @@ Prerequisites:
 - The [Proton Drive Handler](../../file-management/proton-drive-handler/README.md) skill for the browser upload
 - Hermes with a managed browser and, for unattended upload, a Proton Drive login in the browser vault
 
-Link this skill **and Email Reader** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming, destination and provider selection overrides in `config.local.edn`. Mail accounts belong in Email Reader's configuration. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
+Link this skill **and Email Reader** into your Hermes skills directory, keeping the repository's relative paths (this skill reads mail through `:local/root "../../email/email-reader"`). If `clojure` reports `Local lib email-reader/email-reader not found`, Email Reader is missing from that path. Review `config.edn`, then place private naming, classification, destination and provider selection overrides in `config.local.edn`. Mail accounts belong in Email Reader's configuration. Runtime files default to `${HERMES_HOME}/nfe-archiver` and are not published with the skill.
 
 `:mail` names the Email Reader providers to read (`[:proton]` by default; a `config.local.edn` value replaces the whole list, for example `[:proton :gmail]`; only `:himalaya` providers can download attachments), the date-free `:queries`, each run separately, and `:max-envelopes` per provider and query (5000), beyond which the summary reports a coverage gap.
 

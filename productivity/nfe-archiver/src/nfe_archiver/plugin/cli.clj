@@ -110,7 +110,9 @@
 (defn- archive-pdf!
   "Turn one downloaded PDF into a named outbox entry when fiscal."
   [settings handler message pdf-path]
-  (when-let [document (fiscal-document/read-fiscal-document (pdf/read-pdf-text! pdf-path))]
+  (when-let [document (fiscal-document/read-fiscal-document
+                       (pdf/read-pdf-text! pdf-path)
+                       (get-in settings [:classification :health-terms]))]
     (let [named (mail-message/name-fiscal-document document message (:naming settings))]
       (merge (destination/upload-policy handler)
              (assoc (select-keys named [:fiscal-id :issuer-id :issued-on :service-on :recipient-id

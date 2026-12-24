@@ -1,6 +1,6 @@
 ---
 name: email-reader
-description: Use when a skill must search or read mail, read-only.
+description: Use when a skill must search or read mail.
 ---
 
 # Email Reader
@@ -9,7 +9,8 @@ Provider-neutral, read-only mail access for other skills. Each provider is a con
 
 ## Safety
 
-- Read only. Never mark seen, flag, move, delete, answer or send. Reads never pass `--seen`.
+- Searching and reading are read-only: reads never pass `--seen`, and nothing is moved, deleted, answered or sent.
+- There is one write, `email-reader.plugin.provider/mark-read!`, which only adds the seen flag. A consumer calls it only when its owner opted in through that skill's config. `:himalaya` providers offer it (check `(satisfies? provider/MailMarker provider)`); it re-reads the envelope first and refuses an id that now holds another message, or a message it cannot name on both sides. The check and the flag are two calls, made back to back.
 - Commands run without a shell, in their own process group, within one deadline per call.
 - Message content stays in private files: the staging directory is `0700` and every output is created `0600`, then moved into place atomically. Chat and cron reports get counts and gaps only, never subjects, addresses or bodies.
 - A coverage gap is never dropped: caps, repeated page tokens, unsupported pagination, failed searches, unreadable envelopes and unreadable messages are all reported.

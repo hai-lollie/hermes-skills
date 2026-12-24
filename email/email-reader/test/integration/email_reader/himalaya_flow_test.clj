@@ -8,6 +8,9 @@
 
 (def ^:private descriptor {:id :proton :type :himalaya :account "proton" :mailbox "All Mail"})
 
+(def ^:private sent-message
+  {:id "7" :messageId "<seven@example.invalid>" :from [{:email "shop@example.invalid"}]})
+
 (defn- proton!
   "A himalaya provider for the descriptor, backed by the stand-in CLI in the workspace."
   [workspace]
@@ -82,6 +85,50 @@
               message (flow/invoke #(provider/read-message (proton! dir) {:id "7" :messageId "<seven@example.invalid>"}))]
              (match? {:id "7" :text "Synthetic body."} message)
              (match? ["message read --account proton --mailbox All Mail --json 7"]
+                     (flow/invoke #(fake-mail/calls dir)))))
+
+(defflow mark-read-adds-the-seen-flag-to-the-same-message-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "the envelope is re-read to confirm its identity, then only the seen flag is added"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "read-7" sent-message))
+              _ (flow/invoke #(fake-mail/stage-reply! dir "flag" {:errors []}))
+              _ (flow/invoke #(provider/mark-read! (proton! dir) sent-message))]
+             (match? ["message read --account proton --mailbox All Mail --json 7"
+                      "flag add --account proton --mailbox All Mail --flag seen --json 7"]
+                     (flow/invoke #(fake-mail/calls dir)))))
+
+(defflow mark-read-leaves-a-renumbered-envelope-alone-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "an id that now holds another message is never flagged"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "read-7"
+                                                      (assoc sent-message :messageId "<other@example.invalid>")))
+              failure (flow/invoke #(refusal (fn [] (provider/mark-read! (proton! dir) sent-message))))]
+             (match? "Invalid mail message payload" failure)
+             (match? ["message read --account proton --mailbox All Mail --json 7"]
+                     (flow/invoke #(fake-mail/calls dir)))))
+
+(defflow mark-read-reports-a-refused-flag-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "a flag himalaya could not add fails the call"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "read-7" sent-message))
+              _ (flow/invoke #(fake-mail/stage-reply! dir "flag" {:errors [{:id "7"}]} 3))
+              failure (flow/invoke #(refusal (fn [] (provider/mark-read! (proton! dir) sent-message))))]
+             (match? "Mail command failed" failure)))
+
+(defflow mark-read-refuses-a-message-it-cannot-identify-flow
+  {:init workspace/workspace-state! :cleanup workspace/cleanup-workspace!}
+  (flow/flow "without a Message-ID on both sides nothing is flagged"
+             [dir (flow/get-state :workspace)
+              _ (flow/invoke #(fake-mail/stage-reply! dir "read-7" (dissoc sent-message :messageId)))
+              unsent (flow/invoke #(refusal (fn [] (provider/mark-read! (proton! dir) sent-message))))
+              unnamed (flow/invoke #(refusal (fn [] (provider/mark-read! (proton! dir) {:id "7"}))))]
+             (match? "Cannot confirm the message identity" unsent)
+             (match? "Cannot confirm the message identity" unnamed)
+             (match? ["message read --account proton --mailbox All Mail --json 7"
+                      "message read --account proton --mailbox All Mail --json 7"]
                      (flow/invoke #(fake-mail/calls dir)))))
 
 (defflow read-message-refuses-another-message-flow

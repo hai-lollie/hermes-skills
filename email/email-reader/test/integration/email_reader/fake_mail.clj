@@ -14,6 +14,7 @@
              "      [ \"$prev\" = '--page-token' ] && reply=\"search-$arg\"; prev=\"$arg\"; done ;;"
              "  message) for arg in \"$@\"; do reply=\"read-$arg\"; done ;;"
              "  attachment) reply=attachment ;;"
+             "  flag) reply=flag ;;"
              "esac"
              "if [ -f \"$here/$reply.failures\" ] && [ \"$(cat \"$here/$reply.failures\")\" -gt 0 ]; then"
              "  echo $(( $(cat \"$here/$reply.failures\") - 1 )) > \"$here/$reply.failures\""

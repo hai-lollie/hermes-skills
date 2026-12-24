@@ -138,10 +138,13 @@
   "The issuer as a short file-name part: its printed name, else its own sender."
   [legal-name sender]
   (let [{sender-name :name email :email} (if (sequential? sender) (first sender) sender)
-        display (name-slug sender-name)]
+        display (name-slug sender-name)
+        service (first (str/split (str display) #"-"))]
     (or (name-slug legal-name)
         (when-not (or (re-find billing-senders (or sender-name ""))
-                      (some #(some-> display (str/starts-with? %)) shared-domains))
+                      ;; a shared service signing its own mail, not a shop with a similar name
+                      (and (shared-domains service)
+                           (some #{service} (str/split (str email) #"[@.]"))))
           display)
         (name-slug (sender-domain email)))))
 

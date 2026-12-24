@@ -112,10 +112,18 @@
     (is (= 0 pdfs))))
 
 (deftest public-exclusions-cover-what-is-not-owed-test
-  (let [exclusions (set (:bill-exclusions (edn/read-string (slurp "config.edn"))))]
-    (doseq [phrase ["nota de negociação" "nota de corretagem" "informe de rendimentos" "extrato de conta"
-                    "comprovante de pagamento" "boleto quitado" "boleto pago" "fatura quitada"]]
-      (is (contains? exclusions phrase) phrase))))
+  (let [settings (edn/read-string (slurp "config.edn"))]
+    (doseq [[option phrases] {:bill-exclusions ["nota de negociação" "nota de corretagem" "informe de rendimentos"
+                                                "extrato de conta" "comprovante de pagamento"]
+                              :subject-exclusions ["boleto quitado" "boleto pago" "fatura quitada"]}
+            phrase phrases]
+      (is (contains? (set (option settings)) phrase) phrase))))
+
+(deftest a-paid-subject-drops-the-bill
+  (let [{:keys [summary pdfs]} (sweep! (pdf-bytes gas-bill-lines nil)
+                                       {:bills rules :subject-exclusions ["synthetic bill"]})]
+    (is (= 0 (:pending summary)))
+    (is (= 0 pdfs))))
 
 (deftest a-document-that-is-no-bill-is-neither-filed-nor-listed
   (let [{:keys [summary]} (sweep! (pdf-bytes ["Condições gerais, vencimento 01.01.2000"] nil) {:bills rules})]

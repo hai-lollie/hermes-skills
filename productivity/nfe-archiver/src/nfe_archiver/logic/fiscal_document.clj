@@ -67,7 +67,8 @@
 (defn- issue-date
   "Prefer a date in the key's own month, first after an emission label, then anywhere."
   [text year-month]
-  (let [iso (fn [[_ day month year]] (str/join "-" [year month day]))
+  (let [text (str/replace text #"(?iu)reemiss[ãa]o(\s+em)?[\s:]*(\d{2}/\d{2}/\d{4})?" "")
+        iso (fn [[_ day month year]] (str/join "-" [year month day]))
         in-key-month (fn [candidate]
                        (->> (re-seq date-pattern (str candidate))
                             (filter (fn [[_ _ month year]] (= year-month (str (subs year 2) month))))
@@ -75,7 +76,7 @@
         labelled (when-let [label (earliest-label text ["Data de emissão" "Data e Hora de Emissão"
                                                         "Data da emissão" "Data e hora da emissão"
                                                         "Emissão"])]
-                   (text-after-label (str/replace text #"(?iu)reemiss[ãa]o" "") label))]
+                   (text-after-label text label))]
     (some-> (or (in-key-month labelled)
                 (in-key-month text)
                 (some->> labelled (re-find date-pattern)))

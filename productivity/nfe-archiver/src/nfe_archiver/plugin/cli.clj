@@ -117,7 +117,8 @@
                       text (get-in settings [:classification :health-terms]))]
       (cond-> (mail-message/name-fiscal-document invoice message (:naming settings))
         rule (merge (bill/rule-placement rule)))
-      (when-not (bill/excluded? text (:subject message) (:bill-exclusions settings))
+      (when-not (bill/excluded? text (:subject message)
+                                (:bill-exclusions settings) (:subject-exclusions settings))
         (or (when rule
               (bill/read-bill text rule (:owner-tax-id settings) (:sent-at message)))
             (when (bill/bill-like? text)
@@ -141,7 +142,8 @@
                    (bill/sender-rule (:pdf-passwords settings) sender))
         still-locked? (and locked (not (and password (pdf/unlock! pdf-path password))))
         never-filed? (and still-locked?
-                          (bill/excluded? "" (:subject message) (:bill-exclusions settings)))
+                          (bill/excluded? "" (:subject message)
+                                          (:bill-exclusions settings) (:subject-exclusions settings)))
         operator-note {:message-id (:message-id message) :sender (:email sender)}
         document (when-not still-locked? (read-document! settings message pdf-path))]
     (cond

@@ -17,16 +17,17 @@
   "Wording that asks the reader to pay, without which a due date is not a bill."
   (re-pattern (str "(?iu)total a pagar|valor a pagar|total d(a|esta) fatura|d[éeÉ]bito autom[áaÁ]tico"
                    "|boleto|linha digit[áaÁ]vel|c[óoÓ]digo de barras|valor do documento"
-                   "|pagamento m[íiÍ]nimo")))
+                   "|pague (em qualquer|at[éeÉ] o vencimento|(a )?sua fatura)|pagamento m[íiÍ]nimo")))
 
 (defn bill-like?
   "True when the text states a due date and asks for payment."
   [pdf-text]
   (let [text (str pdf-text)
-        borrowed #"(?iu)^[\s:]*a definir|data d[ea] emiss[ãa]o[\s:]*$"]
+        ;; "a definir", or an emission date written inline: after a sentence or with a colon
+        borrowed #"(?ius)^[\s:]*a definir|([.!?;]\s.*?emiss[ãa]o[\s:]*|emiss[ãa]o\s*:\s*)$"]
     (boolean (and (re-find payment-request text)
                   (some (fn [[_ gap]] (not (re-find borrowed gap)))
-                        (re-seq #"(?is)vencimento(?=(.*?)\d{2}[./]\d{2}[./]\d{4})" text))))))
+                        (re-seq #"(?is)vencimento(?=(.{0,2000}?)\d{2}[./]\d{2}[./]\d{4})" text))))))
 
 (defn bill-id?
   "True for an identifier that read-bill made."
@@ -34,9 +35,10 @@
   (str/starts-with? (str fiscal-id) "bill-"))
 
 (defn excluded?
-  "True when the document or its subject names something that is never filed."
-  [pdf-text subject exclusions]
-  (fiscal-document/mentions-any? (str subject " " pdf-text) exclusions))
+  "True when the text or subject names an exclusion, or the subject a paid one."
+  [pdf-text subject exclusions subject-exclusions]
+  (or (fiscal-document/mentions-any? (str subject " " pdf-text) exclusions)
+      (fiscal-document/mentions-any? (str subject) subject-exclusions)))
 
 (defn- bill-identity
   "A stable identifier for one company's bill, from its text regardless of spacing."

@@ -42,19 +42,20 @@
   (are [wording] (bill/bill-like? (str "Vencimento 01/01/2000 " wording))
     "TOTAL A PAGAR" "Valor a pagar" "Total desta fatura" "Total da fatura"
     "DÉBITO AUTOMÁTICO" "Boleto" "linha digitável" "Código de barras" "Valor do documento"
-    "Pagamento mínimo")
+    "Pague em qualquer banco" "Pague até o vencimento" "Pague sua fatura" "Pagamento mínimo")
   (is (bill/bill-like? (str "Total a pagar. Vencimento " (apply str (repeat 900 "x")) " 01/01/2000"))
       "some layouts print the date far below its heading")
+  (is (not (bill/bill-like? (str "Total a pagar. Vencimento " (apply str (repeat 3000 "x")) " 01/01/2000"))))
   (is (not (bill/bill-like? "Total a pagar, sem data"))))
 
 (deftest an-excluded-document-is-dropped-however-it-is-written-test
   (let [exclusions ["nota de negociação" "informe de rendimentos" ""]]
-    (are [text subject expected] (= expected (bill/excluded? text subject exclusions))
+    (are [text subject expected] (= expected (bill/excluded? text subject exclusions []))
       "NOTA DE NEGOCIACAO boleto" "x" true
       "boleto" "Nota de Negociação – Renda Fixa" true
       "Informe de   Rendimentos 2026" nil true
       "Fatura com contrato" "Sua fatura" false)
-    (is (false? (bill/excluded? "Nota de Negociação" "x" nil)))))
+    (is (false? (bill/excluded? "Nota de Negociação" "x" nil nil)))))
 
 (deftest a-bill-date-is-the-arrival-day-in-brazil-test
   (testing "mail stamped early in UTC still arrived the evening before"
@@ -104,8 +105,17 @@
     "Vencimento: a definir. Data de emissão 01/01/2000" false
     "Vencimento a definir 01/01/2000" false
     "Vencimento da próxima, ver Data da Emissao: 01/01/2000" false
+    "Vencimento consulte o portal. Emissão 01/01/2000" false
     "Vencimento: a definir. Novo vencimento 01/01/2000" true
-    "Vencimento Data de emissão Valor deste mês 01/01/2000" true))
+    "Vencimento Data de emissão Valor deste mês 01/01/2000" true
+    "Vencimento Data de emissão\n01/01/2000 01/01/2000" true))
+
+(deftest a-paid-slip-is-named-by-its-subject-not-by-a-mention-inside-test
+  (let [paid ["boleto pago" "fatura quitada"]]
+    (is (bill/excluded? "boleto" "Seu boleto pago" [] paid))
+    (is (bill/excluded? "boleto" "Fatura quitada" nil paid))
+    (is (not (bill/excluded? "Fatura anterior: boleto pago. Total a pagar" "Sua fatura" [] paid)))
+    (is (bill/excluded? "Informe de rendimentos" "Sua fatura" ["informe de rendimentos"] paid))))
 
 (deftest an-unformatted-cpf-after-its-label-names-the-holder-test
   (let [holder (fn [printed]

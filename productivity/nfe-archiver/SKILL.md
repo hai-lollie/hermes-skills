@@ -38,7 +38,7 @@ Only two kinds of document are ever uploaded:
 - **Invoices**: NF-e, NFS-e and DANFE, recognised by their access key or national identifier.
 - **Things to pay**: utility bills, credit card bills and other bills, recognised by a due date **and** wording that asks for payment (a total to pay, a payment slip or barcode, automatic debit).
 
-**Exclusions.** Everything else is dropped: bank and investment statements, brokerage trade notes, payment receipts and transfer confirmations, income reports, contracts, policies, terms and marketing. `:bill-exclusions` lists phrases that drop a non-invoice even when its sender has a `:bills` rule (a document with a valid access key or national identifier is an invoice and is always filed); a `config.local.edn` list replaces the public one, so repeat the entries you keep. Never add a `:bills` rule, or remove an exclusion, to get something in that the owner does not have to pay. When unsure, do not upload: ask.
+**Exclusions.** Everything else is dropped: bank and investment statements, brokerage trade notes, payment receipts and transfer confirmations, income reports, contracts, policies, terms and marketing. `:bill-exclusions` lists phrases that drop a non-invoice even when its sender has a `:bills` rule (a document with a valid access key or national identifier is an invoice and is always filed); `:subject-exclusions` does the same from the mail subject only, for paid slips: a bill may mention an earlier paid one inside. A `config.local.edn` list replaces the public one, so repeat the entries you keep. Never add a `:bills` rule, or remove an exclusion, to get something in that the owner does not have to pay. When unsure, do not upload: ask.
 
 ## Bills and locked files
 

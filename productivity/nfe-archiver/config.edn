@@ -14,8 +14,8 @@
  :bills {}
  :bill-exclusions ["nota de negociação" "nota de corretagem" "informe de rendimentos"
                    "extrato de conta" "extrato da conta" "extrato de investimentos" "extrato mensal"
-                   "comprovante de pagamento" "comprovante de transferência"
-                   "boleto quitado" "boleto pago" "fatura quitada"]
+                   "comprovante de pagamento" "comprovante de transferência"]
+ :subject-exclusions ["boleto quitado" "boleto pago" "fatura quitada"]
  :pdf-passwords {}
  :naming {:issuer-names {}
           :subject-names []}}

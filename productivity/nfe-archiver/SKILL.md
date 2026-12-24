@@ -13,7 +13,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-re
 
 ## Scope and safety
 
-- Support PDF attachments, direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF.
+- Support PDF attachments (declared `application/pdf`, or any type with a `.pdf` file name, always verified by the `%PDF-` signature and the fiscal content), direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF. When a mail's attachment is read as an invoice, its links that fail are counted under `:covered-links`, not as challenges or errors.
 - Read mail only. Never mark seen, move, delete, flag or answer messages.
 - Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
 - Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.

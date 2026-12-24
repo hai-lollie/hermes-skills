@@ -62,7 +62,7 @@
 (defn- pdf-attachments
   "Select only attached PDF parts from one message."
   [message]
-  (filter #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message)))
+  (filter mail-message/pdf-attachment? (:parts message)))
 
 (defn- download-path!
   "Reserve a unique immutable PDF path for one download version."
@@ -138,8 +138,24 @@
         links (link-files! settings message)]
     {:message message
      :paths (into (:paths attachments) (:paths links))
+     :attached (:paths attachments)
      :challenges (:challenges links)
-     :errors (into (:errors attachments) (:errors links))}))
+     :link-errors (:errors links)
+     :errors (:errors attachments)}))
+
+(defn- unresolved-links
+  "Link problems, setting aside mail whose attached invoice was already read."
+  [collected-files outcomes]
+  (let [attached (into #{} (mapcat :attached) collected-files)
+        read-ids (into #{}
+                       (comp (filter #(attached (:local-path (:entry %)))) (map :message-id))
+                       outcomes)
+        covered? (comp read-ids :message-id :message)
+        open (remove covered? collected-files)]
+    {:challenges (vec (mapcat :challenges open))
+     :errors (vec (mapcat :link-errors open))
+     :covered (count (mapcat #(concat (:challenges %) (:link-errors %))
+                             (filter covered? collected-files)))}))
 
 (defn- pending-copy!
   "How a new download relates to the pending PDF of the same fiscal ID."
@@ -209,9 +225,9 @@
                                               :message-id (:message-id message))
                                       paths))
                               collected-files))
-        challenges (vec (mapcat :challenges collected-files))
+        {:keys [challenges covered] :as links} (unresolved-links collected-files outcomes)
         errors (into (:errors collected)
-                     (concat (mapcat :errors collected-files) (keep :error outcomes)))]
+                     (concat (mapcat :errors collected-files) (:errors links) (keep :error outcomes)))]
     (doseq [pdf-path (keep :delete-path outcomes)]
       (io/delete-file pdf-path true))
     (let [recorded (store/with-state-lock!
@@ -229,7 +245,8 @@
                            :challenges (count challenges)
                            :errors (into errors (:errors recorded))
                            :coverage (:coverage collected)}
-                    (pos? (:revised recorded)) (assoc :revised (:revised recorded)))]
+                    (pos? (:revised recorded)) (assoc :revised (:revised recorded))
+                    (pos? covered) (assoc :covered-links covered))]
       (println (pr-str summary))
       summary)))
 

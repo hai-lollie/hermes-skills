@@ -21,7 +21,7 @@ No schedule or lookback is installed. Define timing only in your Hermes cron con
 
 Run `clojure -X:run :command :archive` from the skill directory. Then run `deliver` (see `command.md`): the Proton Drive CLI uploads each pending file and archives it once the stored copy's SHA-256 matches. `references/browser-upload.md` is the fallback for entries reported as `:browser-required`.
 
-Supported sources are PDF attachments (`application/pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
+Supported sources are PDF attachments (declared `application/pdf`, or named `.pdf`), direct PDF links, and São Paulo NFS-e pages with a PDF iframe. A PDF is archived only when its text has a 44-digit access key or a 50-digit national identifier, a recipient CPF/CNPJ and an issue date. Other readable PDFs are deleted from the runtime directory without being counted. Pages that load but offer no PDF, anti-bot challenges among them, are counted as challenges and are not bypassed. Failed requests are counted as errors.
 
 ## Destination handlers
 

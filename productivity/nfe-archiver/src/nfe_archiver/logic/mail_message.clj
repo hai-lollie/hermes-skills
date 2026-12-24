@@ -59,10 +59,17 @@
    :html (:html message)
    :parts (:parts message)})
 
+(defn pdf-attachment?
+  "True for an attached PDF, by its declared type or its file name."
+  [{:keys [role mime filename]}]
+  (and (= "attachment" role)
+       (or (= "application/pdf" mime)
+           (str/ends-with? (str/lower-case (str filename)) ".pdf"))))
+
 (defn fiscal-candidate?
   "True when a message carries a PDF attachment or a fiscal-document link."
   [message]
-  (boolean (or (some #(and (= "attachment" (:role %)) (= "application/pdf" (:mime %))) (:parts message))
+  (boolean (or (some pdf-attachment? (:parts message))
                (seq (fiscal-links message)))))
 
 (defn- quoted-term

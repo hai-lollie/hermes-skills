@@ -128,22 +128,36 @@
 (def ^:private fiscal-models
   #{"55" "57" "59" "62" "63" "65" "66" "67" "76"})
 
-(defn- access-key?
-  "True when 44 digits are labelled an access key, or name a real state, month and model."
-  [text digits]
-  (boolean (or (re-find #"(?i)chave\s+de\s+acesso" text)
-               (and (state-codes (subs digits 0 2))
-                    (re-matches #"0[1-9]|1[0-2]" (subs digits 4 6))
-                    (fiscal-models (subs digits 20 22))))))
+(defn- check-digit?
+  "True when the last of 44 digits is the modulo 11 check of the other 43."
+  [digits]
+  (let [values (mapv #(Character/digit ^char % 10) digits)
+        remainder (mod (reduce + (map * (rseq (pop values)) (cycle (range 2 10)))) 11)]
+    (= (peek values) (if (< remainder 2) 0 (- 11 remainder)))))
+
+(defn- shaped?
+  "True when 44 digits name a real state, month and fiscal model."
+  [digits]
+  (boolean (and (state-codes (subs digits 0 2))
+                (re-matches #"0[1-9]|1[0-2]" (subs digits 4 6))
+                (fiscal-models (subs digits 20 22)))))
+
+(defn- access-key
+  "The first checked 44 digits shaped like a key, else the first when a label names one."
+  [text]
+  (let [candidates (->> (re-seq #"\d{44}|\d{4}(?: \d{4}){10}" text)
+                        (map #(str/replace % " " ""))
+                        (filter check-digit?))]
+    (or (first (filter shaped? candidates))
+        (when (re-find #"(?i)chave\s+de\s+acesso" text)
+          (first candidates)))))
 
 (defn read-fiscal-document
   "Read archive metadata from one fiscal document's extracted text."
   [pdf-text health-terms]
   (let [normalized (str/replace pdf-text #"\s+" " ")
-        [_ access-key] (re-find #"(\d{44}|\d{4}(?: \d{4}){10})" normalized)
         [_ national-id] (re-find #"Identificador Nacional:\s*(\d{50})" normalized)
-        key-digits (some-> access-key (str/replace #"\D" ""))
-        fiscal-id (or national-id (when (and key-digits (access-key? normalized key-digits)) key-digits))
+        fiscal-id (or national-id (access-key normalized))
         encoded (some-> fiscal-id key-fields)
         danfe-issuer (field-after-label normalized "Inscrição Estadual" tax-id-pattern
                                         ["Destinatário/Remetente"])
@@ -184,7 +198,9 @@
                            (str (str/join "-" (remove str/blank? file-parts)) "-nfe.pdf")]))))
 
 (defn same-printed-content?
-  "True when two renderings differ only in the date stamped before the issuer CNPJ."
+  "True when two renderings differ only in their print stamps."
   [pdf-text other-pdf-text]
-  (let [unstamped #(str/replace % #"(?m)^\d{8}(?=u\d{14}\s*$)" "")]
+  (let [unstamped #(-> %
+                       (str/replace #"(?m)^\d{8}(?=u\d{14}\s*$)" "")
+                       (str/replace #"(?iu)impresso em \d{2}/\d{2}/\d{4} [àa]s \d{2}:\d{2}(:\d{2})?" ""))]
     (= (unstamped pdf-text) (unstamped other-pdf-text))))

@@ -1,5 +1,6 @@
 (ns nfe-archiver.shopping-naming-test
   (:require [clojure.edn :as edn]
+            [clojure.string :as str]
             [clojure.test :refer [are deftest is testing]]
             [matcher-combinators.test]
             [nfe-archiver.logic.fiscal-document :as fiscal-document]
@@ -7,7 +8,7 @@
 
 (def access-key
   "A synthetic NF-e key: state 35, March 2026, issuer 00000000000100, invoice 123."
-  "3526 0300 0000 0000 0100 5500 1000 0001 2310 0000 0000")
+  "3526 0300 0000 0000 0100 5500 1000 0001 2310 0000 0008")
 
 (def uppercase-danfe
   (str "RECEBEMOS DE EXEMPLO INDUSTRIA E COMERCIO DE PRODUTOS LTDA OS PRODUTOS\n"
@@ -16,7 +17,7 @@
        "NOME CNPJ/CPF 000.000.000-00 DATA DE EMISSÃO 07/03/2026\n"))
 
 (deftest a-danfe-printed-in-capitals-is-read-test
-  (is (= {:fiscal-id "35260300000000000100550010000001231000000000"
+  (is (= {:fiscal-id "35260300000000000100550010000001231000000008"
           :issuer-id "00000000000100"
           :issued-on "2026-03-07"
           :recipient-id "00000000000"
@@ -53,13 +54,21 @@
                            []))))))
 
 (deftest a-bank-slip-barcode-is-not-an-access-key-test
-  (let [barcode "9999 9999 9999 9999 9999 9999 9999 9999 9999 9999 9999"
-        read-text (fn [digits]
-                    (fiscal-document/read-fiscal-document
-                     (str "Boleto " digits " CPF 000.000.000-00 Data de emissão 07/03/2026") []))]
-    (is (nil? (read-text barcode)))
-    (is (some? (read-text access-key)) "a key with a real state, month and model needs no label")
-    (is (some? (read-text (str "CHAVE DE ACESSO " barcode))) "a labelled key is trusted")))
+  (let [barcode (apply str (repeat 44 "9"))
+        unshaped (apply str (repeat 44 "0"))
+        read-id (fn [digits]
+                  (:fiscal-id (fiscal-document/read-fiscal-document
+                               (str "Boleto " digits " CPF 000.000.000-00 Data de emissão 07/03/2026") [])))
+        real (str/replace access-key " " "")]
+    (is (nil? (read-id barcode)))
+    (is (nil? (read-id unshaped)))
+    (is (= real (read-id access-key)) "a key with a real state, month and model needs no label")
+    (is (= unshaped (read-id (str "CHAVE DE ACESSO " unshaped))) "a labelled key is trusted")
+    (is (nil? (read-id (str "Chave de acesso " barcode))) "but not with a wrong check digit")
+    (is (= real (read-id (str (apply str (repeat 44 "1")) " " access-key)))
+        "another number printed first does not hide the key")
+    (is (= real (read-id (str "Chave de acesso " unshaped " " access-key)))
+        "a shaped key wins over a labelled one")))
 
 (deftest health-terms-match-whole-words-ignoring-case-and-accents-test
   (let [category (fn [printed terms]

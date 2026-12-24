@@ -37,11 +37,14 @@
   (are [text] (nil? (bill/read-bill text gas-rule "00000000000" arrived))
     "Condições gerais de fornecimento, vencimento 01/01/2000"
     "Vencimento a definir, total a pagar 1,23"
-    "Renda fixa: vencimento 01/01/2000, taxa de emissão")
+    "Renda fixa: vencimento 01/01/2000, taxa de emissão"
+    "Oferta: pague depois. Vencimento 01/01/2000")
   (are [wording] (bill/bill-like? (str "Vencimento 01/01/2000 " wording))
     "TOTAL A PAGAR" "Valor a pagar" "Total desta fatura" "Total da fatura"
     "DÉBITO AUTOMÁTICO" "Boleto" "linha digitável" "Código de barras" "Valor do documento"
-    "Pague em qualquer banco" "Pagamento mínimo")
+    "Pagamento mínimo")
+  (is (bill/bill-like? (str "Total a pagar. Vencimento " (apply str (repeat 900 "x")) " 01/01/2000"))
+      "some layouts print the date far below its heading")
   (is (not (bill/bill-like? "Total a pagar, sem data"))))
 
 (deftest an-excluded-document-is-dropped-however-it-is-written-test
@@ -82,3 +85,11 @@
       {:email "conta@gas.example.invalid"} nil
       {:email nil} nil
       nil nil)))
+
+(deftest the-most-specific-domain-rule-wins-test
+  (let [rules (into {} (for [domain ["example" "gas.example" "mail.gas.example"]] [domain domain]))]
+    (are [email expected] (= expected (bill/sender-rule rules {:email email}))
+      "a@mail.gas.example" "mail.gas.example"
+      "a@eu.mail.gas.example" "mail.gas.example"
+      "a@gas.example" "gas.example"
+      "a@other.example" "example")))

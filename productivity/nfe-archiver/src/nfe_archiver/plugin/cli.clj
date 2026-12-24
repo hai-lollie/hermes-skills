@@ -177,9 +177,10 @@
   "Link problems, setting aside mail whose attached invoice was already read."
   [collected-files outcomes]
   (let [attached (into #{} (mapcat :attached) collected-files)
-        read-ids (into #{}
-                       (comp (filter #(attached (:local-path (:entry %)))) (map :message-id))
-                       outcomes)
+        read-ids (set (for [{:keys [entry message-id]} outcomes
+                            :when (and (attached (:local-path entry))
+                                       (not (bill/bill-id? (:fiscal-id entry))))]
+                        message-id))
         covered? (comp read-ids :message-id :message)
         open (remove covered? collected-files)]
     {:challenges (vec (mapcat :challenges open))

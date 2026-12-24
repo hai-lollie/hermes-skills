@@ -6,27 +6,29 @@
            [java.time Instant ZoneId]))
 
 (defn sender-rule
-  "The entry of a domain-keyed map for this sender's domain or a parent of it."
+  "The entry of a domain-keyed map for this sender's most specific domain."
   [rules sender]
   (let [{:keys [email]} (if (sequential? sender) (first sender) sender)
         host (some-> email (str/split #"@") second str/lower-case)]
-    (when host
-      (some (fn [[domain rule]]
-              (when (or (= host domain) (str/ends-with? host (str "." domain)))
-                rule))
-            rules))))
+    (some #(get rules %)
+          (take-while some? (iterate #(second (str/split % #"\." 2)) host)))))
 
 (def ^:private payment-request
   "Wording that asks the reader to pay, without which a due date is not a bill."
   (re-pattern (str "(?iu)total a pagar|valor a pagar|total d(a|esta) fatura|d[éeÉ]bito autom[áaÁ]tico"
                    "|boleto|linha digit[áaÁ]vel|c[óoÓ]digo de barras|valor do documento"
-                   "|\\bpague|pagamento m[íiÍ]nimo")))
+                   "|pagamento m[íiÍ]nimo")))
 
 (defn bill-like?
   "True when the text states a due date and asks for payment."
   [pdf-text]
   (boolean (and (re-find #"(?is)vencimento.*?\d{2}[./]\d{2}[./]\d{4}" (str pdf-text))
                 (re-find payment-request (str pdf-text)))))
+
+(defn bill-id?
+  "True for an identifier that read-bill made."
+  [fiscal-id]
+  (str/starts-with? (str fiscal-id) "bill-"))
 
 (defn excluded?
   "True when the document or its subject names something that is never filed."

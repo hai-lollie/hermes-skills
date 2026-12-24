@@ -37,18 +37,21 @@
 
 (defn- sweep!
   "Archive one scripted message whose link download fails as given."
-  [{:keys [part content link-failure]}]
+  [{:keys [part content link-failure bills]}]
   (let [directory (workspace/workspace! "nfe-attached")
         mail (scripted-mail/mail-provider
               {:envelopes [{:id "1"}]
                :read (fn [_envelope]
                        {:messageId "rfc-1"
+                        :date "2026-03-10T12:00:00Z"
+                        :from [{:email "billing@shop.example"}]
                         :subject "Synthetic order"
                         :text "https://shop.example.invalid/danfe/invoice.pdf"
                         :parts [(merge {:id "5" :role "attachment"} part)]})
                :attachment (fn [_message _attachment] content)})
         settings {:mail {:queries ["subject:nfe"]}
                   :destination {:type :proton-drive}
+                  :bills bills
                   :runtime-dir directory
                   :state-file (str directory "/archive.edn")
                   :tempfile (str directory "/archive.edn.tmp")
@@ -75,6 +78,16 @@
                       [:challenges :pending-count :covered-links])))
   (is (= [{:message-id "rfc-1" :reason :download-failed}]
          (:errors (sweep! {:part pdf-part :content @payment-slip :link-failure :download-failed})))))
+
+(deftest a-failed-link-still-counts-when-only-a-bill-is-attached
+  (let [bill (pdf-bytes ["Vencimento 01/01/2000 Total a pagar 1,23 CPF 000.000.000-00"])
+        summary (sweep! {:part pdf-part
+                         :content bill
+                         :link-failure :download-failed
+                         :bills {"shop.example" {:company "gas-exemplo" :category "utility-bills"}}})]
+    (is (= 1 (:pending-count summary)))
+    (is (= [{:message-id "rfc-1" :reason :download-failed}] (:errors summary)))
+    (is (not (contains? summary :covered-links)))))
 
 (deftest a-pdf-sent-with-a-generic-type-is-opened-and-verified
   (is (= 1 (:pending-count (sweep! {:part {:mime "application/octet-stream" :filename "NOTA.PDF"}

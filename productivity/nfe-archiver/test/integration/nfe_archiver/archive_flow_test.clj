@@ -185,7 +185,7 @@
            (let [workspace (workspace/workspace! "nfe-multi-archive")
                  first-pdf (write-shopping-pdf! (str workspace "/first.pdf"))
                  second-pdf (write-shopping-pdf! (str workspace "/second.pdf")
-                                                 "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0001")
+                                                 "0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0019")
                  envelopes [{:id "1"} {:id "2"}]
                  messages {"1" {:messageId "rfc-1"
                                 :subject "Example Gadget foi faturado"
@@ -215,7 +215,7 @@
               _ (flow/invoke #(cli/main! {:command :archive :mail-providers [provider] :settings settings}))
               state (flow/invoke #(store/read-state! state-file))]
              (match? {:pending {"00000000000000000000000000000000000000000000" {:friendly-name "ExampleGadget"}
-                                "00000000000000000000000000000000000000000001" {:friendly-name "OtherShop"}}}
+                                "00000000000000000000000000000000000000000019" {:friendly-name "OtherShop"}}}
                      state)))
 
 (defflow local-config-preserves-nested-public-settings-flow

@@ -11,13 +11,15 @@
   (:import [org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream]
            [org.apache.pdfbox.pdmodel.common PDRectangle]
            [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]
+           [org.apache.pdfbox.pdmodel.graphics.state RenderingMode]
            [org.apache.pdfbox.pdmodel.interactive.annotation PDAnnotationSquare]))
 
 (defn- invoice-bytes
   "A synthetic DANFE with one product line and a printed regeneration stamp.
-  `:bar` fills a rectangle that wide; `:note` pins a square annotation that wide."
+  `:bar` fills a rectangle that wide; `:note` pins a square annotation that wide.
+  `:x` moves the text, `:gray` recolours it, `:hidden` stops painting it."
   ([product stamp] (invoice-bytes product stamp {}))
-  ([product stamp {:keys [bar note]}]
+  ([product stamp {:keys [bar note x gray hidden]}]
    (let [output (java.io.ByteArrayOutputStream.)]
      (with-open [document (PDDocument.)]
        (let [page (PDPage.)]
@@ -26,7 +28,11 @@
            (.beginText content)
            (.setFont content (PDType1Font. Standard14Fonts$FontName/HELVETICA) 10)
            (.setLeading content 14)
-           (.newLineAtOffset content 40 760)
+           (when gray
+             (.setNonStrokingColor content (float gray)))
+           (when hidden
+             (.setRenderingMode content RenderingMode/NEITHER))
+           (.newLineAtOffset content (or x 40) 760)
            (doseq [line ["DANFE Documento Auxiliar da Nota Fiscal Eletrônica"
                          "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
                          "Destinatário/Remetente"
@@ -117,6 +123,25 @@
     (is (= 1 (:revised (:summary again))))
     (is (not= (:sha256 (:pending first-run)) (:sha256 (:pending again))))
     (is (= #{(:local-path (:pending again))} (downloads settings)))))
+
+(deftest a-correction-that-moves-recolours-or-hides-text-is-reported
+  (doseq [change [{:x 300} {:gray 0.6} {:hidden true}]]
+    (testing change
+      (let [{:keys [again]} (resweep! (invoice-bytes "Original product" "20260101")
+                                      (invoice-bytes "Original product" "20260101" change))]
+        (is (= 1 (:revised (:summary again))))))))
+
+(deftest a-very-long-pdf-is-not-drawn-for-comparison
+  (let [path (str (workspace/workspace! "nfe-review") "/long.pdf")
+        save-pages! (fn [pages]
+                      (with-open [document (PDDocument.)]
+                        (dotimes [_ pages]
+                          (.addPage document (PDPage.)))
+                        (.save document path)))]
+    (save-pages! 50)
+    (is (= 50 (count (pdf/drawing! path))))
+    (save-pages! 51)
+    (is (nil? (pdf/drawing! path)))))
 
 (deftest an-annotated-pdf-is-a-revision-unless-its-bytes-are-unchanged
   (let [changed (invoice-bytes "Original product" "20260202" {:note 100})

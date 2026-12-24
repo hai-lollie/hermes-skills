@@ -225,6 +225,16 @@
              (select-keys summary [:needs-review :cleanup-failed]))
           (pr-str reason)))))
 
+(deftest a-leftover-copy-is-returned-to-the-caller-but-never-printed
+  (let [{:keys [settings]} (pending-invoice!)
+        refusal (ex-info "synthetic refusal" {:reason :cleanup-failed
+                                              :workspaces ["/tmp/synthetic-transfer"]
+                                              :process-group 4242})
+        {:keys [summary output]} (deliver-with! settings {:upload! (fn [_document] (throw refusal))})]
+    (is (= [{:reason :cleanup-failed :workspaces ["/tmp/synthetic-transfer"] :process-group 4242}]
+           (:cleanup-errors summary)))
+    (is (not (str/includes? output "synthetic-transfer")))))
+
 (deftest a-plan-that-cannot-be-rewritten-is-reported-with-the-delivery-counts
   (let [{:keys [settings]} (pending-invoice!)
         {:keys [summary]} (deliver! (assoc settings :plan-file (:runtime-dir settings))

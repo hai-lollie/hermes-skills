@@ -357,8 +357,11 @@
                                      (= :drive-cli-unavailable reason) {:status :browser-required
                                                                         :fallback true}
                                      (or (= :cleanup-failed reason)
-                                         (:workspaces (ex-data exception))) {:status :needs-review
-                                                                             :cleanup-error {:reason reason}}
+                                         (:workspaces (ex-data exception)))
+                                     {:status :needs-review
+                                      :cleanup-error (assoc (select-keys (ex-data exception)
+                                                                         [:workspaces :process-group])
+                                                            :reason reason)}
                                      :else {:status :needs-review :reason reason})))))))
                        pending)
         plan-error (record-delivery-statuses! settings (map (fn [document outcome]

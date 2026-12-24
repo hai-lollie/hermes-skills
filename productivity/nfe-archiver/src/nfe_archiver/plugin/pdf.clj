@@ -5,6 +5,7 @@
            [java.nio.file Files StandardCopyOption]
            [java.security MessageDigest]
            [org.apache.pdfbox.pdmodel.encryption InvalidPasswordException]
+           [org.apache.pdfbox.pdmodel.graphics.state RenderingMode]
            [org.apache.pdfbox.pdmodel.interactive.annotation PDAnnotationLink]
            [org.apache.pdfbox.rendering PageDrawer PDFRenderer]
            [org.apache.pdfbox.text PDFTextStripper]
@@ -16,21 +17,31 @@
   (with-open [document (org.apache.pdfbox.Loader/loadPDF (io/file pdf-path))]
     (str/trim (.getText (PDFTextStripper.) document))))
 
-(defn- glyph-box-renderer
-  "Draws each painted glyph as a box: its place, size and colour, not which character."
-  [document]
+(defn- renderer!
+  "Renders every page with each glyph handed to `show-glyph!` instead of its font."
+  [document show-glyph!]
   (proxy [PDFRenderer] [document]
     (createPageDrawer [parameters]
       (proxy [PageDrawer] [parameters]
-        (showGlyph [^Matrix matrix _font _code ^Vector displacement]
-          (let [mode (.getRenderingMode (.getTextState (.getGraphicsState this)))
-                corner (fn [x y] (.transformPoint matrix x y))
-                width (.getX displacement)]
-            (when (or (.isFill mode) (.isStroke mode))
-              (.appendRectangle this (corner 0 0) (corner width 0) (corner width 1) (corner 0 1))
-              (if (.isFill mode)
-                (.fillPath this 1)
-                (.strokePath this)))))))))
+        (showGlyph [matrix _font _code displacement]
+          (let [mode (.getRenderingMode (.getTextState (.getGraphicsState this)))]
+            (when (.isClip mode)
+              (throw (UnsupportedOperationException. "text clipping cannot be compared")))
+            (show-glyph! this mode matrix displacement)))))))
+
+(defn- paint-box!
+  "Fill and stroke, as the glyph would be, a box over its place."
+  [^PageDrawer drawer ^RenderingMode mode ^Matrix matrix ^Vector displacement]
+  (let [width (.getX displacement)
+        box! #(.appendRectangle drawer
+                                (.transformPoint matrix 0 0) (.transformPoint matrix width 0)
+                                (.transformPoint matrix width 1) (.transformPoint matrix 0 1))]
+    (when (.isFill mode)
+      (box!)
+      (.fillPath drawer 1))
+    (when (.isStroke mode)
+      (box!)
+      (.strokePath drawer))))
 
 (defn- page-digest
   "SHA-256 of one rendered page, its longest side bounded to 1500 pixels."
@@ -44,14 +55,16 @@
     [width (vec (.digest (MessageDigest/getInstance "SHA-256") (.array buffer)))]))
 
 (defn drawing!
-  "What each page draws, glyphs as boxes; nil for annotated or very long files."
+  "What each page draws, without and with glyph boxes; nil for annotated or long files."
   [pdf-path]
   (with-open [document (org.apache.pdfbox.Loader/loadPDF (io/file pdf-path))]
     (when (and (<= (.getNumberOfPages document) 50)
                (every? #(instance? PDAnnotationLink %)
                        (mapcat #(.getAnnotations %) (.getPages document))))
-      (let [renderer (glyph-box-renderer document)]
-        (mapv #(page-digest renderer document %) (range (.getNumberOfPages document)))))))
+      (vec (for [show-glyph! [(fn [& _]) paint-box!]
+                 :let [pages (renderer! document show-glyph!)]
+                 index (range (.getNumberOfPages document))]
+             (page-digest pages document index))))))
 
 (defn same-drawing!
   "True when two PDFs draw alike, characters aside; false when that cannot be told."

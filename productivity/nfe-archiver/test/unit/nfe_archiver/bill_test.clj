@@ -93,3 +93,27 @@
       "a@eu.mail.gas.example" "mail.gas.example"
       "a@gas.example" "gas.example"
       "a@other.example" "example")))
+
+(deftest each-company-has-its-own-bills-test
+  (let [id (fn [company] (:fiscal-id (bill/read-bill gas-bill (assoc gas-rule :company company) nil arrived)))]
+    (is (= (id "gas-exemplo") (id "gas-exemplo")))
+    (is (not= (id "gas-exemplo") (id "outra-exemplo")) "headings drawn as images leave equal text")))
+
+(deftest a-due-date-is-not-borrowed-from-elsewhere-test
+  (are [text expected] (= expected (bill/bill-like? (str "Total a pagar 1,23. " text)))
+    "Vencimento: a definir. Data de emissão 01/01/2000" false
+    "Vencimento a definir 01/01/2000" false
+    "Vencimento da próxima, ver Data da Emissao: 01/01/2000" false
+    "Vencimento: a definir. Novo vencimento 01/01/2000" true
+    "Vencimento Data de emissão Valor deste mês 01/01/2000" true))
+
+(deftest an-unformatted-cpf-after-its-label-names-the-holder-test
+  (let [holder (fn [printed]
+                 (:recipient-id (bill/read-bill (str "Vencimento 01/01/2000 boleto " printed)
+                                                gas-rule "123.456.789-00" arrived)))]
+    (are [printed expected] (= expected (holder printed))
+      "CPF 00000000000" "00000000000"
+      "CPF/CNPJ: 00000000000" "00000000000"
+      "CPF: 000.000.000-00 CPF 00000000000" "00000000000"
+      "CPF 00000000000000" "12345678900"
+      "Protocolo 00000000000" "12345678900")))

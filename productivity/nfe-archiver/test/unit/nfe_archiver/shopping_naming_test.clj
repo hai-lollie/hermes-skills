@@ -70,6 +70,20 @@
     (is (= real (read-id (str "Chave de acesso " unshaped " " access-key)))
         "a shaped key wins over a labelled one")))
 
+(deftest a-reissue-date-is-not-the-emission-date-test
+  (is (= "2026-03-07"
+         (:issued-on (fiscal-document/read-fiscal-document
+                      (str "DANFE " access-key " CPF 000.000.000-00 Reemissão 19/03/2026 "
+                           "Data de emissão 07/03/2026")
+                      [])))))
+
+(deftest a-shared-billing-service-never-names-the-company-test
+  (are [sender-name email expected] (= expected (mail-message/company-name nil {:name sender-name :email email}))
+    "Bling" "nfe@bling.example" nil
+    "Olist Envios" "contato@olist.example" nil
+    "Loja Exemplo" "nfe@bling.example" "loja-exemplo"
+    "Loja Exemplo" "loja@gmail.example" "loja-exemplo"))
+
 (deftest health-terms-match-whole-words-ignoring-case-and-accents-test
   (let [category (fn [printed terms]
                    (:category (fiscal-document/read-fiscal-document

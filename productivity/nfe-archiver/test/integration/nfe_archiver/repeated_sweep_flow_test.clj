@@ -17,21 +17,33 @@
 (defn- invoice-bytes
   "A synthetic DANFE with one product line and a printed regeneration stamp.
   `:bar` fills a rectangle that wide; `:note` pins a square annotation that wide.
-  `:x` moves the text, `:gray` recolours it, `:hidden` stops painting it."
+  `:x` moves the text, `:gray` recolours it, `:mode` sets how it is painted and
+  `:stroke` its outline's gray. `:under` draws a rectangle that wide beneath blank text."
   ([product stamp] (invoice-bytes product stamp {}))
-  ([product stamp {:keys [bar note x gray hidden]}]
+  ([product stamp {:keys [bar note x gray mode stroke under]}]
    (let [output (java.io.ByteArrayOutputStream.)]
      (with-open [document (PDDocument.)]
-       (let [page (PDPage.)]
+       (let [page (PDPage.)
+             font (PDType1Font. Standard14Fonts$FontName/HELVETICA)]
          (.addPage document page)
          (with-open [content (PDPageContentStream. document page)]
+           (when under
+             (.addRect content 45 302 under 5)
+             (.fill content)
+             (.beginText content)
+             (.setFont content font 20)
+             (.newLineAtOffset content 40 300)
+             (.showText content "TOTAL                    ")
+             (.endText content))
            (.beginText content)
-           (.setFont content (PDType1Font. Standard14Fonts$FontName/HELVETICA) 10)
+           (.setFont content font 10)
            (.setLeading content 14)
            (when gray
              (.setNonStrokingColor content (float gray)))
-           (when hidden
-             (.setRenderingMode content RenderingMode/NEITHER))
+           (when stroke
+             (.setStrokingColor content (float stroke)))
+           (when mode
+             (.setRenderingMode content mode))
            (.newLineAtOffset content (or x 40) 760)
            (doseq [line ["DANFE Documento Auxiliar da Nota Fiscal Eletrônica"
                          "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
@@ -125,11 +137,21 @@
     (is (= #{(:local-path (:pending again))} (downloads settings)))))
 
 (deftest a-correction-that-moves-recolours-or-hides-text-is-reported
-  (doseq [change [{:x 300} {:gray 0.6} {:hidden true}]]
+  (doseq [[original change] [[{} {:x 300}]
+                             [{} {:gray 0.6}]
+                             [{} {:mode RenderingMode/NEITHER}]
+                             [{:mode RenderingMode/FILL_STROKE} {:mode RenderingMode/FILL_STROKE :stroke 0.6}]
+                             [{:under 60} {:under 100}]]]
     (testing change
-      (let [{:keys [again]} (resweep! (invoice-bytes "Original product" "20260101")
+      (let [{:keys [again]} (resweep! (invoice-bytes "Original product" "20260101" original)
                                       (invoice-bytes "Original product" "20260101" change))]
         (is (= 1 (:revised (:summary again))))))))
+
+(deftest text-used-as-a-clip-cannot-be-compared
+  (let [path (str (workspace/workspace! "nfe-review") "/clip.pdf")]
+    (io/copy (invoice-bytes "Original product" "20260101" {:mode RenderingMode/NEITHER_CLIP})
+             (io/file path))
+    (is (false? (pdf/same-drawing! path path)))))
 
 (deftest a-very-long-pdf-is-not-drawn-for-comparison
   (let [path (str (workspace/workspace! "nfe-review") "/long.pdf")
@@ -139,7 +161,7 @@
                           (.addPage document (PDPage.)))
                         (.save document path)))]
     (save-pages! 50)
-    (is (= 50 (count (pdf/drawing! path))))
+    (is (= 100 (count (pdf/drawing! path))) "each page is drawn twice")
     (save-pages! 51)
     (is (nil? (pdf/drawing! path)))))
 

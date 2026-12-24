@@ -114,7 +114,7 @@
 (deftest public-exclusions-cover-what-is-not-owed-test
   (let [exclusions (set (:bill-exclusions (edn/read-string (slurp "config.edn"))))]
     (doseq [phrase ["nota de negociação" "nota de corretagem" "informe de rendimentos" "extrato de conta"
-                    "comprovante de pagamento"]]
+                    "comprovante de pagamento" "boleto quitado" "boleto pago" "fatura quitada"]]
       (is (contains? exclusions phrase) phrase))))
 
 (deftest a-document-that-is-no-bill-is-neither-filed-nor-listed

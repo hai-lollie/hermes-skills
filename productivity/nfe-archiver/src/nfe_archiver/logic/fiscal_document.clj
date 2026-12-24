@@ -75,7 +75,7 @@
         labelled (when-let [label (earliest-label text ["Data de emissão" "Data e Hora de Emissão"
                                                         "Data da emissão" "Data e hora da emissão"
                                                         "Emissão"])]
-                   (text-after-label text label))]
+                   (text-after-label (str/replace text #"(?iu)reemiss[ãa]o" "") label))]
     (some-> (or (in-key-month labelled)
                 (in-key-month text)
                 (some->> labelled (re-find date-pattern)))

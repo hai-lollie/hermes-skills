@@ -137,10 +137,12 @@
 (defn company-name
   "The issuer as a short file-name part: its printed name, else its own sender."
   [legal-name sender]
-  (let [{sender-name :name email :email} (if (sequential? sender) (first sender) sender)]
+  (let [{sender-name :name email :email} (if (sequential? sender) (first sender) sender)
+        display (name-slug sender-name)]
     (or (name-slug legal-name)
-        (when-not (re-find billing-senders (or sender-name ""))
-          (name-slug sender-name))
+        (when-not (or (re-find billing-senders (or sender-name ""))
+                      (some #(some-> display (str/starts-with? %)) shared-domains))
+          display)
         (name-slug (sender-domain email)))))
 
 (defn name-fiscal-document

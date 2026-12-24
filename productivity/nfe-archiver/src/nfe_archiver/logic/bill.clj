@@ -22,8 +22,11 @@
 (defn bill-like?
   "True when the text states a due date and asks for payment."
   [pdf-text]
-  (boolean (and (re-find #"(?is)vencimento.*?\d{2}[./]\d{2}[./]\d{4}" (str pdf-text))
-                (re-find payment-request (str pdf-text)))))
+  (let [text (str pdf-text)
+        borrowed #"(?iu)^[\s:]*a definir|data d[ea] emiss[ãa]o[\s:]*$"]
+    (boolean (and (re-find payment-request text)
+                  (some (fn [[_ gap]] (not (re-find borrowed gap)))
+                        (re-seq #"(?is)vencimento(?=(.*?)\d{2}[./]\d{2}[./]\d{4})" text))))))
 
 (defn bill-id?
   "True for an identifier that read-bill made."
@@ -36,9 +39,9 @@
   (fiscal-document/mentions-any? (str subject " " pdf-text) exclusions))
 
 (defn- bill-identity
-  "A stable identifier for one bill, from its text regardless of spacing."
-  [pdf-text]
-  (let [plain (str/trim (str/replace pdf-text #"\s+" " "))
+  "A stable identifier for one company's bill, from its text regardless of spacing."
+  [company pdf-text]
+  (let [plain (str company "\n" (str/trim (str/replace pdf-text #"\s+" " ")))
         digest (.digest (MessageDigest/getInstance "SHA-256") (.getBytes plain "UTF-8"))]
     (str "bill-" (subs (format "%064x" (BigInteger. 1 digest)) 0 32))))
 
@@ -62,15 +65,23 @@
   (when arrived-at
     (str (.toLocalDate (.atZone (Instant/parse arrived-at) (ZoneId/of "America/Sao_Paulo"))))))
 
+(defn- printed-cpfs
+  "Distinct CPF digits printed formatted, or bare after their label."
+  [pdf-text]
+  (->> (concat (re-seq #"(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)" pdf-text)
+               (map second (re-seq #"(?i)CPF(?:/CNPJ)?[\s:]*(\d{11})(?!\d)" pdf-text)))
+       (map #(str/replace % #"\D" ""))
+       distinct))
+
 (defn read-bill
   "Read one bill: its arrival day, holder and the placement its sender rule gives."
-  [pdf-text rule owner-tax-id arrived-at]
+  [pdf-text {:keys [company] :as rule} owner-tax-id arrived-at]
   (let [placement (rule-placement rule)
         issued-on (arrival-day arrived-at)
-        cpfs (distinct (re-seq #"(?<!\d)\d{3}\.\d{3}\.\d{3}-\d{2}(?!\d)" pdf-text))
+        cpfs (printed-cpfs pdf-text)
         holder (if (= 1 (count cpfs)) (first cpfs) owner-tax-id)]
     (when (and (bill-like? pdf-text) issued-on holder)
       (merge placement
-             {:fiscal-id (bill-identity pdf-text)
+             {:fiscal-id (bill-identity company pdf-text)
               :issued-on issued-on
               :recipient-id (str/replace holder #"\D" "")}))))

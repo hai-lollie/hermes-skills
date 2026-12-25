@@ -66,7 +66,7 @@ Prints the unsent out-for-delivery alerts whose evidence is less than a day old,
 clojure -X:run :command :confirm-out-for-delivery :shipment-id '"tracking:AB123456789CD"'
 ```
 
-Records the status with `:status-source :official-carrier` and prints how many alerts wait. A package that was already alerted, or is delivered or returning, gains no alert. Older mail cannot undo the status, and newer mail replaces it.
+Records the status with `:status-source :official-carrier` and prints how many alerts wait. A package that was already alerted, or is delivered or returning, gains no alert. Mail sent before the page was read cannot undo the status, except a delivery or return the tracker had not seen yet. Newer mail replaces it.
 
 ## Confirm a user-reported delivery
 

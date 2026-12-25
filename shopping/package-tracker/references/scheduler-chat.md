@@ -14,7 +14,7 @@ Use this guide when Conduit is absent, Pulse is off, or no Pulse effect was inje
    ```
 
 5. With no injected `:pulse-add!`, `main!` selects `SchedulerChatPlugin`. The plugin prints each reminder as ordinary chat text and acknowledges it in the outbox after publication.
-6. Return the printed reminder text as the cron response, not the machine-readable summary. When nothing was pending, finish `[SILENT]`.
+6. Return the printed reminder text as the cron response, not the machine-readable summary. When nothing was pending and no out-for-delivery alert used the fallback, finish `[SILENT]`. A quiet sweep still returns printed reminders: only the routine counts are dropped.
 7. If printing or cron delivery fails, report the failure. Do not create a duplicate Pulse card as a fallback.
 
 Interactive `/package-tracker` runs use the same plugin and print reminders directly into the current chat.

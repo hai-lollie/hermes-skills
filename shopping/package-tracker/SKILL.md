@@ -127,7 +127,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every pending entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
-8. Finish `[SILENT]` when nothing changed, nothing failed, no lookup result is new and no out-for-delivery alert used the fallback. Otherwise report only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, its report is only fallback alerts and mail or command failures.
+8. Finish `[SILENT]` when nothing changed, nothing failed, no lookup result is new and no out-for-delivery alert used the fallback. Otherwise report only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, drop the routine counts and lookup results: report only fallback alerts, reminders printed by `:deliver`, and mail or command failures.
 
 ## Install or update cron entries
 
@@ -138,7 +138,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 
    > Run one package tracking sweep exactly as defined in the loaded package-tracker skill. Use read-only mail access and the durable outbox. Right after the scan, send out-for-delivery alerts per references/out-for-delivery.md. Load references/pulse.md only when Conduit Pulse is available; otherwise load references/scheduler-chat.md. Acknowledge only successful plugin writes. Finish [SILENT] when nothing changed.
 
-5. When the user wants a single routine report a day, append this to every other job's prompt: `This is a quiet sweep: finish [SILENT] unless an out-for-delivery alert used the fallback, or mail or a command failed.`
+5. When the user wants a single routine report a day, append this to every other job's prompt: `This is a quiet sweep: finish [SILENT] unless an out-for-delivery alert used the fallback, :deliver printed reminders, or mail or a command failed.`
 6. List jobs again and verify names, times, timezone, delivery target and enabled state.
 
 ## Development

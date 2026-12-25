@@ -47,7 +47,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
    - Acknowledge lateness briefly when the cutoff was exceeded. Use a polite, professional register when the relationship is unknown; never invent intimacy or commitments.
    - Use only verified, thread-relevant evidence. Omit unknown facts and never assume interest, a meeting, a purchase, or another commitment. When intent is unclear, provide a neutral draft with a targeted question.
    - Owner-specific drafting preferences, memory, and calibration belong in an external private overlay outside this repository. This public skill intentionally contains none; never send or modify mail automatically.
-6. Return the formatted follow-up chat. If every candidate was omitted and coverage is complete, finish `[SILENT]`; with a coverage gap, report the gap instead. Leave the report pending until the next scheduled refresh or an explicit `:ack` with the exact report ID after confirmed delivery. Do not send the suggested reply.
+6. Return the formatted follow-up chat. If every candidate was omitted, finish `[SILENT]` only when coverage is complete and `:hidden-older-count` is absent or zero; otherwise report the coverage gap or the number of older candidates left out. Leave the report pending until the next scheduled refresh or an explicit `:ack` with the exact report ID after confirmed delivery. Do not send the suggested reply.
 
 ## Install or update the cron schedules
 
@@ -56,7 +56,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 3. Create one enabled job per returned schedule with `skills: ["email-reader", "unanswered-email-follow-up"]` (email-reader must load too, since every read goes through it), the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
 4. Use this prompt:
 
-   > Run one unanswered-email-follow-up sweep exactly as defined in the loaded skill. Use read-only mail access. Present only threads where a reply would be useful, and omit every candidate whose appropriate suggestion is no reply needed. Return each remaining subject with a one-line summary and language-matching reply suggestion. Return [SILENT] only when there are no actionable candidates and coverage is complete. Coverage gaps remain visible. Never send replies or modify mail.
+   > Run one unanswered-email-follow-up sweep exactly as defined in the loaded skill. Use read-only mail access. Present only threads where a reply would be useful, and omit every candidate whose appropriate suggestion is no reply needed. Return each remaining subject with a one-line summary and language-matching reply suggestion. Return [SILENT] only when there are no actionable candidates, coverage is complete and no older candidates were hidden. Coverage gaps and the hidden older count remain visible. Never send replies or modify mail.
 5. List jobs again and verify names, schedules, timezone, attached-session setting, and enabled state.
 
 ## Development

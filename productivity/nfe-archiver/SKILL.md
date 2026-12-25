@@ -101,7 +101,9 @@ All identifiers above are synthetic examples.
 
 A sweep is limited by prefixing each `:mail :queries` entry in `config.local.edn` with a `date:` term, for example `date:3d..` for a rolling window. `:search-terms` searches are never dated and would read all history, so with a window keep `:search-terms []` and write dated `from:`, `subject:` and `body:` queries for each name or sender, repeating the public queries (a local list replaces them).
 
-Before narrowing a window, run `archive` and `deliver` over the wider one until a sweep has no `:errors` and no capped `:coverage`, and its locked, unclassified and failed files are resolved or the owner accepts losing them: mail that falls outside the new window is not searched again. Outbox entries and owed reminders stay.
+Keep a rolling window longer than the time between sweeps, with room for missed runs: `date:3d..` suits a daily sweep, not a weekly one. Mail that ages out between two sweeps is never searched, and no coverage gap reports it. After missed or incomplete sweeps, widen the window back to the last complete one before returning to the usual length.
+
+Before narrowing a window, run `archive` and `deliver` over the wider one until a sweep has no `:errors` and no capped `:coverage`, and its challenges and its locked, unclassified and failed files are resolved or the owner accepts losing them: mail that falls outside the new window is not searched again. Outbox entries and owed reminders stay.
 
 ## Cron boundary
 

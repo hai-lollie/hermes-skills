@@ -1,11 +1,12 @@
 {:locale "de-DE"
  :shipment-context-patterns ["(?iu)\\b(?:bestellung|paket|sendung|lieferung)\\b"]
  :tracking-code-patterns ["(?iu)(?:sendungsnummer|sendungsverfolgungsnummer|trackingnummer|paketnummer)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
- :progress-timeline-patterns ["(?iu)in zustellung[\\s\\d:.>→·•|/–-]+zugestellt"]
- :anticipated-status-patterns ["(?iu)\\b(?:sobald|wenn|bis|falls)\\s+(?:(?:ihr|ihre|das|die|dein|deine|paket|sendung|bestellung|sich)\\s+){0,4}(?:in zustellung|(?:im|in das) zustellfahrzeug)"
-                               "(?iu)noch nicht (?:in zustellung|(?:im|in das) zustellfahrzeug)"
-                               "(?iu)n[aä]chster schritt[^.!?\\r\\n]{0,30}in zustellung"]
+ :progress-timeline-patterns ["(?iu)in zustellung[\\s>→·•|/–-]*(?:\\d{1,2}[:.]\\d{2})?[\\s>→·•|/–-]+zugestellt"]
+ :anticipated-status-patterns ["(?iu)\\b(?:sobald|wenn|falls)\\s+(?:(?!(?:heute|jetzt|weil|denn)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,10}(?:in (?:der )?zustellung|(?:im|in das) zustellfahrzeug)"
+                               "(?iu)noch nicht (?:in (?:der )?zustellung|(?:im|in das) zustellfahrzeug)"
+                               "(?iu)n[aä]chster schritt[^.!?\\r\\n]{0,30}in zustellung"
+                               "(?iu)(?:verz(?:[oö]|oe)gerung|problem|st(?:[oö]|oe)rung)(?:en|e)? (?:bei|in) (?:der )?zustellung"]
  :status-rules [{:status :delivery-attempt :patterns ["(?iu)nicht zugestellt"]}
                 {:status :return-to-sender :patterns ["(?iu)zur[uü]ck an den absender|an den absender zur[uü]ck"]}
                 {:status :delivered :patterns ["(?iu)(?:wurde|ist) (?:(?:heute|gestern|bereits|erfolgreich|soeben) ){0,2}zugestellt"]}
-                {:status :out-for-delivery :patterns ["(?iu)(?:\\bin zustellung\\b|(?:\\bim|in das) zustellfahrzeug\\b)"]}]}
+                {:status :out-for-delivery :patterns ["(?iu)(?:\\bin (?:der )?zustellung\\b|(?:\\bim|in das) zustellfahrzeug\\b)"]}]}

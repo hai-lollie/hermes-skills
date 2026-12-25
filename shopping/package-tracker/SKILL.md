@@ -124,7 +124,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 5. Run the documented `:alerts` command and send each out-for-delivery alert at once, following [references/out-for-delivery.md](references/out-for-delivery.md). The shipping mail is enough evidence for this one status: do not wait for a carrier check.
 6. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. Validate every other pending entry before delivery. A failed check is recorded with its reason and never changes the shipment's status.
 7. Choose the delivery plugin for the remaining entries:
-   - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every pending entry.
+   - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every remaining entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
 8. Finish `[SILENT]` when nothing changed, nothing failed, no lookup result is new and no out-for-delivery alert used the fallback. Otherwise report only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, drop the routine counts and lookup results: report only fallback alerts, reminders printed by `:deliver`, and mail or command failures.

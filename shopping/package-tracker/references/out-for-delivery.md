@@ -23,7 +23,7 @@ For each entry, in order:
 1. **Pulse**, when it can deliver now:
    - `conduit_pulse_add` is available, and `hermes conduit-push pulse status` says `Pulse: on` and does not say `Follow-ups used today's … tokens; checks resume tomorrow`. With that budget spent, Pulse accepts a card but holds it until the next day.
    - Call `conduit_pulse_add` with `:what` and **always** `:when`. Without `:when`, the card comes the next morning, after the parcel. If it answers that the time has passed, run `:alerts` once more and retry with the new `:when` before using the fallback.
-   - If the previous sweep stopped before finishing, first check for an open item with the exact tracking code or order ID, as in [pulse-reconciliation.md](pulse-reconciliation.md). When it exists, only acknowledge it.
+   - First check the open Pulse items for one that contains both `Out for delivery` and the exact tracking code or order ID, as in [pulse-reconciliation.md](pulse-reconciliation.md). A sweep that died between sending and acknowledging leaves one: acknowledge the alert with its ID and send nothing.
    - Acknowledge with the returned ID:
 
      ```bash
@@ -34,7 +34,7 @@ For each entry, in order:
 2. **Fallback**, when Pulse is unavailable, out of budget, or refuses or fails the call:
    - Put `:what` in the final response, which the cron job delivers to the Inbox. Never finish `[SILENT]` in a run with a fallback alert.
    - When `conduit_notify` is available, call it once with the title `Out for delivery` and the alert text, several alerts joined in one body. It words the phone notification of that same response. When `:when` is the end of quiet hours, pass `quiet: true`: the Inbox message is there at once and the phone stays silent.
-   - Acknowledge with `:pulse-id '"inbox"'` as the last command of the run, after every lookup and other delivery. A run that dies earlier then leaves the alert for the next sweep.
+   - Acknowledge with `:pulse-id '"inbox"'` after the carrier lookups and before the ordinary delivery step. A run that dies during the lookups then leaves the alert for the next sweep, and `:deliver` cannot send it a second time. Until then, `:alerts` prints it again: skip entries already queued for the final response.
 
 Use one route per package, never both. If neither route works, do not acknowledge: the next sweep tries again while the evidence is less than one day old.
 

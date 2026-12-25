@@ -8,7 +8,7 @@
                     "(?i)\\bTransportadora\\b\\s*[:#]\\s*([^\\r\\n]+)"]
  :product-name-patterns ["(?im)^\\s*(?:Enviado|Tentativa de entrega|Possível problema de entrega|Problema na entrega)\\s*:(?!\\s*\\\"?Seu (?:pacote|pedido) foi enviad[oa]\\b)\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
                          "(?im)^\\s*Resumo do pedido\\s*\\r?\\n(?!\\s*Esse email\\b)\\s*([^\\r\\n]+)"]
- :anticipated-status-patterns ["(?iu)\\b(?:quando|assim que|logo que|at[eé] que|caso)\\s+(?:(?:o|a|seu|sua|este|esta|objeto|pacote|pedido|compra|encomenda|remessa|j[aá]|estiver|for)\\s+){0,5}(?:(?:saiu|sair|saia|sai) para (?:a )?entrega|em rota de entrega)"
+ :anticipated-status-patterns ["(?iu)(?:\\b(?:quando|assim que|logo que|at[eé] que|caso)|(?<!-)\\bse(?=\\s+(?:[oa]\\s+)?(?:seu|sua)\\s))\\s+(?:(?!(?:hoje|agora|pois|porque|que|e|mas)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,10}(?:(?:saiu|sair|saia|sai) para (?:a )?entrega|em rota de entrega)"
                                "(?iu)(?:não saiu para (?:a )?entrega|(?:estar[aá]|não est[aá]) em rota de entrega)"
                                "(?iu)\\bpr[oó]xim[ao] (?:etapa|passo)\\b[^.!?\\r\\n]{0,30}(?:saiu para (?:a )?entrega|em rota de entrega)"
                                "(?iu)\\bdevolu[cç][aã]o\\b[^.!?\\r\\n]{0,30}(?:saiu para (?:a )?entrega|em rota de entrega)"

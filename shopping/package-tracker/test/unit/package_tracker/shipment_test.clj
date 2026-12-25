@@ -409,6 +409,39 @@
                 "Heute bis 18 Uhr ist Ihr Paket in Zustellung"]]
     (is (= :out-for-delivery (status-of text)) text)))
 
+(deftest promised-notifications-are-not-out-for-delivery-events-test
+  (doseq [text ["We'll notify you when your Amazon package is out for delivery."
+                "Your items shipped. We'll email you when they're out for delivery."
+                "We'll let you know when your order from Apple is out for delivery."
+                "Your order has shipped! We'll send an update when your DHL parcel is out for delivery."
+                "Avisaremos quando ele estiver em rota de entrega."
+                "Avisaremos quando o produto do seu pedido estiver em rota de entrega."
+                "Você receberá um aviso se o seu pedido saiu para entrega."
+                "Wir benachrichtigen Sie zu Ihrem Paket, sobald es in Zustellung ist."
+                "Wir informieren Sie, sobald Ihr DHL Paket in Zustellung ist."
+                "Vous serez averti pour votre colis dès qu'il est en cours de livraison."
+                "Te avisaremos cuando tu paquete de Amazon esté en reparto."
+                "Ti avviseremo quando il tuo pacco Amazon è in consegna."
+                "Votre commande est livrée par Colissimo sous 48h."
+                "Il tuo ordine è consegnato da BRT in 24 ore."]]
+    (is (not (#{:out-for-delivery :delivered} (status-of text))) text)))
+
+(deftest courier-wording-around-the-event-still-counts-test
+  (doseq [text ["Ihre Sendung ist in Zustellung. Zugestellt wird heute zwischen 12 und 14 Uhr."
+                "Votre colis est en cours de livraison. Livré aujourd'hui avant 18h."
+                "Tu pedido está en reparto. Entregado hoy antes de las 20:00."
+                "Il tuo pacco è in consegna. Consegnato oggi entro le 18."
+                "Numéro de suivi: AB123456789FR. Votre colis est en cours de livraison. Il est livré par Colissimo."
+                "Ihre Sendung befindet sich in der Zustellung."
+                "Il tuo pacco è ora in consegna."
+                "Votre colis est en cours de distribution."
+                "ただいま配達中です。"
+                "Check if someone can sign because your package is out for delivery"
+                "Contact us if you need help\nYour package is out for delivery"
+                "Fale conosco quando quiser\nSeu pacote saiu para entrega"
+                "O pedido que se encontrava no centro de distribuição agora está em rota de entrega"]]
+    (is (= :out-for-delivery (status-of text)) text)))
+
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery
              (shipment/shipment-from-message locales

@@ -72,7 +72,7 @@ When a newer official marketplace or carrier page contradicts the extracted mail
 
 1. Match the exact shipment key and preserve the official URL and check time in the lookup log.
 2. If the official page confirms delivery, run `:confirm-delivery` and follow the Pulse reconciliation procedure.
-3. Otherwise replace the shipment and its pending entry atomically through `plugin.tracking-store/save-state!`. Use the official status, ETA and supported product fields, set `:status-source :official-marketplace` and `:status-confirmed-at`, and refresh `:sent-at` to the validation time so older source mail cannot reassert the contradicted status on the next scan. Rebuild the fingerprint and pending `:what`, preserve the pending `:created-at`, then re-read the state before delivery.
+3. Otherwise replace the shipment and its pending entry atomically through `plugin.tracking-store/save-state!`. Use the official status, ETA and supported product fields, set `:status-source` to `:official-marketplace` or `:official-carrier` to match the page, and set `:status-confirmed-at`. Refresh `:sent-at` to the validation time so older source mail cannot reassert the contradicted status on the next scan. Rebuild the fingerprint and pending `:what`, preserve the pending `:created-at`, then re-read the state before delivery.
 4. Deliver the corrected pending entry and acknowledge it only after the plugin write succeeds. Close any exact superseded failure-only Pulse item using [references/pulse.md](references/pulse.md).
 5. When mail extraction caused the mismatch, add a sanitized real-mail regression covering the misleading context and the official correction; otherwise every later sweep can recreate the false status.
 
@@ -117,11 +117,11 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 3. Search hits are candidates only: IMAP text searches can return unrelated messages, and extraction reads the message itself.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.
-5. Choose the delivery plugin:
+5. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. Validate every pending entry before delivery. A failed check is recorded with its reason and never changes the shipment's status.
+6. Choose the delivery plugin:
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every pending entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
-6. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. A failed check is recorded with its reason, and the user gets the expected delivery date plus a note that the online check failed, once per new result.
 7. Finish `[SILENT]` when nothing changed, nothing failed and no lookup result is new. Otherwise report only counts and failures, never private mail contents.
 
 ## Install or update cron entries

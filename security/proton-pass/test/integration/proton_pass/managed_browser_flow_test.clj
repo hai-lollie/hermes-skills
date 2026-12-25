@@ -132,3 +132,34 @@
              (match? {:no-profile {:reason :browser-not-found}
                       :crashed-browser {:reason :browser-not-found}}
                      refusals)))
+
+(defn- page-refusal!
+  "Ask for a page of a browser whose ID and page list are as given once it was chosen."
+  [{:keys [workspace servers]} id-once-chosen page-list]
+  (let [current-path (atom browser-path)
+        server (loopback/answering-server!
+                (fn [port path]
+                  (if (= "/json/list" path)
+                    (do (reset! current-path id-once-chosen) page-list)
+                    ((version-answer @current-path) port path))))]
+    (port-file! workspace "browser-data/shared" (str (serving! servers server) "\n" browser-path) 3000000)
+    (try
+      (managed-browser/with-page! workspace (constantly true) (constantly :worked))
+      (catch clojure.lang.ExceptionInfo refusal (:reason (ex-data refusal)))
+      (catch Exception _ :other-failure))))
+
+(defflow a-failed-page-search-says-whether-the-browser-is-gone-flow
+  {:init managed-browsers :cleanup stop-managed-browsers!}
+  (flow/flow "a failure before the page opens is :browser-not-found only when the browser was replaced"
+             [state (flow/get-state identity)
+              refusals (flow/invoke
+                        #(let [another-path "/devtools/browser/another"]
+                           {:replaced-without-pages (page-refusal! state another-path "[]")
+                            :replaced-by-a-web-page (page-refusal! state another-path "<html></html>")
+                            :running-without-pages (page-refusal! state browser-path "[]")
+                            :running-with-a-broken-list (page-refusal! state browser-path "<html></html>")}))]
+             (match? {:replaced-without-pages :browser-not-found
+                      :replaced-by-a-web-page :browser-not-found
+                      :running-without-pages :page-not-found
+                      :running-with-a-broken-list :other-failure}
+                     refusals)))

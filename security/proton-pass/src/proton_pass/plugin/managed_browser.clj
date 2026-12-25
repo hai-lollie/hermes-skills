@@ -2,7 +2,8 @@
   (:require [clojure.java.io :as io]
             [proton-pass.logic.managed-browser :as managed-browser]
             [proton-pass.plugin.devtools :as devtools])
-  (:import [java.nio.file Files LinkOption Path]))
+  (:import [java.nio ByteOrder]
+           [java.nio.file Files LinkOption Path]))
 
 (defn current-user-id!
   "Read the numeric id of the user running this process."
@@ -30,7 +31,7 @@
 (defn- running?!
   "Tell whether this user's browser that wrote a port file still answers on its port."
   [user-id {:keys [endpoint port] :as published}]
-  (and (= #{user-id} (managed-browser/loopback-listener-ids (socket-tables!) port))
+  (and (= #{user-id} (managed-browser/loopback-listener-ids (socket-tables!) (ByteOrder/nativeOrder) port))
        (managed-browser/same-browser? published (devtools/browser-version! endpoint))))
 
 (defn running-browser!
@@ -45,12 +46,20 @@
         (throw (browser-not-found)))))
 
 (defn with-page!
-  "Work on a page of the newest running browser, checked again once connected to it."
+  "Work on a page of the newest running browser, checked again before the work starts."
   [hermes-home page-url-matches? work]
   (let [user-id (current-user-id!)
-        browser (running-browser! hermes-home user-id)]
-    (devtools/with-page! (:endpoint browser) page-url-matches?
-      (fn [cdp!]
-        (when-not (running?! user-id browser)
-          (throw (browser-not-found)))
-        (work cdp!)))))
+        browser (running-browser! hermes-home user-id)
+        refuse-replaced! #(when-not (running?! user-id browser)
+                            (throw (browser-not-found)))
+        working? (atom false)]
+    (try
+      (devtools/with-page! (:endpoint browser) page-url-matches?
+        (fn [cdp!]
+          (refuse-replaced!)
+          (reset! working? true)
+          (work cdp!)))
+      (catch Exception failure
+        (when-not @working?
+          (refuse-replaced!))
+        (throw failure)))))

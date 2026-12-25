@@ -1,7 +1,9 @@
 (ns proton-pass.managed-browser-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [matcher-combinators.test :refer [match?]]
-            [proton-pass.logic.managed-browser :as managed-browser]))
+            [proton-pass.logic.managed-browser :as managed-browser])
+  (:import [java.nio ByteOrder]))
 
 (def ^:private published
   {:endpoint "http://127.0.0.1:34444" :port 34444 :browser-path "/devtools/browser/synthetic-1"})
@@ -48,4 +50,14 @@
     (is (= {:own #{1000} :another-user #{1001} :connection-only #{} :every-address #{} :mapped #{1004} :unused #{}}
            (update-vals {:own 34444 :another-user 34445 :connection-only 34446 :every-address 34447
                          :mapped 34448 :unused 34449}
-                        #(managed-browser/loopback-listener-ids socket-tables %))))))
+                        #(managed-browser/loopback-listener-ids socket-tables ByteOrder/LITTLE_ENDIAN %)))))
+  (testing "the kernel writes addresses in the host's byte order, and the other order is another address"
+    (let [big-endian-tables (-> socket-tables
+                                (str/replace "0000000000000000FFFF00000100007F" "00000000000000000000FFFF7F000001")
+                                (str/replace "0100007F" "7F000001"))
+          own-and-mapped (fn [tables byte-order]
+                           (mapv #(managed-browser/loopback-listener-ids tables byte-order %) [34444 34448]))]
+      (is (= {:big-endian-host [#{1000} #{1004}] :big-endian-table-elsewhere [#{} #{}] :little-endian-table-elsewhere [#{} #{}]}
+             {:big-endian-host (own-and-mapped big-endian-tables ByteOrder/BIG_ENDIAN)
+              :big-endian-table-elsewhere (own-and-mapped big-endian-tables ByteOrder/LITTLE_ENDIAN)
+              :little-endian-table-elsewhere (own-and-mapped socket-tables ByteOrder/BIG_ENDIAN)})))))

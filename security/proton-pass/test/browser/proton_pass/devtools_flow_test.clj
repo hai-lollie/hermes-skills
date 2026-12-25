@@ -170,6 +170,25 @@
                            :worked? @worked?}))]
              (match? {:refusal {:reason :browser-not-found} :worked? false} outcome)))
 
+(defflow a-failure-during-the-work-is-kept-flow
+  {:init (fn [] (assoc (headless-chromium!) :workspace (workspace/workspace!)))
+   :cleanup (fn [state]
+              (stop-chromium! state)
+              (workspace/delete-workspace! state))}
+  (flow/flow "a refusal from the work itself is passed on, even when the browser stopped meanwhile"
+             [{:keys [workspace profile-dir] :as state} (flow/get-state identity)
+              refusal (flow/invoke
+                       #(let [managed-port-file (io/file workspace "browser-data/shared/DevToolsActivePort")]
+                          (io/make-parents managed-port-file)
+                          (io/copy (io/file profile-dir "DevToolsActivePort") managed-port-file)
+                          (try (managed-browser/with-page! workspace
+                                 (fn [url] (str/starts-with? url "data:"))
+                                 (fn [_]
+                                   (stop-chromium! state)
+                                   (throw (ex-info "Synthetic refusal" {:reason :field-not-found}))))
+                               (catch clojure.lang.ExceptionInfo e (ex-data e)))))]
+             (match? {:reason :field-not-found} refusal)))
+
 (deftest browser-fixture-releases-its-profile-test
   (let [before (chromium-profiles)
         fixture (headless-chromium!)]

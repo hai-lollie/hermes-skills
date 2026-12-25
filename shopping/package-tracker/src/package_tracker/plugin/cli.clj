@@ -1,5 +1,6 @@
 (ns package-tracker.plugin.cli
-  (:require [package-tracker.logic.delivery-schedule :as schedule]
+  (:require [package-tracker.logic.delivery-alert :as delivery-alert]
+            [package-tracker.logic.delivery-schedule :as schedule]
             [package-tracker.logic.tracking :as tracking]
             [package-tracker.plugin.config :as config]
             [package-tracker.plugin.delivery :as delivery]
@@ -56,6 +57,26 @@
                  :status (get-in next-state [:shipments (:shipment-id options) :shipment :status])
                  :pending (count (:pending next-state))})))
 
+(defn- confirm-out-for-delivery!
+  "Persist an out-for-delivery status read on a carrier page."
+  [options]
+  (let [now (current-instant! options)
+        next-state (tracking/confirm-out-for-delivery (store/read-state! (:state-file options))
+                                                      (:shipment-id options) now)]
+    (store/save-state! (:state-file options) (:tempfile options) next-state)
+    (print-edn! {:confirmed (:shipment-id options)
+                 :alerts (count (tracking/out-for-delivery-alerts next-state now))})))
+
+(defn- alerts!
+  "Print unsent out-for-delivery alerts with the local time each should come."
+  [options settings]
+  (let [now (current-instant! options)
+        alert-time (delivery-alert/alert-time (assoc (:alerts settings)
+                                                     :timezone (get-in settings [:schedule :timezone]))
+                                              now)]
+    (print-edn! (mapv #(assoc % :when alert-time)
+                      (tracking/out-for-delivery-alerts (store/read-state! (:state-file options)) now)))))
+
 (defn- acknowledge-pulse!
   "Persist a successful Pulse acknowledgement for one shipment."
   [options]
@@ -106,8 +127,11 @@
       :fetch (fetch-mail! runtime)
       :scan (scan-mail! runtime locales)
       :pending (pending! runtime)
+      :alerts (alerts! runtime settings)
       :confirm-delivery (confirm-delivery! runtime)
+      :confirm-out-for-delivery (confirm-out-for-delivery! runtime)
       :ack (acknowledge-pulse! runtime)
       :deliver (deliver-reminders! runtime plugin)
-      (throw (ex-info "Unknown command. Use schedules, fetch, scan, pending, confirm-delivery, ack or deliver."
+      (throw (ex-info (str "Unknown command. Use schedules, fetch, scan, pending, alerts, confirm-delivery, "
+                           "confirm-out-for-delivery, ack or deliver.")
                       {:command command})))))

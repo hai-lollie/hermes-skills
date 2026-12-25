@@ -1,5 +1,7 @@
 {:schedule {:timezone "America/Sao_Paulo"
             :times ["03:00" "10:00" "15:00" "21:00"]}
+ :alerts {:lead-minutes 2
+          :quiet-hours {:from "22:00" :to "07:30"}}
  :locale-files ["src/package_tracker/en_us.edn"
                 "src/package_tracker/pt_br.edn"
                 "src/package_tracker/ja_jp.edn"
@@ -25,4 +27,11 @@
                       "pedido confirmado"
                       "pedido enviado"
                       "saiu para entrega"
-                      "previsão de entrega"]}}
+                      "previsão de entrega"
+                      "em rota de entrega"
+                      "en reparto"
+                      "en cours de livraison"
+                      "in Zustellung"
+                      "in consegna"
+                      "配達中"
+                      "持ち出し中"]}}

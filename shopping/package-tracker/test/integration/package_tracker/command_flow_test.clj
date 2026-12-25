@@ -54,6 +54,7 @@
                                  :himalaya {:command "himalaya" :timeout-ms 10000 :page-size 50}
                                  :staging-dir (str workspace "/staging")}))
     (spit config-file (pr-str {:schedule {:timezone "America/Sao_Paulo" :times ["03:00"]}
+                               :alerts {:lead-minutes 2 :quiet-hours {:from "22:00" :to "07:30"}}
                                :locale-files [(str project-directory "/src/package_tracker/en_us.edn")
                                               (str project-directory "/src/package_tracker/pt_br.edn")]
                                :messages-dir (str workspace "/messages")
@@ -182,6 +183,37 @@
                                       (catch clojure.lang.ExceptionInfo failure (ex-message failure))))]
              (match? "No shipment matches the supplied ID" failure)
              (match? before (flow/invoke #(store/read-state! state-file)))))
+
+(defn- printed-edn!
+  "Run one command and read the EDN it prints."
+  [options]
+  (edn/read-string (with-out-str (cli/main! options))))
+
+(defflow carrier-page-raises-one-timed-out-for-delivery-alert-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "a parcel seen out for delivery on its carrier page is alerted once, at a waking hour"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:shop shop-provider} [:shop])
+                    shipment-id "tracking:AB123456789CD"
+                    tracker! (fn [command at & {:as options}]
+                               (printed-edn! (merge {:command command :config config-file :at at} options)))]
+              _ (flow/invoke #(fetch! {:config config-file}))
+              _ (flow/invoke #(tracker! :scan "2026-12-12T12:00:00Z"))
+              before (flow/invoke #(tracker! :alerts "2026-12-12T12:00:00Z"))
+              confirmed (flow/invoke #(tracker! :confirm-out-for-delivery "2026-12-15T06:10:00Z" :shipment-id shipment-id))
+              at-night (flow/invoke #(tracker! :alerts "2026-12-15T06:11:00Z"))
+              by-day (flow/invoke #(tracker! :alerts "2026-12-15T13:11:00Z"))
+              _ (flow/invoke #(tracker! :ack "2026-12-15T13:12:00Z" :shipment-id shipment-id :pulse-id "pulse-1"))
+              repeated (flow/invoke #(tracker! :confirm-out-for-delivery "2026-12-15T18:00:00Z" :shipment-id shipment-id))
+              after (flow/invoke #(tracker! :alerts "2026-12-15T18:00:00Z"))]
+             (match? [] before)
+             (match? {:confirmed shipment-id :alerts 1} confirmed)
+             (match? [{:shipment-id shipment-id :when "2026-12-15T07:30"
+                       :what "Bookstore order B-1001: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2026-12-15."}]
+                     at-night)
+             (match? [{:shipment-id shipment-id :when "2026-12-15T10:13"}] by-day)
+             (match? {:confirmed shipment-id :alerts 0} repeated)
+             (match? [] after)))
 
 (defflow fetch-writes-only-tracking-fields-flow
   {:init workspace-state! :cleanup cleanup-workspace!}

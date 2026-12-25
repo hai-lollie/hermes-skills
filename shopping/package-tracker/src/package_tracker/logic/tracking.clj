@@ -135,7 +135,7 @@
 
 (def ^:private pulse-product-name-limit 80)
 
-(def ^:private delivery-estimate-exclusions
+(def ^:private finished-statuses
   #{:delivered :damaged-return :return-to-sender})
 
 (defn- pulse-product-name
@@ -149,7 +149,7 @@
 (defn- pending-delivery-date
   "Return an estimate only while the current parcel can still arrive."
   [{:keys [estimated-delivery status]}]
-  (when (and estimated-delivery (not (delivery-estimate-exclusions status)))
+  (when (and estimated-delivery (not (finished-statuses status)))
     estimated-delivery))
 
 (defn- pulse-text
@@ -184,6 +184,12 @@
   (let [cutoff (t/<< (t/instant scanned-at) (t/new-duration 2 :days))]
     (and (#{:delivered :order-confirmed} (:status parcel))
          (neg? (compare (sent-at-instant parcel) cutoff)))))
+
+(defn- already-alerted?
+  "Whether this parcel was already announced as out for delivery."
+  [entry parcel]
+  (boolean (and (= :out-for-delivery (:status parcel))
+                (:out-for-delivery-alerted-at entry))))
 
 (defn- latest-acknowledgement
   "Choose the most recently acknowledged shipment entry."
@@ -243,6 +249,9 @@
                      (update tracking-state :pending #(apply dissoc % matching-ids))
                      (assoc-in tracking-state [:shipments parcel-id] merged-entry))]
     (cond
+      (already-alerted? merged-entry latest)
+      (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
+
       (= fingerprint last-notified)
       (retain-pending-reminder next-state parcel-id fingerprint current-pending)
 
@@ -300,14 +309,59 @@
           (assoc-in [:shipments shipment-id :last-notified-fingerprint] fingerprint)
           (update :pending dissoc shipment-id)))))
 
+(defn confirm-out-for-delivery
+  "Record a carrier page showing the parcel out for delivery, alerting only once."
+  [state parcel-id confirmed-at]
+  (let [shipment-id (stored-shipment-id state parcel-id)
+        existing (get-in state [:shipments shipment-id :shipment])]
+    (cond
+      (nil? existing)
+      (throw (ex-info "No shipment matches the supplied ID" {:shipment-id parcel-id}))
+
+      (finished-statuses (:status existing))
+      state
+
+      :else
+      (record-parcel state
+                     (assoc existing
+                            :status :out-for-delivery
+                            :status-source :official-carrier
+                            :status-confirmed-at confirmed-at
+                            :sent-at (str (t/>> (sent-at-instant existing) (t/new-duration 1 :seconds))))
+                     confirmed-at))))
+
+(defn- out-for-delivery?
+  "Whether a pending reminder announces a parcel out for delivery."
+  [reminder]
+  (= :out-for-delivery (get-in reminder [:fingerprint :status])))
+
+(defn- fresh-evidence?
+  "Whether the parcel's status was mailed or confirmed within the last day."
+  [parcel now]
+  (let [cutoff (t/<< (t/instant now) (t/new-duration 1 :days))
+        evidence (cond-> [(sent-at-instant parcel)]
+                   (:status-confirmed-at parcel) (conj (t/instant (:status-confirmed-at parcel))))]
+    (boolean (some #(t/>= % cutoff) evidence))))
+
+(defn out-for-delivery-alerts
+  "Unsent reminders for parcels out for delivery now, ready without validation."
+  [state now]
+  (->> (sort-by first (:pending state))
+       (map second)
+       (filter out-for-delivery?)
+       (filter #(fresh-evidence? (get-in state [:shipments (:shipment-id %) :shipment]) now))
+       (mapv #(select-keys % [:shipment-id :what]))))
+
 (defn acknowledge-pulse
   "Mark a pending shipment fingerprint as accepted by Pulse."
   [state parcel-id pulse-response acknowledged-at]
   (let [shipment-id (stored-shipment-id state parcel-id)]
     (if-let [pending (get-in state [:pending shipment-id])]
-      (-> state
-          (assoc-in [:shipments shipment-id :last-notified-fingerprint] (:fingerprint pending))
-          (assoc-in [:shipments shipment-id :last-pulse]
-                    (assoc pulse-response :acknowledged-at acknowledged-at))
-          (update :pending dissoc shipment-id))
+      (cond-> (-> state
+                  (assoc-in [:shipments shipment-id :last-notified-fingerprint] (:fingerprint pending))
+                  (assoc-in [:shipments shipment-id :last-pulse]
+                            (assoc pulse-response :acknowledged-at acknowledged-at))
+                  (update :pending dissoc shipment-id))
+        (out-for-delivery? pending)
+        (assoc-in [:shipments shipment-id :out-for-delivery-alerted-at] acknowledged-at))
       (throw (ex-info "No pending Pulse reminder for shipment" {:shipment-id parcel-id})))))

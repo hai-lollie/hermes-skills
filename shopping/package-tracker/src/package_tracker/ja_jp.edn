@@ -1,12 +1,13 @@
 {:locale "ja-JP"
- :shipment-context-patterns ["(?:荷物|注文|商品|お届け|配達|配送|郵便物|小包)"]
+ :shipment-context-patterns ["(?:荷物|注文|商品|郵便物|小包)"]
  :tracking-code-patterns ["(?:追跡番号|お問い合わせ番号|お問い合わせ伝票番号|送り状番号|伝票番号)\\s*[:：]?\\s*([A-Z0-9-]{6,24})"]
  :order-id-patterns ["注文番号\\s*[:：#]?\\s*([A-Z0-9-]{4,})"]
- :progress-timeline-patterns ["(?:配達中|持ち出し中)\\s+(?:配達完了|配達済み|お届け済み)"]
+ :progress-timeline-patterns ["(?:配達中|持ち出し中)[\\s\\d:.>→·•|/–-]+(?:配達完了|配達済み|お届け済み)"]
  :anticipated-status-patterns ["(?:配達中|持ち出し中)(?:に|と)なり(?:ましたら|次第)"
-                               "(?:配達|お届け)に出発(?:しましたら|し次第|次第)"
-                               "(?:配達完了|お届け)(?:しましたら|し次第|次第)"]
- :status-rules [{:status :recipient-unavailable :patterns ["(?:ご不在|不在のため|不在持ち?戻り)"]}
+                               "(?:配達中|持ち出し中)(?:に|と)なる"
+                               "(?:配達|お届け)(?:に出発|完了)?(?:しましたら|し次第|次第)"
+                               "(?:配達|お届け)完了予定"]
+ :status-rules [{:status :recipient-unavailable :patterns ["(?:ご不在でした|不在のため|不在持ち?戻り)"]}
                 {:status :return-to-sender :patterns ["(?:差出人|発送元|ご依頼主)(?:様)?(?:に|へ)(?:返送|返還)"]}
                 {:status :delivered :patterns ["(?:配達完了|配達済み|お届け済み|お届けしました|配達しました)"]}
-                {:status :out-for-delivery :patterns ["(?:配達中|持ち出し中|(?:配達|お届け)に出発)"]}]}
+                {:status :out-for-delivery :patterns ["(?:配達中(?!止)|持ち出し中|(?:配達|お届け)に出発)"]}]}

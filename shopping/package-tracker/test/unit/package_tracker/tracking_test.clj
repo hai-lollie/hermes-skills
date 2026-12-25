@@ -525,6 +525,41 @@
                                              shipment-id "2026-12-15T13:00:00Z")]
     (is (= delivered (tracking/confirm-out-for-delivery delivered shipment-id "2026-12-15T15:00:00Z")))))
 
+(deftest a-fresh-message-without-status-does-not-revive-an-old-event-test
+  (let [customs-message (assoc out-for-delivery-message
+                               :message-id "message-customs"
+                               :sent-at "2026-12-19T11:00:00Z"
+                               :subject "Import fees"
+                               :body "Please pay the import fees. Tracking number: AB123456789CD")
+        state (scanned {} "2026-12-19T13:00:00Z" out-for-delivery-message customs-message)]
+    (is (= :out-for-delivery (get-in state [:shipments "tracking:AB123456789CD" :shipment :status])))
+    (is (empty? (tracking/out-for-delivery-alerts state "2026-12-19T13:00:00Z")))))
+
+(deftest a-package-notified-before-alerts-existed-is-not-alerted-again-test
+  (let [shipment-id "tracking:AB123456789CD"
+        legacy (-> (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
+                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                   (update-in [:shipments shipment-id] dissoc :out-for-delivery-alerted-at)
+                   (assoc-in [:shipments shipment-id :last-notified-fingerprint :order-id] nil))]
+    (is (empty? (:pending (scanned legacy "2026-12-15T15:00:00Z" out-for-delivery-message))))))
+
+(deftest carrier-provenance-and-order-follow-the-newest-evidence-test
+  (let [shipment-id "tracking:AB123456789CD"
+        confirmed (tracking/confirm-out-for-delivery (scanned {} "2026-12-12T12:00:00Z" shipped-message)
+                                                     shipment-id "2026-12-15T13:00:00Z")
+        update-message (fn [sent-at body]
+                         (assoc out-for-delivery-message
+                                :message-id (str "message-" sent-at) :sent-at sent-at :subject "Bookstore: update"
+                                :body (str body " Tracking number: AB123456789CD")))
+        parcel-after (fn [message]
+                       (get-in (scanned confirmed "2026-12-16T12:00:00Z" message) [:shipments shipment-id :shipment]))]
+    (is (match? {:status :out-for-delivery :status-source :official-carrier}
+                (parcel-after (update-message "2026-12-14T18:00:00Z" "Your package is in transit."))))
+    (let [delayed (parcel-after (update-message "2026-12-15T14:00:00Z" "Your package is delayed."))]
+      (is (= :delayed (:status delayed)))
+      (is (nil? (:status-source delayed)))
+      (is (nil? (:status-confirmed-at delayed))))))
+
 (deftest confirm-out-for-delivery-resolves-aliases-and-refuses-unknown-shipments-test
   (let [state (scanned {} "2026-12-12T12:00:00Z"
                        (assoc shipped-message :message-id "message-order" :body "Your order shipped. Order Number: B-1001")

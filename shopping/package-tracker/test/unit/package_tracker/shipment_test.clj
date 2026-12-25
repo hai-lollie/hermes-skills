@@ -364,6 +364,51 @@
                 "ご注文 発送済み 配達中 配達完了"]]
     (is (not (#{:out-for-delivery :delivered} (status-of text))) text)))
 
+(deftest upcoming-or-unrelated-out-for-delivery-wording-is-not-an-event-test
+  (doseq [text ["Tracking number: AB123456789CD\nWe will email you again the day your package goes out for delivery."
+                "Your package is expected out for delivery on December 27."
+                "Your parcel is scheduled to be out for delivery tomorrow."
+                "Get out for delivery alerts for your package by SMS."
+                "Your package: Ordered > Shipped > Out for delivery > Delivery complete"
+                "Version 2 is out for delivery to all users."
+                "Your return parcel is out for delivery to the seller."
+                "Seu pedido: Enviado > Em rota de entrega > Finalizado"
+                "Próxima etapa do pedido: saiu para entrega."
+                "Sua devolução saiu para entrega ao vendedor."
+                "Próximo paso del paquete: en reparto."
+                "Votre commande est expédiée et en cours de livraison vers le centre de tri."
+                "Aktuell kommt es bei Ihrem Paket zu Verzögerungen in der Zustellung."
+                "Numero di tracciamento: AB123456789IT\nSpedito\nIn consegna\n-\nConsegnato"
+                "お荷物は配達中止となりました"
+                "お荷物は明日配達中になる予定です"
+                "お荷物の状況: 発送済み → 配達中 → 配達完了予定"]]
+    (is (not (#{:out-for-delivery :delivered} (status-of text))) text)))
+
+(deftest delivered-mail-with-its-history-is-not-out-for-delivery-test
+  (doseq [text ["Sendungsnummer: 00340000000000000000\nIhr Paket ist zugestellt.\n08:10 In Zustellung\n12:30 Zugestellt"
+                "Ihre Sendung wurde heute zugestellt. Zuvor war sie in Zustellung."
+                "Votre colis est livré.\nColis en cours de livraison à 08:10"
+                "Tu paquete ya está entregado. El paquete estuvo en reparto desde las 09:00."
+                "Il tuo pacco è consegnato. Il pacco era in consegna."]]
+    (is (= :delivered (status-of text)) text)))
+
+(deftest surrounding-words-do-not-hide-an-out-for-delivery-event-test
+  (doseq [text ["Votre colis commandé sur notre site est en cours de livraison."
+                "Votre colis avec signature est en cours de livraison."
+                "Votre colis est en cours de livraison.\nThis order was shipped by ACME."
+                "Su pedido se ha clasificado y ha salido para entrega."
+                "Disculpe el atraso: su paquete está en reparto."
+                "SU PAQUETE SALIÓ A REPARTO"
+                "Good news for when you get home today your package is out for delivery"
+                "Your shipment is out with courier for delivery."
+                "Se liga que seu pedido saiu para entrega"
+                "Fique em casa quando puder pois seu pedido saiu para entrega"
+                "お荷物は配達中です。ご不在の場合は再配達をご依頼ください。"
+                "お荷物は配達中です。配達しましたらお知らせします。"
+                "IL TUO PACCO È IN CONSEGNA"
+                "Heute bis 18 Uhr ist Ihr Paket in Zustellung"]]
+    (is (= :out-for-delivery (status-of text)) text)))
+
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery
              (shipment/shipment-from-message locales

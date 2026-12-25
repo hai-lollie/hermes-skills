@@ -1,10 +1,11 @@
 {:locale "de-DE"
- :shipment-context-patterns ["(?i)\\b(?:bestellung|paket|sendung|lieferung|zustellung)\\b"]
- :tracking-code-patterns ["(?i)(?:sendungsnummer|sendungsverfolgungsnummer|trackingnummer|paketnummer)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
- :progress-timeline-patterns ["(?i)in zustellung\\s+zugestellt"]
- :anticipated-status-patterns ["(?i)\\b(?:sobald|wenn|bis|falls)\\b[^.!?,:\\r\\n]{0,60}(?:in (?:der )?zustellung|zustellfahrzeug)"
-                               "(?i)noch nicht (?:in (?:der )?zustellung|(?:im|in das) zustellfahrzeug)"]
- :status-rules [{:status :delivery-attempt :patterns ["(?i)(?:konnte[n]? nicht|nicht) zugestellt"]}
-                {:status :return-to-sender :patterns ["(?i)zur[uü]ck an den absender|an den absender zur[uü]ck"]}
-                {:status :delivered :patterns ["(?i)wurde (?:erfolgreich )?zugestellt"]}
-                {:status :out-for-delivery :patterns ["(?i)(?:\\bin (?:der )?zustellung\\b|(?:\\bim|in das) zustellfahrzeug\\b)"]}]}
+ :shipment-context-patterns ["(?iu)\\b(?:bestellung|paket|sendung|lieferung)\\b"]
+ :tracking-code-patterns ["(?iu)(?:sendungsnummer|sendungsverfolgungsnummer|trackingnummer|paketnummer)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
+ :progress-timeline-patterns ["(?iu)in zustellung[\\s\\d:.>→·•|/–-]+zugestellt"]
+ :anticipated-status-patterns ["(?iu)\\b(?:sobald|wenn|bis|falls)\\s+(?:(?:ihr|ihre|das|die|dein|deine|paket|sendung|bestellung|sich)\\s+){0,4}(?:in zustellung|(?:im|in das) zustellfahrzeug)"
+                               "(?iu)noch nicht (?:in zustellung|(?:im|in das) zustellfahrzeug)"
+                               "(?iu)n[aä]chster schritt[^.!?\\r\\n]{0,30}in zustellung"]
+ :status-rules [{:status :delivery-attempt :patterns ["(?iu)nicht zugestellt"]}
+                {:status :return-to-sender :patterns ["(?iu)zur[uü]ck an den absender|an den absender zur[uü]ck"]}
+                {:status :delivered :patterns ["(?iu)(?:wurde|ist) (?:(?:heute|gestern|bereits|erfolgreich|soeben) ){0,2}zugestellt"]}
+                {:status :out-for-delivery :patterns ["(?iu)(?:\\bin zustellung\\b|(?:\\bim|in das) zustellfahrzeug\\b)"]}]}

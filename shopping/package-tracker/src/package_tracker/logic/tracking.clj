@@ -116,13 +116,32 @@
         epoch))
     epoch))
 
+(def ^:private finished-statuses
+  #{:delivered :damaged-return :return-to-sender})
+
+(defn- finished-behind-page?
+  "Whether mail unseen when a carrier page was read already shows the parcel finished."
+  [parcel page]
+  (boolean (and (:mail-known-until page)
+                (finished-statuses (:status parcel))
+                (t/> (sent-at-instant parcel) (t/instant (:mail-known-until page))))))
+
+(defn- in-evidence-order
+  "Two parcel records with the more authoritative one last."
+  [existing incoming]
+  (let [[earlier later] (sort-by sent-at-instant [existing incoming])]
+    (if (finished-behind-page? earlier later)
+      [later earlier]
+      [earlier later])))
+
 (defn- latest-parcel
   "Merge parcel evidence without overriding a user-confirmed delivery."
   [existing incoming]
-  (let [[earlier later] (if (pos? (compare (sent-at-instant existing) (sent-at-instant incoming)))
-                          [incoming existing]
-                          [existing incoming])
-        merged (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) earlier later)
+  (let [[earlier later] (in-evidence-order existing incoming)
+        superseded (if (and (:status later) (not (:status-source later)))
+                     (dissoc earlier :status-source :status-confirmed-at :mail-known-until)
+                     earlier)
+        merged (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) superseded later)
         confirmed (some #(when (and (= :delivered (:status %))
                                     (= :user-confirmed (:status-source %)))
                            %)
@@ -134,9 +153,6 @@
       merged)))
 
 (def ^:private pulse-product-name-limit 80)
-
-(def ^:private finished-statuses
-  #{:delivered :damaged-return :return-to-sender})
 
 (defn- pulse-product-name
   "Keep a product name recognizable without crowding out tracking details."
@@ -186,10 +202,11 @@
          (neg? (compare (sent-at-instant parcel) cutoff)))))
 
 (defn- already-alerted?
-  "Whether this parcel was already announced as out for delivery."
+  "Whether this parcel was already announced as out for delivery, by any version."
   [entry parcel]
   (boolean (and (= :out-for-delivery (:status parcel))
-                (:out-for-delivery-alerted-at entry))))
+                (or (:out-for-delivery-alerted-at entry)
+                    (= :out-for-delivery (get-in entry [:last-notified-fingerprint :status]))))))
 
 (defn- latest-acknowledgement
   "Choose the most recently acknowledged shipment entry."
@@ -327,7 +344,9 @@
                             :status :out-for-delivery
                             :status-source :official-carrier
                             :status-confirmed-at confirmed-at
-                            :sent-at (str (t/>> (sent-at-instant existing) (t/new-duration 1 :seconds))))
+                            :status-sent-at confirmed-at
+                            :mail-known-until (str (sent-at-instant existing))
+                            :sent-at confirmed-at)
                      confirmed-at))))
 
 (defn- out-for-delivery?
@@ -336,12 +355,10 @@
   (= :out-for-delivery (get-in reminder [:fingerprint :status])))
 
 (defn- fresh-evidence?
-  "Whether the parcel's status was mailed or confirmed within the last day."
+  "Whether the parcel's current status was mailed or confirmed within the last day."
   [parcel now]
-  (let [cutoff (t/<< (t/instant now) (t/new-duration 1 :days))
-        evidence (cond-> [(sent-at-instant parcel)]
-                   (:status-confirmed-at parcel) (conj (t/instant (:status-confirmed-at parcel))))]
-    (boolean (some #(t/>= % cutoff) evidence))))
+  (t/>= (sent-at-instant {:sent-at (:status-sent-at parcel)})
+        (t/<< (t/instant now) (t/new-duration 1 :days))))
 
 (defn out-for-delivery-alerts
   "Unsent reminders for parcels out for delivery now, ready without validation."

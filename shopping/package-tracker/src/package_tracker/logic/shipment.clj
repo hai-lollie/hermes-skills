@@ -76,6 +76,14 @@
           text
           (mapcat #(locale-patterns locales %) [:progress-timeline-patterns :anticipated-status-patterns])))
 
+(def ^:private progress-statuses
+  #{:delayed :exception :label-created :in-transit :shipped :order-confirmed})
+
+(defn- status-rules-by-certainty
+  "Every locale's status rules, with courier events before weaker progress wording."
+  [locales]
+  (sort-by (comp boolean progress-statuses :status) (mapcat :status-rules locales)))
+
 (defn- delivery-status
   "Match the first delivery milestone declared with shipment context."
   [locales text]
@@ -91,7 +99,7 @@
                           (some #(re-find (re-pattern %) sentence) (:patterns rule)))
                         shipment-sentences)
               (:status rule)))
-          (mapcat :status-rules locales))))
+          (status-rules-by-certainty locales))))
 
 (defn- message-instant
   "Convert the message sent-at value to an instant when valid."
@@ -162,5 +170,6 @@
              :carrier carrier-name
              :tracking-code parcel-code
              :status status
+             :status-sent-at (when status (:sent-at message))
              :estimated-delivery delivery-date
              :source (select-keys message [:provider :message-id])))))

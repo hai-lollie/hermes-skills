@@ -1,10 +1,11 @@
 {:locale "fr-FR"
- :shipment-context-patterns ["(?i)\\b(?:commande|colis|exp[eé]dition|livraison)\\b"]
- :tracking-code-patterns ["(?i)num[eé]ro de suivi\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
- :progress-timeline-patterns ["(?i)en cours de (?:livraison|distribution)\\s+(?:livr[eé]|distribu[eé])e?"]
- :anticipated-status-patterns ["(?i)\\b(?:lorsqu|quand|d[eè]s qu|une fois qu|jusqu|si)[^.!?,:\\r\\n]{0,60}(?:en cours de (?:livraison|distribution)|(?:parti|sorti) (?:en|pour) livraison)"
-                               "(?i)(?:sera|pas encore) (?:en cours de (?:livraison|distribution)|(?:parti|sorti) (?:en|pour) livraison)"]
- :status-rules [{:status :delivery-attempt :patterns ["(?i)(?:n['’]a pas pu [eê]tre|n['’]a pas [eé]t[eé]) (?:livr[eé]|distribu[eé])"]}
-                {:status :return-to-sender :patterns ["(?i)retour(?:n[eé]e?)? [aà] l['’]exp[eé]diteur"]}
-                {:status :delivered :patterns ["(?i)a (?:bien )?[eé]t[eé] (?:livr[eé]|distribu[eé])"]}
-                {:status :out-for-delivery :patterns ["(?i)(?:en cours de (?:livraison|distribution)|(?:parti|sorti)e? (?:en|pour) livraison)"]}]}
+ :shipment-context-patterns ["(?iu)\\b(?:commande|colis|exp[eé]dition)\\b"]
+ :tracking-code-patterns ["(?iu)num[eé]ro de suivi\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
+ :progress-timeline-patterns ["(?iu)en cours de livraison[\\s\\d:.>→·•|/–-]+livr[eé]e?"]
+ :anticipated-status-patterns ["(?iu)\\b(?:lorsque|quand|d[eè]s que|une fois que|jusqu['’][aà] ce que|si)\\s+(?:(?:votre|le|la|ce|colis|commande|est|sera|soit)\\s+){0,5}(?:en cours de livraison|(?:parti|sorti)e? (?:en|pour) livraison)"
+                               "(?iu)(?:sera|pas encore) (?:en cours de livraison|(?:parti|sorti)e? (?:en|pour) livraison)"
+                               "(?iu)prochaine [eé]tape[^.!?\\r\\n]{0,30}en cours de livraison"]
+ :status-rules [{:status :delivery-attempt :patterns ["(?iu)n['’]a pas (?:pu [eê]tre|[eé]t[eé]) (?:livr[eé]|distribu[eé])"]}
+                {:status :return-to-sender :patterns ["(?iu)retour(?:n[eé]e?)? [aà] l['’]exp[eé]diteur"]}
+                {:status :delivered :patterns ["(?iu)(?:a (?:bien )?[eé]t[eé]|est) (?:livr[eé]|distribu[eé])"]}
+                {:status :out-for-delivery :patterns ["(?iu)(?:en cours de livraison(?!\\s+vers)|(?:parti|sorti)e? (?:en|pour) livraison)"]}]}

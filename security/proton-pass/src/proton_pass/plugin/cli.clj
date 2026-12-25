@@ -6,6 +6,7 @@
             [proton-pass.logic.access :as access]
             [proton-pass.plugin.browser-fill :as browser-fill]
             [proton-pass.plugin.devtools :as devtools]
+            [proton-pass.plugin.managed-browser :as managed-browser]
             [proton-pass.plugin.pass-cli :as pass-cli]
             [proton-pass.plugin.process :as process]))
 
@@ -31,27 +32,15 @@
     (walk/postwalk #(if (string? %) (str/replace % "${HERMES_HOME}" home) %)
                    (deep-merge public-settings local-settings))))
 
-(defn hermes-devtools-endpoint!
-  "Find the DevTools endpoint of the most recent Hermes-managed Chromium."
-  [hermes-home]
-  (let [profile-roots [(io/file hermes-home "cache/browser/chromium")
-                       (io/file hermes-home "browser-data")]
-        profiles (mapcat #(cons % (.listFiles %)) profile-roots)
-        port-files (->> profiles
-                        (map #(io/file % "DevToolsActivePort"))
-                        (filter #(.exists %))
-                        (sort-by #(- (.lastModified %))))]
-    (when-let [port-file (first port-files)]
-      (str "http://127.0.0.1:" (first (str/split-lines (slurp port-file)))))))
-
 (defn- production-effects!
   "Build the real process, password-store and browser effects from settings."
   [{:keys [command timeout-ms devtools-endpoint]}]
   {:run-command! (process/command-runner! command timeout-ms)
    :read-secret! (process/secret-reader! ["pass" "show"] timeout-ms)
    :with-page! (fn [page-url-matches? work]
-                 (devtools/with-page! (or devtools-endpoint (hermes-devtools-endpoint! (hermes-home!)))
-                   page-url-matches? work))})
+                 (if devtools-endpoint
+                   (devtools/with-page! devtools-endpoint page-url-matches? work)
+                   (managed-browser/with-page! (hermes-home!) page-url-matches? work)))})
 
 (defn- fill!
   "Fill one sign-in step on the open page whose origin matches the request."

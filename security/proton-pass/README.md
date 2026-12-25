@@ -66,7 +66,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
  :reason-max-length 300}
 ```
 
-`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; otherwise the Hermes-managed Chromium with the newest `DevToolsActivePort` file is used, among the throwaway profiles in `cache/browser/chromium` and the persistent ones in `browser-data`. The file is not checked for a live browser, so if a crashed browser left the newest one, set `:devtools-endpoint`.
+`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; it is used as given, without the check below. Otherwise the newest Hermes-managed Chromium that is still running is used, found through the `DevToolsActivePort` files of the throwaway profiles in `cache/browser/chromium`, the persistent ones in `browser-data` and the copy of your own browser profile in `browser-profile`, which Hermes makes when you let it use your real profile. With that copy, credentials are typed into a browser that also holds your copied logins. A browser counts only when a program of your own user listens on 127.0.0.1 at the file's port (read from `/proc/net/tcp` and `/proc/net/tcp6`) and answers within two seconds with the browser ID the file holds. A file left by a crashed browser is therefore skipped, even when another program has taken its port since; so is a browser too busy to answer in time. Only pages whose DevTools address is on that same port are used, and the same check runs again once connected to the page, before any command is sent to it. Programs running as your own user are trusted.
 
 ## Use from another skill
 
@@ -95,6 +95,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
 | Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
 | Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
+| No Hermes-managed browser of your user is running, or it was replaced while connecting | `:browser-not-found` | open the sign-in page in the managed browser, or set `:devtools-endpoint` |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |
 | Fill without a `:purpose` | `:missing-access-reason` | describe why the sign-in is needed (at most 200 characters) |
 | Login item has no value for the step | `:credential-missing` | add the username, password or authenticator to the item |

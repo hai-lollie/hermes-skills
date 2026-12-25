@@ -1,8 +1,12 @@
 (ns proton-pass.devtools-flow-test
-  (:require [clojure.java.io :as io]
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
+            [proton-pass.loopback :as loopback]
             [proton-pass.plugin.devtools :as devtools]
+            [proton-pass.plugin.managed-browser :as managed-browser]
+            [proton-pass.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.lang ProcessHandle]
@@ -106,6 +110,100 @@
               refusal (flow/invoke #(try (devtools/with-page! endpoint (constantly false) identity)
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:reason :page-not-found} refusal)))
+
+(defflow a-real-browser-is-found-only-while-it-runs-flow
+  {:init (fn [] (assoc (headless-chromium!) :workspace (workspace/workspace!)))
+   :cleanup (fn [state]
+              (stop-chromium! state)
+              (workspace/delete-workspace! state))}
+  (flow/flow "the port file a real browser wrote leads to its page, and to a refusal once it is killed"
+             [{:keys [workspace profile-dir] :as state} (flow/get-state identity)
+              outcome (flow/invoke
+                       #(let [managed-port-file (io/file workspace "browser-data/shared/DevToolsActivePort")
+                              open-page! (fn []
+                                           (try (managed-browser/with-page!
+                                                  workspace (fn [url] (str/starts-with? url "data:"))
+                                                  await-password-field!)
+                                                (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+                          (io/make-parents managed-port-file)
+                          (io/copy (io/file profile-dir "DevToolsActivePort") managed-port-file)
+                          (let [while-running (open-page!)]
+                            (stop-chromium! state)
+                            {:while-running while-running :once-killed (open-page!)})))]
+             (match? {:while-running true
+                      :once-killed {:reason :browser-not-found}}
+                     outcome)))
+
+(defn- page-socket-url!
+  "Read the DevTools socket address of a browser's synthetic page."
+  [endpoint]
+  (some #(when (str/starts-with? (:url %) "data:") (:webSocketDebuggerUrl %))
+        (json/read-str (slurp (str endpoint "/json/list")) :key-fn keyword)))
+
+(defn- impostor-outcome!
+  "Ask for a page through a server that lists a real browser's page under a chosen address."
+  [{:keys [workspace endpoint servers]} {:keys [socket-address replaced?]}]
+  (let [real-socket (page-socket-url! endpoint)
+        real-port (.getPort (java.net.URI. endpoint))
+        browser-id (atom "chosen")
+        worked? (atom false)
+        server (loopback/relaying-server!
+                (fn [port path]
+                  (case path
+                    "/json/list" (json/write-str [{:type "page" :url "data:synthetic"
+                                                   :webSocketDebuggerUrl (socket-address real-socket port)}])
+                    "/json/version" (json/write-str {:webSocketDebuggerUrl
+                                                     (str "ws://127.0.0.1:" port "/devtools/browser/" @browser-id)})
+                    nil))
+                real-port)
+        port-file (io/file workspace "browser-data/shared/DevToolsActivePort")]
+    (swap! servers conj server)
+    (io/make-parents port-file)
+    (spit port-file (str (:port server) "\n/devtools/browser/chosen"))
+    {:outcome (try (managed-browser/with-page! workspace
+                     (fn [_] (when replaced? (reset! browser-id "replacement")) true)
+                     (fn [cdp!] (reset! worked? true) (await-password-field! cdp!)))
+                   (catch clojure.lang.ExceptionInfo e (:reason (ex-data e))))
+     :worked? @worked?}))
+
+(defflow only-the-chosen-browsers-own-page-is-worked-on-flow
+  {:init (fn [] (assoc (headless-chromium!) :workspace (workspace/workspace!) :servers (atom [])))
+   :cleanup (fn [{:keys [servers] :as state}]
+              (run! (fn [server] ((:stop! server))) @servers)
+              (stop-chromium! state)
+              (workspace/delete-workspace! state))}
+  (flow/flow "nothing reaches a page of another port, or of a browser replaced after it was chosen"
+             [state (flow/get-state identity)
+              outcomes (flow/invoke
+                        #(let [own-address (fn [real-socket port]
+                                             (str/replace real-socket #"(?<=127\.0\.0\.1:)\d+" (str port)))
+                               another-port (fn [real-socket _] real-socket)]
+                           {:own-page (impostor-outcome! state {:socket-address own-address})
+                            :page-of-another-port (impostor-outcome! state {:socket-address another-port})
+                            :replaced-browser (impostor-outcome! state {:socket-address own-address :replaced? true})}))]
+             (match? {:own-page {:outcome true :worked? true}
+                      :page-of-another-port {:outcome :page-not-found :worked? false}
+                      :replaced-browser {:outcome :browser-not-found :worked? false}}
+                     outcomes)))
+
+(defflow a-failure-during-the-work-is-kept-flow
+  {:init (fn [] (assoc (headless-chromium!) :workspace (workspace/workspace!)))
+   :cleanup (fn [state]
+              (stop-chromium! state)
+              (workspace/delete-workspace! state))}
+  (flow/flow "a refusal from the work itself is passed on, even when the browser stopped meanwhile"
+             [{:keys [workspace profile-dir] :as state} (flow/get-state identity)
+              refusal (flow/invoke
+                       #(let [managed-port-file (io/file workspace "browser-data/shared/DevToolsActivePort")]
+                          (io/make-parents managed-port-file)
+                          (io/copy (io/file profile-dir "DevToolsActivePort") managed-port-file)
+                          (try (managed-browser/with-page! workspace
+                                 (fn [url] (str/starts-with? url "data:"))
+                                 (fn [_]
+                                   (stop-chromium! state)
+                                   (throw (ex-info "Synthetic refusal" {:reason :field-not-found}))))
+                               (catch clojure.lang.ExceptionInfo e (ex-data e)))))]
+             (match? {:reason :field-not-found} refusal)))
 
 (deftest browser-fixture-releases-its-profile-test
   (let [before (chromium-profiles)

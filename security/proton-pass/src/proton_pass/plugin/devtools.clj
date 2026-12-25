@@ -7,6 +7,19 @@
 
 (def ^:private command-timeout-ms 10000)
 
+(def ^:private version-timeout-ms 2000)
+
+(defn browser-version!
+  "Read what the program at a DevTools endpoint says it is; nil without a timely answer."
+  [endpoint]
+  (let [request (.build (HttpRequest/newBuilder (URI. (str endpoint "/json/version"))))
+        answer (.sendAsync (HttpClient/newHttpClient) request (HttpResponse$BodyHandlers/ofString))]
+    (try
+      (json/read-str (.body (.get answer version-timeout-ms TimeUnit/MILLISECONDS)) :key-fn keyword)
+      (catch Exception _ nil)
+      (finally
+        (.cancel answer true)))))
+
 (defn- page-targets!
   "List the page targets a DevTools endpoint exposes."
   [client endpoint]
@@ -50,18 +63,20 @@
             :else (:result answer)))))))
 
 (defn with-page!
-  "Open the first page whose URL matches and pass its command function to work."
-  [endpoint page-url-matches? work]
-  (let [client (HttpClient/newHttpClient)
-        target (first (filter (comp page-url-matches? :url) (page-targets! client endpoint)))]
-    (when-not target
-      (throw (ex-info "No browser page matches" {:reason :page-not-found})))
-    (let [pending (atom {})
-          socket (.get (.buildAsync (.newWebSocketBuilder client)
-                                    (URI. (:webSocketDebuggerUrl target))
-                                    (reply-listener! pending))
-                       5 TimeUnit/SECONDS)]
-      (try
-        (work (command-sender! socket pending))
-        (finally
-          (.abort socket))))))
+  "Open the first trusted page whose URL matches and pass its command function to work."
+  ([endpoint page-url-matches? work]
+   (with-page! endpoint (constantly true) page-url-matches? work))
+  ([endpoint trusted-page? page-url-matches? work]
+   (let [client (HttpClient/newHttpClient)
+         target (first (filter #(and (trusted-page? %) (page-url-matches? (:url %))) (page-targets! client endpoint)))]
+     (when-not target
+       (throw (ex-info "No browser page matches" {:reason :page-not-found})))
+     (let [pending (atom {})
+           socket (.get (.buildAsync (.newWebSocketBuilder client)
+                                     (URI. (:webSocketDebuggerUrl target))
+                                     (reply-listener! pending))
+                        5 TimeUnit/SECONDS)]
+       (try
+         (work (command-sender! socket pending))
+         (finally
+           (.abort socket)))))))

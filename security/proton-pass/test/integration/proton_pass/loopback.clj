@@ -1,0 +1,97 @@
+(ns proton-pass.loopback
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str])
+  (:import [com.sun.net.httpserver HttpHandler HttpServer]
+           [java.io IOException]
+           [java.net InetAddress InetSocketAddress ServerSocket Socket SocketTimeoutException]))
+
+(defn answering-server!
+  "Answer every path on a free loopback port with the text built from port and path."
+  [answer]
+  (let [server (HttpServer/create (InetSocketAddress. (InetAddress/getLoopbackAddress) 0) 0)
+        port (.getPort (.getAddress server))]
+    (.createContext server "/"
+                    (reify HttpHandler
+                      (handle [_ exchange]
+                        (let [body (.getBytes ^String (answer port (.getPath (.getRequestURI exchange))) "UTF-8")]
+                          (.sendResponseHeaders exchange 200 (alength body))
+                          (with-open [response (.getResponseBody exchange)]
+                            (.write response body))))))
+    (.start server)
+    {:port port :stop! #(.stop server 0)}))
+
+(defn- request-head!
+  "Read one HTTP request up to its empty line."
+  [^Socket connection]
+  (let [request (.getInputStream connection)
+        head (StringBuilder.)]
+    (loop []
+      (let [next-byte (.read request)]
+        (when-not (neg? next-byte)
+          (.append head (char next-byte))
+          (when-not (str/ends-with? head "\r\n\r\n")
+            (recur)))))
+    (str head)))
+
+(defn relaying-server!
+  "Answer the paths answer knows on a free loopback port and relay the rest to a target port."
+  [answer target-port]
+  (let [listener (ServerSocket. 0 50 (InetAddress/getLoopbackAddress))
+        port (.getLocalPort listener)
+        connections (atom [])
+        serve! (fn [^Socket connection]
+                 (let [head (request-head! connection)]
+                   (if-let [body (answer port (second (str/split head #" ")))]
+                     (with-open [response (.getOutputStream connection)]
+                       (.write response (.getBytes (str "HTTP/1.1 200 OK\r\nContent-Length: "
+                                                        (alength (.getBytes ^String body "UTF-8"))
+                                                        "\r\nConnection: close\r\n\r\n" body)
+                                                   "UTF-8")))
+                     (let [target (Socket. (InetAddress/getLoopbackAddress) (int target-port))]
+                       (swap! connections conj target)
+                       (.write (.getOutputStream target) (.getBytes head))
+                       (future (io/copy (.getInputStream target) (.getOutputStream connection)))
+                       (io/copy (.getInputStream connection) (.getOutputStream target))))))]
+    (future (try
+              (loop []
+                (let [connection (.accept listener)]
+                  (swap! connections conj connection)
+                  (future (serve! connection))
+                  (recur)))
+              (catch IOException _ :stopped)))
+    {:port port
+     :stop! (fn []
+              (.close listener)
+              (run! #(.close ^Socket %) @connections))}))
+
+(defn- released?!
+  "Tell whether the client closes a connection within five seconds."
+  [^Socket connection]
+  (try
+    (.setSoTimeout connection 5000)
+    (let [request (.getInputStream connection)]
+      (loop []
+        (or (neg? (.read request)) (recur))))
+    (catch SocketTimeoutException _ false)
+    (catch IOException _ true)))
+
+(defn stalled-server!
+  "Start one answer on a free loopback port, never finish it, and watch for its release."
+  []
+  (let [listener (ServerSocket. 0 50 (InetAddress/getLoopbackAddress))
+        released (future (try
+                           (with-open [connection (.accept listener)]
+                             (doto (.getOutputStream connection)
+                               (.write (.getBytes "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{"))
+                               (.flush))
+                             (released?! connection))
+                           (catch IOException _ :never-asked)))]
+    {:port (.getLocalPort listener)
+     :released released
+     :stop! #(.close listener)}))
+
+(defn unused-port!
+  "Return a loopback port that nothing listens on."
+  []
+  (with-open [listener (ServerSocket. 0 50 (InetAddress/getLoopbackAddress))]
+    (.getLocalPort listener)))

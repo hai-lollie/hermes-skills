@@ -7,7 +7,8 @@ Use this procedure only after an explicit selection in the weekly report chat. T
 1. Read the numbered report in the current chat. `1a` means unsubscribe campaign 1; `1b` means move the exact matched messages for campaign 1 to Trash. Record the opaque campaign ID printed beside that number.
 2. Run `:pending` and retain the matching report snapshot, including envelope and RFC message identities, for every selected action. Keep it pending throughout action verification.
 3. Confirm the sender address and message list from that same snapshot, but resolve actions only with the durable campaign ID. Never infer a campaign from rendered text, a newer email or a similar sender.
-4. If the selection is ambiguous, ask one focused question and do nothing.
+4. A campaign may be approved for both unsubscribe and Trash. Track those as separate approved actions and separate verification results; never treat one recorded resolution as evidence that the other action completed. Durable state keeps one resolution per campaign, and a verified unsubscribe always wins: it replaces an earlier Trash, and a Trash resolved after it prints `{:resolved true}` but changes nothing. The state therefore cannot prove both, so report both results in the chat reply. Acknowledge the report only after both actions are verified and `:resolve` was run for each.
+5. If the selection is ambiguous, ask one focused question and do nothing.
 
 ## Unsubscribe with the supplied link
 
@@ -30,5 +31,6 @@ If no verified HTTPS link exists, prepare a reply to the original newsletter sen
 3. Exclude Sent, Drafts, Spam, Trash and flagged/starred messages. If any approved message cannot be revalidated, pause that message and report it separately.
 4. Move only the approved identities to Trash using the provider's supported mutation adapter. Never permanently delete them.
 5. Verify the source copies disappeared and the same identities are present in Trash. Aggregate views may continue to show trashed copies on some providers, so do not use aggregate absence as the success check.
-6. Only after the complete approved batch succeeds, record the campaign with `:resolve` using `:action :trash`. Do not record a campaign-level resolution for a partial batch; report successful, failed and skipped identities separately instead.
-7. After every selected action has been verified and recorded, run `:ack` with the exact report ID printed at the top of the retained report.
+6. On retry, revalidate exact approved identities already present in Trash and count them as already satisfied instead of moving them again. Preserve the previous run's results before retrying, so partial progress remains auditable.
+7. Only after the complete approved batch succeeds, record the campaign with `:resolve` using `:action :trash`. Do not record a campaign-level resolution for a partial batch; report successful, failed and skipped identities separately instead.
+8. After every selected action has been verified and recorded, run `:ack` with the exact report ID printed at the top of the retained report.

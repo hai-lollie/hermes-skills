@@ -134,7 +134,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 1. Run the documented `:schedules` command.
 2. List existing package-tracker jobs with `cronjob_manage(action="list")`.
 3. Create exactly one enabled job per returned time. Edit existing jobs rather than duplicating them.
-4. Use `skills: ["email-reader", "package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "inbox"`, `failure_deliver: "inbox"`, and this prompt. `deliver: "local"` would hide a fallback alert:
+4. Use `skills: ["email-reader", "package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "inbox"`, `failure_deliver: "inbox"`, and this prompt. `deliver: "local"` would hide a fallback alert. On create, also name `enabled_toolsets` (at least `web`, `browser`, `terminal`, `file` and `skills`, plus `conduit` when that plugin is installed): a new job that only messages the user otherwise gets read-only tools and cannot run the sweep commands:
 
    > Run one package tracking sweep exactly as defined in the loaded package-tracker skill. Use read-only mail access and the durable outbox. Right after the scan, send out-for-delivery alerts per references/out-for-delivery.md. Load references/pulse.md only when Conduit Pulse is available; otherwise load references/scheduler-chat.md. Acknowledge only successful plugin writes. Finish [SILENT] when nothing changed.
 

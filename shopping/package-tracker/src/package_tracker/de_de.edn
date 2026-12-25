@@ -1,0 +1,10 @@
+{:locale "de-DE"
+ :shipment-context-patterns ["(?i)\\b(?:bestellung|paket|sendung|lieferung|zustellung)\\b"]
+ :tracking-code-patterns ["(?i)(?:sendungsnummer|sendungsverfolgungsnummer|trackingnummer|paketnummer)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
+ :progress-timeline-patterns ["(?i)in zustellung\\s+zugestellt"]
+ :anticipated-status-patterns ["(?i)\\b(?:sobald|wenn|bis|falls)\\b[^.!?,:\\r\\n]{0,60}(?:in (?:der )?zustellung|zustellfahrzeug)"
+                               "(?i)noch nicht (?:in (?:der )?zustellung|(?:im|in das) zustellfahrzeug)"]
+ :status-rules [{:status :delivery-attempt :patterns ["(?i)(?:konnte[n]? nicht|nicht) zugestellt"]}
+                {:status :return-to-sender :patterns ["(?i)zur[uü]ck an den absender|an den absender zur[uü]ck"]}
+                {:status :delivered :patterns ["(?i)wurde (?:erfolgreich )?zugestellt"]}
+                {:status :out-for-delivery :patterns ["(?i)(?:\\bin (?:der )?zustellung\\b|(?:\\bim|in das) zustellfahrzeug\\b)"]}]}

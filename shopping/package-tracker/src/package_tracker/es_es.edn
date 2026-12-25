@@ -1,0 +1,11 @@
+{:locale "es-ES"
+ :shipment-context-patterns ["(?i)\\b(?:pedido|paquete|env[ií]o|entrega)\\b"]
+ :tracking-code-patterns ["(?i)(?:n[uú]mero|c[oó]digo) de (?:seguimiento|rastreo)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
+ :progress-timeline-patterns ["(?i)(?:en reparto|en ruta de entrega)\\s+entregad[oa]"]
+ :anticipated-status-patterns ["(?i)\\b(?:cuando|una vez que|en cuanto|hasta que|si)\\b[^.!?,:\\r\\n]{0,60}(?:en reparto|en ruta de entrega|para (?:la )?entrega|a reparto)"
+                               "(?i)\\b(?:a[uú]n|todav[ií]a) no\\b[^.!?,:\\r\\n]{0,30}(?:en reparto|en ruta de entrega|para (?:la )?entrega|a reparto)"
+                               "(?i)estar[aá] (?:en reparto|en ruta de entrega)"]
+ :status-rules [{:status :delivery-attempt :patterns ["(?i)no (?:se )?(?:pudo|ha podido|pudimos|hemos podido) (?:ser )?entrega(?:r|do|da)"]}
+                {:status :return-to-sender :patterns ["(?i)(?:devuelt[oa]|devoluci[oó]n) al remitente"]}
+                {:status :delivered :patterns ["(?i)(?:ha sido|fue) entregad[oa]"]}
+                {:status :out-for-delivery :patterns ["(?i)(?:\\ben reparto\\b|\\ben ruta de entrega\\b|(?:sali[oó]|ha salido) (?:a reparto|para (?:la )?entrega))"]}]}

@@ -68,18 +68,18 @@
   (some #(first-capture (re-pattern %) text)
         (locale-patterns locales :product-name-patterns)))
 
-(defn- without-progress-timelines
-  "Remove marketplace milestone graphics from delivery status evidence."
+(defn- without-unreached-milestones
+  "Remove progress graphics and announced milestones from delivery status evidence."
   [locales text]
   (reduce (fn [remaining-text pattern]
             (str/replace remaining-text (re-pattern pattern) " "))
           text
-          (locale-patterns locales :progress-timeline-patterns)))
+          (mapcat #(locale-patterns locales %) [:progress-timeline-patterns :anticipated-status-patterns])))
 
 (defn- delivery-status
   "Match the first delivery milestone declared with shipment context."
   [locales text]
-  (let [status-text (without-progress-timelines locales text)
+  (let [status-text (without-unreached-milestones locales text)
         shipment-sentences (if (tracking-code locales status-text)
                              [status-text]
                              (filter (fn [sentence]

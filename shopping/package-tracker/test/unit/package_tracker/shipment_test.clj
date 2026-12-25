@@ -297,6 +297,73 @@
                      locales
                      {:subject sentence :body sentence :message-id sentence}))))))
 
+(defn- status-of
+  "The status read from one synthetic courier message."
+  [text]
+  (:status (shipment/shipment-from-message locales
+                                           {:provider :gmail
+                                            :message-id text
+                                            :subject "Synthetic courier update"
+                                            :from {:name "Example Courier"}
+                                            :body text})))
+
+(deftest out-for-delivery-is-recognised-in-every-supported-language-test
+  (doseq [text ["Your package is out for delivery."
+                "Your shipment is on FedEx vehicle for delivery."
+                "Your shipment is with delivery courier."
+                "Seu pacote saiu para entrega."
+                "Seu objeto saiu para a entrega ao destinatário."
+                "Prepare-se: seu pacote saiu para entrega."
+                "Sua encomenda está em rota de entrega."
+                "お荷物は配達中です。"
+                "お荷物は持ち出し中です。"
+                "Tu paquete está en reparto."
+                "El pedido ha salido para entrega."
+                "Votre colis est en cours de livraison."
+                "Ihr Paket ist in Zustellung."
+                "Il tuo pacco è in consegna."]]
+    (is (= :out-for-delivery (status-of text)) text)))
+
+(deftest an-announced-out-for-delivery-is-not-an-event-test
+  (doseq [text ["We will email you when your package is out for delivery."
+                "Your package will be out for delivery tomorrow."
+                "Your package is not yet out for delivery."
+                "Avisaremos quando seu pacote saiu para entrega."
+                "Seu pacote ainda não saiu para entrega."
+                "お荷物が配達中になりましたらお知らせします。"
+                "Te avisaremos cuando tu paquete esté en reparto."
+                "Nous vous écrirons lorsque votre colis sera en cours de livraison."
+                "Wir melden uns, sobald Ihr Paket in Zustellung ist."
+                "Ti avviseremo quando il tuo pacco è in consegna."]]
+    (is (not= :out-for-delivery (status-of text)) text)))
+
+(deftest an-announcement-does-not-hide-a-real-out-for-delivery-event-test
+  (is (= :out-for-delivery
+         (status-of (str "Tracking number: AB123456789CD. Your package is out for delivery. "
+                         "Next time we will email you when your package is out for delivery.")))))
+
+(deftest finished-or-returned-parcels-are-not-out-for-delivery-test
+  (doseq [[text status] {"Seu objeto saiu para a entrega ao remetente." :return-to-sender
+                         "お荷物の配達中でしたが、配達完了しました。" :delivered
+                         "El paquete estaba en reparto y ha sido entregado." :delivered
+                         "Votre colis en cours de livraison a été livré." :delivered
+                         "Ihr Paket war in Zustellung und wurde zugestellt." :delivered
+                         "Il tuo pacco è in consegna ed è stato consegnato." :delivered
+                         "El paquete en reparto no pudo ser entregado." :delivery-attempt
+                         "Votre colis en cours de livraison n'a pas pu être livré." :delivery-attempt
+                         "Ihr Paket in Zustellung konnte nicht zugestellt werden." :delivery-attempt
+                         "Il pacco è in consegna ma non è stato consegnato." :delivery-attempt
+                         "お荷物は配達中でしたが、ご不在でした。" :recipient-unavailable}]
+    (is (= status (status-of text)) text)))
+
+(deftest progress-timelines-in-other-languages-are-not-events-test
+  (doseq [text ["Pedido Enviado En reparto Entregado"
+                "Commande Expédiée En cours de livraison Livrée colis"
+                "Paket Versandt In Zustellung Zugestellt"
+                "Pacco Spedito In consegna Consegnato"
+                "ご注文 発送済み 配達中 配達完了"]]
+    (is (not (#{:out-for-delivery :delivered} (status-of text))) text)))
+
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery
              (shipment/shipment-from-message locales

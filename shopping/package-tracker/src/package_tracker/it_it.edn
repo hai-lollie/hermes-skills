@@ -1,0 +1,11 @@
+{:locale "it-IT"
+ :shipment-context-patterns ["(?i)\\b(?:ordine|pacco|spedizione|consegna)\\b"]
+ :tracking-code-patterns ["(?i)(?:numero|codice) di (?:tracciamento|tracking|spedizione)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
+ :progress-timeline-patterns ["(?i)in consegna\\s+consegnat[oa]"]
+ :anticipated-status-patterns ["(?i)\\b(?:quando|appena|una volta che|finch[eé]|se)\\b[^.!?,:\\r\\n]{0,60}(?:in consegna|per la consegna)"
+                               "(?i)(?:sar[aà]|non (?:è )?ancora) (?:in consegna|uscit[oa] per la consegna)"]
+ :status-rules [{:status :delivery-attempt :patterns ["(?i)non (?:è stat[oa]|è stato possibile) consegna(?:t[oa]|re)"]}
+                {:status :return-to-sender :patterns ["(?i)(?:restituit[oa]|ritorno) al mittente"]}
+                {:status :delivered :patterns ["(?i)è stat[oa] consegnat[oa]"]}
+                {:status :out-for-delivery :patterns ["(?i)(?:(?:è|ora) in consegna\\b|\\buscit[oa] per la consegna\\b)"
+                                                      "(?im)^\\s*in consegna\\s*$"]}]}

@@ -11,11 +11,13 @@
  :product-name-patterns ["(?im)^\\s*(?:Shipped(?:\\s+\\d+\\s+items?)?|Delivery attempt|Possible delivery problem|Delivery estimate update)\\s*:(?!\\s*\\\"?Your package was shipped\\b)\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
                          "(?im)^\\s*Order summary\\s*\\r?\\n(?!\\s*This email\\b)\\s*([^\\r\\n]+)"]
  :progress-timeline-patterns ["(?i)\\bOrdered\\s+Shipped\\s+Out for delivery\\s+Delivered\\b"]
+ :anticipated-status-patterns ["(?i)\\b(?:when|once|until|before|if|as soon as)\\b[^.!?,:\\r\\n]{0,60}(?:out for delivery|vehicle for delivery|with (?:the )?delivery courier)"
+                               "(?i)\\b(?:will (?:soon )?be|not(?: yet)?|going) (?:out for delivery|on (?:the )?vehicle for delivery|with (?:the )?delivery courier)"]
  :status-rules [{:status :damaged-return :patterns ["(?i)\\bpackage\\b[^\\r\\n.]*\\bdamaged\\b[^\\r\\n.]*\\breturned\\b"]}
                 {:status :recipient-unavailable :patterns ["(?i)recipient (?:was )?unavailable"]}
                 {:status :delivered :patterns ["(?i)\\bdelivered\\b"]}
                 {:status :delivery-attempt :patterns ["(?i)delivery attempt"]}
-                {:status :out-for-delivery :patterns ["(?i)out for delivery"]}
+                {:status :out-for-delivery :patterns ["(?i)(?:out for delivery|vehicle for delivery|with (?:the )?delivery courier)"]}
                 {:status :return-to-sender :patterns ["(?i)return(?:ing)? to sender"]}
                 {:status :delayed :patterns ["(?i)\\bdelayed\\b"]}
                 {:status :exception :patterns ["(?i)delivery exception"]}

@@ -65,35 +65,6 @@
                       :last-command "Runtime.callFunctionOn"}
                      {:outcome outcome :chosen @chosen :last-command (last @typed)})))
 
-(defn- devtools-port-file!
-  "Write the port file a running Chromium leaves in its profile directory."
-  [workspace profile port modified-at]
-  (let [port-file (io/file workspace profile "DevToolsActivePort")]
-    (io/make-parents port-file)
-    (spit port-file (str port "\n/devtools/browser/synthetic"))
-    (.setLastModified port-file modified-at)))
-
-(defflow newest-managed-browser-provides-the-devtools-endpoint-flow
-  {:init (fn [] {:workspace (workspace/workspace!)})
-   :cleanup workspace/delete-workspace!}
-  (flow/flow "discovery follows the newest port file across throwaway and persistent profiles"
-             [workspace (flow/get-state :workspace)
-              endpoints (flow/invoke
-                         #(mapv (fn [[profile port modified-at]]
-                                  (when profile (devtools-port-file! workspace profile port modified-at))
-                                  (cli/hermes-devtools-endpoint! workspace))
-                                [nil
-                                 ["cache/browser/chromium/ephemeral" 34444 2000000]
-                                 ["browser-data/older" 33333 1000000]
-                                 ["browser-data/shared" 35555 3000000]
-                                 ["browser-data" 36666 4000000]]))]
-             (match? [nil
-                      "http://127.0.0.1:34444"
-                      "http://127.0.0.1:34444"
-                      "http://127.0.0.1:35555"
-                      "http://127.0.0.1:36666"]
-                     endpoints)))
-
 (defflow local-config-deep-merges-and-expands-hermes-home-flow
   {:init (fn []
            (let [workspace (workspace/workspace!)]

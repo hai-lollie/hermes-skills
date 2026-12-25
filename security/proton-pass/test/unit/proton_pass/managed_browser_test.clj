@@ -1,0 +1,51 @@
+(ns proton-pass.managed-browser-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [matcher-combinators.test :refer [match?]]
+            [proton-pass.logic.managed-browser :as managed-browser]))
+
+(def ^:private published
+  {:endpoint "http://127.0.0.1:34444" :port 34444 :browser-path "/devtools/browser/synthetic-1"})
+
+(deftest a-port-file-names-one-browser-test
+  (testing "a complete port file gives the loopback endpoint and that browser's own path"
+    (is (match? {:unix published :windows published :trailing-newline published}
+                {:unix (managed-browser/published-browser "34444\n/devtools/browser/synthetic-1")
+                 :windows (managed-browser/published-browser "34444\r\n/devtools/browser/synthetic-1")
+                 :trailing-newline (managed-browser/published-browser "34444\n/devtools/browser/synthetic-1\n")})))
+  (testing "a file that is empty, half written or malformed names no browser"
+    (doseq [port-file-text [nil "" "\n" "34444" "34444\n" "34444\n/devtools/browser/" "\n/devtools/browser/synthetic-1"
+                            "34444@host.invalid\n/devtools/browser/synthetic-1"
+                            "34444\n/devtools/page/synthetic-1"
+                            "34444\n/devtools/browser/synthetic-1\nextra"]]
+      (is (nil? (managed-browser/published-browser port-file-text)) (pr-str port-file-text)))))
+
+(deftest only-the-browser-that-wrote-the-port-file-matches-test
+  (testing "the browser on the port must report the exact path its port file holds"
+    (is (true? (managed-browser/same-browser?
+                published {:webSocketDebuggerUrl "ws://127.0.0.1:34444/devtools/browser/synthetic-1"}))))
+  (testing "another browser, another program or no answer is not that browser"
+    (doseq [version [nil {} [] "text" 7
+                     {:webSocketDebuggerUrl nil}
+                     {:webSocketDebuggerUrl 7}
+                     {:webSocketDebuggerUrl "not a url"}
+                     {:webSocketDebuggerUrl "ws://127.0.0.1:34444/devtools/browser/synthetic-12"}
+                     {:webSocketDebuggerUrl "ws://127.0.0.1:34444/devtools/browser/synthetic-2"}
+                     {:webSocketDebuggerUrl "ws://127.0.0.1:34445/devtools/browser/synthetic-1"}
+                     {:webSocketDebuggerUrl "ws://host.invalid:34444/devtools/browser/synthetic-1"}]]
+      (is (false? (managed-browser/same-browser? published version)) (pr-str version)))))
+
+(def ^:private socket-tables
+  (str "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
+       "   0: 0100007F:868C 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11 1\n"
+       "   1: 0100007F:868D 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1001        0 12 1\n"
+       "   2: 0100007F:868E 0100007F:868C 01 00000000:00000000 00:00000000 00000000  1002        0 13 1\n"
+       "  13: 00000000:868F 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1003        0 14 1\n"
+       "   0: 0000000000000000FFFF00000100007F:8690 00000000000000000000000000000000:0000 0A"
+       " 00000000:00000000 00:00000000 00000000  1004        0 15 1\n"))
+
+(deftest socket-tables-name-the-user-behind-a-loopback-port-test
+  (testing "only a socket listening on 127.0.0.1 itself, IPv4-mapped included, names its user"
+    (is (= {:own #{1000} :another-user #{1001} :connection-only #{} :every-address #{} :mapped #{1004} :unused #{}}
+           (update-vals {:own 34444 :another-user 34445 :connection-only 34446 :every-address 34447
+                         :mapped 34448 :unused 34449}
+                        #(managed-browser/loopback-listener-ids socket-tables %))))))

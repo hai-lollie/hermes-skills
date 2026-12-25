@@ -25,7 +25,7 @@ Use whenever a tool or website needs a password, app password, API key or one-ti
 
 ## Platform
 
-Linux only: every `pass-cli` call runs under `setsid`, and the runner stops and confirms the whole process group with `pgrep` after each call.
+Linux only: every `pass-cli` call runs under `setsid`, and the runner stops and confirms the whole process group with `pgrep` after each call. Finding the managed browser reads `/proc/net/tcp` and `/proc/net/tcp6`.
 
 ## Session
 
@@ -52,7 +52,7 @@ clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :i
 
 Steps are `:identifier` (username, falling back to email), `:password` and `:one-time-code` (the login's current TOTP code). `:purpose` is required (at most 200 characters). The command:
 
-1. chooses the open tab whose origin equals `:page-origin`;
+1. finds the user's newest managed browser that is still running, refusing with `:browser-not-found` when there is none (a configured `:devtools-endpoint` is used as given instead), and chooses its open tab whose origin equals `:page-origin`;
 2. refuses with `:origin-mismatch` unless that page shares an exact origin with one of the item's URLs (default ports are implicit), reading the page URL from the browser's frame tree rather than from page scripts;
 3. refuses with `:field-not-found` before reading any secret when the selector matches nothing;
 4. reads the secret with a specific `PROTON_PASS_AGENT_REASON`;

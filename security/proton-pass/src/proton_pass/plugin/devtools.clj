@@ -7,6 +7,19 @@
 
 (def ^:private command-timeout-ms 10000)
 
+(def ^:private version-timeout-ms 2000)
+
+(defn browser-version!
+  "Read what the program at a DevTools endpoint says it is; nil without a timely answer."
+  [endpoint]
+  (let [request (.build (HttpRequest/newBuilder (URI. (str endpoint "/json/version"))))
+        answer (.sendAsync (HttpClient/newHttpClient) request (HttpResponse$BodyHandlers/ofString))]
+    (try
+      (json/read-str (.body (.get answer version-timeout-ms TimeUnit/MILLISECONDS)) :key-fn keyword)
+      (catch Exception _ nil)
+      (finally
+        (.cancel answer true)))))
+
 (defn- page-targets!
   "List the page targets a DevTools endpoint exposes."
   [client endpoint]

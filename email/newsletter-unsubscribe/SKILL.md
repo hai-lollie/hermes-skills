@@ -38,7 +38,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 
 ## Answer an approval selection
 
-When the user replies in the attached report chat, their reply confirms delivery. Load [references/approved-actions.md](references/approved-actions.md) and retain the matching report snapshot through `:pending`. Map every number to the opaque campaign ID printed in that report, perform only the selected actions, verify each result, and record it with `:resolve`. Keep the report pending throughout verification. Only after every selected action is resolved and each result was reported in the chat, run `:ack` with the exact report ID printed at the top. Never resolve against rendered sender or subject text alone, and never record an unverified action.
+When the user replies in the attached report chat, their reply confirms delivery. Load [references/approved-actions.md](references/approved-actions.md) and retain the matching report snapshot through `:pending`. Map every number to the opaque campaign ID printed in that report, perform only the selected actions, verify each result, and record it with `:resolve`. Keep the report pending throughout verification. Only after every selected action is resolved and each result was reported in the chat, run `:ack` with the exact report ID printed at the top; when the chat delivers only the final response of a turn, that means the next turn, as the reference explains. Never resolve against rendered sender or subject text alone, and never record an unverified action.
 
 ## Install or update the weekly cron
 

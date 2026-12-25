@@ -66,7 +66,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
  :reason-max-length 300}
 ```
 
-`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; otherwise the most recent Hermes-managed Chromium is used.
+`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; otherwise the Hermes-managed Chromium with the newest `DevToolsActivePort` file is used, among the throwaway profiles in `cache/browser/chromium` and the persistent ones in `browser-data`. The file is not checked for a live browser, so if a crashed browser left the newest one, set `:devtools-endpoint`.
 
 ## Use from another skill
 

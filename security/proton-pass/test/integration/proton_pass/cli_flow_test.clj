@@ -1,10 +1,9 @@
 (ns proton-pass.cli-flow-test
   (:require [clojure.java.io :as io]
             [proton-pass.plugin.cli :as cli]
+            [proton-pass.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
-            [state-flow.assertions.matcher-combinators :refer [match?]])
-  (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+            [state-flow.assertions.matcher-combinators :refer [match?]]))
 
 (def ^:private settings
   {:command "pass-cli" :session-dir "/tmp/pass-agent-test" :pat-entry "hermes/proton-pass-pat"
@@ -66,14 +65,44 @@
                       :last-command "Runtime.callFunctionOn"}
                      {:outcome outcome :chosen @chosen :last-command (last @typed)})))
 
+(defn- devtools-port-file!
+  "Write the port file a running Chromium leaves in its profile directory."
+  [workspace profile port modified-at]
+  (let [port-file (io/file workspace profile "DevToolsActivePort")]
+    (io/make-parents port-file)
+    (spit port-file (str port "\n/devtools/browser/synthetic"))
+    (.setLastModified port-file modified-at)))
+
+(defflow newest-managed-browser-provides-the-devtools-endpoint-flow
+  {:init (fn [] {:workspace (workspace/workspace!)})
+   :cleanup workspace/delete-workspace!}
+  (flow/flow "discovery follows the newest port file across throwaway and persistent profiles"
+             [workspace (flow/get-state :workspace)
+              endpoints (flow/invoke
+                         #(mapv (fn [[profile port modified-at]]
+                                  (when profile (devtools-port-file! workspace profile port modified-at))
+                                  (cli/hermes-devtools-endpoint! workspace))
+                                [nil
+                                 ["cache/browser/chromium/ephemeral" 34444 2000000]
+                                 ["browser-data/older" 33333 1000000]
+                                 ["browser-data/shared" 35555 3000000]
+                                 ["browser-data" 36666 4000000]]))]
+             (match? [nil
+                      "http://127.0.0.1:34444"
+                      "http://127.0.0.1:34444"
+                      "http://127.0.0.1:35555"
+                      "http://127.0.0.1:36666"]
+                     endpoints)))
+
 (defflow local-config-deep-merges-and-expands-hermes-home-flow
   {:init (fn []
-           (let [workspace (str (Files/createTempDirectory "proton-pass-config" (make-array FileAttribute 0)))]
+           (let [workspace (workspace/workspace!)]
              (spit (str workspace "/config.edn")
                    (pr-str {:command "pass-cli" :session-dir "${HERMES_HOME}/pass-cli-session"
                             :timeout-ms 30000 :reason-max-length 300}))
              (spit (str workspace "/config.local.edn") (pr-str {:timeout-ms 5000}))
-             {:config-path (str workspace "/config.edn")}))}
+             {:workspace workspace :config-path (str workspace "/config.edn")}))
+   :cleanup workspace/delete-workspace!}
   (flow/flow "a local override changes one key and keeps the public siblings"
              [config-path (flow/get-state :config-path)
               loaded (flow/invoke #(cli/load-settings! config-path))]

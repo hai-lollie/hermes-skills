@@ -55,6 +55,25 @@
                    :coverage [{:provider :scripted :query-number 1 :gap :envelope-cap-reached}]}
                   (mail-reader/fiscal-candidates! [mail] ["subject:nfe" "body:nfe"] 2))))))
 
+(deftest listings-that-stop-early-are-errors-test
+  (testing "only a reached cap is coverage; any other early stop left mail unread and is an error"
+    (let [gaps-of (fn [mail]
+                    (-> (mail-reader/fiscal-candidates! [(scripted-mail/mail-provider (assoc mail :read invoice-read))]
+                                                        ["subject:nfe"] 500)
+                        (select-keys [:errors :coverage])
+                        (update-vals #(mapv :gap %))))
+          one-page (fn [page] (fn [_ _] (merge {:envelopes [{:id "1"}] :next-page nil :gaps []} page)))
+          endless-pages (fn [_ page-token]
+                          {:envelopes [] :next-page (str page-token "+") :gaps []})]
+      (is (match? {:repeated-token {:errors [:page-token-repeated] :coverage []}
+                   :unsupported-pages {:errors [:pagination-unsupported] :coverage []}
+                   :unfamiliar-gap {:errors [:gap-from-a-newer-reader] :coverage []}
+                   :page-cap {:errors [] :coverage [:page-cap-reached]}}
+                  {:repeated-token (gaps-of {:search (one-page {:next-page "2"})})
+                   :unsupported-pages (gaps-of {:search (one-page {:next-page "2"}) :page-support? false})
+                   :unfamiliar-gap (gaps-of {:search (one-page {:gaps [{:gap :gap-from-a-newer-reader}]})})
+                   :page-cap (gaps-of {:search endless-pages})})))))
+
 (deftest envelope-ids-are-scoped-to-their-provider-test
   (testing "two providers that both list envelope 1 without a Message-ID keep both candidates"
     (let [read-without-rfc-id (fn [envelope]

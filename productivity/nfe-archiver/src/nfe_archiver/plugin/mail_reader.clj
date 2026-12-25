@@ -4,9 +4,9 @@
             [email-reader.plugin.provider :as provider]
             [nfe-archiver.logic.mail-message :as mail-message]))
 
-(def ^:private error-gaps
-  "Gaps meaning mail went unread, as opposed to a cap that limited coverage."
-  #{:search-failed :message-unreadable :envelope-unreadable})
+(def ^:private coverage-gaps
+  "Gaps from a reached cap; every other gap, a kind added later included, is an error."
+  #{:envelope-cap-reached :page-cap-reached})
 
 (defn configured-providers!
   "The email-reader providers named in the mail settings, as descriptor and implementation."
@@ -45,8 +45,8 @@
                                       [(conj kept candidate) (conj seen identity)])))
                                 [[] #{}]
                                 candidates))
-     :errors (filterv #(error-gaps (:gap %)) gaps)
-     :coverage (filterv #(not (error-gaps (:gap %))) gaps)}))
+     :errors (filterv #(not (coverage-gaps (:gap %))) gaps)
+     :coverage (filterv #(coverage-gaps (:gap %)) gaps)}))
 
 (defn attachment-bytes!
   "The bytes of one attachment, read from the provider that listed the candidate."

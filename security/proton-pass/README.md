@@ -93,7 +93,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
 | Token entry missing from the password store | `:secret-unavailable` | store the token with `pass insert -f hermes/proton-pass-pat` |
 | Token revoked or expired, so the renewed session stays signed out | `:session-unavailable` | create or renew the agent token, then store it with `pass insert` |
 | Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
-| Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere |
+| Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |
 | Fill without a `:purpose` | `:missing-access-reason` | describe why the sign-in is needed (at most 200 characters) |

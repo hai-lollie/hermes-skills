@@ -33,6 +33,8 @@ Stop and report when there is no exact match or the match is ambiguous. Do not g
 
 Also search `pulse_control.items(store, home=home)` for the same identifier: a re-fingerprinted shipment can leave several open commitment items for one order, and some have no card or brief line. Close every exact match, not only the first.
 
+When every exact card match is already done and the open-item search has no exact match, make no Pulse write and report the item as already reconciled. Do not manufacture a `changed` result or close a card again.
+
 Prefer today's brief when several briefs name the same line, checking both `look.facts.open_items` and `look.facts.today_items`.
 
 ## 2. Close the matching item
@@ -57,7 +59,7 @@ changed = store.close_item(item_id, status="done", closed_by="user")
 
 ## 3. Verify before reporting
 
-Require `changed is True`, then re-read the open items and card state:
+For each item just closed, require `changed is True`, then re-read the open items and card state. The already-reconciled path above needs no mutation, but still requires the absence of an exact open match:
 
 ```python
 open_items = pulse_control.items(store, home=home)

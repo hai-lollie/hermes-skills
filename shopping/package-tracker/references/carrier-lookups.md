@@ -6,10 +6,10 @@ This procedure is agent-driven: the Clojure CLI has no lookup command yet, so th
 
 ## 1. Select open shipments
 
-Read the `state-file` from `config.edn` (default `${HERMES_HOME}/package-tracker/tracking.edn`) with a file-reading tool. Do not print it. A shipment is open when:
+Read the `state-file` from `config.edn` (default `${HERMES_HOME}/package-tracker/tracking.edn`) with a file-reading tool. Do not print it. A shipment is open when either:
 
-- its status is not `:delivered`, `:return-to-sender` or `:damaged-return`, and
-- its `:sent-at` is within the `:mail :lookback-days` window.
+- it has a current pending entry requiring official or user-confirmed validation, regardless of status or age, so blocked work cannot age out; or
+- it has no pending entry, its status is not `:delivered`, `:return-to-sender` or `:damaged-return`, and its `:sent-at` is within the `:mail :lookback-days` window.
 
 Shipments without a tracking code still count: an order ID plus an official link from the mail can be enough.
 
@@ -29,7 +29,9 @@ Third-party aggregators are allowed only under the rules in SKILL.md (for exampl
 ## 3. Read the page
 
 - Use `web_extract` first. When the page needs JavaScript (a spinner, an empty table or "Loading"), open it in the browser and wait for the events to render.
-- Never bypass a captcha, Cloudflare Turnstile, login or rate limit. Record it as a failed check.
+- For a marketplace page that requires an account, use the local browser's saved vault login rather than treating the login redirect as parcel evidence. Amazon can split identifier, password and one-time code across separate screens: fill each screen through `browser_vault` and never type or expose the secrets. Return to the exact order URL after the redirect, and exclude addresses and payment details from extracted snippets.
+- If an unattended run blocks `browser_exec`, leave affected pending entries unacknowledged and report that validation is blocked. `hermes config set approvals.cron_mode approve` auto-approves flagged actions throughout cron, not only the browser: explain that broader effect and apply it only after the user explicitly approves the cron-wide security change, then verify with `hermes config get approvals.cron_mode`. Browser-only authorization is not enough. The setting persists until reverted, so keep it only when the user approved that persistent cron-wide scope. Reuse the resulting signed-in browser profile on later sweeps.
+- Never bypass a captcha, Cloudflare Turnstile, login or rate limit. Record it as a failed check. A normal saved-login sign-in is not a bypass.
 - Extract only what the page states: the latest event, its date and time as displayed, and any expected delivery date. Map events to tracker statuses with the same rules as mail. A failed attempt is never delivered, and a return to sender is never in transit.
 
 ## 4. Record the result
@@ -58,11 +60,11 @@ Keep the lookup log at `${HERMES_HOME}/package-tracker/lookups.json`, private (`
 
 ## 5. Tell the user only what changed
 
-Compare the new result with the entry's `reported` value and notify only when `result`, `status` or `eta` differs. Identical checks stay silent, even four times a day.
+Compare a `found` result with the entry's `reported` value and notify only when `status` or `eta` differs. Identical checks and failed lookups stay silent, even four times a day.
 
 - **Found, new status:** `<Merchant> order <id>: <status> (carrier site). Expected delivery: <date>.`
-- **Failed:** `<Merchant> order <id>: expected delivery <date>. Online carrier check failed (<reason>).` Take the expected date from the carrier page when it has one, otherwise from the mail. Without any date, say "no expected date".
+- **Failed:** Record the reason privately and include it in the sweep's lookup-failure counts. Never create a failure-only Pulse card or scheduler-chat reminder.
 
-Send through the same adapter as the sweep: Pulse per [pulse.md](pulse.md) (include `when` only for a future date), otherwise a line in the scheduler-chat response per [scheduler-chat.md](scheduler-chat.md). Update `reported` only after the write succeeds. Never print tracking pages, addresses or recipient names.
+Send found notifications through the same adapter as the sweep: Pulse per [pulse.md](pulse.md) (include `when` only for a future date), otherwise a line in the scheduler-chat response per [scheduler-chat.md](scheduler-chat.md). Update `reported` only after the write succeeds. After a corrected pending entry is delivered, also set its lookup entry's `reported` to the corrected `result`, `status` and `eta`, so the same update is not notified again. Never print tracking pages, addresses or recipient names.
 
 The sweep report includes lookup counts: checked, found, failed and notified.

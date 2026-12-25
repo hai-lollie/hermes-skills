@@ -8,8 +8,8 @@ This procedure is agent-driven: the Clojure CLI has no lookup command yet, so th
 
 Read the `state-file` from `config.edn` (default `${HERMES_HOME}/package-tracker/tracking.edn`) with a file-reading tool. Do not print it. A shipment is open when:
 
-- its status is not `:delivered`, `:return-to-sender` or `:damaged-return`, and
-- its `:sent-at` is within the `:mail :lookback-days` window.
+- its `:sent-at` is within the `:mail :lookback-days` window, and
+- either its status is not `:delivered`, `:return-to-sender` or `:damaged-return`, or it has a current pending entry that still requires official or user-confirmed validation. Terminal statuses with pending entries are included so a blocked validation cannot strand them forever.
 
 Shipments without a tracking code still count: an order ID plus an official link from the mail can be enough.
 
@@ -30,7 +30,7 @@ Third-party aggregators are allowed only under the rules in SKILL.md (for exampl
 
 - Use `web_extract` first. When the page needs JavaScript (a spinner, an empty table or "Loading"), open it in the browser and wait for the events to render.
 - For a marketplace page that requires an account, use the local browser's saved vault login rather than treating the login redirect as parcel evidence. Amazon can split identifier, password and one-time code across separate screens: fill each screen through `browser_vault` and never type or expose the secrets. Return to the exact order URL after the redirect, and exclude addresses and payment details from extracted snippets.
-- If an unattended run blocks `browser_exec`, leave affected pending entries unacknowledged and report that validation is blocked. `hermes config set approvals.cron_mode approve` auto-approves flagged actions throughout cron, not only the browser: explain that broader effect and apply it only after the user explicitly approves the cron-wide security change, then verify with `hermes config get approvals.cron_mode`. Browser-only authorization is not enough. Reuse the resulting signed-in browser profile on later sweeps.
+- If an unattended run blocks `browser_exec`, leave affected pending entries unacknowledged and report that validation is blocked. `hermes config set approvals.cron_mode approve` auto-approves flagged actions throughout cron, not only the browser: explain that broader effect and apply it only after the user explicitly approves the cron-wide security change, then verify with `hermes config get approvals.cron_mode`. Browser-only authorization is not enough. The setting persists until reverted, so keep it only when the user approved that persistent cron-wide scope. Reuse the resulting signed-in browser profile on later sweeps.
 - Never bypass a captcha, Cloudflare Turnstile, login or rate limit. Record it as a failed check. A normal saved-login sign-in is not a bypass.
 - Extract only what the page states: the latest event, its date and time as displayed, and any expected delivery date. Map events to tracker statuses with the same rules as mail. A failed attempt is never delivered, and a return to sender is never in transit.
 

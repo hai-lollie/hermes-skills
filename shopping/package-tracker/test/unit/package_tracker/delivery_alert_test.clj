@@ -34,3 +34,7 @@
 (deftest a-config-without-alert-settings-still-alerts-shortly-test
   (is (= "2026-12-13T03:06"
          (delivery-alert/alert-time {:timezone "America/Sao_Paulo"} "2026-12-13T06:04:00Z"))))
+
+(deftest a-zero-lead-still-alerts-in-the-future-test
+  (is (= "2026-12-12T15:05"
+         (delivery-alert/alert-time (assoc settings :lead-minutes 0) "2026-12-12T18:04:45Z"))))

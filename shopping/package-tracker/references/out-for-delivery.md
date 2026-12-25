@@ -23,7 +23,7 @@ For each entry, in order:
 1. **Pulse**, when it can deliver now:
    - `conduit_pulse_add` is available, and `hermes conduit-push pulse status` says `Pulse: on` and does not say `Follow-ups used today's … tokens; checks resume tomorrow`. With that budget spent, Pulse accepts a card but holds it until the next day.
    - Call `conduit_pulse_add` with `:what` and **always** `:when`. Without `:when`, the card comes the next morning, after the parcel. If it answers that the time has passed, run `:alerts` once more and retry with the new `:when` before using the fallback.
-   - First check the open Pulse items for one that contains both `Out for delivery` and the exact tracking code or order ID, as in [pulse-reconciliation.md](pulse-reconciliation.md). A sweep that died between sending and acknowledging leaves one: acknowledge the alert with its ID and send nothing.
+   - First check the open Pulse items for one that contains both `Out for delivery` and the exact tracking code or order ID, as in [pulse-reconciliation.md](pulse-reconciliation.md). A sweep that died between sending and acknowledging leaves one: acknowledge the alert with its ID and send nothing. When the shipment has neither a code nor an order ID (its ID starts with `message:`), compare the whole `:what` text instead: acknowledge only when exactly one open item has the same text, otherwise send the alert.
    - Acknowledge with the returned ID:
 
      ```bash
@@ -42,7 +42,8 @@ Use one route per package, never both. If neither route works, do not acknowledg
 
 `:ack` stores `:out-for-delivery-alerted-at` on the shipment. A second delivery round, a later email with a corrected product name, and an order that gains its tracking code do not alert again. Parcels of one order with different tracking codes are different packages, so each has its own alert. Later statuses such as a failed attempt or a delivery still go through the ordinary outbox.
 
-Two limits follow from what the mail contains:
+Known limits:
 
+- The fallback is acknowledged before Hermes delivers the final response, because the run cannot see that delivery. If it then fails, the alert is not repeated; check the job's `last_delivery_error`. Leaving it unacknowledged would instead repeat it in every sweep for a day.
 - A shop message with only an order ID and a courier message with only a tracking code cannot be joined, so that parcel can alert twice. When both alerts appear in one run and clearly name the same purchase, send one and acknowledge both.
 - Two packages of one order whose mail never gives a tracking code look like one package, so only the first alerts.

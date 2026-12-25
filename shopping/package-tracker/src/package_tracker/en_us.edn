@@ -16,6 +16,7 @@
  :anticipated-status-patterns ["(?i)\\b(?:when|once|until|before|if|as soon as)\\s+(?:(?!(?:today|now|because|and|but)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,10}(?:out for delivery|vehicle for delivery|with (?:the )?(?:delivery courier|courier for delivery))"
                                "(?i)\\b(?:will (?:soon )?be|not(?: yet)?|going|(?:expected|scheduled|due)(?: to (?:be|go))?) (?:out for delivery|on (?:the )?vehicle for delivery|with (?:the )?(?:delivery courier|courier for delivery))"
                                "(?i)\\bgo(?:es)? out for delivery"
+                               "(?i)\\b(?:will|to) (?:soon |then )?be (?:loaded|placed|put) (?:on|onto|in|into) (?:(?:the|a|an|our) )?(?:[^\\s.!?,:;]+ )?vehicle for delivery"
                                "(?i)\\bnext step\\b[^.!?\\r\\n]{0,30}out for delivery"
                                "(?i)\\breturn (?:package|parcel|shipment|order)\\b[^.!?\\r\\n]{0,20}out for delivery"
                                "(?i)\\bout for delivery (?:alerts|notifications|updates|to all|to the (?:seller|sender|merchant|retailer))\\b"]

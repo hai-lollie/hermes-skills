@@ -3,10 +3,11 @@
  :tracking-code-patterns ["(?iu)(?:n[uú]mero|c[oó]digo) de (?:seguimiento|rastreo)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
  :progress-timeline-patterns ["(?iu)(?:en reparto|en ruta de entrega)[\\s>→·•|/–-]*(?:\\d{1,2}[:.]\\d{2})?[\\s>→·•|/–-]+entregad[oa]"]
  :anticipated-status-patterns ["(?iu)\\b(?:cuando|una vez que|en cuanto|hasta que|si)\\s+(?:(?!(?:hoy|ahora|porque|pues)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,10}(?:en reparto|en ruta de entrega|a reparto|para (?:la )?entrega)"
-                               "(?iu)(?:a[uú]n|todav[ií]a) no (?:est[aá]|ha salido) (?:en reparto|en ruta de entrega|a reparto|para (?:la )?entrega)"
+                               "(?iu)\\bno (?:est[aá]|se encuentra|ha salido|sali[oó]) (?:en reparto|en ruta de entrega|a reparto|para (?:la )?entrega)"
                                "(?iu)estar[aá] (?:en reparto|en ruta de entrega)"
                                "(?iu)(?:pr[oó]ximo paso|siguiente paso)[^.!?\\r\\n]{0,30}(?:en reparto|en ruta de entrega)"]
  :status-rules [{:status :delivery-attempt :patterns ["(?iu)no (?:se )?(?:pudo|ha podido|pudimos|hemos podido) (?:ser )?entrega(?:r|do|da)"]}
                 {:status :return-to-sender :patterns ["(?iu)(?:devuelt[oa]|devoluci[oó]n) al remitente"]}
-                {:status :delivered :patterns ["(?iu)(?:ha sido|fue|est[aá]) entregad[oa]\\b(?!\\s+por\\b)"]}
+                {:status :delivered :patterns ["(?iu)(?<!\\bno )(?:ha sido|fue) entregad[oa]\\b(?!\\s+(?:al transportista|a la (?:empresa|agencia) de transportes?)\\b)"
+                                               "(?iu)(?<!\\bno )est[aá] entregad[oa]\\b(?!\\s+por\\b)"]}
                 {:status :out-for-delivery :patterns ["(?iu)(?:\\ben reparto\\b|\\ben ruta de entrega\\b|(?:sali[oó]|ha salido) (?:a reparto|para (?:la )?entrega))"]}]}

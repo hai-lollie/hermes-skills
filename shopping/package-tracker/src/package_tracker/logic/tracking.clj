@@ -126,22 +126,24 @@
                 (finished-statuses (:status parcel))
                 (t/> (sent-at-instant parcel) (t/instant (:mail-known-until page))))))
 
-(defn- in-evidence-order
-  "Two parcel records with the more authoritative one last."
-  [existing incoming]
-  (let [[earlier later] (sort-by sent-at-instant [existing incoming])]
-    (if (finished-behind-page? earlier later)
-      [later earlier]
-      [earlier later])))
+(def ^:private status-provenance
+  [:status-source :status-confirmed-at :mail-known-until])
+
+(def ^:private status-evidence
+  (into [:status :status-sent-at] status-provenance))
 
 (defn- latest-parcel
   "Merge parcel evidence without overriding a user-confirmed delivery."
   [existing incoming]
-  (let [[earlier later] (in-evidence-order existing incoming)
+  (let [[earlier later] (sort-by sent-at-instant [existing incoming])
         superseded (if (and (:status later) (not (:status-source later)))
-                     (dissoc earlier :status-source :status-confirmed-at :mail-known-until)
+                     (apply dissoc earlier status-provenance)
                      earlier)
-        merged (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) superseded later)
+        by-recency (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) superseded later)
+        merged (if (finished-behind-page? earlier later)
+                 (merge (apply dissoc by-recency status-evidence)
+                        (select-keys earlier status-evidence))
+                 by-recency)
         confirmed (some #(when (and (= :delivered (:status %))
                                     (= :user-confirmed (:status-source %)))
                            %)
@@ -201,12 +203,20 @@
     (and (#{:delivered :order-confirmed} (:status parcel))
          (neg? (compare (sent-at-instant parcel) cutoff)))))
 
+(defn- with-alert-marker
+  "Mark an entry whose out-for-delivery notice predates the once-only marker."
+  [entry]
+  (if (and (not (:out-for-delivery-alerted-at entry))
+           (= :out-for-delivery (get-in entry [:last-notified-fingerprint :status])))
+    (assoc entry :out-for-delivery-alerted-at (or (get-in entry [:last-pulse :acknowledged-at])
+                                                  :before-alerts))
+    entry))
+
 (defn- already-alerted?
-  "Whether this parcel was already announced as out for delivery, by any version."
+  "Whether this parcel was already announced as out for delivery."
   [entry parcel]
   (boolean (and (= :out-for-delivery (:status parcel))
-                (or (:out-for-delivery-alerted-at entry)
-                    (= :out-for-delivery (get-in entry [:last-notified-fingerprint :status]))))))
+                (:out-for-delivery-alerted-at entry))))
 
 (defn- latest-acknowledgement
   "Choose the most recently acknowledged shipment entry."
@@ -245,7 +255,9 @@
   (let [incoming-id (shipment-identity parcel)
         matches (matching-shipment-ids state parcel)
         matching-ids (if (seq matches) matches [incoming-id])
-        entries (keep #(get-in state [:shipments %]) matching-ids)
+        entries (->> matching-ids
+                     (keep #(get-in state [:shipments %]))
+                     (map with-alert-marker))
         latest (reduce latest-parcel nil (conj (mapv :shipment entries) parcel))
         parcel-id (shipment-identity latest)
         fingerprint (select-keys latest shipment-fields)
@@ -345,7 +357,8 @@
                             :status-source :official-carrier
                             :status-confirmed-at confirmed-at
                             :status-sent-at confirmed-at
-                            :mail-known-until (str (sent-at-instant existing))
+                            :mail-known-until (or (:mail-known-until existing)
+                                                  (str (sent-at-instant existing)))
                             :sent-at confirmed-at)
                      confirmed-at))))
 
@@ -375,6 +388,7 @@
   (let [shipment-id (stored-shipment-id state parcel-id)]
     (if-let [pending (get-in state [:pending shipment-id])]
       (cond-> (-> state
+                  (update-in [:shipments shipment-id] with-alert-marker)
                   (assoc-in [:shipments shipment-id :last-notified-fingerprint] (:fingerprint pending))
                   (assoc-in [:shipments shipment-id :last-pulse]
                             (assoc pulse-response :acknowledged-at acknowledged-at))

@@ -3,9 +3,10 @@
  :tracking-code-patterns ["(?iu)num[eé]ro de suivi\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
  :progress-timeline-patterns ["(?iu)en cours de (?:livraison|distribution)[\\s>→·•|/–-]*(?:\\d{1,2}[:.]\\d{2})?[\\s>→·•|/–-]+(?:livr[eé]|distribu[eé])e?"]
  :anticipated-status-patterns ["(?iu)\\b(?:quand\\s+|si\\s+|(?:lorsqu|d[eè]s qu|une fois qu|jusqu['’][aà] ce qu)(?:e\\s+|['’]))(?:(?!(?:aujourd['’]hui|maintenant|car)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,10}(?:en cours de (?:livraison|distribution)|(?:parti|sorti)e? (?:en|pour) livraison)"
-                               "(?iu)(?:sera|pas encore) (?:en cours de (?:livraison|distribution)|(?:parti|sorti)e? (?:en|pour) livraison)"
+                               "(?iu)\\b(?:sera|pas(?: encore)?|plus) (?:en cours de (?:livraison|distribution)|(?:parti|sorti)e? (?:en|pour) livraison)"
                                "(?iu)prochaine [eé]tape[^.!?\\r\\n]{0,30}en cours de livraison"]
  :status-rules [{:status :delivery-attempt :patterns ["(?iu)n['’]a pas (?:pu [eê]tre|[eé]t[eé]) (?:livr[eé]|distribu[eé])"]}
                 {:status :return-to-sender :patterns ["(?iu)retour(?:n[eé]e?)? [aà] l['’]exp[eé]diteur"]}
-                {:status :delivered :patterns ["(?iu)(?:a (?:bien )?[eé]t[eé]|est) (?:livr[eé]|distribu[eé])e?+(?!\\s+(?:par|sous|en|dans|chez)\\b)"]}
+                {:status :delivered :patterns ["(?iu)a (?:bien )?[eé]t[eé] (?:livr[eé]|distribu[eé])"
+                                               "(?iu)est (?:livr[eé]|distribu[eé])e?+(?!\\s+(?:par|sous|en|dans|chez)\\b)"]}
                 {:status :out-for-delivery :patterns ["(?iu)(?:en cours de (?:livraison|distribution)(?!\\s+vers)|(?:parti|sorti)e? (?:en|pour) livraison)"]}]}

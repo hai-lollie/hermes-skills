@@ -442,6 +442,34 @@
                 "O pedido que se encontrava no centro de distribuição agora está em rota de entrega"]]
     (is (= :out-for-delivery (status-of text)) text)))
 
+(deftest denied-or-planned-loading-is-not-out-for-delivery-test
+  (doseq [text ["Your package will be loaded onto the vehicle for delivery tomorrow."
+                "Your package is to be placed on a FedEx vehicle for delivery."
+                "Ihr Paket ist nicht in Zustellung."
+                "Tu paquete no está en reparto."
+                "Votre colis n'est pas en cours de livraison."
+                "Il pacco non è in consegna."
+                "荷物は配達中ではありません。"]]
+    (is (nil? (status-of text)) text)))
+
+(deftest a-denied-delivery-leaves-the-parcel-out-for-delivery-test
+  (doseq [text ["Tu paquete sigue en reparto y no ha sido entregado."
+                "Il pacco è in consegna e non è consegnato."
+                "荷物は配達中です。まだ配達完了していません。"
+                "Ihr Paket ist in Zustellung und noch nicht zugestellt."]]
+    (is (= :out-for-delivery (status-of text)) text)))
+
+(deftest a-completed-delivery-may-name-its-carrier-test
+  (doseq [text ["Tu paquete ha sido entregado por DHL."
+                "Votre colis a été livré par DHL."
+                "Il pacco è stato consegnato dal corriere."]]
+    (is (= :delivered (status-of text)) text)))
+
+(deftest a-handover-to-the-carrier-is-not-a-delivery-test
+  (doseq [text ["Tu paquete ha sido entregado al transportista."
+                "Il tuo pacco è stato consegnato al corriere."]]
+    (is (not= :delivered (status-of text)) text)))
+
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery
              (shipment/shipment-from-message locales

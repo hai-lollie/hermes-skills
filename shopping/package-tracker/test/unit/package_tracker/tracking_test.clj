@@ -560,6 +560,59 @@
       (is (nil? (:status-source delayed)))
       (is (nil? (:status-confirmed-at delayed))))))
 
+(deftest a-legacy-notification-still-counts-after-a-later-status-test
+  (let [shipment-id "tracking:AB123456789CD"
+        update-message (fn [message-id sent-at body]
+                         (assoc out-for-delivery-message
+                                :message-id message-id :sent-at sent-at :subject "Bookstore: update"
+                                :body (str body " Tracking number: AB123456789CD")))
+        attempt (update-message "message-attempt" "2026-12-15T20:00:00Z" "Delivery attempt for your package.")
+        second-round (update-message "message-second-round" "2026-12-16T11:00:00Z" "Your package is out for delivery.")
+        legacy (-> (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
+                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                   (update-in [:shipments shipment-id] dissoc :out-for-delivery-alerted-at))
+        acknowledge-attempt (fn [state]
+                              (tracking/acknowledge-pulse state shipment-id {:id "pulse-2"} "2026-12-15T21:01:00Z"))
+        attempted (scanned legacy "2026-12-15T21:00:00Z" attempt)
+        pending-before-upgrade (update-in attempted [:shipments shipment-id] dissoc :out-for-delivery-alerted-at)]
+    (doseq [state [attempted pending-before-upgrade]]
+      (is (empty? (:pending (scanned (acknowledge-attempt state) "2026-12-16T13:00:00Z" second-round)))))))
+
+(deftest unseen-delivered-mail-wins-after-repeated-confirmations-test
+  (let [shipment-id "tracking:AB123456789CD"
+        confirmed (-> (scanned {} "2026-12-12T12:00:00Z" shipped-message)
+                      (tracking/confirm-out-for-delivery shipment-id "2026-12-15T10:00:00Z")
+                      (tracking/confirm-out-for-delivery shipment-id "2026-12-15T11:00:00Z"))
+        delivered-message (assoc out-for-delivery-message
+                                 :message-id "message-delivered" :sent-at "2026-12-15T09:00:00Z"
+                                 :subject "Bookstore: update"
+                                 :body "Your package was delivered. Tracking number: AB123456789CD")]
+    (is (= :delivered (get-in (scanned confirmed "2026-12-15T12:00:00Z" delivered-message)
+                              [:shipments shipment-id :shipment :status])))))
+
+(deftest late-delivered-mail-keeps-newer-shipment-details-test
+  (let [shipment-id "tracking:AB123456789CD"
+        update-message (fn [message-id sent-at subject body]
+                         (assoc out-for-delivery-message
+                                :message-id message-id :sent-at sent-at :subject subject
+                                :body (str body "\nTracking number: AB123456789CD")))
+        renamed (-> (scanned {} "2026-12-12T12:00:00Z" shipped-message)
+                    (tracking/confirm-out-for-delivery shipment-id "2026-12-15T10:00:00Z")
+                    (scanned "2026-12-15T11:30:00Z"
+                             (update-message "message-renamed" "2026-12-15T11:00:00Z"
+                                             "Delivery estimate update: Corrected name" "See the details.")))
+        delivered (scanned renamed "2026-12-15T12:00:00Z"
+                           (update-message "message-delivered" "2026-12-15T09:00:00Z" "Bookstore: update"
+                                           "Your package was delivered.\nOrder summary\nOld name"))
+        parcel (get-in delivered [:shipments shipment-id :shipment])]
+    (is (match? {:status :delivered
+                 :status-sent-at "2026-12-15T09:00:00Z"
+                 :product-name "Corrected name"
+                 :sent-at "2026-12-15T11:00:00Z"}
+                parcel))
+    (is (nil? (:status-source parcel)))
+    (is (nil? (:mail-known-until parcel)))))
+
 (deftest confirm-out-for-delivery-resolves-aliases-and-refuses-unknown-shipments-test
   (let [state (scanned {} "2026-12-12T12:00:00Z"
                        (assoc shipped-message :message-id "message-order" :body "Your order shipped. Order Number: B-1001")

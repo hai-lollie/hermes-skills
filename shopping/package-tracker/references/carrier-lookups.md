@@ -56,7 +56,7 @@ Keep the lookup log at `${HERMES_HOME}/package-tracker/lookups.json`, private (`
 
 - `result` is `found` when the carrier page returned events for this shipment, otherwise `failed` with a short `reason`: `no tracking link`, `captcha`, `blocked`, `page error`, `browser unavailable`, or `no events`.
 - A failed check never changes the shipment's status.
-- When the carrier page shows the parcel out for delivery now, run `:confirm-out-for-delivery` with the shipment ID, then send what `:alerts` prints, per [out-for-delivery.md](out-for-delivery.md). It alerts only when that package was never alerted. Set the entry's `reported` afterwards, and do not send the generic notification in section 5 for this status.
+- When the carrier page shows the parcel out for delivery now, run `:confirm-out-for-delivery` with the shipment ID, then send what `:alerts` prints, per [out-for-delivery.md](out-for-delivery.md). It alerts only when that package was never alerted. Set the entry's `reported` after the alert is sent, and do not send the generic notification in section 5 for this status. The one exception is a package alerted earlier whose carrier `eta` now differs from `reported`: send only that new date as in section 5, then update `reported`.
 - When the carrier page shows delivery, run `:confirm-delivery` (see [command.md](../command.md)) so mail sweeps stop reminding. That command labels the source `:user-confirmed`, so keep the carrier `tracking_url` and `checked_at` in the lookup log as the real provenance, and follow the "Reconcile a confirmed delivery" section of SKILL.md.
 
 ## 5. Tell the user only what changed

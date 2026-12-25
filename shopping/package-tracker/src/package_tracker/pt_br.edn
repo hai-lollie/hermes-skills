@@ -1,6 +1,7 @@
 {:locale "pt-BR"
  :shipment-context-patterns ["(?i)\\b(?:pedido|pacote|remessa|entrega|encomenda|compra|etiqueta|objeto)\\b"]
- :tracking-code-patterns ["(?i)(?:código de rastreio|código de rastreamento|id de rastreamento|número de rastreamento|rápido número de rastreamento)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"]
+ :tracking-code-patterns ["(?i)(?:código de rastreio|código de rastreamento|id de rastreamento|número de rastreamento|rápido número de rastreamento)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
+                          "(?i)\\brastreio\\s+([A-Z]{2}[A-Z0-9]{9}[A-Z]{2})\\b"]
  :order-id-patterns ["(?i)(?:pedido\\s*(?:n[.º°o]*|número)\\s*[:#]?\\s*|pedido\\s+#\\s*)([A-Z0-9-]{4,})"
                      "(?i)\\bpedido\\s+([A-Z][A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
  :carrier-patterns ["(?i)\\bTransporte via\\s*[:#]?\\s*([^\\r\\n]+)"

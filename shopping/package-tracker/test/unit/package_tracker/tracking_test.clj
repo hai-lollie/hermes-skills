@@ -456,6 +456,18 @@
     (is (empty? (:pending second-round)))
     (is (= :delivered (get-in delivered [:pending shipment-id :fingerprint :status])))))
 
+(deftest repeated-courier-updates-for-one-tracking-code-alert-once-test
+  (let [update-message (assoc out-for-delivery-message
+                              :message-id "message-update-1"
+                              :subject "Atualização do rastreio AB000000000BR"
+                              :body "Houve uma atualização em seu rastreio AB000000000BR. Objeto saiu para entrega")
+        alerted (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" update-message)
+                                            "tracking:AB000000000BR" {:id "pulse-1"} "2026-12-15T13:01:00Z")
+        repeated (scanned alerted "2026-12-18T13:00:00Z"
+                          (assoc update-message :message-id "message-update-2" :sent-at "2026-12-18T11:00:00Z"))]
+    (is (= 1 (count (:shipments repeated))))
+    (is (empty? (:pending repeated)))))
+
 (deftest an-alerted-order-stays-alerted-when-its-tracking-code-arrives-test
   (let [order-only (assoc out-for-delivery-message
                           :body "Your package is out for delivery. Order Number: B-1001")

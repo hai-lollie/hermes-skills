@@ -384,6 +384,17 @@
                                                :from {:name "Hobby Store" :email "orders@example.test"}
                                                :body "Código de rastreio: ME123A4BC56BR\nTransportadora: Correios\nObjeto em trânsito."}))))
 
+(deftest courier-code-labels-identify-the-parcel-test
+  (doseq [[text code] {"Correios Tracking #: AB000000000BR" "AB000000000BR"
+                       "TRACKING # : EF000000000US" "EF000000000US"
+                       "Waybill no. GFUS00000000000000" "GFUS00000000000000"
+                       "Waybill number: GFUS00000000000001" "GFUS00000000000001"
+                       "Atualização do rastreio ME000AB00C0BR" "ME000AB00C0BR"}]
+    (is (= code (:tracking-code (shipment/shipment-from-message locales {:subject "Update" :body text}))) text)))
+
+(deftest words-after-a-courier-label-are-not-codes-test
+  (is (nil? (shipment/shipment-from-message locales {:subject "Update" :body "Seu rastreio disponibiliza novas notificacoes"}))))
+
 (deftest awaiting-a-delivery-attempt-is-not-a-failed-delivery-test
   (is (nil? (:status
              (shipment/shipment-from-message locales

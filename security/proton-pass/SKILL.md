@@ -41,6 +41,8 @@ clojure -X:run :command :status
 
 ## Password-blind browser sign-in
 
+Before opening a fresh sign-in session, check Hermes's shared browser for an existing authenticated session. Named isolated sessions and the user's everyday browsers do not share cookies automatically, so a fresh session does not represent every reusable login.
+
 Open the sign-in page in Hermes's managed browser first, read the live DOM for the field selector, then fill one step at a time:
 
 ```bash
@@ -57,7 +59,13 @@ Steps are `:identifier` (username, falling back to email), `:password` and `:one
 5. refuses with `:credential-missing` when the item has no value for the step (an empty or absent value; a password made of spaces is a real value and is filled unchanged);
 6. inserts the secret from a fresh isolated world (`Page.createIsolatedWorld`), which shares the DOM but not the page's JavaScript, so page scripts cannot replace the built-ins the check relies on. One function on that world's handle to the current document re-checks the origin, finds the field, confirms the field took focus (`:focus-failed` otherwise) and inserts the text in a single task. The secret enters only the isolated world, and only reaches the field after the check passes. A navigation can neither interleave nor redirect it: a replaced document destroys the world and the call fails.
 
-Submit with a coordinate click and verify navigation yourself. A CAPTCHA or human verification is the user's to solve.
+On `:origin-mismatch`, stop filling: a phishing page causes it too. Read only the item's website URLs with `login-urls!` and compare them with the final sign-in origin after redirects. Before suggesting any change to the item, confirm that this exact origin belongs to the intended identity provider with evidence independent of the sign-in flow, such as the provider's official documentation reached without following links from the page. Starting again from a website URL saved in the item is not proof: that site can redirect to an attacker's origin, for example through an open redirect. The page's look, its text and the link or redirect that led there prove nothing either. If you cannot confirm it, tell the user the origin is unverified and do not suggest adding it. Once confirmed, show the user the exact origin and how you confirmed it, and let them decide whether to add it to the item; adding only the destination or support-site origin cannot authorize a fill on the identity provider's origin.
+
+Item titles are exact and Unicode punctuation matters. A wrong title makes the read fail twice and returns `:credential-unavailable`, without pass-cli's own message. Run `discover` for the vault and compare the stored title exactly, including straight versus curly apostrophes. If the title matches, check the vault name and the token's access, which return the same reason. Do not ask the user to edit URLs until the exact-title item read succeeds.
+
+On `:focus-failed` for a visible, enabled field, first activate the sign-in target tab when another OAuth popup or background tab has focus, then call `document.querySelector(selector).focus()` and verify both `document.hasFocus()` and `document.activeElement` before retrying once. Coordinate clicks can hit overlapping controls or leave another input active; DOM focus on an inactive tab can leave the body or the wrong input active.
+
+Submit with a coordinate click and verify navigation yourself. Scroll the submit button into view first (`scrollIntoView({block:'center'})`, then re-read its rectangle): the managed viewport is short, and a click on coordinates below it does nothing without any error. Proton's six-box two-factor form takes the whole code through `#totp` and submits by itself, so check the URL before clicking Authenticate. A CAPTCHA or human verification is the user's to solve.
 
 ## Reading items for other tools
 

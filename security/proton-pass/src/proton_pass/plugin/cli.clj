@@ -31,11 +31,13 @@
     (walk/postwalk #(if (string? %) (str/replace % "${HERMES_HOME}" home) %)
                    (deep-merge public-settings local-settings))))
 
-(defn- hermes-devtools-endpoint!
+(defn hermes-devtools-endpoint!
   "Find the DevTools endpoint of the most recent Hermes-managed Chromium."
-  []
-  (let [browsers (io/file (hermes-home!) "cache/browser/chromium")
-        port-files (->> (.listFiles browsers)
+  [hermes-home]
+  (let [profile-roots [(io/file hermes-home "cache/browser/chromium")
+                       (io/file hermes-home "browser-data")]
+        profiles (mapcat #(cons % (.listFiles %)) profile-roots)
+        port-files (->> profiles
                         (map #(io/file % "DevToolsActivePort"))
                         (filter #(.exists %))
                         (sort-by #(- (.lastModified %))))]
@@ -48,7 +50,8 @@
   {:run-command! (process/command-runner! command timeout-ms)
    :read-secret! (process/secret-reader! ["pass" "show"] timeout-ms)
    :with-page! (fn [page-url-matches? work]
-                 (devtools/with-page! (or devtools-endpoint (hermes-devtools-endpoint!)) page-url-matches? work))})
+                 (devtools/with-page! (or devtools-endpoint (hermes-devtools-endpoint! (hermes-home!)))
+                   page-url-matches? work))})
 
 (defn- fill!
   "Fill one sign-in step on the open page whose origin matches the request."

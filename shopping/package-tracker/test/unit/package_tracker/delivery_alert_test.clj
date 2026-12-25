@@ -30,3 +30,7 @@
 (deftest alerts-without-quiet-hours-always-come-right-away-test
   (is (= "2026-12-13T03:06"
          (delivery-alert/alert-time (dissoc settings :quiet-hours) "2026-12-13T06:04:00Z"))))
+
+(deftest a-config-without-alert-settings-still-alerts-shortly-test
+  (is (= "2026-12-13T03:06"
+         (delivery-alert/alert-time {:timezone "America/Sao_Paulo"} "2026-12-13T06:04:00Z"))))

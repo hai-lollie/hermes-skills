@@ -56,11 +56,12 @@ Keep the lookup log at `${HERMES_HOME}/package-tracker/lookups.json`, private (`
 
 - `result` is `found` when the carrier page returned events for this shipment, otherwise `failed` with a short `reason`: `no tracking link`, `captcha`, `blocked`, `page error`, `browser unavailable`, or `no events`.
 - A failed check never changes the shipment's status.
+- When the carrier page shows the parcel out for delivery now, run `:confirm-out-for-delivery` with the shipment ID, then send what `:alerts` prints, per [out-for-delivery.md](out-for-delivery.md). It alerts only when that package was never alerted. Set the entry's `reported` afterwards, and do not send the generic notification in section 5 for this status.
 - When the carrier page shows delivery, run `:confirm-delivery` (see [command.md](../command.md)) so mail sweeps stop reminding. That command labels the source `:user-confirmed`, so keep the carrier `tracking_url` and `checked_at` in the lookup log as the real provenance, and follow the "Reconcile a confirmed delivery" section of SKILL.md.
 
 ## 5. Tell the user only what changed
 
-Compare a `found` result with the entry's `reported` value and notify only when `status` or `eta` differs. Identical checks and failed lookups stay silent, even four times a day.
+Out-for-delivery results follow section 4 instead. For every other status, compare a `found` result with the entry's `reported` value and notify only when `status` or `eta` differs. Identical checks and failed lookups stay silent, even four times a day.
 
 - **Found, new status:** `<Merchant> order <id>: <status> (carrier site). Expected delivery: <date>.`
 - **Failed:** Record the reason privately and include it in the sweep's lookup-failure counts. Never create a failure-only Pulse card or scheduler-chat reminder.

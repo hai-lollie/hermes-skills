@@ -66,7 +66,7 @@
                   :carrier nil
                   :tracking-code "AB000000000BR"
                   :status :out-for-delivery
-                  :estimated-delivery "2026-12-22"}
+                  :estimated-delivery "2026-01-03"}
                  {:merchant "PETKIT"
                   :order-id "ABCD000001EF"
                   :carrier "FedEx"

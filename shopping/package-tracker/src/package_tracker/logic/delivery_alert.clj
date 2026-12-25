@@ -21,7 +21,7 @@
 
 (defn alert-time
   "The local yyyy-MM-ddTHH:mm to alert at: shortly from now, or after quiet hours."
-  [{:keys [timezone lead-minutes quiet-hours]} now]
+  [{:keys [timezone lead-minutes quiet-hours] :or {lead-minutes 2}} now]
   (let [soon (-> (t/instant now)
                  (t/>> (t/new-duration lead-minutes :minutes))
                  (t/in timezone)

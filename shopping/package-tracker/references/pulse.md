@@ -20,6 +20,8 @@ Before proposing or implementing a digest or other batching design, inspect the 
 
 ## Deliver validated pending updates
 
+Out-for-delivery alerts are the exception to this section: send them first, unvalidated and with their own `:when`, following [out-for-delivery.md](out-for-delivery.md).
+
 1. Deliver only entries validated during this sweep by an official marketplace or carrier page, or by user confirmation. If validation is blocked, leave the entry pending and unacknowledged and record the lookup privately. Never create a failure-only card.
 2. For each validated `:pending` entry, call `conduit_pulse_add` with `:what`.
 3. Include `:when` for a future estimated delivery. Omit it when the ETA is before today, so Pulse uses its next opportunity instead of a past date.
@@ -35,7 +37,7 @@ Before proposing or implementing a digest or other batching design, inspect the 
 5. If Pulse fails, do not acknowledge. Leave the entry pending and continue with other validated entries.
 6. Identical sweeps must not create duplicate Pulse cards.
 7. After a successful corrected or fresher validated card, search open Pulse items for the exact order ID or tracking code. Close any superseded failure-only item as done and verify its old item ID is no longer open; never close the just-created card or an unrelated brief line. This prevents a stale failure reminder from competing with the validated update.
-8. Pulse owns notification timing. Cron uses `deliver: "origin"` for the scheduler fallback, so finish `[SILENT]` after successful Pulse writes to avoid a duplicate regular-chat report.
+8. Pulse owns notification timing. Cron uses `deliver: "inbox"` for the scheduler fallback, so finish `[SILENT]` after successful Pulse writes to avoid a duplicate Inbox report.
 
 ## Reconcile a confirmed delivery
 

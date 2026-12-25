@@ -15,7 +15,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill at `email/email-re
 
 - Support PDF attachments (declared `application/pdf`, or any type with a `.pdf` file name, always verified by the `%PDF-` signature and the fiscal content), direct PDF links, and São Paulo NFS-e pages whose iframe resolves to a PDF. When a mail's attachment is read as an invoice, its links that fail are counted under `:covered-links`, not as challenges or errors.
 - Read mail only, except to mark saved mail as read when the owner turned `:mail :mark-read?` on (see "Mark saved mail as read"). Never move, delete, answer or otherwise flag messages, and never mark mail by hand.
-- Do not infer a date range, lookback, interval or schedule. Cron configuration owns those choices. The checked-in query list contains no dates.
+- Do not infer a date range, lookback, interval or schedule. The owner chooses them; the checked-in query list contains no dates (see "Date window").
 - Skip anti-bot challenges and pages without a direct PDF. Do not solve challenges automatically in this skill.
 - Require HTTPS for downloads. Validate scheme, host and resolved public addresses on every manual redirect, require the `%PDF-` signature regardless of declared MIME type, limit response bytes, and never execute page scripts in the downloader.
 - Classify from PDF content: a document mentioning any `:classification :health-terms` entry is `health`; every other fiscal document is `shopping`. A term matches whole words (a plural `s` allowed), ignoring case and accents, so `clinica` does not match "clinicamente"; end it with `*` to match a stem (`radiolog*`). The public list holds generic medical services, pharmacies, laboratories and clinics. A `config.local.edn` list replaces it, so repeat the public terms you keep.
@@ -55,7 +55,7 @@ Rules are keyed by sender domain (subdomains included, the most specific one win
 The plan lists only what the latest sweep saw: after a sweep with `:errors` or capped `:coverage`, run it again. After each `archive`, work through the private plan:
 
 1. **`:locked`** (a password is missing or wrong). Read the whole body of that mail with email-reader and look for the rule, in any wording, for example "informe os cinco primeiros dígitos do seu CPF" or "composta pelos 03 primeiros dígitos". Do not only search for "senha". Work out the value from the owner's own data, add it under `:pdf-passwords`, keep the file at mode `0600`, and run `archive` again. Never guess or try combinations the mail does not state. Never print a password or tax ID in chat, reports or commits. If the mail states no rule, report the sender and stop. A locked file that is not an invoice or a bill (a statement, a trade note) needs no password: skip it.
-2. **`:unclassified`** (a bill with no rule). Identify the issuer from the sender domain and the company printed in the PDF. Search the web when what it does is not obvious. Add a `:bills` rule (and the sender domain to `:mail :search-terms`, so later sweeps find its mail): `utility-bills` (power, water, gas, telephone, internet), `credit-card-bills` (card statements a bank asks you to pay), or a new category for another kind of bill. Leave a payment slip for an invoice already filed without a rule, and say which you skipped.
+2. **`:unclassified`** (a bill with no rule). Identify the issuer from the sender domain and the company printed in the PDF. Search the web when what it does is not obvious. Add a `:bills` rule (and make later sweeps find its mail: the sender domain in `:mail :search-terms`, or dated queries when a date window is set): `utility-bills` (power, water, gas, telephone, internet), `credit-card-bills` (card statements a bank asks you to pay), or a new category for another kind of bill. Leave a payment slip for an invoice already filed without a rule, and say which you skipped.
 
 ## Mark saved mail as read
 
@@ -96,6 +96,12 @@ Month abbreviations are Portuguese. Every document, health and shopping alike, i
 ```
 
 All identifiers above are synthetic examples.
+
+## Date window
+
+A sweep is limited by prefixing each `:mail :queries` entry in `config.local.edn` with a `date:` term, for example `date:3d..` for a rolling window. `:search-terms` searches are never dated and would read all history, so with a window keep `:search-terms []` and write dated `from:`, `subject:` and `body:` queries for each name or sender, repeating the public queries (a local list replaces them).
+
+Before narrowing a window, run `archive` and `deliver` over the wider one until a sweep has no `:errors` and no capped `:coverage`, and its locked, unclassified and failed files are resolved or the owner accepts losing them: mail that falls outside the new window is not searched again. Outbox entries and owed reminders stay.
 
 ## Cron boundary
 

@@ -68,18 +68,26 @@
   (some #(first-capture (re-pattern %) text)
         (locale-patterns locales :product-name-patterns)))
 
-(defn- without-progress-timelines
-  "Remove marketplace milestone graphics from delivery status evidence."
+(defn- without-unreached-milestones
+  "Remove progress graphics and announced milestones from delivery status evidence."
   [locales text]
   (reduce (fn [remaining-text pattern]
             (str/replace remaining-text (re-pattern pattern) " "))
           text
-          (locale-patterns locales :progress-timeline-patterns)))
+          (mapcat #(locale-patterns locales %) [:progress-timeline-patterns :anticipated-status-patterns])))
+
+(def ^:private progress-statuses
+  #{:delayed :exception :label-created :in-transit :shipped :order-confirmed})
+
+(defn- status-rules-by-certainty
+  "Every locale's status rules, with courier events before weaker progress wording."
+  [locales]
+  (sort-by (comp boolean progress-statuses :status) (mapcat :status-rules locales)))
 
 (defn- delivery-status
   "Match the first delivery milestone declared with shipment context."
   [locales text]
-  (let [status-text (without-progress-timelines locales text)
+  (let [status-text (without-unreached-milestones locales text)
         shipment-sentences (if (tracking-code locales status-text)
                              [status-text]
                              (filter (fn [sentence]
@@ -91,7 +99,7 @@
                           (some #(re-find (re-pattern %) sentence) (:patterns rule)))
                         shipment-sentences)
               (:status rule)))
-          (mapcat :status-rules locales))))
+          (status-rules-by-certainty locales))))
 
 (defn- message-instant
   "Convert the message sent-at value to an instant when valid."
@@ -162,5 +170,6 @@
              :carrier carrier-name
              :tracking-code parcel-code
              :status status
+             :status-sent-at (when status (:sent-at message))
              :estimated-delivery delivery-date
              :source (select-keys message [:provider :message-id])))))

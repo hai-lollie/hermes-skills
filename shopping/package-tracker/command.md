@@ -52,6 +52,22 @@ clojure -X:run :command :pending
 
 Entries remain pending until a successful delivery plugin write is acknowledged.
 
+## Print out-for-delivery alerts
+
+```bash
+clojure -X:run :command :alerts
+```
+
+Prints the unsent out-for-delivery alerts whose evidence is less than a day old, each with its `:shipment-id`, `:what` and the local `:when` to send it. Nothing is written until `:ack`.
+
+## Confirm a carrier page showing out for delivery
+
+```bash
+clojure -X:run :command :confirm-out-for-delivery :shipment-id '"tracking:AB123456789CD"'
+```
+
+Records the status with `:status-source :official-carrier` and prints how many alerts wait. A package that was already alerted, or is delivered or returning, gains no alert. Mail sent before the page was read cannot undo the status, except a delivery or return the tracker had not seen yet. Newer mail replaces it.
+
 ## Confirm a user-reported delivery
 
 Match the exact durable shipment ID first. Use its tracking-code key when one exists, otherwise its exact merchant-and-order key. The confirmation survives later scans of older shipping mail and removes any obsolete pending reminder without creating a duplicate delivery card.

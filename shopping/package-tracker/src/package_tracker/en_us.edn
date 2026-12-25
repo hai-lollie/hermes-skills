@@ -2,6 +2,8 @@
  :shipment-context-patterns ["(?i)\\b(?:order|package|parcel|shipment|shipping|delivery)\\b"]
  :tracking-code-patterns ["(?i)(?:registration number|tracking (?:number|code)|tracking id)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
                           "(?i)\\bAWB\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
+                          "(?i)\\bwaybill (?:no\\.?|number)\\s*[:#]?\\s*([A-Z0-9-]{6,24})"
+                          "(?i)\\btracking #\\s*:?\\s*([A-Z0-9-]{6,24})"
                           "(?i)\\b(SHIPITOBR\\d{7})\\b"]
  :order-id-patterns ["(?i)\\bOrder (?:Number|#)\\s*[:#]?\\s*([A-Z0-9-]+)"
                      "(?i)\\bOrder\\s+([A-Z0-9-]*\\d[A-Z0-9-]*)\\b"]
@@ -11,11 +13,18 @@
  :product-name-patterns ["(?im)^\\s*(?:Shipped(?:\\s+\\d+\\s+items?)?|Delivery attempt|Possible delivery problem|Delivery estimate update)\\s*:(?!\\s*\\\"?Your package was shipped\\b)\\s*\\\"?([^\\\"\\r\\n]+?)\\\"?\\s*$"
                          "(?im)^\\s*Order summary\\s*\\r?\\n(?!\\s*This email\\b)\\s*([^\\r\\n]+)"]
  :progress-timeline-patterns ["(?i)\\bOrdered\\s+Shipped\\s+Out for delivery\\s+Delivered\\b"]
+ :anticipated-status-patterns ["(?i)\\b(?:when|once|until|before|if|as soon as)\\s+(?:(?!(?:today|now|because|and|but)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,10}(?:out for delivery|vehicle for delivery|with (?:the )?(?:delivery courier|courier for delivery))"
+                               "(?i)\\b(?:will (?:soon )?be|not(?: yet)?|going|(?:expected|scheduled|due)(?: to (?:be|go))?) (?:out for delivery|on (?:the )?vehicle for delivery|with (?:the )?(?:delivery courier|courier for delivery))"
+                               "(?i)\\bgo(?:es)? out for delivery"
+                               "(?i)\\b(?:will|to) (?:soon |then )?be (?:loaded|placed|put) (?:on|onto|in|into) (?:(?:the|a|an|our) )?(?:[^\\s.!?,:;]+ )?vehicle for delivery"
+                               "(?i)\\bnext step\\b[^.!?\\r\\n]{0,30}out for delivery"
+                               "(?i)\\breturn (?:package|parcel|shipment|order)\\b[^.!?\\r\\n]{0,20}out for delivery"
+                               "(?i)\\bout for delivery (?:alerts|notifications|updates|to all|to the (?:seller|sender|merchant|retailer))\\b"]
  :status-rules [{:status :damaged-return :patterns ["(?i)\\bpackage\\b[^\\r\\n.]*\\bdamaged\\b[^\\r\\n.]*\\breturned\\b"]}
                 {:status :recipient-unavailable :patterns ["(?i)recipient (?:was )?unavailable"]}
                 {:status :delivered :patterns ["(?i)\\bdelivered\\b"]}
                 {:status :delivery-attempt :patterns ["(?i)delivery attempt"]}
-                {:status :out-for-delivery :patterns ["(?i)out for delivery"]}
+                {:status :out-for-delivery :patterns ["(?i)(?:out for delivery(?![\\s>→·•|/–-]+deliver(?:ed|y complete)\\b)|vehicle for delivery|with (?:the )?(?:delivery courier|courier for delivery))"]}
                 {:status :return-to-sender :patterns ["(?i)return(?:ing)? to sender"]}
                 {:status :delayed :patterns ["(?i)\\bdelayed\\b"]}
                 {:status :exception :patterns ["(?i)delivery exception"]}

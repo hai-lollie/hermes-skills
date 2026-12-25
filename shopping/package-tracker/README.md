@@ -11,9 +11,10 @@ This repository is a **Hermes skill**: a reusable operating procedure plus a Clo
 ## What the skill does
 
 - Searches Gmail, Proton Mail or any other mailbox read-only through the [Email Reader](../../email/email-reader/README.md) skill
-- Injects English and Portuguese rules from EDN files
+- Injects English and Portuguese rules from EDN files, and recognises "out for delivery" in Japanese, Spanish, French, German and Italian too
 - Extracts merchant, product name, order, carrier, tracking code, precise delivery status and estimated delivery
 - Deduplicates shipments across providers and repeated runs
+- Alerts once per package, right away, when it is out for delivery
 - Keeps a persistent outbox until the configured delivery adapter confirms each reminder
 - Runs on fixed daily schedules without noisy unchanged reports
 
@@ -74,8 +75,11 @@ cp config.local.example.edn config.local.edn
 ```clojure
 {:schedule {:timezone "America/Sao_Paulo"
             :times ["03:00" "10:00" "15:00" "21:00"]}
+ :alerts {:lead-minutes 2
+          :quiet-hours {:from "22:00" :to "07:30"}}
  :locale-files ["src/package_tracker/en_us.edn"
-                "src/package_tracker/pt_br.edn"]
+                "src/package_tracker/pt_br.edn"
+                "..."]
  :messages-dir "${HERMES_HOME}/package-tracker/messages"
  :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
  :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"}
@@ -88,13 +92,13 @@ Each time becomes an independent Hermes cron entry. Ask Hermes to install the sc
 Delivery uses Clojure `defprotocol` and `defrecord` behind `DeliveryPlugin`:
 
 - **ConduitPulsePlugin (`hermes-conduit`)** requires the `hermes-conduit` plugin and an injected `conduit_pulse_add` effect. It creates Pulse cards when available.
-- **SchedulerChatPlugin (`default-scheduler`)** is the default when Conduit is absent or Pulse is off. Pending updates appear in the scheduler's regular chat, with no Conduit dependency.
+- **SchedulerChatPlugin (`default-scheduler`)** is the default when Conduit is absent or Pulse is off. Pending updates appear in the scheduled job's response, which goes to the Inbox by default, with no Conduit dependency.
 
 `main!` selects Conduit only when its Pulse effect is injected, otherwise it injects the scheduler implementation. A custom plugin can be supplied with `:delivery-plugin`.
 
 Pulse text names the product when the mail identifies one and distinguishes damaged returns, returns to sender, recipient-unavailable attempts and delays. Long product names are shortened before they can hide the exception or tracking code, and returned parcels do not retain stale delivery estimates.
 
-For Conduit response fields, read `references/pulse.md`. For the regular-chat fallback, read `references/scheduler-chat.md`.
+For Conduit response fields, read `references/pulse.md`. For the fallback, read `references/scheduler-chat.md`. For the once-per-package out-for-delivery alert, read `references/out-for-delivery.md`.
 
 ## Use the Clojure commands
 
@@ -104,6 +108,7 @@ The entrypoint is `package-tracker.plugin.cli/main!`. Clojure CLI passes it an E
 clojure -X:run :command :schedules
 clojure -X:run :command :fetch
 clojure -X:run :command :scan
+clojure -X:run :command :alerts
 clojure -X:run :command :pending
 clojure -X:run :command :deliver
 ```
@@ -122,7 +127,7 @@ Here, `plugin/` means **Clojure side-effect adapters inside this skill**, not a 
 
 ## Real-mail fixtures with privacy
 
-The Proton fixture set contains twelve sanitized examples derived from real shipping messages, including Amazon BR/US, axes femme, By Coquette, Cafellow, DHL, FedEx, JetPens, PETKIT, Popbox and Shipito.
+The Proton fixture set contains fourteen sanitized examples derived from real shipping messages, including Amazon BR/US, axes femme, By Coquette, Cafellow, DHL, FedEx, GOFO, JetPens, Melhor Rastreio, PETKIT, Popbox and Shipito.
 
 Fixtures preserve useful mail shapes while replacing message IDs, order numbers, tracking codes, products and recipient details with synthetic values. Runtime mail and tracking state stay outside the repository. See `references/fixtures.md` for the collection procedure.
 

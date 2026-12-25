@@ -17,7 +17,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
 - Do not print message bodies or recipient addresses in chat, cron reports or logs.
 - Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`.
 - Only extract fields supported by message text. Omit unknown product names, dates, codes and carriers.
-- Treat future expectations and marketplace progress labels as non-events: "await the delivery attempt" is not a failed delivery, "will be shipped" is not a shipment, and an upcoming "Saiu para entrega Entregue" timeline is not out for delivery or delivered. Require a separate actual status sentence for the event.
+- Treat future expectations and marketplace progress labels as non-events: "await the delivery attempt" is not a failed delivery, "will be shipped" is not a shipment, and an upcoming "Saiu para entrega Entregue" timeline is not out for delivery or delivered. "We will tell you when it is out for delivery" is an announcement: each locale lists such phrases under `:anticipated-status-patterns`. Require a separate actual status sentence for the event.
 - Do not turn an estimated-delivery phrase in a marketing newsletter into a shipment unless the same message also contains a shipping status or tracking code.
 - Require order or parcel context in the same sentence as a delivery-status phrase. Status words alone also describe software releases and automated receipts, so they are not shipment evidence.
 - Allow a labeled tracking code to establish parcel context across line breaks, then accept terse status lines elsewhere in that message. Pin software-announcement and payment-receipt negatives plus a legitimate multiline status with regression tests.
@@ -87,8 +87,11 @@ When delivery is confirmed, record it with the `:confirm-delivery` command in [c
 ```clojure
 {:schedule {:timezone "America/Sao_Paulo"
             :times ["03:00" "10:00" "15:00" "21:00"]}
+ :alerts {:lead-minutes 2
+          :quiet-hours {:from "22:00" :to "07:30"}}
  :locale-files ["src/package_tracker/en_us.edn"
-                "src/package_tracker/pt_br.edn"]
+                "src/package_tracker/pt_br.edn"
+                "..."]
  :messages-dir "${HERMES_HOME}/package-tracker/messages"
  :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
  :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"
@@ -100,6 +103,7 @@ When delivery is confirmed, record it with the `:confirm-delivery` command in [c
 ```
 
 - Times are unique, strict 24-hour `HH:mm` values.
+- `:alerts` sets when an out-for-delivery alert comes: `:lead-minutes` after the command runs (at least 1), or the end of `:quiet-hours` at night. Remove `:quiet-hours` to alert at any time.
 - `:mail :providers` names provider IDs configured in email-reader. The public default is empty: set them in the gitignored `config.local.edn`, which deep-merges over `config.edn` (`cp config.local.example.edn config.local.edn`).
 - `:reader-config` is relative to this directory. Each sweep searches `date:<lookback-days>d` and any of the `:query-terms`, newest first, up to `:max-envelopes` per provider.
 - `plugin.config/load-locales!` reads locale regex and date rules for pure extraction.
@@ -117,23 +121,25 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 3. Search hits are candidates only: IMAP text searches can return unrelated messages, and extraction reads the message itself.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.
-5. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. Validate every pending entry before delivery. A failed check is recorded with its reason and never changes the shipment's status.
-6. Choose the delivery plugin:
-   - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every pending entry.
+5. Run the documented `:alerts` command and send each out-for-delivery alert at once, following [references/out-for-delivery.md](references/out-for-delivery.md). The shipping mail is enough evidence for this one status: do not wait for a carrier check.
+6. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. Validate every other pending entry before delivery. A failed check is recorded with its reason and never changes the shipment's status.
+7. Choose the delivery plugin for the remaining entries:
+   - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every remaining entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
-7. Finish `[SILENT]` when nothing changed, nothing failed and no lookup result is new. Otherwise report only counts and failures, never private mail contents.
+8. Finish `[SILENT]` when nothing changed, nothing failed, no lookup result is new and no out-for-delivery alert used the fallback. Otherwise report only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, drop the routine counts, failed lookups and unchanged lookup results: report only fallback alerts, reminders printed by `:deliver`, changed carrier results that were not sent to Pulse, and mail or command failures.
 
 ## Install or update cron entries
 
 1. Run the documented `:schedules` command.
 2. List existing package-tracker jobs with `cronjob_manage(action="list")`.
 3. Create exactly one enabled job per returned time. Edit existing jobs rather than duplicating them.
-4. Use `skills: ["email-reader", "package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, and this prompt:
+4. Use `skills: ["email-reader", "package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "inbox"`, `failure_deliver: "inbox"`, and this prompt. `deliver: "local"` would hide a fallback alert:
 
-   > Run one package tracking sweep exactly as defined in the loaded package-tracker skill. Use read-only mail access and the durable outbox. Load references/pulse.md only when Conduit Pulse is available; otherwise load references/scheduler-chat.md. Acknowledge only successful plugin writes. Finish [SILENT] when nothing changed.
+   > Run one package tracking sweep exactly as defined in the loaded package-tracker skill. Use read-only mail access and the durable outbox. Right after the scan, send out-for-delivery alerts per references/out-for-delivery.md. Load references/pulse.md only when Conduit Pulse is available; otherwise load references/scheduler-chat.md. Acknowledge only successful plugin writes. Finish [SILENT] when nothing changed.
 
-5. List jobs again and verify names, times, timezone and enabled state.
+5. When the user wants a single routine report a day, append this to every other job's prompt: `This is a quiet sweep: finish [SILENT] unless an out-for-delivery alert used the fallback, :deliver printed reminders, a changed carrier result was not sent to Pulse, or mail or a command failed.`
+6. List jobs again and verify names, times, timezone, delivery target and enabled state.
 
 ## Development
 

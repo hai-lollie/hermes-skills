@@ -17,7 +17,7 @@
                            locales
                            (mail/tracker-message (message/canonical-message provider message message))))
                         messages)]
-    (is (= 12 (count shipments)))
+    (is (= 14 (count shipments)))
     (is (match? [{:merchant "Amazon.com.br"
                   :product-name "Livro de exemplo"
                   :order-id "702-0000000-0000000"
@@ -54,9 +54,19 @@
                   :carrier "FedEx"
                   :tracking-code "123456789012"
                   :status :out-for-delivery}
+                 {:merchant "GOFO"
+                  :order-id nil
+                  :tracking-code "GFUS00000000000000"
+                  :status :out-for-delivery}
                  {:merchant "JetPens"
                   :order-id "1000001"
                   :status :in-transit}
+                 {:merchant "Melhor Rastreio"
+                  :order-id nil
+                  :carrier nil
+                  :tracking-code "AB000000000BR"
+                  :status :out-for-delivery
+                  :estimated-delivery "2026-01-03"}
                  {:merchant "PETKIT"
                   :order-id "ABCD000001EF"
                   :carrier "FedEx"

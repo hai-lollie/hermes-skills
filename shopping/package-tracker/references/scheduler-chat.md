@@ -5,15 +5,16 @@ Use this guide when Conduit is absent, Pulse is off, or no Pulse effect was inje
 ## Deliver through the regular scheduler chat
 
 1. Cron jobs use `deliver: "origin"` so their response reaches the regular chat. `failure_deliver` may remain `"inbox"`.
-2. After a scan, run the default delivery command:
+2. Validate every pending entry through the online lookup procedure before delivery. If any entry remains unvalidated, do not run `:deliver`: the current plugin publishes and acknowledges the whole outbox, so it would leak unvalidated entries. Leave the outbox pending and finish `[SILENT]` unless a mail or adapter error needs reporting.
+3. When every pending entry is validated, run the default delivery command:
 
    ```bash
    clojure -X:run :command :deliver
    ```
 
-3. With no injected `:pulse-add!`, `main!` selects `SchedulerChatPlugin`. The plugin prints each reminder as ordinary chat text and acknowledges it in the outbox after publication.
-4. Return the printed reminder text as the cron response, not the machine-readable summary. When nothing was pending, finish `[SILENT]`.
-5. If printing or cron delivery fails, report the failure. Do not create a duplicate Pulse card as a fallback.
+4. With no injected `:pulse-add!`, `main!` selects `SchedulerChatPlugin`. The plugin prints each reminder as ordinary chat text and acknowledges it in the outbox after publication.
+5. Return the printed reminder text as the cron response, not the machine-readable summary. When nothing was pending, finish `[SILENT]`.
+6. If printing or cron delivery fails, report the failure. Do not create a duplicate Pulse card as a fallback.
 
 Interactive `/package-tracker` runs use the same plugin and print reminders directly into the current chat.
 

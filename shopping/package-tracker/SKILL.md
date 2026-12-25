@@ -66,6 +66,16 @@ When a shipment is known only by a payment sender such as PayPal:
 2. Re-read the state and verify the shipment and any pending reminder are gone before reporting cleanup.
 3. When Pulse is available, use [references/pulse-reconciliation.md](references/pulse-reconciliation.md) for feed access. Close only an exact still-open card or brief line, never an already-done card or a whole brief, and verify no open match remains.
 
+## Correct a status contradicted by an official page
+
+When a newer official marketplace or carrier page contradicts the extracted mail status, do not deliver the pending text unchanged.
+
+1. Match the exact shipment key and preserve the official URL and check time in the lookup log.
+2. If the official page confirms delivery, run `:confirm-delivery` and follow the Pulse reconciliation procedure.
+3. Otherwise replace the shipment and its pending entry atomically through `plugin.tracking-store/save-state!`. Use the official status, ETA and supported product fields, set `:status-source :official-marketplace` and `:status-confirmed-at`, and refresh `:sent-at` to the validation time so older source mail cannot reassert the contradicted status on the next scan. Rebuild the fingerprint and pending `:what`, preserve the pending `:created-at`, then re-read the state before delivery.
+4. Deliver the corrected pending entry and acknowledge it only after the plugin write succeeds. Close any exact superseded failure-only Pulse item using [references/pulse.md](references/pulse.md).
+5. When mail extraction caused the mismatch, add a sanitized real-mail regression covering the misleading context and the official correction; otherwise every later sweep can recreate the false status.
+
 ## Reconcile a confirmed delivery
 
 When delivery is confirmed, record it with the `:confirm-delivery` command in [command.md](command.md), using the exact tracking-code shipment key or, when no tracking code exists, the exact merchant-and-order key. If Conduit Pulse is available, load [references/pulse.md](references/pulse.md) for its conditional reconciliation procedure. Without Conduit, do not attempt Pulse reads, closures or acknowledgements.
@@ -128,6 +138,10 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 ## Development
 
 Use test-first changes. Unit tests live in `test/unit`; provider, filesystem, architecture and real-fixture tests live in `test/integration`. See [command.md](command.md) for test, lint and mutation commands. Follow `references/fixtures.md` when collecting or refreshing real-mail fixtures.
+
+When a locale gains a labeled carrier, add both an isolated extraction regression and a sanitized real-mail fixture asserting merchant, order, carrier, tracking code and intentionally absent status. A labeled tracking code can create a shipment even when carrier extraction misses it, so asserting only the code hides the parser gap and pushes avoidable carrier resolution into the online lookup.
+
+When enrichment changes any field in the notification fingerprint, add a base-to-current state test with a user-confirmed delivery. Preserve the delivered status and source, suppress pending reminders, and advance the last-notified fingerprint; otherwise a parser upgrade can requeue a completed delivery as a new notification.
 
 For locale-status or product-extraction changes, include the surrounding receipt or footer text that made the phrase ambiguous, a genuine shipping positive control and an assertion on the final Pulse text. Extraction-only tests miss misleading merchant labels, while a narrowed pattern without a positive control can suppress real courier updates. Include a long product name to prove that truncation cannot hide the exception, order or tracking code.
 

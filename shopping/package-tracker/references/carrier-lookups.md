@@ -29,7 +29,9 @@ Third-party aggregators are allowed only under the rules in SKILL.md (for exampl
 ## 3. Read the page
 
 - Use `web_extract` first. When the page needs JavaScript (a spinner, an empty table or "Loading"), open it in the browser and wait for the events to render.
-- Never bypass a captcha, Cloudflare Turnstile, login or rate limit. Record it as a failed check.
+- For a marketplace page that requires an account, use the local browser's saved vault login rather than treating the login redirect as parcel evidence. Amazon can split identifier, password and one-time code across separate screens: fill each screen through `browser_vault` and never type or expose the secrets. Return to the exact order URL after the redirect, and exclude addresses and payment details from extracted snippets.
+- If an unattended run blocks `browser_exec`, leave affected pending entries unacknowledged and report that validation is blocked. When the user authorizes unattended browser access, explain that `hermes config set approvals.cron_mode approve` auto-approves flagged actions throughout cron, not only the browser, then apply it and verify with `hermes config get approvals.cron_mode`. Reuse the resulting signed-in browser profile on later sweeps.
+- Never bypass a captcha, Cloudflare Turnstile, login or rate limit. Record it as a failed check. A normal saved-login sign-in is not a bypass.
 - Extract only what the page states: the latest event, its date and time as displayed, and any expected delivery date. Map events to tracker statuses with the same rules as mail. A failed attempt is never delivered, and a return to sender is never in transit.
 
 ## 4. Record the result

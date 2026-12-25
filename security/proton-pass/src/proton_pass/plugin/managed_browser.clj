@@ -47,21 +47,29 @@
                        (keep (comp managed-browser/published-browser file-text!) newest-first)))
         (throw (browser-not-found)))))
 
+(defn- replaced?!
+  "Tell whether the browser is gone; a check that cannot finish is noted on the failure."
+  [user-id browser ^Exception failure]
+  (try
+    (not (running?! user-id browser))
+    (catch Exception unfinished
+      (.addSuppressed failure unfinished)
+      false)))
+
 (defn with-page!
   "Work on a page of the newest running browser, checked again before the work starts."
   [hermes-home page-url-matches? work]
   (let [user-id (current-user-id!)
         browser (running-browser! hermes-home user-id)
-        refuse-replaced! #(when-not (running?! user-id browser)
-                            (throw (browser-not-found)))
         working? (atom false)]
     (try
       (devtools/with-page! (:endpoint browser) #(managed-browser/own-page? browser %) page-url-matches?
         (fn [cdp!]
-          (refuse-replaced!)
+          (when-not (running?! user-id browser)
+            (throw (browser-not-found)))
           (reset! working? true)
           (work cdp!)))
       (catch Exception failure
-        (when-not @working?
-          (refuse-replaced!))
-        (throw failure)))))
+        (throw (if (and (not @working?) (replaced?! user-id browser failure))
+                 (browser-not-found)
+                 failure))))))

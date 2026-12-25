@@ -164,3 +164,30 @@
                       :running-without-pages :page-not-found
                       :running-with-a-broken-list :other-failure}
                      refusals)))
+
+(defflow a-recheck-that-cannot-finish-keeps-the-original-failure-flow
+  {:init managed-browsers :cleanup stop-managed-browsers!}
+  (flow/flow "when the kernel's socket tables become unreadable, the first failure is still the one reported"
+             [{:keys [workspace servers]} (flow/get-state identity)
+              outcome (flow/invoke
+                       #(let [readable? (atom true)
+                              socket-tables! @#'managed-browser/socket-tables!
+                              server (loopback/answering-server!
+                                      (fn [port path]
+                                        (if (= "/json/list" path)
+                                          (do (reset! readable? false) "[]")
+                                          ((version-answer browser-path) port path))))]
+                          (port-file! workspace "browser-data/shared"
+                                      (str (serving! servers server) "\n" browser-path) 3000000)
+                          (with-redefs-fn {#'managed-browser/socket-tables!
+                                           (fn []
+                                             (if @readable?
+                                               (socket-tables!)
+                                               (throw (java.io.IOException. "Too many open files"))))}
+                            (fn []
+                              (try
+                                (managed-browser/with-page! workspace (constantly true) (constantly :worked))
+                                (catch Exception failure
+                                  {:reason (:reason (ex-data failure))
+                                   :noted (mapv ex-message (.getSuppressed failure))}))))))]
+             (match? {:reason :page-not-found :noted ["Too many open files"]} outcome)))

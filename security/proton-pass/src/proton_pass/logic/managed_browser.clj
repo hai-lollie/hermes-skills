@@ -9,11 +9,20 @@
                                             (re-matches #"(\d{1,5})\R(/devtools/browser/[\w-]+)\R?"))]
     {:endpoint (str "http://127.0.0.1:" port) :port (parse-long port) :browser-path browser-path}))
 
+(defn- socket-address
+  "The WebSocket address of a path on a browser's own endpoint."
+  [{:keys [endpoint]} path]
+  (str "ws" (subs endpoint (count "http")) path))
+
 (defn same-browser?
   "Tell whether a /json/version answer comes from the browser that wrote the port file."
-  [{:keys [endpoint browser-path]} version]
-  (= (:webSocketDebuggerUrl version)
-     (str "ws" (subs endpoint (count "http")) browser-path)))
+  [{:keys [browser-path] :as published} version]
+  (= (:webSocketDebuggerUrl version) (socket-address published browser-path)))
+
+(defn own-page?
+  "Tell whether a listed page's DevTools socket is on the browser's own address and port."
+  [published page]
+  (str/starts-with? (str (:webSocketDebuggerUrl page)) (socket-address published "/devtools/page/")))
 
 (def ^:private loopback-addresses
   "127.0.0.1 as /proc/net/tcp and, for a mapped socket, tcp6 write it per host byte order."

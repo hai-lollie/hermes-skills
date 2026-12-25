@@ -36,6 +36,20 @@
                      {:webSocketDebuggerUrl "ws://host.invalid:34444/devtools/browser/synthetic-1"}]]
       (is (false? (managed-browser/same-browser? published version)) (pr-str version)))))
 
+(deftest a-page-belongs-to-the-browser-on-its-own-port-test
+  (testing "a page is the browser's own when its DevTools socket is on the browser's address and port"
+    (is (true? (managed-browser/own-page?
+                published {:webSocketDebuggerUrl "ws://127.0.0.1:34444/devtools/page/synthetic-page"}))))
+  (testing "a socket anywhere else, or none, is not the browser's page"
+    (doseq [socket-address [nil "" "not a url" 7
+                            "ws://127.0.0.1:34445/devtools/page/synthetic-page"
+                            "ws://127.0.0.1:344440/devtools/page/synthetic-page"
+                            "ws://127.0.0.1:34444@host.invalid/devtools/page/synthetic-page"
+                            "ws://host.invalid:34444/devtools/page/synthetic-page"
+                            "wss://127.0.0.1:34444/devtools/page/synthetic-page"
+                            "ws://127.0.0.1:34444/devtools/browser/synthetic-1"]]
+      (is (false? (managed-browser/own-page? published {:webSocketDebuggerUrl socket-address})) (pr-str socket-address)))))
+
 (def ^:private socket-tables
   (str "  sl  local_address rem_address   st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n"
        "   0: 0100007F:868C 00000000:0000 0A 00000000:00000000 00:00000000 00000000  1000        0 11 1\n"

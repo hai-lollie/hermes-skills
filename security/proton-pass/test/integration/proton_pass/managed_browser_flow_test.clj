@@ -59,7 +59,7 @@
 
 (defflow newest-running-managed-browser-is-chosen-flow
   {:init managed-browsers :cleanup stop-managed-browsers!}
-  (flow/flow "discovery follows the newest port file across throwaway and persistent profiles"
+  (flow/flow "discovery follows the newest port file across throwaway, persistent and copied profiles"
              [{:keys [workspace] :as state} (flow/get-state identity)
               browsers (flow/invoke
                         #(mapv (fn [[profile modified-at]]
@@ -67,9 +67,10 @@
                                [["cache/browser/chromium/ephemeral" 2000000]
                                 ["browser-data/older" 1000000]
                                 ["browser-data/shared" 3000000]
-                                ["browser-data" 4000000]]))
-              :let [[throwaway _ shared root] (map :started browsers)]]
-             (match? [throwaway throwaway shared root] (map :chosen browsers))))
+                                ["browser-data" 4000000]
+                                ["browser-profile/chromium" 5000000]]))
+              :let [[throwaway _ shared root copied] (map :started browsers)]]
+             (match? [throwaway throwaway shared root copied] (map :chosen browsers))))
 
 (defflow port-files-without-their-browser-are-skipped-flow
   {:init managed-browsers :cleanup stop-managed-browsers!}

@@ -34,12 +34,14 @@
   (and (= #{user-id} (managed-browser/loopback-listener-ids (socket-tables!) (ByteOrder/nativeOrder) port))
        (managed-browser/same-browser? published (devtools/browser-version! endpoint))))
 
+(def ^:private profile-folders
+  "Where Hermes keeps throwaway profiles, persistent ones and the copy of the user's own."
+  ["cache/browser/chromium" "browser-data" "browser-profile"])
+
 (defn running-browser!
   "Find the newest Hermes-managed Chromium of this user that is still running."
   [hermes-home user-id]
-  (let [profile-roots [(io/file hermes-home "cache/browser/chromium")
-                       (io/file hermes-home "browser-data")]
-        profiles (mapcat #(cons % (.listFiles %)) profile-roots)
+  (let [profiles (mapcat #(cons % (.listFiles %)) (map #(io/file hermes-home %) profile-folders))
         newest-first (sort-by #(- (.lastModified %)) (map #(io/file % "DevToolsActivePort") profiles))]
     (or (first (filter #(running?! user-id %)
                        (keep (comp managed-browser/published-browser file-text!) newest-first)))
@@ -54,7 +56,7 @@
                             (throw (browser-not-found)))
         working? (atom false)]
     (try
-      (devtools/with-page! (:endpoint browser) page-url-matches?
+      (devtools/with-page! (:endpoint browser) #(managed-browser/own-page? browser %) page-url-matches?
         (fn [cdp!]
           (refuse-replaced!)
           (reset! working? true)

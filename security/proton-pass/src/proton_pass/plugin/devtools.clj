@@ -63,18 +63,20 @@
             :else (:result answer)))))))
 
 (defn with-page!
-  "Open the first page whose URL matches and pass its command function to work."
-  [endpoint page-url-matches? work]
-  (let [client (HttpClient/newHttpClient)
-        target (first (filter (comp page-url-matches? :url) (page-targets! client endpoint)))]
-    (when-not target
-      (throw (ex-info "No browser page matches" {:reason :page-not-found})))
-    (let [pending (atom {})
-          socket (.get (.buildAsync (.newWebSocketBuilder client)
-                                    (URI. (:webSocketDebuggerUrl target))
-                                    (reply-listener! pending))
-                       5 TimeUnit/SECONDS)]
-      (try
-        (work (command-sender! socket pending))
-        (finally
-          (.abort socket))))))
+  "Open the first trusted page whose URL matches and pass its command function to work."
+  ([endpoint page-url-matches? work]
+   (with-page! endpoint (constantly true) page-url-matches? work))
+  ([endpoint trusted-page? page-url-matches? work]
+   (let [client (HttpClient/newHttpClient)
+         target (first (filter #(and (trusted-page? %) (page-url-matches? (:url %))) (page-targets! client endpoint)))]
+     (when-not target
+       (throw (ex-info "No browser page matches" {:reason :page-not-found})))
+     (let [pending (atom {})
+           socket (.get (.buildAsync (.newWebSocketBuilder client)
+                                     (URI. (:webSocketDebuggerUrl target))
+                                     (reply-listener! pending))
+                        5 TimeUnit/SECONDS)]
+       (try
+         (work (command-sender! socket pending))
+         (finally
+           (.abort socket)))))))

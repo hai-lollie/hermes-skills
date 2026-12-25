@@ -103,13 +103,13 @@ A sweep is limited by prefixing each `:mail :queries` entry in `config.local.edn
 
 Keep a rolling window longer than the time between sweeps, with room for missed runs: `date:3d` suits a daily sweep, not a weekly one. Mail that ages out between two sweeps is never searched, and no coverage gap reports it. After missed or incomplete sweeps, widen the window back to the last complete one before returning to the usual length.
 
-Before narrowing a window, run `archive` and `deliver` over the wider one until a sweep has no `:errors` and an empty `:coverage` (any entry there, a cap or a listing that stopped early such as `:page-token-repeated`, means mail may be left unread), and its challenges and its locked, unclassified and failed files are resolved or the owner accepts losing them: mail that falls outside the new window is not searched again. Outbox entries and owed reminders stay.
+Before narrowing a window, run `archive` and `deliver` over the wider one until a sweep has no `:errors` and an empty `:coverage` (a `:coverage` entry is a reached cap, and a listing that stopped early for any other reason, such as `:page-token-repeated`, is an error; both mean mail may be left unread), and its challenges and its locked, unclassified and failed files are resolved or the owner accepts losing them: mail that falls outside the new window is not searched again. Outbox entries and owed reminders stay.
 
 ## Cron boundary
 
 Create or edit the cron entry at the cron configuration level, using the user's chosen expression and timezone. Do not add a schedule to the skill configuration. Use `skills: ["email-reader", "proton-drive-handler", "nfe-archiver"]`, `catch_up: false`, and a prompt such as:
 
-> Run one NFe archiver sweep exactly as defined in the loaded skill. Read mail only, except for the marking the skill itself does. Run `archive`, then `deliver`, then create the reminders the plan lists and run `reminded` for each. Use Proton Drive's web app with the browser vault only for entries `deliver` reports as browser-required, verify each destination, then acknowledge it. Finish [SILENT] when there are no pending uploads, challenges, errors or owed reminders. Report only counts, never plan contents or recipient identifiers.
+> Run one NFe archiver sweep exactly as defined in the loaded skill. Read mail only, except for the marking the skill itself does. Run `archive`, then `deliver`, then create the reminders the plan lists and run `reminded` for each. Use Proton Drive's web app with the browser vault only for entries `deliver` reports as browser-required, verify each destination, then acknowledge it. Finish [SILENT] when there are no pending uploads, challenges, errors, coverage gaps or owed reminders. Report only counts, never plan contents or recipient identifiers.
 
 If the CLI is unavailable and Proton Drive has no saved login, stop scheduled uploads and ask for a masked vault entry. Anti-bot challenge links remain pending review and must not block other documents.
 

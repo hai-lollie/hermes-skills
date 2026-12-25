@@ -6,10 +6,10 @@ This procedure is agent-driven: the Clojure CLI has no lookup command yet, so th
 
 ## 1. Select open shipments
 
-Read the `state-file` from `config.edn` (default `${HERMES_HOME}/package-tracker/tracking.edn`) with a file-reading tool. Do not print it. A shipment is open when:
+Read the `state-file` from `config.edn` (default `${HERMES_HOME}/package-tracker/tracking.edn`) with a file-reading tool. Do not print it. A shipment is open when either:
 
-- its `:sent-at` is within the `:mail :lookback-days` window, and
-- either its status is not `:delivered`, `:return-to-sender` or `:damaged-return`, or it has a current pending entry that still requires official or user-confirmed validation. Terminal statuses with pending entries are included so a blocked validation cannot strand them forever.
+- it has a current pending entry requiring official or user-confirmed validation, regardless of status or age, so blocked work cannot age out; or
+- it has no pending entry, its status is not `:delivered`, `:return-to-sender` or `:damaged-return`, and its `:sent-at` is within the `:mail :lookback-days` window.
 
 Shipments without a tracking code still count: an order ID plus an official link from the mail can be enough.
 
@@ -65,6 +65,6 @@ Compare a `found` result with the entry's `reported` value and notify only when 
 - **Found, new status:** `<Merchant> order <id>: <status> (carrier site). Expected delivery: <date>.`
 - **Failed:** Record the reason privately and include it in the sweep's lookup-failure counts. Never create a failure-only Pulse card or scheduler-chat reminder.
 
-Send found notifications through the same adapter as the sweep: Pulse per [pulse.md](pulse.md) (include `when` only for a future date), otherwise a line in the scheduler-chat response per [scheduler-chat.md](scheduler-chat.md). Update `reported` only after the write succeeds. Never print tracking pages, addresses or recipient names.
+Send found notifications through the same adapter as the sweep: Pulse per [pulse.md](pulse.md) (include `when` only for a future date), otherwise a line in the scheduler-chat response per [scheduler-chat.md](scheduler-chat.md). Update `reported` only after the write succeeds. After a corrected pending entry is delivered, also set its lookup entry's `reported` to the corrected `result`, `status` and `eta`, so the same update is not notified again. Never print tracking pages, addresses or recipient names.
 
 The sweep report includes lookup counts: checked, found, failed and notified.

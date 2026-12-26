@@ -13,7 +13,28 @@
 (deftest an-explicit-yes-inside-the-window-approves-the-order
   (is (match? {:status :approved}
               (approval/approval-status (assoc asked :answer :yes :answered-at "2026-12-26T10:29:59Z")
-                                        "2026-12-26T10:31:00Z"))))
+                                        "2026-12-26T10:30:00Z")))
+  (is (match? {:status :approved}
+              (approval/approval-status (assoc asked :answer :yes :answered-at "2026-12-26T10:00:00Z")
+                                        "2026-12-26T10:00:00Z"))))
+
+(deftest the-window-counts-from-the-question-not-from-the-answer
+  (is (match? {:status :expired}
+              (approval/approval-status (assoc asked :answer :yes :answered-at "2026-12-26T10:20:00Z")
+                                        "2026-12-26T10:30:01Z"))))
+
+(deftest an-answer-before-the-question-or-after-now-is-refused
+  (doseq [answered-at ["2026-12-26T09:59:59Z" "2026-12-26T10:06:01Z"]]
+    (testing answered-at
+      (is (= {:status :invalid-times}
+             (approval/approval-status (assoc asked :answer :yes :answered-at answered-at)
+                                       "2026-12-26T10:06:00Z"))))))
+
+(deftest a-question-asked-after-now-is-refused
+  (is (= {:status :invalid-times} (approval/approval-status asked "2026-12-26T09:59:59Z")))
+  (is (= {:status :invalid-times}
+         (approval/approval-status (assoc asked :answer :yes :answered-at "2026-12-26T10:01:00Z")
+                                   "2026-12-26T09:59:59Z"))))
 
 (deftest anything-but-yes-is-not-an-approval
   (doseq [answer [:no :edit :question :maybe]]

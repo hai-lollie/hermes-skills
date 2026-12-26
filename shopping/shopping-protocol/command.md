@@ -83,11 +83,15 @@ clojure -X:run :command :approval-check \
 ```
 
 Order maps carry `:item :quantity :seller :item-price :shipping :total
-:arrival-date :address :card-ending :invoice-name :installments`. Prints
-`:click? true` only for an explicit `:yes` inside `:waiting-time-user-reply`
-minutes, a complete approved order and no changed field; otherwise `:reason`
-is `:not-approved`, `:incomplete-order` (with `:missing`) or `:ask-again` (with
-`:changed`).
+:arrival-date :address :card-ending :invoice-name :installments :currency
+:payment-method`, and may carry more keys. Prints `:click? true` only for an
+explicit `:yes`, a complete approved order and no changed key. The yes counts
+only inside `:waiting-time-user-reply` minutes from `:asked-at`: an answer or a
+click after that is `:expired`, and an answer before the question or in the
+future, or a question in the future, is `:invalid-times`. Otherwise `:reason`
+is `:not-approved` (with the `:approval` status), `:incomplete-order` (with
+`:missing`) or `:ask-again` (with `:changed`, every key whose value differs or
+that only one of the two orders has).
 
 ## Monthly cap and ledger
 

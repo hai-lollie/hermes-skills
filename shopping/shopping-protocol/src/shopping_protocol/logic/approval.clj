@@ -22,22 +22,19 @@
   (.isAfter a b))
 
 (defn approval-status
-  "Where an approval request stands: approved only by an explicit yes inside the window."
+  "Approval state: approved only by a yes inside the window counted from the question."
   [{:keys [asked-at answer answered-at waiting-minutes]} now]
   (let [window (Duration/ofMinutes (or waiting-minutes default-waiting-minutes))
         asked (moment :asked-at asked-at)
         now (moment :now now)
+        answered (when (some? answer) (moment :answered-at answered-at))
         deadline (.plus asked window)]
-    (if (nil? answer)
-      (if (after? now deadline)
-        {:status :expired}
-        {:status :waiting :minutes-left (quot (+ (.toSeconds (Duration/between now deadline)) 59) 60)})
-      (let [answered (moment :answered-at answered-at)]
-        (cond
-          (after? answered deadline) {:status :expired}
-          (not= :yes answer) {:status :not-approved :answer answer}
-          (after? now (.plus answered window)) {:status :expired}
-          :else {:status :approved})))))
+    (cond
+      (or (after? asked now) (and answered (or (after? asked answered) (after? answered now)))) {:status :invalid-times}
+      (after? now deadline) {:status :expired}
+      (nil? answer) {:status :waiting :minutes-left (quot (+ (.toSeconds (Duration/between now deadline)) 59) 60)}
+      (not= :yes answer) {:status :not-approved :answer answer}
+      :else {:status :approved})))
 
 (defn- same-value?
   "Equal values, comparing numbers by amount so 199.9 equals 199.90."

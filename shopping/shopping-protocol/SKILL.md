@@ -222,10 +222,11 @@ then official stores, then sellers `rank-sellers` puts first.
    `check-address`.
 5. Ask for approval of that exact order: item (with part number, or edition and
    format), quantity, seller, item price, shipping, total, arrival date,
-   delivery address, card's last four digits, name on the invoice and
-   instalments. Ask through the user's approval surface (an approval card, or a
-   message with a screenshot of the review page). It is valid for
-   `:waiting-time-user-reply` minutes.
+   delivery address, card's last four digits, name on the invoice,
+   instalments, currency and payment method. Ask through the user's approval
+   surface (an approval card, or a message with a screenshot of the review
+   page). The yes is valid for `:waiting-time-user-reply` minutes counted from
+   the moment the question was asked, not from the answer.
 6. Before the final click, run `approval-check` with the approval, the approved
    order and the order as the review page shows it now. Click only on
    `:click? true`. Edit, decline, expiry, silence or a follow-up question is

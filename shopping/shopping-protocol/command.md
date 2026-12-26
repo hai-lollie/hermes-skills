@@ -54,7 +54,9 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   one per country) and `:countries`, each of which may be left out. Anything
   else, `nil`, a list or a vector included, is `:not-a-map` under its key (such as
   `[:address-words]` or `[:address-words :states 0]`), checked before it is
-  read; another key is `:unknown-keys`. In a word map, each full word and each
+  read; another key is `:unknown-keys`. Each `:states` list is named by a
+  keyword or text (`:brazil`, `"exampleland"`); any other name is
+  `:not-a-country-name` under its position. In a word map, each full word and each
   abbreviation must be text with a letter, a digit or the `#` unit sign, the
   abbreviations in a vector; an entry that is not is `:not-a-word-set` under
   its position, such as `[:address-words :states 1 0]`. A full word, phrase or

@@ -225,6 +225,15 @@
   (is (= [{:key [:address-words :words 0] :problem :not-a-word-set}]
          (problems-of (assoc complete :address-words {:words {"rua" nil}})))))
 
+(deftest a-state-list-named-by-anything-but-a-keyword-or-text-is-refused-by-position
+  (doseq [country-key [42 nil ["brazil"] {:country "brazil"}]]
+    (testing (pr-str country-key)
+      (is (= [{:key [:address-words :states 1] :problem :not-a-country-name}]
+             (problems-of (assoc complete :address-words {:states {:brazil {"sao paulo" ["sp"]}
+                                                                   country-key {"example province" ["xp"]}}}))))))
+  (is (= [] (problems-of (assoc complete :address-words {:states {:brazil {"sao paulo" ["sp"]}
+                                                                  "exampleland" {"example province" ["xp"]}}})))))
+
 (deftest an-abbreviation-that-is-another-full-word-is-refused-by-position
   (doseq [[words problem-key] [[{:words {"rua" ["r" "Avenida"] "avenida" ["av"]}} [:address-words :words 0]]
                                [{:words {"cidade exemplo" ["santos"] "santos" ["sts"]}} [:address-words :words 0]]

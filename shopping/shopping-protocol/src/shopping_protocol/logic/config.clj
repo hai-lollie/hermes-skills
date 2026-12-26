@@ -150,10 +150,14 @@
     [(problem key-path :not-a-map)]))
 
 (defn- states-problems
-  "Problems of the state names: a map of one word map per country."
+  "Problems of the state names: a map of one word map per country, named by keyword or text."
   [full-words key-path states]
   (if (map? states)
-    (apply concat (map-indexed #(word-map-problems full-words (conj key-path %1) (val %2)) states))
+    (apply concat (map-indexed (fn [index [country word-map]]
+                                 (if (or (keyword? country) (string? country))
+                                   (word-map-problems full-words (conj key-path index) word-map)
+                                   [(problem (conj key-path index) :not-a-country-name)]))
+                               states))
     [(problem key-path :not-a-map)]))
 
 (defn- full-words

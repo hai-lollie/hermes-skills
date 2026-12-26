@@ -314,6 +314,14 @@
       (is (= {:ready? false :problems [problem]}
              (answer! (install! (assoc local-settings :address-words words)) {:command :check-config}))))))
 
+(deftest a-state-list-named-by-a-number-stops-check-config-and-check-address
+  (let [config (install! (assoc local-settings :delivery-addresses [(assoc readme-address :state "XP")]
+                                :address-words {:states {42 {"example province" ["xp"]}}}))
+        problems {:ready? false :problems [{:key [:address-words :states 2] :problem :not-a-country-name}]}]
+    (is (= problems (answer! config {:command :check-config})))
+    (is (= {:error :config-not-ready :problems (:problems problems)}
+           (answer! config {:command :check-address :shown "Rua Exemplo 123 Apto 4 Cidade Exemplo XP 00000-000"})))))
+
 (deftest a-local-abbreviation-that-is-another-full-word-stops-every-command
   (let [config (install! (assoc local-settings :address-words {:words {"rua" ["avenida"]}}))
         answer (answer! config {:command :check-config})]

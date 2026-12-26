@@ -135,24 +135,27 @@
   [key-path word-map]
   (if (map? word-map)
     (keep-indexed (fn [index [full-word variants]]
-                    (when-not (and (address/field-text? full-word) (vector? variants)
-                                   (every? address/field-text? variants))
+                    (when-not (and (address/word-text? full-word) (vector? variants)
+                                   (every? address/word-text? variants))
                       (problem (conj key-path index) :not-a-word-set)))
                   word-map)
     [(problem key-path :not-a-map)]))
 
 (defn- address-words-problems
   "Problems with the address words: word maps for all fields, per country for states."
-  [{:keys [words states countries] :as address-words}]
+  [address-words]
   (cond
     (nil? address-words) []
     (not (map? address-words)) [(problem [:address-words] :not-a-map)]
     (seq (dissoc address-words :words :states :countries)) [(problem [:address-words] :unknown-keys)]
-    :else (concat (word-map-problems [:address-words :words] words)
-                  (if (map? states)
-                    (apply concat (map-indexed #(word-map-problems [:address-words :states %1] (val %2)) states))
-                    [(problem [:address-words :states] :not-a-map)])
-                  (word-map-problems [:address-words :countries] countries))))
+    :else (let [{:keys [words states countries]} address-words]
+            (concat (some->> words (word-map-problems [:address-words :words]))
+                    (cond (nil? states) []
+                          (map? states) (apply concat (map-indexed #(word-map-problems [:address-words :states %1]
+                                                                                       (val %2))
+                                                                   states))
+                          :else [(problem [:address-words :states] :not-a-map)])
+                    (some->> countries (word-map-problems [:address-words :countries]))))))
 
 (defn- card-field-entry-problems
   "Problems with one card-field entry: a site off the allowlist, bad page or field origin."

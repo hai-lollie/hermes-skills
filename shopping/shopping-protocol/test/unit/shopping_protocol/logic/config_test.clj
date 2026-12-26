@@ -139,6 +139,15 @@
       (is (= [{:key [:delivery-addresses 0 k] :problem :not-text}]
              (problems-of (assoc-in complete [:delivery-addresses 0 k] value)))))))
 
+(deftest an-address-field-of-only-signs-is-not-text-though-hash-is-a-unit-abbreviation
+  (doseq [k [:street :number :complement :city :postcode :label]
+          value ["#" " # " "##" "#-#"]]
+    (testing (pr-str k value)
+      (is (= [{:key [:delivery-addresses 0 k] :problem :not-text}]
+             (problems-of (assoc-in complete [:delivery-addresses 0 k] value))))))
+  (is (= [] (problems-of (assoc-in complete [:delivery-addresses 0 :complement] "#4"))))
+  (is (= [] (problems-of (assoc complete :address-words {:words {"apartment" ["apt" "#"]}})))))
+
 (deftest an-address-still-written-as-one-text-must-be-split-into-fields
   (let [problems (problems-of (assoc complete :delivery-addresses
                                      [{:label "Home" :matches "Private Street 1, Private City, 00000-000"}]))]
@@ -190,6 +199,20 @@
       (let [found (problems-of (assoc complete :address-words changed))]
         (is (= problems found))
         (is (not (re-find #"private" (pr-str found))))))))
+
+(deftest address-words-or-its-parts-that-are-not-maps-are-named-before-being-read
+  (doseq [value ["words" '(words) '(:words {}) '(:words {} :states {} :countries {}) [:words {}] 42]]
+    (testing (pr-str value)
+      (is (= [{:key [:address-words] :problem :not-a-map}] (problems-of (assoc complete :address-words value))))))
+  (doseq [k [:words :states :countries]
+          value ['("rua" ["r"]) '("rua") ["rua" ["r"]] "rua"]]
+    (testing (pr-str k value)
+      (is (= [{:key [:address-words k] :problem :not-a-map}]
+             (problems-of (assoc-in complete [:address-words k] value))))))
+  (doseq [value ['("sao paulo" ["sp"]) ["sao paulo" ["sp"]]]]
+    (testing (pr-str value)
+      (is (= [{:key [:address-words :states 0] :problem :not-a-map}]
+             (problems-of (assoc complete :address-words {:states {:brazil value}})))))))
 
 (deftest password-systems-are-known-ones-in-order
   (is (match? [{:key [:password-systems] :problem :unknown-password-system}]

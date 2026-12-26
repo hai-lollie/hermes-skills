@@ -78,10 +78,15 @@
                    [{:text word :mark? (boolean (re-matches #"\d.*|\p{L}" word))}]))
                (re-seq word-pattern (plain-text (str text))))))
 
+(defn word-text?
+  "True for text the address reader sees as words: a letter, a digit or the # unit sign."
+  [value]
+  (boolean (and (string? value) (seq (address-tokens value)))))
+
 (defn field-text?
   "True for text with at least one letter or digit, so it can be found in a checkout's text."
   [value]
-  (boolean (and (string? value) (seq (address-tokens value)))))
+  (boolean (and (string? value) (some #(not= "#" (:text %)) (address-tokens value)))))
 
 (defn- postcode-digits
   "The configured postcode as one run of digits when written in digit groups, else nil."

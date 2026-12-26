@@ -203,8 +203,15 @@
 (deftest a-field-needs-a-letter-or-digit
   (is (true? (address/field-text? "Rua Exemplo")))
   (is (true? (address/field-text? "千代田")))
-  (doseq [value ["" "  " "---" "〒" nil 42]]
+  (is (true? (address/field-text? "#4")))
+  (doseq [value ["" "  " "---" "〒" "#" "# #" nil 42]]
     (is (false? (address/field-text? value)) (pr-str value))))
+
+(deftest an-abbreviation-may-be-the-unit-sign
+  (is (true? (address/word-text? "#")))
+  (is (true? (address/word-text? "apt")))
+  (doseq [value ["" "---" "〒" nil 42]]
+    (is (false? (address/word-text? value)) (pr-str value))))
 
 (def ^:private tokyo
   {:label "Home" :street "千代田" :number "1-2-3" :city "千代田区" :state "東京都" :postcode "100-0001" :country "日本"})

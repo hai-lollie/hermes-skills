@@ -245,6 +245,16 @@
                  :problems (m/embeds [{:key [:delivery-addresses 0 :matches] :problem :replaced-by-fields}])}
                 (answer! config {:command :check-address :shown "Example Street 12"})))))
 
+(deftest address-words-or-a-sign-only-field-in-the-local-file-are-named-by-check-config
+  (doseq [[local problem] [[(assoc local-settings :address-words '(:words {} :states {} :countries {}))
+                            {:key [:address-words] :problem :not-a-map}]
+                           [(assoc local-settings :address-words [:words {}])
+                            {:key [:address-words] :problem :not-a-map}]
+                           [(assoc-in local-settings [:delivery-addresses 0 :street] "#")
+                            {:key [:delivery-addresses 0 :street] :problem :not-text}]]]
+    (testing (pr-str problem)
+      (is (= {:ready? false :problems [problem]} (answer! (install! local) {:command :check-config}))))))
+
 (deftest sign-in-follows-the-configured-password-system-order
   (let [config (install!)
         no-pass-cli {:pass-cli-installed?! (constantly false)}]

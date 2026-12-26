@@ -44,17 +44,20 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
 - Every address needs `:label`, `:street`, `:number`, `:city` and `:postcode`
   (`:required` under `[:delivery-addresses <position> <key>]`); `:complement`,
   `:neighbourhood`, `:state` and `:country` are optional. A field that is set
-  must be text with at least one letter or digit (`:not-text`); any other key
+  must be text with at least one letter or digit (`:not-text`; a field of
+  only signs, such as `#`, is `:not-text` too); any other key
   is `:unknown-keys` under `[:delivery-addresses <position>]`. An address still
   written as one text (`:matches`) is `:replaced-by-fields` under its
   `:matches` key: split it into the fields above. Two addresses whose labels
   differ only in case are `:duplicate-labels`.
 - `:address-words` must be a map of `:words`, `:states` (a map of word maps,
-  one per country) and `:countries` (`:not-a-map`, or `:unknown-keys` for any
-  other key). In a word map, each full word and each abbreviation must be text
-  with a letter or digit, the abbreviations in a vector; an entry that is not
-  is `:not-a-word-set` under its position, such as
-  `[:address-words :states 1 0]`.
+  one per country) and `:countries`, each of which may be left out. Anything
+  else, a list or vector included, is `:not-a-map` under its key (such as
+  `[:address-words]` or `[:address-words :states 0]`), checked before it is
+  read; another key is `:unknown-keys`. In a word map, each full word and each
+  abbreviation must be text with a letter, a digit or the `#` unit sign, the
+  abbreviations in a vector; an entry that is not is `:not-a-word-set` under
+  its position, such as `[:address-words :states 1 0]`.
 - Allowlist entries must be bare site names with at least two labels, at most
   253 characters, each label at most 63 (`:not-a-site-name`). Nothing else is
   checked: an entry such as `com.br` or `myshopify.com` passes and would allow

@@ -131,6 +131,13 @@
                       :code-leaked? false}
                      attempt)))
 
+(defflow a-parent-page-on-any-listed-checkout-origin-receives-the-code-flow
+  (flow/flow "with several checkout origins, a parent page on one of them is enough"
+             [attempt (flow/invoke #(card-fill-attempt
+                                     {:overrides {:page-origins ["https://other.example" "https://shop.example"]}}))]
+             (match? {:outcome {:filled :card-code :card-ending "1111"} :inserted [["#securityCode" "123"]]}
+                     attempt)))
+
 (defflow a-request-without-purpose-or-with-a-malformed-ending-touches-nothing-flow
   (flow/flow "the purpose and the card ending are checked before the browser or the vault is reached"
              [attempts (flow/invoke #(hash-map :no-purpose (card-fill-attempt {:overrides {:purpose " "}})

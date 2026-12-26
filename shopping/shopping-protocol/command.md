@@ -52,6 +52,10 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   1 to 168 (`:not-1-to-168-hours`, default 24); a card's `:max-spend-month`
   must be a positive amount within the amount limits below
   (`:not-a-positive-amount`).
+- The reply window may not outlast a budget reservation: a
+  `:waiting-time-user-reply` longer than `:reservation-hours` times 60 minutes
+  is `:approval-outlives-reservation` (under `[:waiting-time-user-reply]`), so
+  a yes can never arrive after the order's hold stopped counting.
 - `:seller` needs `:min-sales` a whole number from 0 (`:not-a-count`),
   `:prior-sales` a whole number from 1 (`:not-a-positive-count`) and
   `:min-stars` a number from 0 to 5 (`:not-a-star-rating`).
@@ -197,12 +201,14 @@ clojure -X:run :command :release-budget :purchase-id '"order-0001"'
 order number, or an id the agent makes up before asking for approval and
 keeps for that order. `reserve-budget` and `record-purchase` require it.
 
-`monthly-spend` prints `:spent` (purchases of this card and currency in the
-local month), `:reserved` (its live reservations, from any month),
-`:stale-reservations` (purchase ids of its reservations older than
-`:reservation-hours`, which no longer count) and `:verdict` `:within-cap` (with
-`:remaining-after`), `:over-cap` (with `:over-by`), `:no-cap` or
-`:currency-mismatch`. It only reads, so run it as a first look, before
+`monthly-spend` prints `:verdict` `:within-cap` (with `:cap` and
+`:remaining-after`), `:over-cap` (with `:cap` and `:over-by`), `:no-cap` or
+`:currency-mismatch` (with `:cap-currency` and `:purchase-currency`). Every
+verdict also prints `:spent` (purchases of this card in the purchase's
+currency in the local month), `:reserved` (its live reservations in that
+currency, from any month) and `:stale-reservations` (purchase ids of its
+reservations in that currency older than `:reservation-hours`, which no
+longer count). It only reads, so run it as a first look, before
 `reserve-budget`: once the order is reserved, its own reservation counts too.
 
 `reserve-budget` makes the same check under the ledger lock and, when the
@@ -210,11 +216,30 @@ amount fits the cap (or the card has no cap), appends a reservation and prints
 `{:verdict :reserved :purchase-id ..}` with the same amounts. Otherwise it
 prints the `:over-cap` or `:currency-mismatch` verdict and writes nothing, so
 two reservations made at once can never pass the cap together. The card comes
-from the same choice as `choose-card`. Running it again with the same details
-prints `:already-reserved? true` and writes nothing.
+from the same choice as `choose-card`. Running it again with the same purchase
+id, card, amount, currency and site depends on the earlier reservation:
+
+- while it is live (no older than `:reservation-hours`), it prints
+  `{:verdict :reserved :purchase-id .. :already-reserved? true}` and writes
+  nothing, as long as the card's cap in config still admits the amount
+  together with this month's purchases and the other live reservations. When
+  the cap or its currency changed so that it no longer does, it prints the
+  `:over-cap` or `:currency-mismatch` verdict with `:reservation-kept? true`:
+  the reservation stays in the ledger and still counts, so release it when the
+  order will not go ahead;
+- once it is stale, it makes a fresh check under the lock, the stale
+  reservation not counting: when the amount fits, it replaces the stale
+  reservation with a new one made now and prints `:verdict :reserved` with
+  `:renewed? true`; otherwise it prints the `:over-cap` or
+  `:currency-mismatch` verdict and leaves the stale reservation as it was.
+
+The same purchase id with other details prints `{:error
+:purchase-id-conflict}`, live or stale.
 
 `record-purchase` turns the reservation with the same purchase id into a
-purchase, or records the purchase directly when there is none. A retry with
+purchase, or records the purchase directly when there is none. It records a
+placed order even when its reservation went stale or never existed, because
+real spending is never hidden from the cap. A retry with
 the same purchase id, card, amount, currency and site prints `{:recorded? true
 :already-recorded? true}` and writes nothing; the same purchase id with other
 details prints `{:error :purchase-id-conflict}` and writes nothing (release the
@@ -240,8 +265,11 @@ again. The ledger and its lock must be regular files: a link, folder, pipe or
 device at either path is refused with `:ledger-not-a-file`, and the link is
 never replaced. Every entry is checked when the ledger is read (positive amount
 in whole cents, four-digit ending, ISO time, three-letter currency, site, and
-kind and purchase id together or neither); one bad entry, unreadable EDN or a
-file over 5 MiB refuses the whole ledger with `:invalid-ledger`.
+kind and purchase id together or neither); one bad entry, two entries sharing
+a purchase id, unreadable EDN or a file over 5 MiB refuses the whole ledger
+with `:invalid-ledger`, and no command changes such a ledger: the file stays
+byte for byte as it was until the user fixes it. Entries from before purchase
+ids (neither kind nor purchase id) may repeat.
 `monthly-spend`, `reserve-budget` and `record-purchase` refuse an `:amount`
 that is not a positive amount in whole cents (`0.001` or `199.905` is refused,
 `199.900` is fine) before the ledger changes: `{:error :invalid-amount :field
@@ -255,7 +283,7 @@ decimal string or number and `:at` as an ISO time with offset. Optional
 charge keys: `:currency` and `:title` (the merchant text on the statement).
 The order needs `:total` and `:placed-at`, and `:currency` and `:merchant` for
 a definite verdict: without them, and when a matching charge or credit has no
-`:currency`, the command never says `:settled` or `:refunded` (see
+usable `:currency`, the command never says `:settled` or `:refunded` (see
 `:ambiguous` below).
 
 ```bash
@@ -265,21 +293,49 @@ clojure -X:run :command :settlement-check \
 ```
 
 Records with the same `:id` are one charge (the same transaction listed in the
-transactions and in a bill): only the one with the latest `:at` counts, or the
-one listed last when the times are equal. Charges without `:id` are never
-merged. The payment is a charge of exactly the order total from an hour before
-the order to seven days after it. Negative amounts are credits and never count
-as payment. When both the order and a charge name a currency, they must match,
-ignoring letter case (`brl` is `BRL`). When the order names a `:merchant`, the
-payment and the refund must also come from it: the charge's `:title` must
-contain the merchant name. Statuses are read in any case and without
-surrounding spaces. The known statuses are `settled`, `unsettled`, `pending`
-and `authorized` (live) and `denied`, `canceled`, `cancelled` and `reversed`
+transactions and in a bill). An `:id` that is blank or not text counts as no
+id, and charges without an id are never merged. Records of one charge must
+agree on the amount with its sign, the currency and the title (compared as
+below); when any two disagree, the whole check prints
+`{:verdict :conflicting-records :ids [..]}` naming those charge ids and
+nothing else. Records that agree but show different statuses are ranked by how
+a charge progresses, never by the order they are listed in: `settled`
+outranks `unsettled`, `pending` and `authorized` whatever their times; a
+failed status (`denied`, `canceled`, `cancelled`, `reversed`) outranks the
+others only when its `:at` is later, the others outrank it when its `:at` is
+earlier, and the same `:at` is `:conflicting-records`. An unknown status
+beside any other status of the same charge is `:conflicting-records` too.
+
+Before merging, records that cannot concern the order are set aside: a charge
+in another valid currency, or with an `:at` outside the window from an hour
+before the order to 30 days after it. A charge whose records are all set
+aside is never read further, so its malformed fields cannot stop the check.
+When a charge that is kept has a record whose `:at` is missing or not an ISO
+time with offset, the command prints `{:verdict :invalid-charge :ids [..]}`
+naming those charge ids (`nil` for a charge without an id) and guesses
+nothing.
+
+The payment is a charge of exactly the order total from an hour before the
+order to seven days after it. Negative amounts are credits and never count as
+payment. Currencies are read without surrounding spaces and in any letter case
+(` brl` is `BRL`); one that is blank, missing or not a three-letter code
+counts as unknown. A charge in another valid currency than the order is not
+the order's; a charge or order with an unknown currency stays a candidate, and
+a payment or refund that relies on it is only `:ambiguous`. When the order
+names a `:merchant`, the payment and the refund must also come from it: the
+charge's `:title` must contain the merchant name. This is a heuristic on the
+statement descriptor, not proof of the merchant's identity, so pass the
+merchant name the statement shows. A `:merchant` that keeps fewer than three
+characters, or no letter, once compared as below (for example `*2` or `12`)
+counts as missing. Statuses are read in any case and without surrounding
+spaces. The known statuses are `settled`, `unsettled`, `pending` and
+`authorized` (live) and `denied`, `canceled`, `cancelled` and `reversed`
 (failed); any other, such as `posted`, is unknown and never guessed. Titles
 and the order's `:merchant` are compared without accents, letter case,
 repeated spaces or a trailing instalment mark (`*2`, ` 2/3`, ` parcela 2`).
 `:verdict` is:
 
+- `:invalid-charge` or `:conflicting-records` as above, before anything else;
 - `:unknown-status` when any charge in the order's currency from an hour
   before to 30 days after the order has an unknown or missing status
   (`:statuses`, and `:charge-ids` naming those charges);
@@ -293,9 +349,9 @@ repeated spaces or a trailing instalment mark (`*2`, ` 2/3`, ` parcela 2`).
 - `:refund-pending` when a credit of the whole total falls within 30 days but
   none has settled yet (`pending`, `authorized` or `unsettled`);
 - `:settled` for exactly one settled payment and nothing flagged;
-- `:ambiguous` instead of `:refunded` or `:settled` when the order has no
-  `:currency`, a matching payment or credit has none (`:reason
-  :missing-currency`), or the order has no `:merchant` (`:reason
+- `:ambiguous` instead of `:refunded` or `:settled` when the order or a
+  matching payment or credit has no usable currency (`:reason
+  :missing-currency`), or the order has no usable `:merchant` (`:reason
   :missing-merchant`), with the candidate `:charge-ids` and `:credit-ids`;
 - `:authorized-not-posted`, `:denied` or `:not-found-yet` otherwise.
 
@@ -303,9 +359,11 @@ For `:refunded`, `:refund-pending`, `:settled`, `:ambiguous`,
 `:authorized-not-posted` and `:denied`, `:charge-ids` lists payments only: a
 refund found without its payment prints `{:verdict :refunded :charge-ids []
 :credit-ids ["<credit id>"]}`. Live refunds of the total, settled or not, are
-listed under `:credit-ids` whatever the verdict. An amount that is not a
-finite decimal within the amount limits, or a text amount longer than 64
-characters, is refused as `:invalid-charge`.
+listed under `:credit-ids` whatever the verdict. An amount of a kept charge
+that is not a finite decimal within the amount limits, or a text amount longer
+than 64 characters, is refused as `{:error :invalid-charge :field :amount}`,
+and an order `:placed-at` that is not an ISO time with offset as `{:error
+:invalid-charge :field :placed-at}`.
 
 ## Card security code at checkout
 

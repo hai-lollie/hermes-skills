@@ -38,7 +38,7 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    | `:site-allowlist` | Bare site names allowed for buying (`"ebay.com"`). Each entry matches by suffix: it allows that site and every subdomain below it, however deep (`www.ebay.com`), never look-alikes (`ebay.com.evil.invalid`, `evil-ebay.com`). So each entry must name one site the user trusts, never a shared ending (`com.br`, `co.jp`) or a platform domain where many unrelated sellers live (`myshopify.com`, `github.io`, `amazonaws.com`), which would allow every site under it. Nothing detects such an entry; the user reviews the list. Every other site is refused |
    | `:credit-cards` | `{:ending "0000" :max-spend-month 1000 :max-spend-currency "USD" :bank-use-mcp false :proton-pass-item {:vault .. :item ..}}`, one or more; cap and currency are optional together |
    | `:delivery-addresses` | `{:label "Home" :matches "<street, number, district, city, postcode, country in any format>"}`, one or more |
-   | `:waiting-time-user-reply` | Minutes an approval stays valid, counted from the question: a whole number from 1 to 1440 (default 30) |
+   | `:waiting-time-user-reply` | Minutes an approval stays valid, counted from the question: a whole number from 1 to 1440 (default 30), and no more than `:reservation-hours` times 60, so a yes never outlives the order's budget reservation |
    | `:reservation-hours` | Hours a budget reservation from `reserve-budget` keeps counting against the monthly cap: a whole number from 1 to 168 (default 24) |
    | `:timezone` | Zone for the monthly cap, such as `"America/Sao_Paulo"` (no default: required) |
    | `:ledger-file` | Where placed orders and budget reservations are recorded for the monthly cap (default `${HERMES_HOME}/local/shopping-protocol/ledger.edn`) |
@@ -266,7 +266,13 @@ then official stores, then sellers `rank-sellers` puts first.
    and the site. It holds the amount against the cap under the ledger lock, so
    two orders asked at once cannot pass the cap together. Ask only on
    `:verdict :reserved`; stop on `:over-cap` or `:currency-mismatch`. Keep the
-   purchase id for the steps below.
+   purchase id for the steps below. Running it again for the same order is
+   safe: while the reservation is live it prints `:already-reserved? true`;
+   once it went stale it is checked again and renewed now (`:renewed? true`)
+   when it still fits. A live reservation that the card's cap no longer admits
+   (the user lowered the cap or changed its currency) prints `:over-cap` or
+   `:currency-mismatch` with `:reservation-kept? true`: stop, tell the user,
+   and run `release-budget` when the order will not go ahead.
 6. Ask for approval of that exact order: item (with part number, or edition and
    format), quantity, seller, item price, shipping, total, arrival date,
    delivery address, card's last four digits, name on the invoice,
@@ -330,13 +336,16 @@ every site the user is signed in to, so open only the sites the task needs.
   button twice.
 - Run `record-purchase` for the placed order with the same purchase id you
   reserved, so the monthly cap counts it and the reservation becomes the
-  purchase. It always records the current time. Running it again with the same
+  purchase. It always records the current time, and it records the order even
+  when its reservation went stale or was never made, because real spending
+  must always count against the cap. Running it again with the same
   details is safe (`:already-recorded? true`); `:purchase-id-conflict` means
   that id already holds other details: stop and tell the user. On
   `:ledger-busy`, run it again; on `:invalid-amount`, check that you passed the
   order total exactly as the order page shows it, in whole cents; on
   `:invalid-ledger` or `:ledger-not-a-file`, tell the user the ledger file
-  needs their attention and record nothing elsewhere.
+  needs their attention (a damaged entry, or two entries with one purchase id)
+  and record nothing elsewhere.
 - When the order fails or the payment is declined before an order exists, run
   `release-budget` with the purchase id, so the reservation stops holding the
   user's budget.
@@ -349,12 +358,21 @@ every site the user is signed in to, so open only the sites the task needs.
   `:authorized-not-posted` means authorized but not posted yet, `:refunded`
   means a settled credit of the total came back, `:refund-pending` means a
   credit of the total is listed but has not settled, `:ambiguous` means the
-  order or a candidate charge lacked a currency, or the order a merchant, so
-  the charges could belong to another purchase (report the `:reason` and ids,
-  and check again with the missing data), `:unknown-status` means the bank used
-  a status the skill does not know (report the status and do not guess), and
-  `:possible-double-charge` (a second charge of the total within 30 days, or
-  other charges listed under `:review-ids`) must be reported at once.
+  order or a candidate charge lacked a usable currency, or the order a usable
+  merchant, so the charges could belong to another purchase (report the
+  `:reason` and ids, and check again with the missing data),
+  `:conflicting-records` means the bank listed one charge id twice with a
+  different amount, currency, title or an undecidable status (report the
+  `:ids` and read that charge in the bank's app; never pick one record
+  yourself), `:invalid-charge` with `:ids` means those charges have no
+  readable time (report them and do not guess), `:unknown-status` means the
+  bank used a status the skill does not know (report the status and do not
+  guess), and `:possible-double-charge` (a second charge of the total within
+  30 days, or other charges listed under `:review-ids`) must be reported at
+  once. The merchant match only checks that the statement title contains the
+  order's `:merchant`: it is a heuristic on the descriptor, not proof of who
+  charged, so pass the name exactly as the statement shows it, at least three
+  characters with a letter.
 - On a declined payment, never place a second order. Report it, and retry only
   when the user asks, from the order's own payment-update link, with the card
   the user named. Check the bank before and after to rule out a double charge.

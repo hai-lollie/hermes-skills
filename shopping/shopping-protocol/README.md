@@ -23,9 +23,13 @@ security codes and optional sign-in.
 - Checks optional monthly card caps against a private local ledger, reserving
   each order's amount under a file lock before the user is asked, so two
   orders at once cannot pass the cap together; a retried purchase is recorded
-  once. Reads bank charges after an order (settled, pending, refunded, refund
-  pending, denied, possibly doubled, or ambiguous when the order's currency or
-  merchant is missing).
+  once, a placed order is recorded even when its reservation expired, and the
+  reply window can never outlast a reservation (`check-config` refuses that).
+- Reads bank charges after an order (settled, pending, refunded, refund
+  pending, denied, possibly doubled, ambiguous when the order's currency or
+  merchant is missing, or conflicting when the bank lists one charge twice
+  with different details). The merchant match is a heuristic on the statement
+  descriptor, not proof of who charged.
 
 The commands check data, not people: `approval-check` and `fill-card-code`
 check that the approval and order data they are given are consistent, not who

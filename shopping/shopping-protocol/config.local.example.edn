@@ -14,7 +14,8 @@
                  :bank-use-mcp true}]
  :delivery-addresses [{:label "Home"
                        :matches "Example Street 1, Apt 2, Example District, Example City - EX, 00000-000, Exampleland"}]
- ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440.
+ ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440,
+ ; and no more than :reservation-hours times 60, so a yes never outlives its budget reservation.
  :waiting-time-user-reply 30
  ; Hours a budget reservation from reserve-budget counts against the monthly cap: 1 to 168.
  :reservation-hours 24

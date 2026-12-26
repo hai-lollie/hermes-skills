@@ -42,7 +42,7 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    | `:ledger-file` | Where placed orders are recorded for the monthly cap (default `${HERMES_HOME}/shopping-protocol/ledger.edn`) |
    | `:buyer :invoice-name` | Name to put on invoices when a checkout asks |
    | `:privacy` | `:tracker-blocking?` and `:type-postcode-in-calculators?` |
-   | `:local-notes` | Optional private Markdown file with the user's own shopping rules; read it before buying |
+   | `:local-notes` | Private Markdown file with the user's own rules that steer this skill (default `${HERMES_HOME}/local/shopping-protocol/skill-steer.md`); read it before buying when it exists |
    | `:seller` | Ranking thresholds `{:min-sales 100 :min-stars 4.0 :prior-sales 1000}` (the defaults): whole-number sales counts (`:prior-sales` at least 1) and stars from 0 to 5 |
    | `:card-fields` | Per allowlisted site: `{:page-origins [..] :field-origin ".." :selector ".."}` for the card security-code field; at least one page origin, and every page origin must pass the site check. Empty by default; the example config has Mercado Livre's |
    | `:proton-pass-config` | Path to Proton Pass's `config.edn` (default: the repository layout) |
@@ -50,8 +50,10 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
 2. Run `check-config`. It names every key still missing or malformed. Every
    other command refuses to run (`:config-not-ready`) until it reports
    `:ready? true`.
-3. When `:local-notes` is set, read that file at the start of every buying
-   task. It holds the user's personal rules; never copy them into this skill.
+3. When the `:local-notes` file exists (by default `skill-steer.md` under
+   `${HERMES_HOME}/local/shopping-protocol/`), read it at the start of every
+   buying task. It holds the user's personal rules; never copy them into this
+   skill.
 
 ## When to Use
 

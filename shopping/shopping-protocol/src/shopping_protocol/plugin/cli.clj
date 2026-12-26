@@ -12,7 +12,8 @@
             [shopping-protocol.logic.settlement :as settlement]
             [shopping-protocol.logic.site :as site]
             [shopping-protocol.plugin.certificate :as certificate]
-            [shopping-protocol.plugin.ledger-store :as ledger-store])
+            [shopping-protocol.plugin.ledger-store :as ledger-store]
+            [shopping-protocol.plugin.public-suffix-list :as public-suffix-list])
   (:import [java.time OffsetDateTime ZoneId]))
 
 (defn- now!
@@ -45,7 +46,7 @@
 (defn- check-config
   "Report what is left to set in the merged config."
   [settings _ _]
-  (let [problems (config/problems settings)]
+  (let [problems (config/problems settings (public-suffix-list/rule-set!))]
     {:ready? (empty? problems) :problems problems}))
 
 (defn- check-site
@@ -151,15 +152,18 @@
    :fill-card-code fill-card-code!})
 
 (defn run-command!
-  "Run one command with the merged settings and effects, turning refusals into reasons."
+  "Run one command once the config is ready, turning refusals into reasons."
   [settings {:keys [command] :as options} effects]
   (if-let [command-fn (commands command)]
-    (try
-      (command-fn settings options effects)
-      (catch clojure.lang.ExceptionInfo refusal
-        (let [{:keys [reason field]} (ex-data refusal)]
-          (cond-> {:error (or reason :refused)}
-            field (assoc :field field)))))
+    (let [{:keys [ready? problems]} (check-config settings options effects)]
+      (if (or ready? (= :check-config command))
+        (try
+          (command-fn settings options effects)
+          (catch clojure.lang.ExceptionInfo refusal
+            (let [{:keys [reason field]} (ex-data refusal)]
+              (cond-> {:error (or reason :refused)}
+                field (assoc :field field)))))
+        {:error :config-not-ready :problems problems}))
     {:error :unknown-command :known (vec (sort (keys commands)))}))
 
 (defn answer!

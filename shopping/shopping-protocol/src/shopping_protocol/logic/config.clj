@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.config
-  (:require [clojure.string :as str])
+  (:require [clojure.string :as str]
+            [shopping-protocol.logic.public-suffix :as public-suffix])
   (:import [java.time ZoneId]))
 
 (def password-systems #{:proton-pass :hermes-vault})
@@ -25,13 +26,15 @@
         :else []))
 
 (defn- allowlist-problems
-  "Problems with the site allowlist: empty, or entries that are not bare site names."
-  [allowlist]
+  "Problems with the site allowlist: empty, not bare site names, or public suffixes."
+  [allowlist suffixes]
   (if (empty? allowlist)
     [(problem [:site-allowlist] :required)]
     (keep-indexed (fn [index entry]
-                    (when-not (and (string? entry) (re-matches site-name entry))
-                      (problem [:site-allowlist index] :not-a-site-name)))
+                    (cond (not (and (string? entry) (re-matches site-name entry)))
+                          (problem [:site-allowlist index] :not-a-site-name)
+                          (public-suffix/public-suffix? suffixes entry)
+                          (problem [:site-allowlist index] :public-suffix)))
                   allowlist)))
 
 (defn- card-problems
@@ -69,9 +72,10 @@
 (defn problems
   "What the user still has to set or fix in the merged config, each named by key path."
   [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply ledger-file timezone]
-    :as settings}]
+    :as settings}
+   suffixes]
   (vec (concat (password-problems (:password-systems settings))
-               (allowlist-problems site-allowlist)
+               (allowlist-problems site-allowlist suffixes)
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
                (when-not (and (integer? waiting-time-user-reply) (pos? waiting-time-user-reply))

@@ -68,6 +68,20 @@
 (deftest a-configured-install-is-ready
   (is (match? {:ready? true :problems []} (answer! (install!) {:command :check-config}))))
 
+(deftest public-suffixes-from-the-bundled-list-are-refused-as-allowlist-entries
+  (is (match? {:ready? false
+               :problems [{:key [:site-allowlist 1] :problem :public-suffix}
+                          {:key [:site-allowlist 2] :problem :public-suffix}
+                          {:key [:site-allowlist 3] :problem :public-suffix}
+                          {:key [:site-allowlist 4] :problem :public-suffix}]}
+              (answer! (install! (assoc local-settings :site-allowlist ["shop.example" "com.br" "myshopify.com"
+                                                                        "github.io" "co.jp"]))
+                       {:command :check-config}))))
+
+(deftest commands-wait-until-the-config-is-ready
+  (is (match? {:error :config-not-ready :problems [{:key [:site-allowlist] :problem :required}]}
+              (answer! (install! (dissoc local-settings :site-allowlist)) {:command :choose-card}))))
+
 (deftest buying-needs-an-allowlisted-https-site-with-a-valid-certificate
   (let [config (install!)]
     (is (match? {:allowed? true :certificate {:certificate :valid}}

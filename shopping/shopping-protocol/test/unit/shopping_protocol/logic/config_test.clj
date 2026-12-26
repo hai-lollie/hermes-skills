@@ -2,7 +2,15 @@
   (:require [clojure.test :refer [deftest is testing]]
             [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
-            [shopping-protocol.logic.config :as config]))
+            [shopping-protocol.logic.config :as config]
+            [shopping-protocol.logic.public-suffix :as public-suffix]))
+
+(def ^:private suffixes (public-suffix/rule-set "com\nco.jp\ncom.br\nmyshopify.com\ngithub.io\n"))
+
+(defn- problems-of
+  "The config problems of settings, judged against a small public suffix list."
+  [settings]
+  (config/problems settings suffixes))
 
 (def ^:private public-defaults
   {:password-systems [:proton-pass :hermes-vault]
@@ -22,63 +30,69 @@
          :timezone "America/Sao_Paulo"))
 
 (deftest a-complete-config-has-no-problems
-  (is (= [] (config/problems complete))))
+  (is (= [] (problems-of complete))))
 
 (deftest a-fresh-install-names-every-key-the-user-must-set
   (is (match? (m/in-any-order [{:key [:site-allowlist] :problem :required}
                                {:key [:credit-cards] :problem :required}
                                {:key [:delivery-addresses] :problem :required}
                                {:key [:timezone] :problem :required}])
-              (config/problems public-defaults))))
+              (problems-of public-defaults))))
 
 (deftest allowlist-entries-are-bare-site-names
   (doseq [entry ["https://ebay.com" "ebay.com/shop" "*.ebay.com" "" "com" "ebay..com" "ebay.com:443" 42]]
     (testing (pr-str entry)
       (is (match? [{:key [:site-allowlist 0] :problem :not-a-site-name}]
-                  (config/problems (assoc complete :site-allowlist [entry])))))))
+                  (problems-of (assoc complete :site-allowlist [entry])))))))
+
+(deftest an-allowlist-entry-must-name-one-site-not-a-public-suffix
+  (doseq [entry ["com.br" "myshopify.com" "github.io" "CO.JP"]]
+    (testing entry
+      (is (= [{:key [:site-allowlist 1] :problem :public-suffix}]
+             (problems-of (assoc complete :site-allowlist ["ebay.com" entry])))))))
 
 (deftest card-endings-are-four-digits
   (doseq [ending ["000" "00000" "abcd" 1234 nil]]
     (testing (pr-str ending)
       (is (match? [{:key [:credit-cards 0 :ending] :problem :not-four-digits}]
-                  (config/problems (assoc-in complete [:credit-cards 0 :ending] ending)))))))
+                  (problems-of (assoc-in complete [:credit-cards 0 :ending] ending)))))))
 
 (deftest a-monthly-cap-needs-a-positive-amount-and-a-currency-code
   (is (match? [{:key [:credit-cards 0 :max-spend-month] :problem :not-a-positive-amount}]
-              (config/problems (assoc-in complete [:credit-cards 0 :max-spend-month] 0))))
+              (problems-of (assoc-in complete [:credit-cards 0 :max-spend-month] 0))))
   (is (match? [{:key [:credit-cards 0 :max-spend-currency] :problem :not-a-currency-code}]
-              (config/problems (assoc-in complete [:credit-cards 0 :max-spend-currency] "reais")))))
+              (problems-of (assoc-in complete [:credit-cards 0 :max-spend-currency] "reais")))))
 
 (deftest a-card-without-a-cap-needs-no-currency
-  (is (= [] (config/problems (update-in complete [:credit-cards 0] dissoc :max-spend-month :max-spend-currency)))))
+  (is (= [] (problems-of (update-in complete [:credit-cards 0] dissoc :max-spend-month :max-spend-currency)))))
 
 (deftest the-bank-flag-is-a-boolean
   (is (match? [{:key [:credit-cards 0 :bank-use-mcp] :problem :not-a-boolean}]
-              (config/problems (assoc-in complete [:credit-cards 0 :bank-use-mcp] "yes")))))
+              (problems-of (assoc-in complete [:credit-cards 0 :bank-use-mcp] "yes")))))
 
 (deftest two-cards-with-the-same-ending-are-ambiguous
   (is (match? [{:key [:credit-cards] :problem :duplicate-endings}]
-              (config/problems (update complete :credit-cards conj {:ending "0000" :bank-use-mcp true})))))
+              (problems-of (update complete :credit-cards conj {:ending "0000" :bank-use-mcp true})))))
 
 (deftest addresses-need-text-and-distinct-labels-when-there-are-several
   (is (match? [{:key [:delivery-addresses 0 :matches] :problem :required}]
-              (config/problems (assoc-in complete [:delivery-addresses 0 :matches] " "))))
+              (problems-of (assoc-in complete [:delivery-addresses 0 :matches] " "))))
   (is (match? [{:key [:delivery-addresses] :problem :duplicate-labels}]
-              (config/problems (update complete :delivery-addresses conj {:label "home" :matches "Other 2, 11111"})))))
+              (problems-of (update complete :delivery-addresses conj {:label "home" :matches "Other 2, 11111"})))))
 
 (deftest password-systems-are-known-ones-in-order
   (is (match? [{:key [:password-systems] :problem :unknown-password-system}]
-              (config/problems (assoc complete :password-systems [:proton-pass :sticky-note]))))
+              (problems-of (assoc complete :password-systems [:proton-pass :sticky-note]))))
   (is (match? [{:key [:password-systems] :problem :required}]
-              (config/problems (assoc complete :password-systems [])))))
+              (problems-of (assoc complete :password-systems [])))))
 
 (deftest the-reply-wait-is-a-positive-number-of-minutes
   (doseq [minutes [0 -5 "30" 2.5]]
     (testing (pr-str minutes)
       (is (match? [{:key [:waiting-time-user-reply] :problem :not-positive-minutes}]
-                  (config/problems (assoc complete :waiting-time-user-reply minutes)))))))
+                  (problems-of (assoc complete :waiting-time-user-reply minutes)))))))
 
 (deftest the-ledger-file-and-timezone-must-be-set
   (is (match? (m/in-any-order [{:key [:ledger-file] :problem :required}
                                {:key [:timezone] :problem :unknown-timezone}])
-              (config/problems (assoc complete :ledger-file "" :timezone "Mars/Olympus")))))
+              (problems-of (assoc complete :ledger-file "" :timezone "Mars/Olympus")))))

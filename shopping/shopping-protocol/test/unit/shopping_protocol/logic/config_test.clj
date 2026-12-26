@@ -21,11 +21,14 @@
    :timezone nil
    :seller {:min-sales 100 :min-stars 4.0 :prior-sales 1000}})
 
+(def ^:private home
+  {:label "Home" :street "Example Street" :number "1" :city "Example City" :postcode "00000-000"})
+
 (def ^:private complete
   (assoc public-defaults
          :site-allowlist ["ebay.com" "amazon.co.jp"]
          :credit-cards [{:ending "0000" :max-spend-month 500 :max-spend-currency "BRL"}]
-         :delivery-addresses [{:label "Home" :matches "Example Street 1, Example City, 00000-000"}]
+         :delivery-addresses [home]
          :timezone "America/Sao_Paulo"))
 
 (deftest a-complete-config-has-no-problems
@@ -118,11 +121,75 @@
   (is (match? [{:key [:credit-cards] :problem :duplicate-endings}]
               (problems-of (update complete :credit-cards conj {:ending "0000"})))))
 
-(deftest addresses-need-text-and-distinct-labels-when-there-are-several
-  (is (match? [{:key [:delivery-addresses 0 :matches] :problem :required}]
-              (problems-of (assoc-in complete [:delivery-addresses 0 :matches] " "))))
+(deftest an-address-needs-a-label-street-number-city-and-postcode
+  (doseq [k [:label :street :number :city :postcode]]
+    (testing k
+      (is (= [{:key [:delivery-addresses 0 k] :problem :required}]
+             (problems-of (update-in complete [:delivery-addresses 0] dissoc k)))))))
+
+(deftest an-address-may-name-its-complement-neighbourhood-state-and-country
+  (is (= [] (problems-of (update-in complete [:delivery-addresses 0] merge
+                                    {:complement "Apt 2" :neighbourhood "Example District" :state "EX"
+                                     :country "Exampleland" :number "s/n"})))))
+
+(deftest an-address-field-without-a-letter-or-digit-is-named-never-repeated
+  (doseq [[k value] [[:street "  "] [:number nil] [:complement ""] [:state 42] [:country "---"] [:label ""]
+                     [:postcode ["00000"]]]]
+    (testing (pr-str k value)
+      (is (= [{:key [:delivery-addresses 0 k] :problem :not-text}]
+             (problems-of (assoc-in complete [:delivery-addresses 0 k] value)))))))
+
+(deftest an-address-still-written-as-one-text-must-be-split-into-fields
+  (let [problems (problems-of (assoc complete :delivery-addresses
+                                     [{:label "Home" :matches "Private Street 1, Private City, 00000-000"}]))]
+    (is (match? (m/embeds [{:key [:delivery-addresses 0 :matches] :problem :replaced-by-fields}
+                           {:key [:delivery-addresses 0 :street] :problem :required}])
+                problems))
+    (is (not (re-find #"Private" (pr-str problems))))))
+
+(deftest an-address-with-an-unknown-key-is-named-by-position
+  (is (= [{:key [:delivery-addresses 0] :problem :unknown-keys}]
+         (problems-of (assoc-in complete [:delivery-addresses 0 :door-code] "1234")))))
+
+(deftest several-addresses-need-distinct-labels
   (is (match? [{:key [:delivery-addresses] :problem :duplicate-labels}]
-              (problems-of (update complete :delivery-addresses conj {:label "home" :matches "Other 2, 11111"})))))
+              (problems-of (update complete :delivery-addresses conj (assoc home :label "home")))))
+  (is (= [{:key [:delivery-addresses 1 :label] :problem :not-text}]
+         (problems-of (update complete :delivery-addresses conj (assoc home :label 42))))))
+
+(def ^:private address-words
+  {:words {"rua" ["r"] "avenue" ["ave" "av"]}
+   :states {:brazil {"sao paulo" ["sp"]} :united-states {"california" ["ca"]}}
+   :countries {"brazil" ["brasil"]}})
+
+(deftest address-words-are-maps-of-full-words-to-their-abbreviations
+  (is (= [] (problems-of (assoc complete :address-words address-words))))
+  (is (= [] (problems-of (assoc complete :address-words {:words {} :states {} :countries {}}))))
+  (is (= [] (problems-of (dissoc complete :address-words)))))
+
+(deftest malformed-address-words-are-named-by-position-never-repeated
+  (doseq [[changed problems] [["rua" [{:key [:address-words] :problem :not-a-map}]]
+                              [(assoc address-words :private {}) [{:key [:address-words] :problem :unknown-keys}]]
+                              [(assoc address-words :words ["rua"])
+                               [{:key [:address-words :words] :problem :not-a-map}]]
+                              [(assoc-in address-words [:words "avenue"] "ave")
+                               [{:key [:address-words :words 1] :problem :not-a-word-set}]]
+                              [(assoc-in address-words [:words "avenue"] ["ave" ""])
+                               [{:key [:address-words :words 1] :problem :not-a-word-set}]]
+                              [(assoc-in address-words [:words "---"] ["private"])
+                               [{:key [:address-words :words 2] :problem :not-a-word-set}]]
+                              [(assoc address-words :states ["sp"])
+                               [{:key [:address-words :states] :problem :not-a-map}]]
+                              [(assoc-in address-words [:states :united-states] ["ca"])
+                               [{:key [:address-words :states 1] :problem :not-a-map}]]
+                              [(assoc-in address-words [:states :united-states "california"] [42])
+                               [{:key [:address-words :states 1 0] :problem :not-a-word-set}]]
+                              [(assoc-in address-words [:countries "brazil"] nil)
+                               [{:key [:address-words :countries 0] :problem :not-a-word-set}]]]]
+    (testing (pr-str problems)
+      (let [found (problems-of (assoc complete :address-words changed))]
+        (is (= problems found))
+        (is (not (re-find #"private" (pr-str found))))))))
 
 (deftest password-systems-are-known-ones-in-order
   (is (match? [{:key [:password-systems] :problem :unknown-password-system}]
@@ -263,7 +330,7 @@
                              [:site-allowlist {"ebay.com" true} :not-a-vector]
                              [:credit-cards {:ending "0000"} :not-a-vector]
                              [:credit-cards "0000" :not-a-vector]
-                             [:delivery-addresses {:label "Home" :matches "Example Street 1"} :not-a-vector]
+                             [:delivery-addresses home :not-a-vector]
                              [:delivery-addresses :home :not-a-vector]
                              [:card-fields [["amazon.co.jp" card-field]] :not-a-map]
                              [:card-fields "amazon.co.jp" :not-a-map]]]
@@ -272,7 +339,7 @@
 
 (deftest list-entries-that-are-not-maps-are-named-by-position
   (doseq [[k value] [[:credit-cards [{:ending "0000"} "1111"]]
-                     [:delivery-addresses [{:label "Home" :matches "Example Street 1"} ["Office"]]]]]
+                     [:delivery-addresses [home ["Office"]]]]]
     (testing (pr-str k)
       (is (= [{:key [k 1] :problem :not-a-map}] (problems-of (assoc complete k value))))))
   (doseq [entry ["https://fields.example" '(:page-origins) '(:page-origins ["https://ebay.com"] :selector)]]

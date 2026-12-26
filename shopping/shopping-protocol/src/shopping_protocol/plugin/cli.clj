@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [proton-pass.plugin.cli :as proton-pass]
+            [shopping-protocol.logic.address :as address]
             [shopping-protocol.logic.approval :as approval]
             [shopping-protocol.logic.card-code :as card-code]
             [shopping-protocol.logic.choice :as choice]
@@ -83,11 +84,11 @@
       address (assoc :address-label (:label address)))))
 
 (defn- check-address
-  "Compare the address a checkout shows with the chosen configured one."
+  "Compare the address a checkout shows with the chosen configured one, field by field."
   [settings {:keys [label shown]} _]
   (let [{:keys [status address] :as choice} (choice/address-choice (:delivery-addresses settings) label)]
     (if (= :chosen status)
-      {:address-label (:label address) :same-address? (choice/same-address? address shown)}
+      (assoc (address/address-check address shown (:address-words settings)) :address-label (:label address))
       (dissoc choice :address))))
 
 (defn- sign-in-route!

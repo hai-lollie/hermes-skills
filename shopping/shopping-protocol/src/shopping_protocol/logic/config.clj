@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.config
   (:require [clojure.string :as str]
+            [shopping-protocol.logic.address :as address]
             [shopping-protocol.logic.money :as money]
             [shopping-protocol.logic.site :as site])
   (:import [java.time ZoneId]))
@@ -106,16 +107,52 @@
       (cond-> (vec (mapcat card-problems (range) cards))
         (not (apply distinct? (map :ending cards))) (conj (problem [:credit-cards] :duplicate-endings)))))
 
+(def ^:private address-keys (cons :label address/fields))
+
+(def ^:private required-address-keys #{:label :street :number :city :postcode})
+
+(defn- address-problems
+  "Problems with one address: required, unreadable or unknown fields, a leftover :matches."
+  [index entry]
+  (let [at #(vector :delivery-addresses index %)]
+    (cond-> (vec (keep (fn [k]
+                         (cond (not (contains? entry k)) (when (required-address-keys k) (problem (at k) :required))
+                               (not (address/field-text? (get entry k))) (problem (at k) :not-text)))
+                       address-keys))
+      (contains? entry :matches) (conj (problem (at :matches) :replaced-by-fields))
+      (seq (apply dissoc entry :matches address-keys)) (conj (problem [:delivery-addresses index] :unknown-keys)))))
+
 (defn- addresses-problems
-  "Problems with the delivery addresses: their shape, missing text or repeated labels."
+  "Problems with the delivery addresses: their shape, each one's fields, repeated labels."
   [addresses]
   (or (seq (map-list-problems :delivery-addresses addresses))
-      (cond-> (vec (keep-indexed (fn [index {:keys [matches]}]
-                                   (when (or (not (string? matches)) (str/blank? matches))
-                                     (problem [:delivery-addresses index :matches] :required)))
-                                 addresses))
-        (not (apply distinct? (map #(some-> % :label str/lower-case) addresses)))
+      (cond-> (vec (mapcat address-problems (range) addresses))
+        (not (apply distinct? (map #(let [label (:label %)] (when (string? label) (str/lower-case label))) addresses)))
         (conj (problem [:delivery-addresses] :duplicate-labels)))))
+
+(defn- word-map-problems
+  "Problems of a map from full words to vectors of abbreviations, entries named by position."
+  [key-path word-map]
+  (if (map? word-map)
+    (keep-indexed (fn [index [full-word variants]]
+                    (when-not (and (address/field-text? full-word) (vector? variants)
+                                   (every? address/field-text? variants))
+                      (problem (conj key-path index) :not-a-word-set)))
+                  word-map)
+    [(problem key-path :not-a-map)]))
+
+(defn- address-words-problems
+  "Problems with the address words: word maps for all fields, per country for states."
+  [{:keys [words states countries] :as address-words}]
+  (cond
+    (nil? address-words) []
+    (not (map? address-words)) [(problem [:address-words] :not-a-map)]
+    (seq (dissoc address-words :words :states :countries)) [(problem [:address-words] :unknown-keys)]
+    :else (concat (word-map-problems [:address-words :words] words)
+                  (if (map? states)
+                    (apply concat (map-indexed #(word-map-problems [:address-words :states %1] (val %2)) states))
+                    [(problem [:address-words :states] :not-a-map)])
+                  (word-map-problems [:address-words :countries] countries))))
 
 (defn- card-field-entry-problems
   "Problems with one card-field entry: a site off the allowlist, bad page or field origin."
@@ -173,6 +210,7 @@
                (allowlist-problems site-allowlist)
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
+               (address-words-problems (:address-words settings))
                (card-field-problems site-allowlist (:card-fields settings))
                (seller-problems (:seller settings))
                (timing-problems waiting-time-user-reply reservation-hours)

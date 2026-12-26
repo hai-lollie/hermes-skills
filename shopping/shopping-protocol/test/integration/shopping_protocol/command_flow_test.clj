@@ -31,7 +31,8 @@
    :credit-cards [{:ending "0000" :max-spend-month 300 :max-spend-currency "BRL"
                    :bank-mcp {:server "example-bank" :tools ["card_transactions" "card_bills"]}}
                   {:ending "1111"}]
-   :delivery-addresses [{:label "Home" :matches "Example Street 12, Sample District, 00000-000"}]
+   :delivery-addresses [{:label "Home" :street "Example Street" :number "12" :neighbourhood "Sample District"
+                         :city "Sample City" :postcode "00000-000"}]
    :timezone "America/Sao_Paulo"})
 
 (defn- install!
@@ -163,13 +164,66 @@
   (is (not (str/includes? (with-out-str (cli/answer! (install!) {:command :choose-address} quiet-effects))
                           "Example Street"))))
 
-(deftest the-checkout-address-is-compared-with-the-chosen-one
+(deftest the-checkout-address-is-compared-with-the-chosen-one-field-by-field
   (let [config (install!)]
-    (is (match? {:same-address? true}
-                (answer! config {:command :check-address :label "Home"
-                                 :shown "EXAMPLE STREET 12 - Sample District - 00000000"})))
-    (is (match? {:same-address? false}
-                (answer! config {:command :check-address :label "Home" :shown "Example Street 13, Sample District"})))))
+    (is (= {:address-label "Home" :same-address? true}
+           (answer! config {:command :check-address :label "Home"
+                            :shown "EXAMPLE STREET 12 - Sample District - Sample City - 00000000"})))
+    (is (= {:address-label "Home" :same-address? false
+            :mismatches [{:field :number :problem :missing} {:field :city :problem :missing}
+                         {:field :postcode :problem :missing} {:problem :extra-number}]}
+           (answer! config {:command :check-address :label "Home" :shown "Example Street 13, Sample District"})))))
+
+(deftest a-failed-address-check-prints-fields-and-problems-never-the-address
+  (let [printed (with-out-str (cli/answer! (install!) {:command :check-address :label "Home"
+                                                       :shown "Other Street 99, Other District, 11111-111"}
+                                           quiet-effects))]
+    (is (match? {:same-address? false} (edn/read-string printed)))
+    (doseq [text ["Example" "Sample" "Other" "00000" "11111" "99"]]
+      (is (not (str/includes? printed text)) text))))
+
+(def ^:private sao-paulo-flat
+  {:label "Home" :street "Rua Doutor Exemplo" :number "123" :complement "Apto 4" :city "São Paulo" :state "SP"
+   :postcode "01234-567" :country "Brasil"})
+
+(deftest the-shipped-address-words-read-abbreviations-states-and-countries
+  (let [config (install! (assoc local-settings :delivery-addresses [sao-paulo-flat]))
+        check #(:same-address? (answer! config {:command :check-address :shown %}))]
+    (doseq [shown ["R. Dr. Exemplo, 123 - Ap. 4 - São Paulo/SP - 01234567"
+                   "RUA DOUTOR EXEMPLO Nº 123 APARTAMENTO 4, SAO PAULO - SÃO PAULO, CEP 01234-567, BRAZIL"]]
+      (is (true? (check shown)) shown))
+    (doseq [shown ["R. Dr. Exemplo, 123 - Ap. 4 - SP - 01234567" "R. Dr. Exemplo, 123 - Ap. 4 - São Paulo/RJ - 01234567"
+                   "Rua Drive Exemplo, 123 - Ap. 4 - São Paulo/SP - 01234567"
+                   "R. Dr. Exemplo, 123 - Ap. 4 - São Paulo/SP - 01234567, Japan"]]
+      (is (false? (check shown)) shown))))
+
+(deftest a-local-config-extends-the-shipped-address-words
+  (let [lane (assoc sao-paulo-flat :street "Travessa Exemplo" :complement "Bloco 4")
+        shown "Tr. Exemplo, 123 - Bl. 4 - São Paulo/SP - 01234567"]
+    (is (false? (:same-address? (answer! (install! (assoc local-settings :delivery-addresses [lane]))
+                                         {:command :check-address :shown shown}))))
+    (is (true? (:same-address? (answer! (install! (assoc local-settings :delivery-addresses [lane]
+                                                         :address-words {:words {"travessa" ["trav" "tv" "tr"]}}))
+                                        {:command :check-address :shown shown}))))))
+
+(def ^:private tokyo-flat
+  {:label "Home" :street "千代田" :number "1-2-3" :complement "101号室" :city "千代田区" :state "東京都"
+   :postcode "100-0001" :country "日本"})
+
+(deftest the-shipped-address-words-read-a-japanese-address
+  (let [config (install! (assoc local-settings :delivery-addresses [tokyo-flat]))
+        check #(:same-address? (answer! config {:command :check-address :shown %}))]
+    (doseq [shown ["〒100-0001 東京都千代田区千代田一丁目二番三号 101号室" "日本 〒100-0001 東京 千代田区 千代田 1-2-3 101号室"]]
+      (is (true? (check shown)) shown))
+    (doseq [shown ["〒100-0001 東京都千代田区千代田一丁目二番三号 102号室" "〒100-0001 東京都千代田区千代田一丁目二番三号"]]
+      (is (false? (check shown)) shown))))
+
+(deftest an-address-still-written-as-one-text-stops-every-command-until-it-is-split
+  (let [config (install! (assoc local-settings :delivery-addresses
+                                [{:label "Home" :matches "Example Street 12, Sample District, 00000-000"}]))]
+    (is (match? {:error :config-not-ready
+                 :problems (m/embeds [{:key [:delivery-addresses 0 :matches] :problem :replaced-by-fields}])}
+                (answer! config {:command :check-address :shown "Example Street 12"})))))
 
 (deftest sign-in-follows-the-configured-password-system-order
   (let [config (install!)

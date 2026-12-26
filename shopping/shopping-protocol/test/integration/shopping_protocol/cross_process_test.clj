@@ -28,7 +28,7 @@
 (def ^:private local-settings
   {:site-allowlist ["shop.example"]
    :credit-cards [{:ending "0000" :max-spend-month 300 :max-spend-currency "BRL"}]
-   :delivery-addresses [{:label "Home" :matches "Example Street 12, Sample District, 00000-000"}]
+   :delivery-addresses [{:label "Home" :street "Example Street" :number "12" :city "Sample City" :postcode "00000-000"}]
    :timezone "America/Sao_Paulo"})
 
 (defn- workspace-file

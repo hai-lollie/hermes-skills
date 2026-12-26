@@ -14,6 +14,14 @@
   (when-not (card/card-ending? card-ending)
     (throw (ex-info "The card ending must be its last four digits" {:reason :invalid-card-ending}))))
 
+(defn- refuse-unusable-origins
+  "Refuse field or checkout origins that are not absolute URLs before anything is reached."
+  [{:keys [field-origin page-origins]}]
+  (when-not (access/origin-label field-origin)
+    (throw (ex-info "The card field origin must be an absolute URL" {:reason :invalid-origin :field :field-origin})))
+  (when-not (and (coll? page-origins) (seq page-origins) (every? access/origin-label page-origins))
+    (throw (ex-info "Every checkout origin must be an absolute URL" {:reason :invalid-origin :field :page-origins}))))
+
 (defn- security-code!
   "Read the card item and release its code only when it is the expected card."
   [credentials {:keys [vault item card-ending]} purpose]
@@ -26,6 +34,7 @@
   [credentials {:keys [with-target!]} {:keys [card-ending page-origins field-origin selector purpose] :as request}]
   (let [purpose (access/access-reason purpose purpose-max-length)]
     (refuse-malformed-ending card-ending)
+    (refuse-unusable-origins request)
     (with-target!
       #(card/card-code-frame % {:page-origins page-origins :field-origin field-origin})
       (fn [cdp!]

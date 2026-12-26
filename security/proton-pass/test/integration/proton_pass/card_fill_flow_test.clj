@@ -66,6 +66,7 @@
         inserted (atom [])
         chosen (atom :never-asked)
         with-target! (fn [choose-target work]
+                       (reset! chosen :listed)
                        (let [target (choose-target targets)]
                          (reset! chosen (:id target))
                          (work (fake-frame target situation reads inserted))))
@@ -147,4 +148,27 @@
                       :short-ending {:outcome {:refusal {:reason :invalid-card-ending}} :chosen :never-asked :reads []}
                       :number-ending {:outcome {:refusal {:reason :invalid-card-ending}} :chosen :never-asked
                                       :reads []}}
+                     attempts)))
+
+(defflow a-request-without-a-usable-origin-touches-nothing-flow
+  (flow/flow "the field origin and every checkout origin are checked before the browser or the vault is reached"
+             [attempts (flow/invoke
+                        #(into {} (map (fn [[situation overrides]] [situation (card-fill-attempt {:overrides overrides})]))
+                               {:no-field-origin {:field-origin nil}
+                                :field-origin-without-scheme {:field-origin "fields.example"}
+                                :no-checkout-origin {:page-origins []}
+                                :absent-checkout-origins {:page-origins nil}
+                                :one-checkout-origin-missing {:page-origins ["https://shop.example" nil]}
+                                :checkout-origin-not-in-a-list {:page-origins "https://shop.example"}
+                                :checkout-origins-as-a-number {:page-origins 7}}))]
+             (match? (into {} (map (fn [[situation field]]
+                                     [situation {:outcome {:refusal {:reason :invalid-origin :field field}}
+                                                 :chosen :never-asked :reads []}]))
+                           {:no-field-origin :field-origin
+                            :field-origin-without-scheme :field-origin
+                            :no-checkout-origin :page-origins
+                            :absent-checkout-origins :page-origins
+                            :one-checkout-origin-missing :page-origins
+                            :checkout-origin-not-in-a-list :page-origins
+                            :checkout-origins-as-a-number :page-origins})
                      attempts)))

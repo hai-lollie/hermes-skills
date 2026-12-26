@@ -143,6 +143,21 @@
                       :both {:reason :card-field-not-found :found 2}}
                      runs)))
 
+(defflow fill-card-code-without-a-field-origin-touches-nothing-flow
+  (flow/flow "a command line without a field origin is refused before the browser or the vault is reached"
+             [calls (flow/invoke #(atom []))
+              listed (flow/invoke #(atom false))
+              refusal (flow/invoke #(try (cli/main! {:command :fill-card-code :settings settings
+                                                     :vault "Agent Vault" :item "Example Card" :card-ending "1111"
+                                                     :page-origin "https://shop.example"
+                                                     :selector "#securityCode" :purpose "Pay for the order"
+                                                     :effects {:run-command! (card-answer calls)
+                                                               :with-target! (fn [_choose-target _work]
+                                                                               (reset! listed true))}})
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :invalid-origin :field :field-origin} :calls [] :listed? false}
+                     {:refusal refusal :calls @calls :listed? @listed})))
+
 (defn- configured-browser!
   "Serve a DevTools listing whose only card field frame sits in a page of an unexpected origin."
   []

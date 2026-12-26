@@ -26,6 +26,16 @@
     (str "<!doctype html><input id=\"securityCode\"><iframe src=\"http://fields.example:" port "/field\"></iframe>")
     "<!doctype html><form><input id=\"cardNumber\"><input id=\"securityCode\"></form>"))
 
+(defn- nested-checkout-page
+  "Answer a checkout whose card field sits under a same-site frame of other content, then a shop frame."
+  [port path]
+  (case path
+    "/checkout" (str "<!doctype html><input id=\"securityCode\">"
+                     "<iframe src=\"http://ugc.shop.example:" port "/ad\"></iframe>")
+    "/ad" (str "<!doctype html><iframe src=\"http://shop.example:" port "/inner\"></iframe>")
+    "/inner" (str "<!doctype html><iframe src=\"http://fields.example:" port "/field\"></iframe>")
+    (checkout-page port path)))
+
 (defn- stop-checkout-browser!
   "Stop the browser with its helpers and the checkout server, then delete the temporary profile."
   [{:keys [^Process browser server profile-dir]}]
@@ -56,25 +66,26 @@
 
 (defn- checkout-browser!
   "Serve a checkout on shop.example with its card field on fields.example, opened in headless Chromium."
-  []
-  (let [acquired (atom {:server (loopback/answering-server! checkout-page)})]
-    (try
-      (swap! acquired assoc :profile-dir
-             (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0))))
-      (swap! acquired assoc :browser
-             (.start (ProcessBuilder. ["chromium-browser" "--headless=new" "--no-first-run" "--disable-breakpad"
-                                       "--disable-crash-reporter" "--password-store=basic"
-                                       "--host-resolver-rules=MAP *.example 127.0.0.1"
-                                       "--remote-debugging-port=0" (str "--user-data-dir=" (:profile-dir @acquired))
-                                       (str "http://shop.example:" (:port (:server @acquired)) "/checkout")])))
-      (let [{:keys [server profile-dir]} @acquired]
-        (assoc @acquired
-               :endpoint (devtools-endpoint! profile-dir)
-               :shop-origin (str "http://shop.example:" (:port server))
-               :field-origin (str "http://fields.example:" (:port server))))
-      (catch Exception failure
-        (stop-checkout-browser! @acquired)
-        (throw failure)))))
+  ([] (checkout-browser! checkout-page))
+  ([answer]
+   (let [acquired (atom {:server (loopback/answering-server! answer)})]
+     (try
+       (swap! acquired assoc :profile-dir
+              (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0))))
+       (swap! acquired assoc :browser
+              (.start (ProcessBuilder. ["chromium-browser" "--headless=new" "--no-first-run" "--disable-breakpad"
+                                        "--disable-crash-reporter" "--password-store=basic"
+                                        "--host-resolver-rules=MAP *.example 127.0.0.1"
+                                        "--remote-debugging-port=0" (str "--user-data-dir=" (:profile-dir @acquired))
+                                        (str "http://shop.example:" (:port (:server @acquired)) "/checkout")])))
+       (let [{:keys [server profile-dir]} @acquired]
+         (assoc @acquired
+                :endpoint (devtools-endpoint! profile-dir)
+                :shop-origin (str "http://shop.example:" (:port server))
+                :field-origin (str "http://fields.example:" (:port server))))
+       (catch Exception failure
+         (stop-checkout-browser! @acquired)
+         (throw failure))))))
 
 (defn- on-target!
   "Run work on the first listed target that is a page or frame on the given origin."
@@ -148,3 +159,30 @@
                                                       (on-target! endpoint "iframe" field-origin work))}))]
              (match? {:outcome {:refusal :parent-origin-mismatch}
                       :card-reads 0 :card-field "" :checkout-field ""} attempt)))
+
+(defflow card-field-under-a-same-site-frame-of-other-content-receives-nothing-flow
+  {:init #(checkout-browser! nested-checkout-page) :cleanup stop-checkout-browser!}
+  (flow/flow "every page above the card field must be on a checkout origin, not only the nearest one"
+             [browser (flow/get-state identity)
+              attempt (flow/invoke #(card-fill-attempt! browser {}))]
+             (match? {:outcome {:refusal :parent-origin-mismatch}
+                      :card-reads 0 :card-field "" :checkout-field ""} attempt)))
+
+(defn- answering-ancestors
+  "Wrap a DevTools target so the pre-read ancestor query answers with the given origins."
+  [cdp! ancestors]
+  (fn [method params]
+    (if (and (= "Runtime.callFunctionOn" method) (empty? (:arguments params)))
+      {:result {:value ancestors}}
+      (cdp! method params))))
+
+(defflow in-document-check-refuses-a-card-field-under-a-frame-of-other-content-flow
+  {:init #(checkout-browser! nested-checkout-page) :cleanup stop-checkout-browser!}
+  (flow/flow "with the pre-read check answered by a stale listing, the insertion still checks every ancestor"
+             [{:keys [endpoint shop-origin] :as browser} (flow/get-state identity)
+              :let [with-target! (fn [choose-target work]
+                                   (devtools/with-target! endpoint (constantly true) choose-target
+                                     (fn [cdp!] (work (answering-ancestors cdp! [shop-origin])))))]
+              attempt (flow/invoke #(card-fill-attempt! browser {} {:with-target! with-target!}))]
+             (match? {:outcome {:refusal :parent-origin-mismatch}
+                      :card-reads 1 :card-field "" :checkout-field ""} attempt)))

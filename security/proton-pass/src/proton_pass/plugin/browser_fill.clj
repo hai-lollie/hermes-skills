@@ -50,8 +50,9 @@
        "  if (!origins.includes(this.location.origin)) {"
        "    return {status: 'origin-mismatch', origin: this.location.origin}; }"
        "  if (parentOrigins != null) {"
-       "    const parent = this.location.ancestorOrigins.length ? this.location.ancestorOrigins[0] : null;"
-       "    if (!parentOrigins.includes(parent)) { return {status: 'parent-origin-mismatch', origin: parent}; } }"
+       "    const ancestors = Array.from(this.location.ancestorOrigins);"
+       "    const foreign = ancestors.length ? ancestors.find(a => !parentOrigins.includes(a)) : null;"
+       "    if (foreign !== undefined) { return {status: 'parent-origin-mismatch', origin: foreign}; } }"
        "  const field = this.querySelector(selector);"
        "  if (!field) { return {status: 'field-not-found'}; }"
        "  field.focus();"
@@ -97,18 +98,19 @@
       (throw (ex-info "The page refused the inserted text" {:reason :insert-failed :selector selector})))))
 
 (def ^:private parent-of-document
-  "Isolated-world function on one document object: the origin of the page that embeds it."
-  "function () { return this.location.ancestorOrigins.length ? this.location.ancestorOrigins[0] : null; }")
+  "Isolated-world function on one document object: the origins of every page that embeds it."
+  "function () { return Array.from(this.location.ancestorOrigins); }")
 
 (defn- refuse-foreign-parent!
-  "With parent origins given, refuse a document embedded by a page on another origin."
+  "With parent origins given, refuse a document unless every embedding page is on them."
   [cdp! parent-urls]
   (when (some? parent-urls)
-    (let [query {:objectId (isolated-document! cdp!) :functionDeclaration parent-of-document}
-          parent (get-in (cdp! "Runtime.callFunctionOn" query) [:result :value])]
-      (when-not (some #{parent} (keep access/origin-label parent-urls))
+    (let [query {:objectId (isolated-document! cdp!) :functionDeclaration parent-of-document :returnByValue true}
+          ancestors (get-in (cdp! "Runtime.callFunctionOn" query) [:result :value])
+          allowed (set (keep access/origin-label parent-urls))]
+      (when (or (empty? ancestors) (not-every? allowed ancestors))
         (throw (ex-info "The field's parent page is not on an expected origin"
-                        {:reason :parent-origin-mismatch :parent-origin parent}))))))
+                        {:reason :parent-origin-mismatch :parent-origin (first (remove allowed ancestors))}))))))
 
 (defn- present-secret!
   "Read the step's secret, refusing when the login item has no value for it."

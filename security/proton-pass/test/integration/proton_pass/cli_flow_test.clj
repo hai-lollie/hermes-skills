@@ -100,7 +100,7 @@
       "DOM.getDocument" {:root {:nodeId 1}}
       "DOM.querySelector" {:nodeId 7}
       "Runtime.callFunctionOn" (if (empty? (:arguments params))
-                                 {:result {:value parent-origin}}
+                                 {:result (if (:returnByValue params) {:value [parent-origin]} {:objectId "ancestors"})}
                                  (let [[_origins _parents selector secret] (map :value (:arguments params))]
                                    (swap! inserted conj [selector secret])
                                    {:result {:value {:status "filled"}}})))))

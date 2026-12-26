@@ -35,13 +35,13 @@
     (str (.getScheme uri) "://" (.getHost uri))))
 
 (defn- fake-frame
-  "Build a fake DevTools card field frame inside a parent page; insertions land in `inserted`."
-  [{:keys [url]} {:keys [navigate-after-read parent-origin parent-after-read]
-                  :or {parent-origin "https://shop.example"}} reads inserted]
+  "Build a fake DevTools card field frame under ancestor pages; insertions land in `inserted`."
+  [{:keys [url]} {:keys [navigate-after-read ancestors ancestors-after-read]
+                  :or {ancestors ["https://shop.example"]}} reads inserted]
   (fn [method params]
     (let [read? (seq @reads)
           current-url (if (and navigate-after-read read?) navigate-after-read url)
-          current-parent (if (and parent-after-read read?) parent-after-read parent-origin)]
+          current-ancestors (if (and ancestors-after-read read?) ancestors-after-read ancestors)]
       (case method
         "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url current-url}}}
         "Page.createIsolatedWorld" {:executionContextId 100}
@@ -49,13 +49,18 @@
         "DOM.getDocument" {:root {:nodeId 1}}
         "DOM.querySelector" {:nodeId (if (= "#securityCode" (:selector params)) 7 0)}
         "Runtime.callFunctionOn"
-        (let [[origins parent-origins selector secret] (map :value (:arguments params))]
+        (let [[origins parent-origins selector secret] (map :value (:arguments params))
+              foreign (if (seq current-ancestors)
+                        (some #(when-not (some #{%} parent-origins) {:origin %}) current-ancestors)
+                        {:origin nil})]
           (cond
-            (empty? (:arguments params)) {:result {:value current-parent}}
+            (empty? (:arguments params)) {:result (if (:returnByValue params)
+                                                    {:value current-ancestors}
+                                                    {:type "object" :objectId "ancestor-list"})}
             (not (some #{(origin-of current-url)} origins))
             {:result {:value {:status "origin-mismatch" :origin (origin-of current-url)}}}
-            (and (some? parent-origins) (not (some #{current-parent} parent-origins)))
-            {:result {:value {:status "parent-origin-mismatch" :origin current-parent}}}
+            (and (some? parent-origins) (some? foreign))
+            {:result {:value {:status "parent-origin-mismatch" :origin (:origin foreign)}}}
             :else (do (swap! inserted conj [selector secret])
                       {:result {:value {:status "filled"}}})))))))
 
@@ -118,7 +123,7 @@
 
 (defflow a-frame-whose-parent-page-is-elsewhere-reads-nothing-flow
   (flow/flow "a card field embedded by a page on another origin is refused before the card is read"
-             [attempt (flow/invoke #(card-fill-attempt {:parent-origin "https://elsewhere.example"}))]
+             [attempt (flow/invoke #(card-fill-attempt {:ancestors ["https://elsewhere.example"]}))]
              (match? {:outcome {:refusal {:reason :parent-origin-mismatch :parent-origin "https://elsewhere.example"}}
                       :reads []
                       :inserted []}
@@ -126,11 +131,41 @@
 
 (defflow a-parent-page-that-moves-away-while-the-card-is-read-receives-nothing-flow
   (flow/flow "the parent page's origin is checked again in the same task that inserts the code"
-             [attempt (flow/invoke #(card-fill-attempt {:parent-after-read "https://elsewhere.example"}))]
+             [attempt (flow/invoke #(card-fill-attempt {:ancestors-after-read ["https://elsewhere.example"]}))]
              (match? {:outcome {:refusal {:reason :parent-origin-mismatch :parent-origin "https://elsewhere.example"}}
                       :inserted []
                       :code-leaked? false}
                      attempt)))
+
+(defflow a-frame-under-any-page-of-another-origin-reads-nothing-flow
+  (flow/flow "every ancestor must be on a checkout origin, and the first one that is not is reported"
+             [attempt (flow/invoke #(card-fill-attempt {:ancestors ["https://shop.example" "https://ugc.shop.example"
+                                                                    "https://shop.example"]}))]
+             (match? {:outcome {:refusal {:reason :parent-origin-mismatch :parent-origin "https://ugc.shop.example"}}
+                      :reads []
+                      :inserted []}
+                     attempt)))
+
+(defflow a-document-without-a-parent-page-reads-nothing-flow
+  (flow/flow "a card field that is not inside any page is refused before the card is read"
+             [attempt (flow/invoke #(card-fill-attempt {:ancestors []}))]
+             (match? {:outcome {:refusal {:reason :parent-origin-mismatch :parent-origin nil}}
+                      :reads []
+                      :inserted []}
+                     attempt)))
+
+(defflow a-page-of-another-origin-appearing-above-the-frame-during-the-read-receives-nothing-flow
+  (flow/flow "the whole ancestor chain is checked again in the same task that inserts the code"
+             [attempts (flow/invoke #(hash-map :nested (card-fill-attempt
+                                                        {:ancestors-after-read ["https://shop.example"
+                                                                                "https://ugc.shop.example"]})
+                                               :detached (card-fill-attempt {:ancestors-after-read []})))]
+             (match? {:nested {:outcome {:refusal {:reason :parent-origin-mismatch
+                                                   :parent-origin "https://ugc.shop.example"}}
+                               :inserted []}
+                      :detached {:outcome {:refusal {:reason :parent-origin-mismatch :parent-origin nil}}
+                                 :inserted []}}
+                     attempts)))
 
 (defflow a-parent-page-on-any-listed-checkout-origin-receives-the-code-flow
   (flow/flow "with several checkout origins, a parent page on one of them is enough"
@@ -153,22 +188,21 @@
 (defflow a-request-without-a-usable-origin-touches-nothing-flow
   (flow/flow "the field origin and every checkout origin are checked before the browser or the vault is reached"
              [attempts (flow/invoke
-                        #(into {} (map (fn [[situation overrides]] [situation (card-fill-attempt {:overrides overrides})]))
-                               {:no-field-origin {:field-origin nil}
-                                :field-origin-without-scheme {:field-origin "fields.example"}
-                                :no-checkout-origin {:page-origins []}
-                                :absent-checkout-origins {:page-origins nil}
-                                :one-checkout-origin-missing {:page-origins ["https://shop.example" nil]}
-                                :checkout-origin-not-in-a-list {:page-origins "https://shop.example"}
-                                :checkout-origins-as-a-number {:page-origins 7}}))]
-             (match? (into {} (map (fn [[situation field]]
-                                     [situation {:outcome {:refusal {:reason :invalid-origin :field field}}
-                                                 :chosen :never-asked :reads []}]))
-                           {:no-field-origin :field-origin
-                            :field-origin-without-scheme :field-origin
-                            :no-checkout-origin :page-origins
-                            :absent-checkout-origins :page-origins
-                            :one-checkout-origin-missing :page-origins
-                            :checkout-origin-not-in-a-list :page-origins
-                            :checkout-origins-as-a-number :page-origins})
+                        #(update-vals {:no-field-origin {:field-origin nil}
+                                       :field-origin-without-scheme {:field-origin "fields.example"}
+                                       :no-checkout-origin {:page-origins []}
+                                       :absent-checkout-origins {:page-origins nil}
+                                       :one-checkout-origin-missing {:page-origins ["https://shop.example" nil]}
+                                       :checkout-origin-not-in-a-list {:page-origins "https://shop.example"}
+                                       :checkout-origins-as-a-number {:page-origins 7}}
+                                      (fn [overrides] (card-fill-attempt {:overrides overrides}))))]
+             (match? (update-vals {:no-field-origin :field-origin
+                                   :field-origin-without-scheme :field-origin
+                                   :no-checkout-origin :page-origins
+                                   :absent-checkout-origins :page-origins
+                                   :one-checkout-origin-missing :page-origins
+                                   :checkout-origin-not-in-a-list :page-origins
+                                   :checkout-origins-as-a-number :page-origins}
+                                  (fn [field] {:outcome {:refusal {:reason :invalid-origin :field field}}
+                                               :chosen :never-asked :reads []}))
                      attempts)))

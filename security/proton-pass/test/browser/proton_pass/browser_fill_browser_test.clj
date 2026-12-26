@@ -2,6 +2,7 @@
   (:require [clojure.java.io :as io]
             [clojure.set :as set]
             [clojure.string :as str]
+            [proton-pass.loopback :as loopback]
             [proton-pass.plugin.browser-fill :as browser-fill]
             [proton-pass.plugin.devtools :as devtools]
             [proton-pass.plugin.pass-cli :as pass-cli]
@@ -92,11 +93,13 @@
                                         "--disable-crash-reporter" "--password-store=basic"
                                         "--remote-debugging-port=0" (str "--user-data-dir=" (:profile-dir @acquired))
                                         "about:blank"])))
-       (let [{:keys [servers profile-dir]} @acquired]
+       (let [{:keys [servers profile-dir]} @acquired
+             endpoint (str "http://127.0.0.1:" (devtools-port! profile-dir))]
          (assoc @acquired
                 :item-origin (server-origin (first servers))
                 :other-origin (server-origin (second servers))
-                :endpoint (str "http://127.0.0.1:" (devtools-port! profile-dir))))
+                :endpoint endpoint
+                :with-page! (partial devtools/with-page! endpoint)))
        (catch Exception failure
          (stop-sign-in-browser! @acquired)
          (throw failure))))))
@@ -127,8 +130,8 @@
 
 (defn- fill-attempt
   "Open a page, fill the password with credentials for the item URLs, and read the fields back."
-  [{:keys [endpoint]} page-url item-urls on-secret-read]
-  (devtools/with-page! endpoint #(not (str/starts-with? % "chrome"))
+  [{:keys [with-page!]} page-url item-urls on-secret-read]
+  (with-page! #(not (str/starts-with? % "chrome"))
     (fn [cdp!]
       (open-page! cdp! page-url)
       (let [outcome (try (browser-fill/fill-sign-in! (->ItemCredentials item-urls #(on-secret-read cdp!)) cdp!
@@ -153,6 +156,31 @@
 (defflow real-browser-on-another-origin-receives-nothing-flow
   {:init sign-in-browser! :cleanup stop-sign-in-browser!}
   (flow/flow "a page whose origin differs from the item's URLs keeps empty fields"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
+                                                  ["https://account.proton.me/"] no-navigation))]
+             (match? {:outcome {:refusal :origin-mismatch} :fields ["" ""]} attempt)))
+
+(defn- sign-in-browser-on-its-own-socket!
+  "Start the sign-in browser, reaching its pages over the browser's own DevTools socket."
+  []
+  (let [{:keys [endpoint] :as fixture} (sign-in-browser!)]
+    (assoc fixture :with-page! (fn [page-url-matches? work]
+                                 (devtools/with-browser-target! (loopback/browser-socket! endpoint)
+                                   (partial devtools/matching-page page-url-matches?)
+                                   work)))))
+
+(defflow page-on-the-browsers-own-socket-receives-the-secret-on-the-item-origin-flow
+  {:init sign-in-browser-on-its-own-socket! :cleanup stop-sign-in-browser!}
+  (flow/flow "over the browser's own socket, a page on the item's origin receives the password"
+             [fixture (flow/get-state identity)
+              attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
+                                                  [(str (:item-origin fixture) "/login")] no-navigation))]
+             (match? {:outcome {:filled :password} :fields ["" "synthetic-password"]} attempt)))
+
+(defflow page-on-the-browsers-own-socket-on-another-origin-receives-nothing-flow
+  {:init sign-in-browser-on-its-own-socket! :cleanup stop-sign-in-browser!}
+  (flow/flow "over the browser's own socket, a page whose origin differs from the item's URLs keeps empty fields"
              [fixture (flow/get-state identity)
               attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/login")
                                                   ["https://account.proton.me/"] no-navigation))]

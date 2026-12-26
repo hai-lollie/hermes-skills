@@ -86,23 +86,24 @@
   (set (filter #(str/starts-with? % "proton-pass-chromium")
                (.list (io/file (System/getProperty "java.io.tmpdir"))))))
 
+(defn- typed-password!
+  "Type into the synthetic page's password field through DevTools and read the field back."
+  [cdp!]
+  (await-password-field! cdp!)
+  (let [root (get-in (cdp! "DOM.getDocument" {:depth 0}) [:root :nodeId])
+        node (:nodeId (cdp! "DOM.querySelector" {:nodeId root :selector "#password"}))]
+    (cdp! "DOM.focus" {:nodeId node})
+    (cdp! "Input.insertText" {:text "synthetic-password"})
+    (get-in (cdp! "Runtime.evaluate" {:expression "document.querySelector('#password').value" :returnByValue true})
+            [:result :value])))
+
 (defflow devtools-types-into-the-focused-field-of-the-chosen-page-flow
   {:init headless-chromium!
    :cleanup stop-chromium!}
   (flow/flow "text inserted through DevTools lands in the selected field"
              [endpoint (flow/get-state :endpoint)
               typed-value (flow/invoke
-                           #(devtools/with-page! endpoint (fn [url] (str/starts-with? url "data:"))
-                              (fn [cdp!]
-                                (await-password-field! cdp!)
-                                (let [root (get-in (cdp! "DOM.getDocument" {:depth 0}) [:root :nodeId])
-                                      node (:nodeId (cdp! "DOM.querySelector" {:nodeId root :selector "#password"}))]
-                                  (cdp! "DOM.focus" {:nodeId node})
-                                  (cdp! "Input.insertText" {:text "synthetic-password"})
-                                  (get-in (cdp! "Runtime.evaluate"
-                                                {:expression "document.querySelector('#password').value"
-                                                 :returnByValue true})
-                                          [:result :value])))))]
+                           #(devtools/with-page! endpoint (fn [url] (str/starts-with? url "data:")) typed-password!))]
              (match? "synthetic-password" typed-value)))
 
 (defflow devtools-refuses-when-no-page-matches-flow
@@ -146,6 +147,18 @@
       (zero? attempts) (throw (ex-info "The embedded frame was not listed" {}))
       :else (do (Thread/sleep 50) (recur (dec attempts))))))
 
+(defn- loaded-frame-origin!
+  "Wait for the frame's card field and read the frame's origin; nil when it never loads."
+  [cdp!]
+  (loop [attempts 100]
+    (let [origin (get-in (cdp! "Runtime.evaluate"
+                               {:expression "document.querySelector('#securityCode') && location.origin"
+                                :returnByValue true})
+                         [:result :value])]
+      (if (or origin (zero? attempts))
+        origin
+        (do (Thread/sleep 50) (recur (dec attempts)))))))
+
 (defflow devtools-works-on-the-frame-target-chosen-from-the-listing-flow
   {:init framed-chromium! :cleanup stop-framed-chromium!}
   (flow/flow "a frame target chosen among every listed target receives the commands"
@@ -157,16 +170,7 @@
                          (fn [targets]
                            (reset! listed-types (set (map :type targets)))
                            (first (filter (fn [target] (= "iframe" (:type target))) targets)))
-                         (fn [cdp!]
-                           (loop [attempts 100]
-                             (let [origin (get-in (cdp! "Runtime.evaluate"
-                                                        {:expression (str "document.querySelector('#securityCode')"
-                                                                          " && location.origin")
-                                                         :returnByValue true})
-                                                  [:result :value])]
-                               (if (or origin (zero? attempts))
-                                 origin
-                                 (do (Thread/sleep 50) (recur (dec attempts)))))))))]
+                         loaded-frame-origin!))]
              (match? {:origin frame-origin :listed-types #(every? % ["page" "iframe"])}
                      {:origin origin :listed-types @listed-types})))
 
@@ -181,6 +185,88 @@
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:refusal {:reason :page-not-found} :offered []}
                      {:refusal refusal :offered @offered})))
+
+(defflow browser-socket-types-into-the-chosen-page-flow
+  {:init headless-chromium! :cleanup stop-chromium!}
+  (flow/flow "over the browser's own socket, text reaches the field of the page that was chosen"
+             [endpoint (flow/get-state :endpoint)
+              typed-value (flow/invoke
+                           #(devtools/with-browser-target!
+                              (loopback/browser-socket! endpoint)
+                              (partial devtools/matching-page (fn [url] (str/starts-with? url "data:")))
+                              typed-password!))]
+             (match? "synthetic-password" typed-value)))
+
+(defn- pages-and-frames
+  "The parts of every page and frame target that the choosers read."
+  [targets]
+  (set (map #(select-keys % [:id :type :url :parentId]) (filter (comp #{"page" "iframe"} :type) targets))))
+
+(defflow browser-socket-lists-pages-and-frames-like-the-devtools-listing-flow
+  {:init framed-chromium! :cleanup stop-framed-chromium!}
+  (flow/flow "the browser's own socket offers the page and its frame as the listing does, and works on the frame"
+             [{:keys [endpoint frame-origin]} (flow/get-state identity)
+              _ (flow/invoke #(await-frame-target! endpoint))
+              offered (flow/invoke #(atom nil))
+              origin (flow/invoke
+                      #(devtools/with-browser-target!
+                         (loopback/browser-socket! endpoint)
+                         (fn [targets]
+                           (reset! offered (pages-and-frames targets))
+                           (first (filter (fn [target] (= "iframe" (:type target))) targets)))
+                         loaded-frame-origin!))
+              listed (flow/invoke #(pages-and-frames (json/read-str (slurp (str endpoint "/json/list"))
+                                                                    :key-fn keyword)))]
+             (match? {:origin frame-origin :offered listed :frames-with-a-parent 1}
+                     {:origin origin :offered @offered :frames-with-a-parent (count (filter :parentId @offered))})))
+
+(defflow browser-socket-refuses-when-no-target-is-chosen-flow
+  {:init headless-chromium! :cleanup stop-chromium!}
+  (flow/flow "no chosen target is a refusal, and nothing is worked on"
+             [endpoint (flow/get-state :endpoint)
+              worked? (flow/invoke #(atom false))
+              refusal (flow/invoke #(try (devtools/with-browser-target!
+                                           (loopback/browser-socket! endpoint)
+                                           (constantly nil)
+                                           (fn [_] (reset! worked? true)))
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :page-not-found} :worked? false}
+                     {:refusal refusal :worked? @worked?})))
+
+(defn- socket-refusal!
+  "Ask for a target at an address that serves no DevTools; report the refusal and whether it repeats the address."
+  [socket-address]
+  (try
+    (devtools/with-browser-target! socket-address first (constantly :worked))
+    (catch clojure.lang.ExceptionInfo refusal
+      {:refusal (ex-data refusal)
+       :address-repeated? (str/includes? (pr-str (Throwable->map refusal)) "synthetic-token")})))
+
+(defflow a-browser-socket-nothing-answers-on-is-unreachable-flow
+  (flow/flow "an address nothing listens on is refused without repeating the address"
+             [outcome (flow/invoke #(socket-refusal! (str "ws://127.0.0.1:" (loopback/unused-port!)
+                                                          "/cdp?token=synthetic-token")))]
+             (match? {:refusal {:reason :browser-unreachable :failure "java.net.ConnectException"}
+                      :address-repeated? false}
+                     outcome)))
+
+(defflow text-that-is-no-socket-address-is-refused-without-repeating-it-flow
+  (flow/flow "text that is no address at all is refused like an unreachable one, and is not repeated"
+             [outcome (flow/invoke #(socket-refusal! "ws://127.0.0.1/c dp?token=synthetic-token"))]
+             (match? {:refusal {:reason :browser-unreachable :failure "java.net.URISyntaxException"}
+                      :address-repeated? false}
+                     outcome)))
+
+(defflow a-browser-socket-that-never-opens-is-let-go-flow
+  {:init loopback/stalled-server! :cleanup (fn [server] ((:stop! server)))}
+  (flow/flow "an address that takes the connection and never opens the socket is refused, and the connection closed"
+             [{:keys [port released]} (flow/get-state identity)
+              outcome (flow/invoke #(assoc (socket-refusal! (str "ws://127.0.0.1:" port "/cdp?token=synthetic-token"))
+                                           :released (deref released 8000 :still-open)))]
+             (match? {:refusal {:reason :browser-unreachable :failure "java.util.concurrent.TimeoutException"}
+                      :address-repeated? false
+                      :released true}
+                     outcome)))
 
 (defflow a-real-browser-is-found-only-while-it-runs-flow
   {:init (fn [] (assoc (headless-chromium!) :workspace (workspace/workspace!)))

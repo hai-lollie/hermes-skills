@@ -1,5 +1,6 @@
 (ns proton-pass.loopback
-  (:require [clojure.java.io :as io]
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
             [clojure.string :as str])
   (:import [com.sun.net.httpserver HttpHandler HttpServer]
            [java.io IOException]
@@ -95,3 +96,8 @@
   []
   (with-open [listener (ServerSocket. 0 50 (InetAddress/getLoopbackAddress))]
     (.getLocalPort listener)))
+
+(defn browser-socket!
+  "Read the address of the DevTools socket a loopback browser offers for itself."
+  [endpoint]
+  (:webSocketDebuggerUrl (json/read-str (slurp (str endpoint "/json/version")) :key-fn keyword)))

@@ -150,6 +150,18 @@
                       :card-reads 1 :card-field "123" :checkout-field ""}
                      attempt)))
 
+(defflow card-field-on-the-browsers-own-socket-receives-the-code-flow
+  {:init checkout-browser! :cleanup stop-checkout-browser!}
+  (flow/flow "over the browser's own socket, the frame under the checkout page is found and receives the code"
+             [{:keys [endpoint] :as browser} (flow/get-state identity)
+              :let [with-target! (fn [choose-target work]
+                                   (devtools/with-browser-target! (loopback/browser-socket! endpoint)
+                                     choose-target work))]
+              attempt (flow/invoke #(card-fill-attempt! browser {} {:with-target! with-target!}))]
+             (match? {:outcome {:filled :card-code :card-ending "1111"}
+                      :card-reads 1 :card-field "123" :checkout-field ""}
+                     attempt)))
+
 (defflow real-card-field-of-an-unexpected-origin-receives-nothing-flow
   {:init checkout-browser! :cleanup stop-checkout-browser!}
   (flow/flow "a card field whose origin is not the expected one is not found and stays empty"

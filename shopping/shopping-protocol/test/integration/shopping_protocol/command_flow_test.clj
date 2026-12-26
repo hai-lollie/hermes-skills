@@ -122,7 +122,8 @@
                                                                     {:seller-name "Busy" :sales 9000 :stars 4.7}]}))))
 
 (deftest sellers-are-weighed-with-the-default-prior-sales
-  (is (match? {:sellers [{:seller-name "Big"} {:seller-name "New100"} {:seller-name "Odd" :flags [:invalid-reputation]}]}
+  (is (match? {:sellers [{:seller-name "Big"} {:seller-name "New100"}
+                         {:seller-name "Odd" :flags [:invalid-reputation]}]}
               (answer! (install!) {:command :rank-sellers :sellers [{:seller-name "Odd" :sales 500 :stars 49.0}
                                                                     {:seller-name "New100" :sales 100 :stars 5.0}
                                                                     {:seller-name "Big" :sales 25000 :stars 4.9}]}))))
@@ -203,7 +204,8 @@
            (answer! config (assoc purchase :at "2026-11-01T12:00:00-03:00"))))
     (is (not (.exists (io/file *workspace* "private/ledger.edn"))))
     (answer! config purchase)
-    (is (match? [{:at "2026-12-26T12:00:00-03:00"}] (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
+    (is (match? [{:at "2026-12-26T12:00:00-03:00"}]
+                (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
 
 (deftest a-cap-check-needs-a-positive-amount
   (doseq [amount [0 -5 "200"]]
@@ -238,7 +240,8 @@
     (testing "the order changed since the approval"
       (is (match? {:status :refused :reason :not-approved
                    :click-verdict {:click? false :reason :ask-again :changed [:total]}}
-                  (answer! config (assoc card-code-fill :current-order (assoc kettle-order :total 250M)) fill-effects))))
+                  (answer! config (assoc card-code-fill :current-order (assoc kettle-order :total 250M))
+                           fill-effects))))
     (testing "the approval expired"
       (is (match? {:status :refused :reason :not-approved :click-verdict {:approval {:status :expired}}}
                   (answer! config (assoc-in card-code-fill [:approval :asked-at] "2026-12-26T11:00:00-03:00")

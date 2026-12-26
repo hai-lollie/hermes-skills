@@ -114,5 +114,5 @@
   (doseq [origin ["http://www.amazon.co.jp" "https://www.amazon.co.jp:8443" "https://evil.invalid" "not a url"]]
     (testing origin
       (is (= [{:key [:card-fields "amazon.co.jp" :page-origins 1] :problem :page-origin-not-allowlisted}]
-             (problems-of (assoc complete :card-fields
-                                 {"amazon.co.jp" (assoc card-field :page-origins ["https://amazon.co.jp" origin])})))))))
+             (problems-of (assoc-in complete [:card-fields "amazon.co.jp"]
+                                    (assoc card-field :page-origins ["https://amazon.co.jp" origin]))))))))

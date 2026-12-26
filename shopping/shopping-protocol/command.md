@@ -356,7 +356,9 @@ outranks `unsettled`, `pending` and `authorized` whatever their times; a
 failed status (`denied`, `canceled`, `cancelled`, `reversed`) outranks the
 others only when its `:at` is later, the others outrank it when its `:at` is
 earlier, and the same `:at` is `:conflicting-records`. An unknown status
-beside any other status of the same charge is `:conflicting-records` too.
+beside any other status of the same charge is `:conflicting-records` too. The
+charge is matched to the order by the time of its earliest record, so an
+authorization inside the payment window that settles after it still counts.
 
 Before merging, records that cannot concern the order are set aside: a charge
 in another valid currency, or with an `:at` outside the window from an hour

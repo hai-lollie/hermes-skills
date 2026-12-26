@@ -196,6 +196,11 @@
   [records]
   (last (sort-by #(moment :at (:at %)) records)))
 
+(defn- first-seen
+  "The time of a charge's earliest record, which ties the charge to its order."
+  [records]
+  (:at (first (sort-by #(moment :at (:at %)) records))))
+
 (defn- current-record
   "The record that tells a charge's status now, or nil when its records contradict."
   [records]
@@ -273,4 +278,4 @@
       (let [conflicting (mapv (comp :id first) (remove current-record groups))]
         (if (seq conflicting)
           {:verdict :conflicting-records :ids conflicting}
-          (charges-verdict order (mapv current-record groups)))))))
+          (charges-verdict order (mapv #(assoc (current-record %) :at (first-seen %)) groups)))))))

@@ -32,6 +32,13 @@
       (testing case-name
         (is (= {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order records)))))))
 
+(deftest a-charge-seen-in-the-window-keeps-its-order-when-it-settles-after-the-window
+  (let [settled-later (assoc paid :at "2027-01-03T15:01:00Z")
+        seen-in-window (assoc paid :status "pending")]
+    (doseq [records [[seen-in-window settled-later] [settled-later seen-in-window]]]
+      (testing (pr-str (map :status records))
+        (is (= {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order records)))))))
+
 (deftest a-failed-record-of-a-charge-outranks-the-others-only-when-it-is-later
   (let [later "2026-12-27T10:00:00Z"
         earlier "2026-12-26T15:00:00Z"]

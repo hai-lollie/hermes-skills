@@ -21,7 +21,7 @@
         {:keys [status card] :as card-choice} (choice/card-choice credit-cards card-ending)
         {:keys [vault item]} (:proton-pass-item card)]
     (cond
-      (or (nil? purpose) (str/blank? purpose)) (refusal :missing-purpose {})
+      (not (and (string? purpose) (not (str/blank? purpose)))) (refusal :missing-purpose {})
       (not (true? (:click? click-verdict))) (refusal :not-approved {:click-verdict click-verdict})
       (nil? card-field) (refusal :card-field-not-configured {:site site})
       (nil? (site/allowlist-entry site-allowlist site)) (refusal :not-on-allowlist {:site site})

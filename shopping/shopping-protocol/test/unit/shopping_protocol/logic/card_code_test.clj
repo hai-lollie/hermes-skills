@@ -100,7 +100,7 @@
                                 {:site "market.example" :purpose "Pay"}))))
 
 (deftest a-fill-without-a-purpose-is-refused
-  (doseq [purpose [nil "" "  "]]
+  (doseq [purpose [nil "" "  " 42 :pay]]
     (testing (pr-str purpose)
       (is (match? {:status :refused :reason :missing-purpose}
                   (approved-request settings {:site "market.example" :purpose purpose}))))))

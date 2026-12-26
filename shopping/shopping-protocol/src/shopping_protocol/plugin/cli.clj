@@ -154,19 +154,26 @@
    :settlement-check settlement-check
    :fill-card-code fill-card-code!})
 
+(defn- internal-error
+  "An unexpected failure as one map that names only its type, never its message."
+  [failure]
+  {:error :internal-error :type (.getSimpleName (class failure))})
+
 (defn run-command!
-  "Run one command once the config is ready, turning refusals into reasons."
+  "Run one command once the config is ready, turning refusals and failures into reasons."
   [settings {:keys [command] :as options} effects]
   (if-let [command-fn (commands command)]
-    (let [{:keys [ready? problems]} (check-config settings options effects)]
-      (if (or ready? (= :check-config command))
-        (try
+    (try
+      (let [{:keys [ready? problems]} (check-config settings options effects)]
+        (if (or ready? (= :check-config command))
           (command-fn settings options effects)
-          (catch clojure.lang.ExceptionInfo refusal
-            (let [{:keys [reason field]} (ex-data refusal)]
-              (cond-> {:error (or reason :refused)}
-                field (assoc :field field)))))
-        {:error :config-not-ready :problems problems}))
+          {:error :config-not-ready :problems problems}))
+      (catch clojure.lang.ExceptionInfo refusal
+        (let [{:keys [reason field]} (ex-data refusal)]
+          (cond-> {:error (or reason :refused)}
+            field (assoc :field field))))
+      (catch Exception failure (internal-error failure))
+      (catch StackOverflowError failure (internal-error failure)))
     {:error :unknown-command :known (vec (sort (keys commands)))}))
 
 (defn answer!

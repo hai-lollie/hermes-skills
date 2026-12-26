@@ -302,6 +302,20 @@
     (is (match? {:error :invalid-price :field :card-price} (edn/read-string printed)))
     (is (not (str/includes? printed "secret-looking-text")))))
 
+(deftest an-unexpected-failure-prints-one-map-naming-only-its-type
+  (doseq [[failure type-name] [[(IllegalStateException. "secret-looking-text") "IllegalStateException"]
+                               [(StackOverflowError. "secret-looking-text") "StackOverflowError"]]]
+    (testing type-name
+      (let [printed (with-out-str (cli/answer! (install!) {:command :check-site :url "https://shop.example/p/1"}
+                                               (assoc quiet-effects :certificate-check! (fn [_] (throw failure)))))]
+        (is (= {:error :internal-error :type type-name} (edn/read-string printed)))
+        (is (not (str/includes? printed "secret-looking-text")))))))
+
+(deftest a-purpose-that-is-not-text-is-refused
+  (is (match? {:status :refused :reason :missing-purpose}
+              (answer! (install! card-code-settings) (assoc card-code-fill :purpose 42)
+                       {:fill-card-code! (fn [_] (throw (ex-info "never reached" {:reason :reached})))}))))
+
 (deftest an-unknown-command-is-refused
   (is (match? {:error :unknown-command} (answer! (install!) {:command :buy-everything}))))
 

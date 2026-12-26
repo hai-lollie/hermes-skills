@@ -16,12 +16,16 @@
                        :matches "Example Street 1, Apt 2, Example District, Example City - EX, 00000-000, Exampleland"}]
  ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440.
  :waiting-time-user-reply 30
+ ; Hours a budget reservation from reserve-budget counts against the monthly cap: 1 to 168.
+ :reservation-hours 24
  :timezone "America/Sao_Paulo"
  :skill-steer "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
  :buyer {:invoice-name "Example Buyer"}
  :privacy {:tracker-blocking? true
            :type-postcode-in-calculators? false}
- ; Per allowlisted site: at least one page origin, each of which must pass check-site.
+ ; Per allowlisted site: at least one page origin, each of which must pass check-site and be a host
+ ; of that same site (the same allowlist entry as the key, never another allowlisted site).
+ ; The field origin is the payment provider's frame and may be on another site.
  :card-fields {"mercadolivre.com.br" {:page-origins ["https://www.mercadolivre.com.br"]
                                       :field-origin "https://ccap-internal-secure-fields-prod.mercadopago.com"
                                       :selector "#securityCode"}}}

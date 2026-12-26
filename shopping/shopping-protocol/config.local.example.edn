@@ -7,14 +7,17 @@
  :site-allowlist          ["ebay.com"
                            "amazon.co.jp"
                            "mercadolivre.com.br"]
+ ; :bank-mcp is optional, per card: the MCP server that reads this card's bank charges and the only
+ ; tools the agent may call on it. A card without :bank-mcp gets no bank check: the agent asks you
+ ; to check your bank's app instead.
  :credit-cards            [{:ending             "0000"
                             :max-spend-month    1000
                             :max-spend-currency "USD"
-                            :bank-use-mcp       false
+                            :bank-mcp           {:server "example-bank"
+                                                 :tools  ["card_transactions" "card_bills"]}
                             :proton-pass-item   {:vault "Example Vault"
                                                  :item  "Example Card"}}
-                           {:ending             "1111"
-                            :bank-use-mcp       true}]
+                           {:ending             "1111"}]
  :delivery-addresses      [{:label   "Home"
                             :matches "Example Street 1, Apt 2, Example District, Example City - EX, 00000-000, Exampleland"}]
  ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440,

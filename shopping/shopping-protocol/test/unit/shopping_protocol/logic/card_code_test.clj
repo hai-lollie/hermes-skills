@@ -9,7 +9,7 @@
 
 (def ^:private settings
   {:site-allowlist ["market.example"]
-   :credit-cards [{:ending "0000" :bank-use-mcp false :proton-pass-item {:vault "Example Vault" :item "Example Card"}}]
+   :credit-cards [{:ending "0000" :proton-pass-item {:vault "Example Vault" :item "Example Card"}}]
    :card-fields {"market.example" card-field}})
 
 (defn- approved-request
@@ -77,8 +77,7 @@
                                 {:site "market.example" :purpose "Pay"}))))
 
 (deftest the-card-comes-from-the-card-choice
-  (let [two-cards (update settings :credit-cards conj {:ending "1111" :bank-use-mcp true
-                                                       :proton-pass-item {:vault "V" :item "Other Card"}})]
+  (let [two-cards (update settings :credit-cards conj {:ending "1111" :proton-pass-item {:vault "V" :item "Other Card"}})]
     (testing "several cards and none named: the user picks"
       (is (match? {:status :ask-user :card-endings ["0000" "1111"]}
                   (approved-request two-cards {:site "market.example" :purpose "Pay"}))))

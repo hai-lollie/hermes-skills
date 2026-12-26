@@ -36,7 +36,7 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    | --- | --- |
    | `:password-systems` | Ordered list of `:proton-pass` and `:hermes-vault`; the first available one is used |
    | `:site-allowlist` | Bare site names allowed for buying (`"ebay.com"`). Each entry matches by suffix: it allows that site and every subdomain below it, however deep (`www.ebay.com`), never look-alikes (`ebay.com.evil.invalid`, `evil-ebay.com`). So each entry must name one site the user trusts, never a shared ending (`com.br`, `co.jp`) or a platform domain where many unrelated sellers live (`myshopify.com`, `github.io`, `amazonaws.com`), which would allow every site under it. Nothing detects such an entry; the user reviews the list. Every other site is refused |
-   | `:credit-cards` | `{:ending "0000" :max-spend-month 1000 :max-spend-currency "USD" :bank-use-mcp false :proton-pass-item {:vault .. :item ..}}`, one or more; cap and currency are optional together |
+   | `:credit-cards` | `{:ending "0000" :max-spend-month 1000 :max-spend-currency "USD" :bank-mcp {:server "example-bank" :tools ["card_transactions" "card_bills"]} :proton-pass-item {:vault .. :item ..}}`, one or more; cap and currency are optional together. `:bank-mcp` is optional: the MCP server that reads this card's bank charges and the only tools on it the agent may call; a card without it gets no bank check |
    | `:delivery-addresses` | `{:label "Home" :matches "<street, number, district, city, postcode, country in any format>"}`, one or more |
    | `:waiting-time-user-reply` | Minutes an approval stays valid, counted from the question: a whole number from 1 to 1440 (default 30), and no more than `:reservation-hours` times 60, so a yes never outlives the order's budget reservation |
    | `:reservation-hours` | Hours a budget reservation from `reserve-budget` keeps counting against the monthly cap: a whole number from 1 to 168 (default 24) |
@@ -356,8 +356,10 @@ every site the user is signed in to, so open only the sites the task needs.
   `release-budget` with the purchase id, so the reservation stops holding the
   user's budget.
 - A "thank you" page is not proof of payment. Open the order history and look
-  for `Pagamento pendente`. When the card has `:bank-use-mcp true` and the
-  bank's MCP is installed, read the charges around the order time and run
+  for `Pagamento pendente`. When the card has a `:bank-mcp` and that MCP server
+  is installed, read the charges around the order time through the configured
+  `:server`, calling only the tools listed in its `:tools` and no other tool or
+  server, and run
   `settlement-check` with the order's `:currency` and `:merchant` (the name the
   statement shows), passing every charge's `:currency` and `:title`:
   `:settled` means paid once, `:denied` means not charged,
@@ -378,7 +380,8 @@ every site the user is signed in to, so open only the sites the task needs.
   once. The merchant match only checks that the statement title contains the
   order's `:merchant`: it is a heuristic on the descriptor, not proof of who
   charged, so pass the name exactly as the statement shows it, at least three
-  characters with a letter.
+  characters with a letter. When the card has no `:bank-mcp`, or its server
+  is not installed, ask the user to check the charge in their bank's app.
 - On a declined payment, never place a second order. Report it. After a bank
   check that timed out or was denied, retry on the same order as described
   above; otherwise retry only when the user asks, from the order's own
@@ -390,10 +393,12 @@ every site the user is signed in to, so open only the sites the task needs.
 When a seller or site promises a refund (a cancelled order, a return, a
 price adjustment), keep watching until it has posted:
 
-- When the card has `:bank-use-mcp true` and the bank's MCP is installed,
-  look for an itemized credit of the refund in the card transactions and in
-  both the open and the closed bills, and check again when the bill's cycle
-  closes, because refunds often post late or on the next bill.
+- When the card has a `:bank-mcp` and that MCP server is installed, look for
+  an itemized credit of the refund in the card transactions and in both the
+  open and the closed bills, read through the configured `:server` with only
+  its listed `:tools`, and check again when the bill's cycle closes, because
+  refunds often post late or on the next bill. When the card has no
+  `:bank-mcp`, ask the user to check their bank's app.
 - A lower bill total, or one that exactly matches what the user expected, is
   not proof: other charges and credits can produce the same number. Only an
   itemized credit counts.

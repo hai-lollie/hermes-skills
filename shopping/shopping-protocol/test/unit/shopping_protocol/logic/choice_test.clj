@@ -3,8 +3,8 @@
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.choice :as choice]))
 
-(def ^:private card-a {:ending "0000" :max-spend-month 500 :max-spend-currency "BRL" :bank-use-mcp false})
-(def ^:private card-b {:ending "1111" :max-spend-currency "USD" :bank-use-mcp true})
+(def ^:private card-a {:ending "0000" :max-spend-month 500 :max-spend-currency "BRL"})
+(def ^:private card-b {:ending "1111" :max-spend-currency "USD" :bank-mcp {:server "example-bank" :tools ["card_bills"]}})
 
 (def ^:private home {:label "Home" :matches "Rua Exemplo, 123 - Apto 4, Bairro Teste, Cidade Exemplo - SP, 01234-567"})
 (def ^:private office {:label "Office" :matches "Example Avenue 900, Sample Town, CA 90000, United States"})

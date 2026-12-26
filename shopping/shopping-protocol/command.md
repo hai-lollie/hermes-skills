@@ -59,6 +59,15 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
 - `:seller` needs `:min-sales` a whole number from 0 (`:not-a-count`),
   `:prior-sales` a whole number from 1 (`:not-a-positive-count`) and
   `:min-stars` a number from 0 to 5 (`:not-a-star-rating`).
+- A card's optional `:bank-mcp` is `{:server "<MCP server name>" :tools
+  ["<tool name>" ..]}`: the MCP server that reads the card's charges and the
+  only tools the agent may call on it. A name is 1 to 64 letters, digits, dots,
+  dashes or underscores (`:not-an-mcp-name`, under `:server` or the tool's
+  position, such as `[:credit-cards 0 :bank-mcp :tools 1]`); `:tools` is a
+  non-empty vector (`:not-a-tool-list`) without repeats (`:duplicate-tools`);
+  any other key is `:unknown-keys` and anything but a map `:not-a-map`. A card
+  without `:bank-mcp` gets no bank check. The retired `:bank-use-mcp` flag is
+  `:replaced-by-bank-mcp`.
 
 Amounts everywhere (prices, maximums, caps, ledger and bank amounts) must be
 finite decimals with at most 6 decimal places and at most 30 digits, and no
@@ -132,7 +141,9 @@ clojure -X:run :command :sign-in-route :unavailable '[:hermes-vault]'
 ```
 
 `:status` is `:chosen`, `:ask-user` (several configured, none named) or
-`:not-configured`. Addresses are named by label only; the address text is never
+`:not-configured`. A chosen card prints only its `:ending`, cap, cap currency
+and `:bank-mcp` (server and tool names), never its vault item. Addresses are
+named by label only; the address text is never
 printed. `check-address` ignores case, accents, punctuation and line breaks,
 reads compatibility forms (`nº` is `no`, fullwidth letters are letters) and
 writes the digits of any script as ASCII digits (`١٢٣` is `123`). It joins
@@ -277,8 +288,10 @@ that is not a positive amount in whole cents (`0.001` or `199.905` is refused,
 
 ## Bank settlement
 
-Read the bank's charges around the order time (for example through the bank's
-MCP), then pass them as `{:id :status :amount :at}` maps, `:amount` as a
+Read the bank's charges around the order time through the card's configured
+`:bank-mcp` server, calling only its listed `:tools` (without a `:bank-mcp`,
+ask the user to check their bank's app instead), then pass them as
+`{:id :status :amount :at}` maps, `:amount` as a
 decimal string or number and `:at` as an ISO time with offset. Optional
 charge keys: `:currency` and `:title` (the merchant text on the statement).
 The order needs `:total` and `:placed-at`, and `:currency` and `:merchant` for

@@ -42,9 +42,36 @@
                       (problem [:site-allowlist index] :not-a-site-name)))
                   allowlist)))
 
+(def ^:private mcp-name #"[A-Za-z0-9_.-]{1,64}")
+
+(defn- mcp-name?
+  "True for an MCP server or tool name: 1 to 64 letters, digits, dots, dashes, underscores."
+  [value]
+  (boolean (and (string? value) (re-matches mcp-name value))))
+
+(defn- tool-problems
+  "Problems with a bank MCP's tools: a non-empty vector of distinct names, by position."
+  [key-path tools]
+  (if (and (vector? tools) (seq tools))
+    (cond-> (vec (keep-indexed (fn [index tool]
+                                 (when-not (mcp-name? tool) (problem (conj key-path index) :not-an-mcp-name)))
+                               tools))
+      (not (apply distinct? tools)) (conj (problem key-path :duplicate-tools)))
+    [(problem key-path :not-a-tool-list)]))
+
+(defn- bank-mcp-problems
+  "Problems with a card's optional bank MCP: a map of a server name and its tool names only."
+  [key-path {:keys [server tools] :as bank-mcp}]
+  (cond
+    (nil? bank-mcp) []
+    (not (map? bank-mcp)) [(problem key-path :not-a-map)]
+    (seq (dissoc bank-mcp :server :tools)) [(problem key-path :unknown-keys)]
+    :else (vec (concat (when-not (mcp-name? server) [(problem (conj key-path :server) :not-an-mcp-name)])
+                       (tool-problems (conj key-path :tools) tools)))))
+
 (defn- card-problems
-  "Problems with one configured card: ending, monthly cap, cap currency and bank flag."
-  [index {:keys [ending max-spend-month max-spend-currency bank-use-mcp]}]
+  "Problems with one configured card: ending, monthly cap, cap currency and bank MCP."
+  [index {:keys [ending max-spend-month max-spend-currency bank-mcp] :as card}]
   (let [at #(vector :credit-cards index %)]
     (cond-> []
       (not (and (string? ending) (re-matches #"\d{4}" ending))) (conj (problem (at :ending) :not-four-digits))
@@ -52,7 +79,8 @@
       (conj (problem (at :max-spend-month) :not-a-positive-amount))
       (and (some? max-spend-month) (not (and (string? max-spend-currency) (re-matches #"[A-Z]{3}" max-spend-currency))))
       (conj (problem (at :max-spend-currency) :not-a-currency-code))
-      (not (boolean? bank-use-mcp)) (conj (problem (at :bank-use-mcp) :not-a-boolean)))))
+      (contains? card :bank-use-mcp) (conj (problem (at :bank-use-mcp) :replaced-by-bank-mcp))
+      :always (into (bank-mcp-problems (at :bank-mcp) bank-mcp)))))
 
 (defn- cards-problems
   "Problems with the configured cards, including two cards sharing an ending."

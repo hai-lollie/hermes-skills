@@ -73,7 +73,7 @@
   [settings {:keys [card-ending]} _]
   (let [{:keys [card] :as choice} (choice/card-choice (:credit-cards settings) card-ending)]
     (cond-> choice
-      card (assoc :card (select-keys card [:ending :max-spend-month :max-spend-currency :bank-use-mcp])))))
+      card (assoc :card (select-keys card [:ending :max-spend-month :max-spend-currency :bank-mcp])))))
 
 (defn- choose-address
   "Pick the delivery address from config, naming it by label only."

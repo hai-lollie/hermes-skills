@@ -24,7 +24,7 @@
 (def ^:private complete
   (assoc public-defaults
          :site-allowlist ["ebay.com" "amazon.co.jp"]
-         :credit-cards [{:ending "0000" :max-spend-month 500 :max-spend-currency "BRL" :bank-use-mcp false}]
+         :credit-cards [{:ending "0000" :max-spend-month 500 :max-spend-currency "BRL"}]
          :delivery-addresses [{:label "Home" :matches "Example Street 1, Example City, 00000-000"}]
          :timezone "America/Sao_Paulo"))
 
@@ -64,13 +64,57 @@
 (deftest a-card-without-a-cap-needs-no-currency
   (is (= [] (problems-of (update-in complete [:credit-cards 0] dissoc :max-spend-month :max-spend-currency)))))
 
-(deftest the-bank-flag-is-a-boolean
-  (is (match? [{:key [:credit-cards 0 :bank-use-mcp] :problem :not-a-boolean}]
-              (problems-of (assoc-in complete [:credit-cards 0 :bank-use-mcp] "yes")))))
+(def ^:private bank-mcp {:server "example-bank" :tools ["card_transactions" "card_bills"]})
+
+(defn- with-bank-mcp
+  "The complete config with the first card's bank MCP set to the given value."
+  [value]
+  (assoc-in complete [:credit-cards 0 :bank-mcp] value))
+
+(deftest a-card-may-name-the-bank-mcp-server-and-the-tools-that-read-its-charges
+  (is (= [] (problems-of (with-bank-mcp bank-mcp))))
+  (is (= [] (problems-of (with-bank-mcp (assoc bank-mcp :server (apply str "A0_.-" (repeat 59 "a")))))))
+  (is (= [] (problems-of (with-bank-mcp nil)))))
+
+(deftest a-bank-mcp-server-is-a-short-mcp-name
+  (doseq [server [nil "" " " "bank server" "bank/server" (apply str (repeat 65 "a")) :example-bank 42]]
+    (testing (pr-str server)
+      (is (= [{:key [:credit-cards 0 :bank-mcp :server] :problem :not-an-mcp-name}]
+             (problems-of (with-bank-mcp (assoc bank-mcp :server server))))))))
+
+(deftest bank-mcp-tools-are-a-non-empty-vector-of-distinct-mcp-names
+  (doseq [[tools problems] [[[] [{:key [:credit-cards 0 :bank-mcp :tools] :problem :not-a-tool-list}]]
+                            [nil [{:key [:credit-cards 0 :bank-mcp :tools] :problem :not-a-tool-list}]]
+                            ["card_bills" [{:key [:credit-cards 0 :bank-mcp :tools] :problem :not-a-tool-list}]]
+                            ['("card_bills") [{:key [:credit-cards 0 :bank-mcp :tools] :problem :not-a-tool-list}]]
+                            [["card_bills" "card bills" "ok" 42]
+                             [{:key [:credit-cards 0 :bank-mcp :tools 1] :problem :not-an-mcp-name}
+                              {:key [:credit-cards 0 :bank-mcp :tools 3] :problem :not-an-mcp-name}]]
+                            [["card_bills" "card_transactions" "card_bills"]
+                             [{:key [:credit-cards 0 :bank-mcp :tools] :problem :duplicate-tools}]]]]
+    (testing (pr-str tools)
+      (is (= problems (problems-of (with-bank-mcp (assoc bank-mcp :tools tools))))))))
+
+(deftest a-bank-mcp-is-a-map-of-a-server-and-tools-only
+  (doseq [[value problem] [["example-bank" :not-a-map] [["example-bank"] :not-a-map]
+                           [(assoc bank-mcp :token "private-token") :unknown-keys]]]
+    (testing (pr-str problem)
+      (let [problems (problems-of (with-bank-mcp value))]
+        (is (= [{:key [:credit-cards 0 :bank-mcp] :problem problem}] problems))
+        (is (not (re-find #"private" (pr-str problems))))))))
+
+(deftest a-card-bank-problem-names-the-card-by-position
+  (is (= [{:key [:credit-cards 1 :bank-mcp :server] :problem :not-an-mcp-name}]
+         (problems-of (update complete :credit-cards conj {:ending "1111" :bank-mcp (assoc bank-mcp :server "")})))))
+
+(deftest the-old-bank-flag-must-be-replaced-by-a-bank-mcp
+  (doseq [flag [true false]]
+    (is (= [{:key [:credit-cards 0 :bank-use-mcp] :problem :replaced-by-bank-mcp}]
+           (problems-of (assoc-in complete [:credit-cards 0 :bank-use-mcp] flag))))))
 
 (deftest two-cards-with-the-same-ending-are-ambiguous
   (is (match? [{:key [:credit-cards] :problem :duplicate-endings}]
-              (problems-of (update complete :credit-cards conj {:ending "0000" :bank-use-mcp true})))))
+              (problems-of (update complete :credit-cards conj {:ending "0000"})))))
 
 (deftest addresses-need-text-and-distinct-labels-when-there-are-several
   (is (match? [{:key [:delivery-addresses 0 :matches] :problem :required}]

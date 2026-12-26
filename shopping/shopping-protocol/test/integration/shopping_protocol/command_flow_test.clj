@@ -27,8 +27,9 @@
 
 (def ^:private local-settings
   {:site-allowlist ["shop.example"]
-   :credit-cards [{:ending "0000" :max-spend-month 300 :max-spend-currency "BRL" :bank-use-mcp false}
-                  {:ending "1111" :bank-use-mcp true}]
+   :credit-cards [{:ending "0000" :max-spend-month 300 :max-spend-currency "BRL"
+                   :bank-mcp {:server "example-bank" :tools ["card_transactions" "card_bills"]}}
+                  {:ending "1111"}]
    :delivery-addresses [{:label "Home" :matches "Example Street 12, Sample District, 00000-000"}]
    :timezone "America/Sao_Paulo"})
 
@@ -139,6 +140,15 @@
 (deftest asking-for-a-card-prints-only-the-endings
   (is (match? (m/equals {:status :ask-user :card-endings ["0000" "1111"]})
               (answer! (install!) {:command :choose-card}))))
+
+(deftest a-chosen-card-shows-its-bank-mcp-and-never-its-vault-item
+  (let [config (install! card-code-settings)]
+    (is (match? {:status :chosen
+                 :card (m/equals {:ending "0000" :max-spend-month 300 :max-spend-currency "BRL"
+                                  :bank-mcp {:server "example-bank" :tools ["card_transactions" "card_bills"]}})}
+                (answer! config {:command :choose-card :card-ending "0000"})))
+    (is (match? {:status :chosen :card (m/equals {:ending "1111"})}
+                (answer! config {:command :choose-card :card-ending "1111"})))))
 
 (deftest choosing-an-address-never-prints-the-address-itself
   (is (not (str/includes? (with-out-str (cli/answer! (install!) {:command :choose-address} quiet-effects))

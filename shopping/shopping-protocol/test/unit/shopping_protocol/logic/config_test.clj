@@ -96,3 +96,23 @@
   (is (match? (m/in-any-order [{:key [:ledger-file] :problem :required}
                                {:key [:timezone] :problem :unknown-timezone}])
               (problems-of (assoc complete :ledger-file "" :timezone "Mars/Olympus")))))
+
+(def ^:private card-field
+  {:page-origins ["https://www.amazon.co.jp" "https://amazon.co.jp"] :field-origin "https://fields.example"
+   :selector "#securityCode"})
+
+(deftest a-card-field-entry-on-the-allowlist-with-allowlisted-pages-is-fine
+  (is (= [] (problems-of (assoc complete :card-fields {"amazon.co.jp" card-field "www.ebay.com" card-field})))))
+
+(deftest a-card-field-entry-for-a-site-off-the-allowlist-is-refused
+  (doseq [card-site ["other.example" :amazon.co.jp]]
+    (testing (pr-str card-site)
+      (is (= [{:key [:card-fields card-site] :problem :not-on-allowlist}]
+             (problems-of (assoc complete :card-fields {card-site card-field})))))))
+
+(deftest card-field-pages-must-pass-the-site-check
+  (doseq [origin ["http://www.amazon.co.jp" "https://www.amazon.co.jp:8443" "https://evil.invalid" "not a url"]]
+    (testing origin
+      (is (= [{:key [:card-fields "amazon.co.jp" :page-origins 1] :problem :page-origin-not-allowlisted}]
+             (problems-of (assoc complete :card-fields
+                                 {"amazon.co.jp" (assoc card-field :page-origins ["https://amazon.co.jp" origin])})))))))

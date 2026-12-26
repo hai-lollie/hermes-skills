@@ -68,6 +68,10 @@
 (deftest a-configured-install-is-ready
   (is (match? {:ready? true :problems []} (answer! (install!) {:command :check-config}))))
 
+(deftest the-example-local-config-is-ready
+  (is (match? {:ready? true :problems []}
+              (answer! (install! (edn/read-string (slurp "config.local.example.edn"))) {:command :check-config}))))
+
 (deftest public-suffixes-from-the-bundled-list-are-refused-as-allowlist-entries
   (is (match? {:ready? false
                :problems [{:key [:site-allowlist 1] :problem :public-suffix}

@@ -1,5 +1,5 @@
 {:password-systems [:proton-pass :hermes-vault]
- :site-allowlist ["ebay.com" "amazon.co.jp"]
+ :site-allowlist ["ebay.com" "amazon.co.jp" "mercadolivre.com.br"]
  :credit-cards [{:ending "0000"
                  :max-spend-month 1000
                  :max-spend-currency "USD"
@@ -14,4 +14,7 @@
  :local-notes "${HERMES_HOME}/shopping-protocol/notes.md"
  :buyer {:invoice-name "Example Buyer"}
  :privacy {:tracker-blocking? true
-           :type-postcode-in-calculators? false}}
+           :type-postcode-in-calculators? false}
+ :card-fields {"mercadolivre.com.br" {:page-origins ["https://www.mercadolivre.com.br"]
+                                      :field-origin "https://ccap-internal-secure-fields-prod.mercadopago.com"
+                                      :selector "#securityCode"}}}

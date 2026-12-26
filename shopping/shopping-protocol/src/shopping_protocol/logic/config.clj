@@ -1,6 +1,7 @@
 (ns shopping-protocol.logic.config
   (:require [clojure.string :as str]
-            [shopping-protocol.logic.public-suffix :as public-suffix])
+            [shopping-protocol.logic.public-suffix :as public-suffix]
+            [shopping-protocol.logic.site :as site])
   (:import [java.time ZoneId]))
 
 (def password-systems #{:proton-pass :hermes-vault})
@@ -69,6 +70,18 @@
       (not (apply distinct? (map #(some-> % :label str/lower-case) addresses)))
       (conj (problem [:delivery-addresses] :duplicate-labels)))))
 
+(defn- card-field-problems
+  "Problems with the card-code fields: a site off the allowlist or a failing page origin."
+  [allowlist card-fields]
+  (mapcat (fn [[card-site {:keys [page-origins]}]]
+            (if-not (and (string? card-site) (site/allowlist-entry allowlist card-site))
+              [(problem [:card-fields card-site] :not-on-allowlist)]
+              (keep-indexed (fn [index origin]
+                              (when-not (:allowed? (site/purchase-verdict allowlist origin))
+                                (problem [:card-fields card-site :page-origins index] :page-origin-not-allowlisted)))
+                            page-origins)))
+          card-fields))
+
 (defn problems
   "What the user still has to set or fix in the merged config, each named by key path."
   [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply ledger-file timezone]
@@ -78,6 +91,7 @@
                (allowlist-problems site-allowlist suffixes)
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
+               (card-field-problems site-allowlist (:card-fields settings))
                (when-not (and (integer? waiting-time-user-reply) (pos? waiting-time-user-reply))
                  [(problem [:waiting-time-user-reply] :not-positive-minutes)])
                (when (or (not (string? ledger-file)) (str/blank? ledger-file))

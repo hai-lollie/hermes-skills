@@ -3,7 +3,9 @@
 Exact shell invocations. Run from the skill directory. Every command prints one
 EDN map. A refusal prints `{:error <reason> :field <key>}` and never the refused
 value. An unexpected failure prints `{:error :internal-error :type
-"<exception class>"}`, without the exception's message. Personal values live in
+"<exception class>"}`, without the exception's message. A `config.edn` or
+`config.local.edn` that cannot be read prints `{:error :invalid-config :type
+"<exception class>"}` and nothing of the file's text. Personal values live in
 `config.local.edn` beside `config.edn` (git-ignored, deep-merged). The command
 line always reads these two files and uses the real clock, certificate check
 and Proton Pass; it refuses `:config` and `:effects` with `{:error

@@ -493,6 +493,22 @@
         (is (= {:error :internal-error :type type-name} (edn/read-string printed)))
         (is (not (str/includes? printed "secret-looking-text")))))))
 
+(deftest a-local-config-that-cannot-be-read-prints-one-map-without-its-text
+  (doseq [text ["{:card-token sk-live-SECRET-TOKEN-0000/}" "{:card-token #secret-tag \"SECRET-TOKEN-0000\"}"
+                "{:card-token \"SECRET-TOKEN-0000\""]]
+    (testing (subs text 0 14)
+      (let [config (install! nil)]
+        (spit (str *workspace* "/config.local.edn") text)
+        (let [printed (with-out-str (cli/answer! config {:command :check-config} quiet-effects))]
+          (is (match? (m/equals {:error :invalid-config :type string?}) (edn/read-string printed)))
+          (is (not (str/includes? printed "SECRET"))))))))
+
+(deftest a-local-config-nested-too-deep-to-read-prints-one-map
+  (let [config (install! nil)]
+    (spit (str *workspace* "/config.local.edn") (str (apply str (repeat 200000 "[")) (apply str (repeat 200000 "]"))))
+    (is (= {:error :invalid-config :type "StackOverflowError"}
+           (edn/read-string (with-out-str (cli/answer! config {:command :check-config} quiet-effects)))))))
+
 (deftest a-purpose-that-is-not-text-is-refused
   (is (match? {:status :refused :reason :missing-purpose}
               (answer! (install! card-code-settings) (assoc card-code-fill :purpose 42)

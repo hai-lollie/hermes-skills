@@ -212,11 +212,23 @@
       (catch StackOverflowError failure (internal-error failure)))
     {:error :unknown-command :known (vec (sort (keys commands)))}))
 
+(defn- invalid-config
+  "A config file that cannot be read, naming only the failure's type, never the file's text."
+  [failure]
+  {:error :invalid-config :type (.getSimpleName (class failure))})
+
+(defn- settings-or-refusal!
+  "Load the merged config, or a refusal naming only the failure's type if it is unreadable."
+  [config-path]
+  (try {:settings (proton-pass/load-settings! config-path)}
+       (catch Exception failure {:refusal (invalid-config failure)})
+       (catch StackOverflowError failure {:refusal (invalid-config failure)})))
+
 (defn answer!
   "Run a command with a config path and effects laid over production; print the result."
   [config-path options effects]
-  (let [settings (proton-pass/load-settings! config-path)
-        outcome (run-command! settings options (merge (production-effects settings) effects))]
+  (let [{:keys [settings refusal]} (settings-or-refusal! config-path)
+        outcome (or refusal (run-command! settings options (merge (production-effects settings) effects)))]
     (prn outcome)
     outcome))
 

@@ -1,4 +1,8 @@
 {:password-systems [:proton-pass :hermes-vault]
+ ; Each entry is one bare site name and matches by suffix: "ebay.com" also allows
+ ; www.ebay.com and every other subdomain, never look-alikes such as evil-ebay.com.
+ ; List one site per entry: public suffixes such as "com.br" or platform domains
+ ; such as "myshopify.com" would allow every shop under them, so check-config refuses them.
  :site-allowlist ["ebay.com" "amazon.co.jp" "mercadolivre.com.br"]
  :credit-cards [{:ending "0000"
                  :max-spend-month 1000

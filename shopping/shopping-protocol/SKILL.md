@@ -29,25 +29,27 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
 ## Setup
 
 1. Copy `config.local.example.edn` to `config.local.edn` beside `config.edn`
-   (git-ignored, deep-merged over the public defaults) and set your values:
+   (git-ignored, deep-merged over the public defaults) and set the user's values:
 
    | Key | Meaning |
    | --- | --- |
    | `:password-systems` | Ordered list of `:proton-pass` and `:hermes-vault`; the first available one is used |
-   | `:site-allowlist` | Bare site names allowed for buying (`"ebay.com"`); subdomains are included and every other site is refused |
+   | `:site-allowlist` | Bare site names allowed for buying (`"ebay.com"`). Each entry matches by suffix: it also allows every subdomain (`www.ebay.com`), never look-alikes (`ebay.com.evil.invalid`, `evil-ebay.com`). One site per entry: public suffixes such as `com.br` or `myshopify.com` are refused. Every other site is refused |
    | `:credit-cards` | `{:ending "0000" :max-spend-month 1000 :max-spend-currency "USD" :bank-use-mcp false :proton-pass-item {:vault .. :item ..}}`, one or more; cap and currency are optional together |
    | `:delivery-addresses` | `{:label "Home" :matches "<street, number, district, city, postcode, country in any format>"}`, one or more |
-   | `:waiting-time-user-reply` | Minutes an approval request stays valid (default 30) |
-   | `:timezone` | Zone for the monthly cap (default `UTC`) |
+   | `:waiting-time-user-reply` | Minutes an approval stays valid, counted from the question (default 30) |
+   | `:timezone` | Zone for the monthly cap, such as `"America/Sao_Paulo"` (no default: required) |
    | `:ledger-file` | Where placed orders are recorded for the monthly cap (default `${HERMES_HOME}/shopping-protocol/ledger.edn`) |
    | `:buyer :invoice-name` | Name to put on invoices when a checkout asks |
    | `:privacy` | `:tracker-blocking?` and `:type-postcode-in-calculators?` |
    | `:local-notes` | Optional private Markdown file with the user's own shopping rules; read it before buying |
-   | `:card-fields` | Per allowlisted site: `{:page-origins [..] :field-origin ".." :selector ".."}` for the card security-code field (Mercado Livre ships as a default) |
+   | `:seller` | Ranking thresholds `{:min-sales 100 :min-stars 4.0 :prior-sales 1000}` (the defaults) |
+   | `:card-fields` | Per allowlisted site: `{:page-origins [..] :field-origin ".." :selector ".."}` for the card security-code field; every page origin must pass the site check. Empty by default; the example config has Mercado Livre's |
    | `:proton-pass-config` | Path to Proton Pass's `config.edn` (default: the repository layout) |
 
-2. Run `check-config`. It names every key still missing or malformed. Do not
-   buy until it reports `:ready? true`.
+2. Run `check-config`. It names every key still missing or malformed. Every
+   other command refuses to run (`:config-not-ready`) until it reports
+   `:ready? true`.
 3. When `:local-notes` is set, read that file at the start of every buying
    task. It holds the user's personal rules; never copy them into this skill.
 
@@ -99,9 +101,12 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
   would need adding and ask them to add it to their `config.local.edn`
   themselves; continue only after `check-site` passes.
 - **Seller reputation.** On marketplaces, read each seller's total sales and
-  star rating and rank them with `rank-sellers`. Prefer volume: a seller with
-  thousands of sales at 4.6 stars beats a 5-star shop with ten sales. Report
-  the flags (`:low-volume`, `:unknown-reputation`, `:low-rating`).
+  star rating and rank them with `rank-sellers`. Prefer volume: the rating is
+  weighed by sales, so a seller with thousands of sales at 4.6 stars beats a
+  5-star shop with ten sales. Report the flags (`:low-volume`,
+  `:unknown-reputation`, `:low-rating`, `:invalid-reputation`). A seller
+  flagged `:invalid-reputation` shows impossible numbers (stars outside 0 to 5,
+  negative sales): treat the listing as suspect.
 - **When in doubt, look it up.** Search the seller or site online for scam
   reports before buying. For Brazilian sellers and sites, check
   [Reclame Aqui](https://www.reclameaqui.com.br) (reputation, response rate,
@@ -209,17 +214,22 @@ then official stores, then sellers `rank-sellers` puts first.
 | mercadolivre.com.br | [references/mercadolivre-checkout.md](references/mercadolivre-checkout.md) |
 
 1. **Maximum.** A stated maximum (`buy ... max R$ X`) limits the final total,
-   including shipping and import taxes. Without a maximum, show the prices
-   (Pix and card) and get the user's confirmation before going any further than
-   the cart. Apply the user's origin preference, but show the trade-off when
-   the preferred origin costs more or gives fewer units.
+   including shipping and import taxes. Pass it to `price-total` with its
+   currency; a maximum in another currency than the offer is not compared
+   (`:currency-mismatch`), so ask the user for the maximum in the offer's
+   currency. Without a maximum, show the prices (Pix and card) and get the
+   user's confirmation before going any further than the cart. Apply the
+   user's origin preference, but show the trade-off when the preferred origin
+   costs more or gives fewer units.
 2. **Monthly cap.** When the card has `:max-spend-month`, run `monthly-spend`
    with the order total. Stop on `:over-cap` or `:currency-mismatch`.
 3. Compare the options in chat before asking for approval, so the approval
    prompt is not the first place the user sees the alternatives or part numbers.
 4. Take the chosen item to the order review page, because discounts, taxes and
    delivery dates are only final there. Check the shown address with
-   `check-address`.
+   `check-address`: it fails when a house, flat or block number follows a
+   different word than in the configured address, or when the page shows any
+   number the configured address does not have (an extra delivery line).
 5. Ask for approval of that exact order: item (with part number, or edition and
    format), quantity, seller, item price, shipping, total, arrival date,
    delivery address, card's last four digits, name on the invoice,
@@ -234,6 +244,12 @@ then official stores, then sellers `rank-sellers` puts first.
    is still in the cart. The cart lives in the user's account, so it survives
    the browser closing. If the total, seller, date or any other field changed,
    ask again.
+7. **Card security code.** When the checkout asks for the card's security
+   code, run `fill-card-code` only after `approval-check` returned
+   `:click? true`, with the same approval, approved order and current order.
+   It checks the approval again and fills nothing unless the click is still
+   allowed and the approved order's `:card-ending` is the chosen card
+   (`:not-approved`, `:card-not-approved`).
 
 **Stop and ask the user** when the total is over the maximum or the monthly
 cap; when the edition, format, seller, address or card is not the expected
@@ -249,7 +265,7 @@ another tool.
   If none is available, stop and ask the user what to do.
 - **Card data and security codes** come only from Proton Pass, through
   `fill-card-code`, which inserts the code straight into the payment field and
-  never prints it.
+  never prints it. It runs only for an approved order (step 7 above).
 - Never ask for a password, one-time code, card number or security code in
   chat, and never accept one there.
 
@@ -272,13 +288,17 @@ every site the user is signed in to, so open only the sites the task needs.
 - The site can show a bank authorization page (`Autorizar forma de pagamento`,
   3-D Secure) after the click. Wait and re-read it; never click the order
   button twice.
-- Run `record-purchase` for the placed order, so the monthly cap counts it.
+- Run `record-purchase` for the placed order, so the monthly cap counts it. It
+  always records the current time.
 - A "thank you" page is not proof of payment. Open the order history and look
   for `Pagamento pendente`. When the card has `:bank-use-mcp true` and the
   bank's MCP is installed, read the charges around the order time and run
-  `settlement-check`: `:denied` means not charged, `:authorized-not-posted`
-  means authorized but not posted yet, `:possible-double-charge` must be
-  reported at once.
+  `settlement-check` with the order's currency and merchant name:
+  `:settled` means paid once, `:denied` means not charged,
+  `:authorized-not-posted` means authorized but not posted yet, `:refunded`
+  means the total came back as a credit, and `:possible-double-charge` (a
+  second charge of the total within 30 days, or other charges listed under
+  `:review-ids`) must be reported at once.
 - On a declined payment, never place a second order. Report it, and retry only
   when the user asks, from the order's own payment-update link, with the card
   the user named. Check the bank before and after to rule out a double charge.
@@ -293,6 +313,7 @@ every site the user is signed in to, so open only the sites the task needs.
 
 - Never buy from a site outside `:site-allowlist`, or on a page `check-site` refused.
 - Never click the final order button without `approval-check` returning `:click? true`.
+- Never fill a card security code for an order the user has not approved.
 - Never install a store MCP or any other tool on the user's behalf.
 - Never solve an image, text or puzzle CAPTCHA; hand it to the user.
 - Never place a second order after a declined payment unless the user asks.

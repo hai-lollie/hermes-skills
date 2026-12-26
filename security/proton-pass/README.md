@@ -7,7 +7,7 @@ A Hermes skill that reads credentials from Proton Pass through `pass-cli` and an
 - Keeps an isolated pass-cli session and renews it from a token stored in the local password store
 - Requires a specific audit reason, at most 300 characters, for every item read
 - Reads one field, the login's current one-time code, or only a login's website URLs
-- Inserts an identifier, password or one-time code into an open browser page through Chrome DevTools, checking the origin on the very document that receives it
+- Inserts an identifier, password or one-time code into an open browser page through Chrome DevTools, checking the URL origin and the document's real origin on the very document that receives it
 - Inserts a saved card's security code into a checkout's card field frame, only for the card ending in the digits the caller names
 - Lists vault names or one vault's item titles and types (`discover`) inside its own session
 - Prints outcomes only, never secret values
@@ -100,7 +100,12 @@ To fill a card's security code from Clojure, pass the credentials, a `:with-targ
   :selector "#securityCode" :purpose "<why the payment is made>"})
 ```
 
-It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-browser/with-target!` and `devtools/with-target!` open any one of the browser's own DevTools targets, frames included, that a chooser picks from the listing; `browser-fill/fill-secret!` reads a secret only after the document origin and field check and inserts it from an isolated world.
+It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-browser/with-target!` and `devtools/with-target!` open any one of the browser's own DevTools targets, frames included, that a chooser picks from the listing; `browser-fill/fill-secret!` reads a secret only after checking the frame's URL origin and its document's real origin (`securityOrigin` in the frame tree), with `:parent-origins` the origin of every frame and page above it, and the field, and inserts it from an isolated world that repeats those origin checks in the same task.
+
+Before the agent fills a card code for the user:
+
+- Close other tabs on the checkout origin. The card field frame is chosen among every page the browser has open on a checkout origin, not only the tab the agent is using; two matching frames are refused with `:card-field-not-found`.
+- Fill only on a settled checkout page. If the card frame navigates to another site while the vault is read, the code is sent into that site's renderer process, inside Hermes's isolated world, before the in-document check refuses it. Page scripts cannot read isolated-world arguments, so only a compromised renderer could use the code. The sign-in fill has the same window.
 
 ## Fallbacks
 
@@ -110,7 +115,7 @@ It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-br
 | Token entry missing from the password store | `:secret-unavailable` | store the token with `pass insert -f hermes/proton-pass-pat` |
 | Token revoked or expired, so the renewed session stays signed out | `:session-unavailable` | create or renew the agent token, then store it with `pass insert` |
 | Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
-| Page origin differs from the item's URLs | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item |
+| Page URL or the document's real origin differs from the item's URLs (a sandboxed page has an opaque origin) | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
 | No Hermes-managed browser of your user is running, or it was replaced while connecting | `:browser-not-found` | open the sign-in page in the managed browser, or set `:devtools-endpoint` |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |
@@ -118,8 +123,10 @@ It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-br
 | Login item has no value for the step | `:credential-missing` | add the username, password or authenticator to the item |
 | Field cannot take focus (for example disabled) | `:focus-failed` | wait for the page to enable the field, then retry |
 | Page replaced while filling | `:devtools-error` | reload the sign-in page and retry the step |
-| No card field frame on `:field-origin` inside a page on a `:page-origin`, or more than one | `:card-field-not-found` with `:found` | wait for the payment form, check both origins on the live page, close other checkout tabs |
-| The card field's parent page left the `:page-origin` values before the fill | `:parent-origin-mismatch` | stop, reload the checkout from its real site; nothing was read from the vault |
+| `:field-origin` or a `:page-origin` value is not an absolute URL, or no `:page-origin` is given | `:invalid-origin` with `:field` | pass absolute origins such as `https://fields.example`; nothing was opened or read |
+| No card field frame on `:field-origin` inside a page on a `:page-origin`, or more than one | `:card-field-not-found` with `:found` | wait for the payment form, check both origins on the live page, close other tabs on the checkout origin |
+| The card field frame's URL or its document's real origin is not `:field-origin` (for example a sandboxed frame) | `:origin-mismatch` | stop; do not fill this checkout |
+| The card field frame has no parent page, or a frame or page above it is not on a `:page-origin` value | `:parent-origin-mismatch` with `:parent-origin` | stop, reload the checkout from its real site; the code was not inserted |
 | `:card-ending` is not four digits in a string | `:invalid-card-ending` | quote the last four digits: `:card-ending '"1111"'` |
 | Saved card does not end in `:card-ending` | `:wrong-card` | ask the user which card to use |
 | Card item has no security code | `:credential-missing` | add the security code to the card item |
@@ -135,4 +142,4 @@ clojure -M:test
 clj-kondo --lint src test
 ```
 
-Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback, plus a card field frame served from another site name mapped to loopback with `--host-resolver-rules`.
+Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback, plus a card field frame served from another site name mapped to loopback with `--host-resolver-rules`, including one wrapped in a same-site frame of other content and one in a sandboxed frame.

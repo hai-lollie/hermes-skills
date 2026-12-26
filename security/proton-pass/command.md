@@ -28,7 +28,7 @@ clojure -X:run :command :fill-card-code :vault '"<vault>"' :item '"<card item>"'
   :selector '"#securityCode"' :purpose '"<why the payment is made>"'
 ```
 
-`:page-origin` takes one checkout origin or a vector of them: `:page-origin '["https://shop.example" "https://www.shop.example"]'`. Quote `:card-ending` as a string; an unquoted `1111` arrives as a number and is refused with `:invalid-card-ending`. The command prints only `{:filled :card-code, :card-ending "<last four digits>"}`.
+`:page-origin` takes one checkout origin or a vector of them: `:page-origin '["https://shop.example" "https://www.shop.example"]'`. Quote `:card-ending` as a string; an unquoted `1111` arrives as a number and is refused with `:invalid-card-ending`. `:field-origin` and every `:page-origin` value must be absolute URLs such as `"https://fields.example"`; anything else is refused with `:invalid-origin` before the browser or the vault is reached. The command prints only `{:filled :card-code, :card-ending "<last four digits>"}`.
 
 Personal overrides go in `config.local.edn` beside `config.edn`; it is git-ignored and deep-merged automatically. To use another directory, point `:config` at that directory's complete base `config.edn` (its sibling `config.local.edn` is merged too), never at the local file itself: `:config '"/path/to/config.edn"'`.
 

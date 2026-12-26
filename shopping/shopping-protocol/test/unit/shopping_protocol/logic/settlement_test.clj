@@ -341,6 +341,16 @@
                (settlement/settlement-verdict store-order [paid {:id "extra" :status "pending" :amount "35.00"
                                                                  :at "2026-12-28T10:00:00Z" :title title}])))))))
 
+(deftest invisible-zero-width-characters-never-change-a-title
+  (doseq [mark ["\u200B" "\u200C" "\u200D" "\u2060" "\uFEFF"]]
+    (testing (format "U+%04X" (int (first mark)))
+      (is (= {:verdict :settled :charge-ids ["paid"]}
+             (settlement/settlement-verdict (assoc order :merchant (str "Example" mark " Store"))
+                                            [(assoc paid :title (str "EXAMPLE" mark " STORE"))
+                                             (assoc paid :title (str mark "EXAMPLE STORE" mark))])))
+      (is (= {:verdict :not-found-yet}
+             (settlement/settlement-verdict order [(assoc paid :title (str "EXAMPLE" mark "STORE"))]))))))
+
 (defn- part
   "A live charge of one instalment of the order, with the given id, amount and statement title."
   [id amount title]

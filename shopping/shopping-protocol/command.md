@@ -386,7 +386,8 @@ spaces. The known statuses are `settled`, `unsettled`, `pending` and
 `authorized` (live) and `denied`, `canceled`, `cancelled` and `reversed`
 (failed); any other, such as `posted`, is unknown and never guessed. Titles
 and the order's `:merchant` are compared without accents, letter case,
-repeated spaces or a trailing instalment mark (`*2`, ` 2/3`, ` parcela 2`).
+zero-width characters (U+200B, U+200C, U+200D, U+2060, U+FEFF), repeated
+spaces or a trailing instalment mark (`*2`, ` 2/3`, ` parcela 2`).
 `:verdict` is:
 
 - `:invalid-charge` or `:conflicting-records` as above, before anything else;

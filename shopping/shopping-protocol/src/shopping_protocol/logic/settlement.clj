@@ -69,10 +69,10 @@
     (not (or (.isBefore at (.minus placed window-before)) (.isAfter at (.plus placed span))))))
 
 (defn- merchant-text
-  "A merchant name or title in lower case without accents, extra spaces or instalment marks."
+  "A title in lower case without accents, zero-width marks, extra spaces or instalments."
   [text]
   (-> (Normalizer/normalize ^String text Normalizer$Form/NFKD)
-      (str/replace #"\p{M}" "")
+      (str/replace #"[\p{M}\u200B\u200C\u200D\u2060\uFEFF]" "")
       str/lower-case
       (str/replace #"\s+" " ")
       (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")

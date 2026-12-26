@@ -260,6 +260,17 @@
       (is (= {:same-address? false :mismatches [{:field :number :problem :missing}]}
              (check (assoc tokyo :number number) shown))))))
 
+(deftest a-kanji-zero-after-thousands-or-hundreds-holds-an-empty-place
+  (doseq [[number numeral] [["1-2001-3" "二千零一"] ["1-1005-3" "千零五"] ["1-105-3" "百零五"]]]
+    (testing numeral
+      (is (= same (check (assoc tokyo :number number)
+                         (str "〒100-0001 東京都千代田区千代田一丁目" numeral "番三号"))))))
+  (doseq [[number numeral] [["2-10-3" "一零"] ["2-1-3" "零一"] ["2-1-3" "一千零"]]]
+    (testing numeral
+      (is (= {:same-address? false :mismatches [{:field :number :problem :missing}]}
+             (check (assoc tokyo :number number)
+                    (str "〒100-0001 東京都千代田区千代田二丁目" numeral "番三号")))))))
+
 (deftest a-japanese-address-with-other-numbers-or-places-is-another-address
   (doseq [[shown field] [["〒100-0001 東京都千代田区千代田1丁目2番4号" :number]
                          ["〒100-0001 東京都中央区千代田1丁目2番3号" :city]

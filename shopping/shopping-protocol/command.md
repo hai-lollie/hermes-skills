@@ -245,7 +245,8 @@ How the text is read:
   (`千代田区` is found in `東京都千代田区千代田`). Whole kanji numerals from 1
   to 9999 right before `丁目`, `番` or `号`
   (`号室` included) are read as numbers (`十二` is `12`, `百一` is `101`,
-  `二千三百四十五` is `2345`); a numeral is read whole or not at all, so one
+  `二千三百四十五` is `2345`, and `零` holds an empty place after `千` or `百`:
+  `二千零一` is `2001`); a numeral is read whole or not at all, so one
   that is not well formed (`一一`) or is part of a larger one (`一万一`) stays
   text and is not that number. Those marks after a number (`号室` stays, as the
   room's label), `番地` and their romaji (`chome`,

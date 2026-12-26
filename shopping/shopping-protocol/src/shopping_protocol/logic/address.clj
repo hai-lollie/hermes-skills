@@ -36,9 +36,9 @@
                   (code-points text))))
 
 (defn- kanji-number
-  "The value of a kanji numeral from 1 to 9999 such as 二千三百四十五, or nil when it is not one."
+  "The value of a kanji numeral from 1 to 9999 such as 二千零一, or nil when it is not one."
   [numeral]
-  (when-let [[_ thousands hundreds tens ones] (re-matches kanji-numeral numeral)]
+  (when-let [[_ thousands hundreds tens ones] (re-matches kanji-numeral (str/replace numeral #"(?<=[千百])零(?=.)" ""))]
     (let [digit #(inc (str/index-of kanji-digits %))
           place (fn [multiplier unit]
                   (cond (nil? multiplier) 0
@@ -51,7 +51,7 @@
   "Whole kanji numerals before 丁目, 番 or 号 as digits, those marks after a number as spaces."
   [text]
   (-> text
-      (str/replace #"(?<![〇零一二三四五六七八九十百千万億])([一二三四五六七八九十百千]+)(?=丁目|番|号)"
+      (str/replace #"(?<![〇零一二三四五六七八九十百千万億])([一二三四五六七八九十百千][零一二三四五六七八九十百千]*)(?=丁目|番|号)"
                    #(str (or (kanji-number (second %)) (second %))))
       (str/replace #"(\d)(?:\s*-?\s*(?:chome|banchi|ban|go)\b|\s*(?:丁目|番地|番|号(?!室)))" "$1 ")))
 

@@ -1,5 +1,6 @@
 (ns proton-pass.remote-browser-flow-test
   (:require [clojure.string :as str]
+            [proton-pass.logic.remote-browser :as logic]
             [proton-pass.loopback :as loopback]
             [proton-pass.plugin.remote-browser :as remote-browser]
             [proton-pass.workspace :as workspace]
@@ -28,15 +29,21 @@
       {:refusal (ex-data refusal)
        :address-repeated? (str/includes? (pr-str (Throwable->map refusal)) "synthetic-token")})))
 
+(defn- padded-to-the-limit
+  "Follow text with spaces up to the most bytes an address file may hold."
+  [text]
+  (apply str text (repeat (- logic/address-file-limit (count text)) " ")))
+
 (defflow a-private-address-file-on-a-listed-host-is-dialled-flow
   {:init listening-workspace! :cleanup release!}
-  (flow/flow "given a private file naming a listed host, that address is dialled and nothing repeats it"
+  (flow/flow "given a private file of the largest size naming a listed host, that address is dialled, not repeated"
              [{:keys [workspace listener]} (flow/get-state identity)
               outcome (flow/invoke
                        #(assoc (reach! {:hosts ["browsers.example" "127.0.0.1"]}
                                        (workspace/file! workspace "browser" "rw-------"
-                                                        (str "wss://127.0.0.1:" (:port listener)
-                                                             "/cdp?token=synthetic-token\n")))
+                                                        (padded-to-the-limit
+                                                         (str "wss://127.0.0.1:" (:port listener)
+                                                              "/cdp?token=synthetic-token\n"))))
                                :dialled? (pos? @(:dials listener))))]
              (match? {:refusal {:reason :browser-unreachable} :address-repeated? false :dialled? true}
                      outcome)))
@@ -62,6 +69,15 @@
                             :settings-a-list (reach! '("127.0.0.1" "browsers.example" "cloud.example") private)
                             :settings-a-vector (reach! ["127.0.0.1"] private)
                             :settings-a-host (reach! "127.0.0.1" private)
+                            :one-byte-too-large
+                            (reach! listed (workspace/file! workspace "large" "rw-------"
+                                                            (str (padded-to-the-limit address) " ")))
+                            :in-a-directory-others-write
+                            (reach! listed (workspace/file! (workspace/directory! workspace "shared" "rwxrwxrwx")
+                                                            "address" "rw-------" address))
+                            :in-a-directory-the-group-writes
+                            (reach! listed (workspace/file! (workspace/directory! workspace "team" "rwxrwx---")
+                                                            "address" "rw-------" address))
                             :group-can-read (reach! listed (workspace/file! workspace "group" "rw-r-----" address))
                             :others-can-read (reach! listed (workspace/file! workspace "others" "rw----r--" address))
                             :symbolic-link (reach! listed (str link))
@@ -77,6 +93,9 @@
                                  :settings-a-list (refused {:reason :remote-browser-not-allowed})
                                  :settings-a-vector (refused {:reason :remote-browser-not-allowed})
                                  :settings-a-host (refused {:reason :remote-browser-not-allowed})
+                                 :one-byte-too-large (refused {:reason :invalid-remote-browser})
+                                 :in-a-directory-others-write (refused {:reason :remote-browser-file-not-private})
+                                 :in-a-directory-the-group-writes (refused {:reason :remote-browser-file-not-private})
                                  :group-can-read (refused {:reason :remote-browser-file-not-private})
                                  :others-can-read (refused {:reason :remote-browser-file-not-private})
                                  :symbolic-link (refused {:reason :remote-browser-file-not-private})

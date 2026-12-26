@@ -73,7 +73,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
 
 ## Remote browsers
 
-By default every fill goes to a browser on this machine. A fill can instead go to a remote browser, such as a cloud browser session, that offers one DevTools WebSocket address for the whole browser. This is off until you list the browser's host in `config.local.edn`:
+By default every fill goes to a browser on this machine. A fill can instead go to a remote browser, such as a cloud browser session, that offers one DevTools WebSocket address for the whole browser. This way of reaching one is off until you list the browser's host in `config.local.edn`:
 
 ```clojure
 {:remote-browser {:hosts ["browsers.example"]}}
@@ -89,25 +89,33 @@ How an address is matched against `:hosts`:
 | `["browsers.example"]` | `ws://browsers.example/cdp`, `https://browsers.example/cdp` | refused: only `wss://` addresses are used |
 | `[]` or absent | any | refused: no remote browser is allowed |
 
+`:hosts` governs only the address-file way described here. `:devtools-endpoint` is still used as given and is not checked against it, so an endpoint you set there to a machine other than this one stays in use: remove it from `config.local.edn` if these hosts should be the only remote browsers.
+
 Put the session's address in a file only you can reach, and name that file in the command. The address usually carries the session's access token, so it never goes into a command argument:
 
 ```bash
 dir="${HERMES_HOME:-$HOME/.hermes}/local/proton-pass"
 mkdir -p "$dir" && chmod 700 "$dir"
-(umask 077 && <command that prints the wss:// address> > "$dir/remote-browser")
+rm -f "$dir/remote-browser"
+(umask 077 && set -o noclobber && <command that prints the wss:// address> > "$dir/remote-browser")
 clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :password \
   :selector '"#password"' :page-origin '"https://account.example"' :purpose '"<why the sign-in is needed>"' \
   :remote-browser "\"$dir/remote-browser\""
 ```
 
-`fill-card-code` takes the same `:remote-browser` argument. A command that names a remote browser uses only that browser: it never falls back to the local one or to `:devtools-endpoint`.
+`rm -f` and `noclobber` make the shell create a new file every time: writing over an older file would keep that file's permissions, and would follow a link left in its place. If the address was ever written somewhere others could read it, end that browser session; tightening the permissions afterwards does not take the token back.
+
+`fill-card-code` takes the same `:remote-browser` argument. A command that carries `:remote-browser` uses only that browser: it never falls back to the local one or to `:devtools-endpoint`, not even when the value is empty, `nil` or not a path, which is a refusal.
 
 What the skill checks:
 
-- The address file is a regular file (not a link) that you own and that group and others cannot access, or the fill is refused with `:remote-browser-file-not-private`. Whoever can read the file can control that browser, and whoever can replace it chooses where secrets are typed, so keep it in a directory only you can write.
+- The address file is a regular file (not a link) that you own and that group and others cannot access, in a directory that you own and that group and others cannot write, or the fill is refused with `:remote-browser-file-not-private`. Whoever can read the file can control that browser, and whoever can replace it chooses where secrets are typed. Only the file and the directory holding it are checked, not the directories above, and the file is opened without following a link.
+- The file holds at most 4096 bytes; a larger one is refused with `:invalid-remote-browser` without being read further.
 - The address is a `wss://` address on a listed host, checked before any connection is made and before the vault is read.
 - The page and frame checks are the same as on a local browser: the tab's URL origin, the document's real origin, the origins above a card field, and the insertion from an isolated world.
 - The address is never printed. A refusal may name its host (`:host`), never the rest of the address, where the token is.
+- A command the remote browser refuses is reported as `:devtools-error` with the command's `:method` and the numeric `:code` only. The remote browser's own error text is dropped, because a provider's proxy could repeat a token or a typed value in it. A local browser's error keeps its `:message`.
+- The remote browser must list its targets and name a session for the chosen one; an answer without them is a `:devtools-error` naming `Target.getTargets` or `Target.attachToTarget`, and no command is sent outside a session.
 
 What it cannot check:
 
@@ -175,9 +183,9 @@ Before the agent fills a card code for the user:
 | The card field frame's URL or its document's real origin is not `:field-origin` (for example a sandboxed frame) | `:origin-mismatch` | stop; do not fill this checkout |
 | The card field frame has no parent page, or a frame or page above it is not on a `:page-origin` value | `:parent-origin-mismatch` with `:parent-origin` | stop, reload the checkout from its real site; the code was not inserted |
 | The remote browser's host is not in `:remote-browser` `:hosts`, which is empty by default | `:remote-browser-not-allowed` with `:host` | list the host in `config.local.edn` only when you trust that provider with the secrets filled there; nothing was opened or read |
-| The address in the file is not a `wss://` address | `:invalid-remote-browser` | write the browser's own `wss://` DevTools address into the file |
-| The address file is missing or unreadable, or `:remote-browser` is not a path | `:remote-browser-file-unreadable` | write the address file and pass its path in quotes |
-| The address file is a link, not a regular file, owned by another user, or accessible to group or others | `:remote-browser-file-not-private` | create it yourself with `umask 077` (or `chmod 600`) in a directory only you can write |
+| The address in the file is not a `wss://` address, or the file is larger than 4096 bytes | `:invalid-remote-browser` | write only the browser's own `wss://` DevTools address into the file |
+| The address file is missing or unreadable, or `:remote-browser` is empty, `nil` or not a path | `:remote-browser-file-unreadable` | write the address file and pass its path in quotes; the local browser was not used instead |
+| The address file is a link, not a regular file, owned by another user, or accessible to group or others, or its directory is not yours or is writable by group or others | `:remote-browser-file-not-private` | delete it and create it again as shown under [Remote browsers](#remote-browsers), in a directory you own that only you can write; if others could read it, end that browser session |
 | The remote browser does not open its DevTools socket within five seconds (ended session, wrong address, network) | `:browser-unreachable` with `:failure` naming the error class | start a new session and write its address; the address itself is never shown |
 | `:card-ending` is not four digits in a string | `:invalid-card-ending` | quote the last four digits: `:card-ending '"1111"'` |
 | Saved card does not end in `:card-ending` | `:wrong-card` | ask the user which card to use |

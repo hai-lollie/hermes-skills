@@ -44,9 +44,14 @@
         (.request socket 1)
         nil))))
 
+(defn- failure-in-the-browsers-words
+  "Describe a failed command with the message of a browser on this machine."
+  [method error]
+  {:reason :devtools-error :method method :message (:message error)})
+
 (defn- command-sender!
   "Build a DevTools command function over one open socket, for a session when named."
-  [^WebSocket socket pending]
+  [^WebSocket socket pending describe-failure]
   (let [next-id (atom 0)]
     (fn [session-id method params]
       (let [id (swap! next-id inc)
@@ -60,9 +65,7 @@
           (cond
             (= ::timed-out answer) (throw (ex-info "DevTools command timed out"
                                                    {:reason :devtools-timeout :method method}))
-            (:error answer) (throw (ex-info "DevTools command failed"
-                                            {:reason :devtools-error :method method
-                                             :message (get-in answer [:error :message])}))
+            (:error answer) (throw (ex-info "DevTools command failed" (describe-failure method (:error answer))))
             :else (:result answer)))))))
 
 (defn with-target!
@@ -78,7 +81,7 @@
                                     (reply-listener! pending))
                        5 TimeUnit/SECONDS)]
       (try
-        (work (partial (command-sender! socket pending) nil))
+        (work (partial (command-sender! socket pending failure-in-the-browsers-words) nil))
         (finally
           (.abort socket))))))
 
@@ -122,12 +125,11 @@
   (let [pending (atom {})
         socket (browser-socket! socket-address pending)]
     (try
-      (let [command! (command-sender! socket pending)
-            target (choose-target (remote-browser/listed-targets
-                                   (:targetInfos (command! nil "Target.getTargets" {}))))]
+      (let [command! (command-sender! socket pending remote-browser/command-failure)
+            target (choose-target (remote-browser/listed-targets (command! nil "Target.getTargets" {})))]
         (when-not target
           (throw (ex-info "No browser page matches" {:reason :page-not-found})))
-        (work (partial command! (:sessionId (command! nil "Target.attachToTarget"
-                                                      {:targetId (:id target) :flatten true})))))
+        (work (partial command! (remote-browser/attached-session
+                                 (command! nil "Target.attachToTarget" {:targetId (:id target) :flatten true})))))
       (finally
         (.abort socket)))))

@@ -36,18 +36,22 @@
 
 (defn- production-effects!
   "Build the real process, password-store and browser effects one request works with."
-  [{:keys [command timeout-ms devtools-endpoint] remote-settings :remote-browser} address-file]
+  [{:keys [command timeout-ms devtools-endpoint] remote-settings :remote-browser} request]
   {:run-command! (process/command-runner! command timeout-ms)
    :read-secret! (process/secret-reader! ["pass" "show"] timeout-ms)
    :with-page! (fn [page-url-matches? work]
                  (cond
-                   address-file (remote-browser/with-target! remote-settings address-file
-                                  (partial devtools/matching-page page-url-matches?) work)
+                   (contains? request :remote-browser)
+                   (remote-browser/with-target! remote-settings (:remote-browser request)
+                     (partial devtools/matching-page page-url-matches?) work)
+
                    devtools-endpoint (devtools/with-page! devtools-endpoint page-url-matches? work)
                    :else (managed-browser/with-page! (hermes-home!) page-url-matches? work)))
    :with-target! (fn [choose-target work]
                    (cond
-                     address-file (remote-browser/with-target! remote-settings address-file choose-target work)
+                     (contains? request :remote-browser)
+                     (remote-browser/with-target! remote-settings (:remote-browser request) choose-target work)
+
                      devtools-endpoint (devtools/with-target! devtools-endpoint (constantly true) choose-target work)
                      :else (managed-browser/with-target! (hermes-home!) choose-target work)))})
 
@@ -72,7 +76,7 @@
   "Run a Proton Pass status, discovery or password-blind fill command and print the outcome."
   [{:keys [command settings effects config] :as request}]
   (let [settings (or settings (load-settings! (or config "config.edn")))
-        effects (or effects (production-effects! settings (:remote-browser request)))
+        effects (or effects (production-effects! settings request))
         credentials (pass-cli/pass-cli settings effects)
         outcome (case command
                   :status {:session (pass-cli/ensure-session! credentials)}

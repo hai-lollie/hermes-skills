@@ -37,7 +37,8 @@ Add `:remote-browser` with the path of a private file holding the browser's `wss
 ```bash
 dir="${HERMES_HOME:-$HOME/.hermes}/local/proton-pass"
 mkdir -p "$dir" && chmod 700 "$dir"
-(umask 077 && <command that prints the wss:// address> > "$dir/remote-browser")
+rm -f "$dir/remote-browser"
+(umask 077 && set -o noclobber && <command that prints the wss:// address> > "$dir/remote-browser")
 clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :password \
   :selector '"#password"' :page-origin '"https://account.example"' :purpose '"<why the sign-in is needed>"' \
   :remote-browser "\"$dir/remote-browser\""
@@ -48,7 +49,7 @@ clojure -X:run :command :fill-card-code :vault '"<vault>"' :item '"<card item>"'
 rm -f "$dir/remote-browser"
 ```
 
-Never pass the address itself as an argument. The path is an EDN string, so it needs the inner quotes.
+Never pass the address itself as an argument. The path is an EDN string, so it needs the inner quotes. Leave `:remote-browser` out to use the local browser: a command that carries it with an empty, `nil` or non-path value is refused, never sent to the local browser.
 
 Personal overrides go in `config.local.edn` beside `config.edn`; it is git-ignored and deep-merged automatically. To use another directory, point `:config` at that directory's complete base `config.edn` (its sibling `config.local.edn` is merged too), never at the local file itself: `:config '"/path/to/config.edn"'`.
 

@@ -15,6 +15,14 @@
     (Files/setPosixFilePermissions path (PosixFilePermissions/fromString permissions))
     (str path)))
 
+(defn directory!
+  "Create a workspace directory with the given permissions and return its path."
+  [workspace directory-name permissions]
+  (let [path (Path/of workspace (into-array String [directory-name]))]
+    (Files/createDirectory path (make-array FileAttribute 0))
+    (Files/setPosixFilePermissions path (PosixFilePermissions/fromString permissions))
+    (str path)))
+
 (defn delete-workspace!
   "Delete the flow's workspace tree without following links, for a defflow :cleanup."
   [{:keys [workspace]}]

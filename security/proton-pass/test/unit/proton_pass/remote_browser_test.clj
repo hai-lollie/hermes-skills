@@ -87,9 +87,69 @@
                                   :named-pipe {:uid 1000 :mode 0010600}}]
       (is (false? (remote-browser/private-file? attributes 1000)) (pr-str problem)))))
 
+(deftest only-a-directory-of-this-user-that-nobody-else-can-write-keeps-a-file-private-test
+  (testing "a directory of this user that group and others cannot write is private, readable by them or not"
+    (is (= [true true true]
+           (mapv #(remote-browser/private-directory? % 1000)
+                 [{:uid 1000 :mode 0040700} {:uid 1000 :mode 0040755} {:uid 1000 :mode 0040500}]))))
+  (testing "another owner, write access for group or others, or anything but a directory is not private"
+    (doseq [[problem attributes] {:another-owner {:uid 0 :mode 0040755}
+                                  :shared-with-sticky-bit {:uid 0 :mode 0041777}
+                                  :group-writes {:uid 1000 :mode 0040770}
+                                  :others-write {:uid 1000 :mode 0040702}
+                                  :regular-file {:uid 1000 :mode 0100700}
+                                  :symbolic-link {:uid 1000 :mode 0120700}}]
+      (is (false? (remote-browser/private-directory? attributes 1000)) (pr-str problem)))))
+
+(defn- protocol-outcome
+  "What a protocol reading returns, or the data of its refusal."
+  [reading]
+  (try (reading) (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))
+
 (deftest the-browsers-own-targets-read-like-a-devtools-listing-test
-  (is (= [{:id "PAGE-1" :targetId "PAGE-1" :type "page" :url "https://shop.example/checkout"}
-          {:id "FRAME-1" :targetId "FRAME-1" :type "iframe" :url "https://fields.example/secure" :parentId "PAGE-1"}]
-         (remote-browser/listed-targets
-          [{:targetId "PAGE-1" :type "page" :url "https://shop.example/checkout"}
-           {:targetId "FRAME-1" :type "iframe" :url "https://fields.example/secure" :parentId "PAGE-1"}]))))
+  (testing "each target the browser reports is offered with its :id, as a DevTools listing has it"
+    (is (= [{:id "PAGE-1" :targetId "PAGE-1" :type "page" :url "https://shop.example/checkout"}
+            {:id "FRAME-1" :targetId "FRAME-1" :type "iframe" :url "https://fields.example/secure" :parentId "PAGE-1"}]
+           (remote-browser/listed-targets
+            {:targetInfos [{:targetId "PAGE-1" :type "page" :url "https://shop.example/checkout"}
+                           {:targetId "FRAME-1" :type "iframe" :url "https://fields.example/secure"
+                            :parentId "PAGE-1"}]}))))
+  (testing "a browser without targets offers none, and a target without an id of its own is left out"
+    (is (= {:no-targets [] :without-ids [{:id "PAGE-1" :targetId "PAGE-1" :type "page"}]}
+           {:no-targets (remote-browser/listed-targets {:targetInfos []})
+            :without-ids (remote-browser/listed-targets
+                          {:targetInfos [{:type "page"} {:targetId "" :type "page"} {:targetId 7 :type "page"}
+                                         "text" nil {:targetId "PAGE-1" :type "page"}]})})))
+  (testing "an answer that lists no targets at all is not a DevTools answer"
+    (doseq [answer [nil {} {:targetInfos nil} {:targetInfos "PAGE-1"} {:targetInfos {:targetId "PAGE-1"}} "text"]]
+      (is (= {:reason :devtools-error :method "Target.getTargets"}
+             (protocol-outcome #(remote-browser/listed-targets answer)))
+          (pr-str answer)))))
+
+(deftest only-a-named-session-is-an-attached-one-test
+  (testing "the session the browser names for the attached target is the one to send commands in"
+    (is (= "SESSION-1" (remote-browser/attached-session {:sessionId "SESSION-1"}))))
+  (testing "an answer that names no session is refused, so no command is ever sent outside one"
+    (doseq [answer [nil {} {:sessionId nil} {:sessionId ""} {:sessionId "  "} {:sessionId 7} {:sessionId false} "text"]]
+      (is (= {:reason :devtools-error :method "Target.attachToTarget"}
+             (protocol-outcome #(remote-browser/attached-session answer)))
+          (pr-str answer)))))
+
+(deftest a-browsers-error-is-described-without-its-own-words-test
+  (testing "only a whole-number code is kept from what the browser says about a failed command"
+    (is (= {:with-code {:reason :devtools-error :method "DOM.focus" :code -32000}
+            :without-code {:reason :devtools-error :method "DOM.focus"}
+            :code-is-text {:reason :devtools-error :method "DOM.focus"}
+            :not-a-map {:reason :devtools-error :method "DOM.focus"}}
+           {:with-code (remote-browser/command-failure
+                        "DOM.focus" {:code -32000 :message "synthetic-token" :data "synthetic-token"})
+            :without-code (remote-browser/command-failure "DOM.focus" {:message "synthetic-token"})
+            :code-is-text (remote-browser/command-failure "DOM.focus" {:code "synthetic-token"})
+            :not-a-map (remote-browser/command-failure "DOM.focus" "synthetic-token")}))))
+
+(deftest an-address-is-read-only-from-a-small-file-test
+  (is (= {:at-the-limit false :over-the-limit true :empty false}
+         {:at-the-limit (remote-browser/oversized? remote-browser/address-file-limit)
+          :over-the-limit (remote-browser/oversized? (inc remote-browser/address-file-limit))
+          :empty (remote-browser/oversized? 0)}))
+  (is (= 4096 remote-browser/address-file-limit)))

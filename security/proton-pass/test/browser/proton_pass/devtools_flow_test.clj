@@ -3,6 +3,7 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
+            [matcher-combinators.matchers :as m]
             [proton-pass.loopback :as loopback]
             [proton-pass.plugin.devtools :as devtools]
             [proton-pass.plugin.managed-browser :as managed-browser]
@@ -219,6 +220,26 @@
                                                                     :key-fn keyword)))]
              (match? {:origin frame-origin :offered listed :frames-with-a-parent 1}
                      {:origin origin :offered @offered :frames-with-a-parent (count (filter :parentId @offered))})))
+
+(defn- focus-failure!
+  "Ask a page to focus a node it does not have and return the data of the failure."
+  [cdp!]
+  (try (cdp! "DOM.focus" {:nodeId 987654321})
+       (catch clojure.lang.ExceptionInfo failure (ex-data failure))))
+
+(defflow a-failed-command-on-the-browsers-own-socket-is-described-without-the-browsers-words-flow
+  {:init headless-chromium! :cleanup stop-chromium!}
+  (flow/flow "the browser's own socket reports a failed command by method and code; the page socket keeps the message"
+             [endpoint (flow/get-state :endpoint)
+              :let [data-page? (fn [url] (str/starts-with? url "data:"))]
+              failures (flow/invoke
+                        #(hash-map :browser-socket (devtools/with-browser-target! (loopback/browser-socket! endpoint)
+                                                     (partial devtools/matching-page data-page?)
+                                                     focus-failure!)
+                                   :page-socket (devtools/with-page! endpoint data-page? focus-failure!)))]
+             (match? {:browser-socket (m/equals {:reason :devtools-error :method "DOM.focus" :code integer?})
+                      :page-socket (m/equals {:reason :devtools-error :method "DOM.focus" :message string?})}
+                     failures)))
 
 (defflow browser-socket-refuses-when-no-target-is-chosen-flow
   {:init headless-chromium! :cleanup stop-chromium!}

@@ -100,7 +100,8 @@ Use this only when the user asked you to work in a remote browser, such as a clo
    ```bash
    dir="${HERMES_HOME:-$HOME/.hermes}/local/proton-pass"
    mkdir -p "$dir" && chmod 700 "$dir"
-   (umask 077 && <command that prints the wss:// address> > "$dir/remote-browser")
+   rm -f "$dir/remote-browser"
+   (umask 077 && set -o noclobber && <command that prints the wss:// address> > "$dir/remote-browser")
    ```
 
 3. Open the page in that remote session, read the live DOM for the selector, then add `:remote-browser` with the file's path to `fill` or `fill-card-code`. Everything else is as in the sections above:
@@ -113,9 +114,9 @@ Use this only when the user asked you to work in a remote browser, such as a clo
 
 4. Delete the address file when the session ends.
 
-A command that names a remote browser never uses the local browser instead. Before any connection and any vault read, it refuses an address file that is a link, not a regular file, not owned by the user or accessible to group or others (`:remote-browser-file-not-private`), a missing or unreadable one (`:remote-browser-file-unreadable`), an address that is not `wss://` (`:invalid-remote-browser`) and a host that is not listed (`:remote-browser-not-allowed`, with `:host`). A host matches exactly, in any letter case and on any port; a subdomain is another host.
+A command that carries `:remote-browser` never uses the local browser instead, whatever the value: an empty, `nil` or non-path value is refused with `:remote-browser-file-unreadable`. Before any connection and any vault read, it refuses an address file that is a link, not a regular file, not owned by the user or accessible to group or others, or whose directory is not the user's or is writable by group or others (`:remote-browser-file-not-private`), a missing or unreadable one (`:remote-browser-file-unreadable`), a file larger than 4096 bytes or an address that is not `wss://` (`:invalid-remote-browser`) and a host that is not listed (`:remote-browser-not-allowed`, with `:host`). A host matches exactly, in any letter case and on any port; a subdomain is another host.
 
-On `:remote-browser-not-allowed`, stop. Never add a host to the configuration on your own: show the user the host and let them decide, because a listed host is trusted with every secret filled there. On `:browser-unreachable` (the socket did not open within five seconds; `:failure` names the error class), the session has usually ended: start a new one and write its address again. On `:page-not-found`, open the sign-in or checkout page in the remote session first. The origin refusals of the sections above apply unchanged.
+On `:remote-browser-not-allowed`, stop. Never add a host to the configuration on your own: show the user the host and let them decide, because a listed host is trusted with every secret filled there. On `:browser-unreachable` (the socket did not open within five seconds; `:failure` names the error class), the session has usually ended: start a new one and write its address again. On `:remote-browser-file-not-private`, delete the file and write it again as in step 2; if others could have read it, end that browser session and start a new one, because the address is a credential. On `:page-not-found`, open the sign-in or checkout page in the remote session first. On `:devtools-error`, a remote browser reports only the command's `:method` and numeric `:code`, never its own error text; one naming `Target.getTargets` or `Target.attachToTarget` means the address is not a browser-level DevTools socket. The origin refusals of the sections above apply unchanged.
 
 Remote commands cross the network, so more time passes between reading the secret and inserting it. Fill only on a settled page, and close other tabs on the same origin in that session.
 

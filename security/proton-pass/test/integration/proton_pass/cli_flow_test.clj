@@ -256,6 +256,32 @@
                       :listed-locally []}
                      {:runs runs :listed-locally (devtools-requests state)})))
 
+(defn- malformed-remote-run!
+  "Run a fill whose :remote-browser is present but names no file, beside a configured local browser."
+  [{:keys [endpoint]} command remote-browser]
+  (try
+    (cli/main! (merge {:command command
+                       :settings (assoc settings :command "/nonexistent/pass-cli"
+                                        :devtools-endpoint endpoint
+                                        :remote-browser {:hosts ["127.0.0.1"]})
+                       :vault "Agent Vault" :purpose "Remote browser flow"
+                       :remote-browser remote-browser}
+                      (remote-fills command)))
+    (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))
+
+(defflow a-remote-browser-option-that-names-no-file-never-selects-the-local-browser-flow
+  {:init local-browser-and-workspace! :cleanup stop-local-browser-and-workspace!}
+  (flow/flow "a present :remote-browser of any value but a path is refused, and the local browser is never asked"
+             [state (flow/get-state identity)
+              refusals (flow/invoke
+                        #(into {} (for [command [:fill :fill-card-code]
+                                        remote-browser [nil false true 42 "" {} [] :address 'address]]
+                                    [[command remote-browser] (malformed-remote-run! state command remote-browser)])))]
+             (match? {:refusals (zipmap (keys refusals) (repeat :remote-browser-file-unreadable))
+                      :commands-run 18
+                      :listed-locally []}
+                     {:refusals refusals :commands-run (count refusals) :listed-locally (devtools-requests state)})))
+
 (defflow a-fresh-install-allows-no-remote-browser-flow
   {:init local-browser-and-workspace! :cleanup stop-local-browser-and-workspace!}
   (flow/flow "with the public configuration alone, no host is listed and a remote browser is refused"

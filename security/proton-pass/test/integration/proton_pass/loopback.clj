@@ -76,35 +76,48 @@
     (catch SocketTimeoutException _ false)
     (catch IOException _ true)))
 
-(defn stalled-server!
-  "Start one answer on a free loopback port, never finish it, and watch for its release."
-  []
-  (let [listener (ServerSocket. 0 50 (InetAddress/getLoopbackAddress))
-        released (future (try
-                           (with-open [connection (.accept listener)]
-                             (doto (.getOutputStream connection)
-                               (.write (.getBytes "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{"))
-                               (.flush))
-                             (released?! connection))
-                           (catch IOException _ :never-asked)))]
-    {:port (.getLocalPort listener)
-     :released released
-     :stop! #(.close listener)}))
-
 (defn- port-probe?
   "Tell whether a connection sends nothing or only asks for the root page, as port scanners do."
   [first-bytes]
   (or (str/blank? first-bytes) (str/starts-with? first-bytes "GET / ")))
 
+(def ^:private probe-prefix-length (count "GET / "))
+
 (defn- first-bytes!
-  "Read what a connection sends first, as Latin-1 text; empty when it sends nothing in two seconds."
+  "Read enough of what a connection sends first to tell a probe; less when it stops within two seconds."
   [^Socket connection]
-  (try
-    (.setSoTimeout connection 2000)
-    (let [buffer (byte-array 64)
-          length (.read (.getInputStream connection) buffer)]
-      (String. buffer 0 (max 0 length) "ISO-8859-1"))
-    (catch IOException _ "")))
+  (let [request (.getInputStream connection)
+        sent (StringBuilder.)]
+    (try
+      (.setSoTimeout connection 2000)
+      (loop []
+        (let [next-byte (.read request)]
+          (when-not (neg? next-byte)
+            (.append sent (char next-byte))
+            (when (< (.length sent) probe-prefix-length)
+              (recur)))))
+      (catch IOException _ nil))
+    (str sent)))
+
+(defn stalled-server!
+  "Start an answer to the first connection that is no port probe, never finish it, and watch for its release."
+  []
+  (let [listener (ServerSocket. 0 50 (InetAddress/getLoopbackAddress))
+        released (promise)]
+    (future (try
+              (loop []
+                (let [connection (.accept listener)]
+                  (if (port-probe? (first-bytes! connection))
+                    (do (.close connection) (recur))
+                    (with-open [connection connection]
+                      (doto (.getOutputStream connection)
+                        (.write (.getBytes "HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\n{"))
+                        (.flush))
+                      (deliver released (released?! connection))))))
+              (catch IOException _ (deliver released :never-asked))))
+    {:port (.getLocalPort listener)
+     :released released
+     :stop! #(.close listener)}))
 
 (defn dial-counting-server!
   "Count the connections to a free loopback port that are not port probes, answering none of them."

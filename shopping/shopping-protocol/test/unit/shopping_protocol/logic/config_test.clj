@@ -225,6 +225,19 @@
   (is (= [{:key [:address-words :words 0] :problem :not-a-word-set}]
          (problems-of (assoc complete :address-words {:words {"rua" nil}})))))
 
+(deftest an-abbreviation-that-is-another-full-word-is-refused-by-position
+  (doseq [[words problem-key] [[{:words {"rua" ["r" "Avenida"] "avenida" ["av"]}} [:address-words :words 0]]
+                               [{:words {"cidade exemplo" ["santos"] "santos" ["sts"]}} [:address-words :words 0]]
+                               [{:words {"rua" ["r"]} :countries {"brasil" ["Rúa"]}} [:address-words :countries 0]]
+                               [{:words {"rua" ["r"]} :states {:brazil {"sao paulo" ["rua"]}}}
+                                [:address-words :states 0 0]]]]
+    (testing (pr-str problem-key)
+      (is (= [{:key problem-key :problem :another-full-word}]
+             (problems-of (assoc complete :address-words words))))))
+  (is (= [] (problems-of (assoc complete :address-words {:words {"rua" ["r" "Rua"] "street" ["st"] "saint" ["st"]}}))))
+  (is (= [] (problems-of (assoc complete :address-words {:states {:brazil {"alagoas" ["al"]}
+                                                                  :united-states {"alabama" ["al"]}}})))))
+
 (deftest local-address-words-are-added-to-the-shipped-ones-never-replacing-them
   (let [shipped {:words {"rua" ["r"] "avenida" ["av"]}
                  :states {:brazil {"sao paulo" ["sp"]}}

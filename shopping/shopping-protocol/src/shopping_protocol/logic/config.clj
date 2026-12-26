@@ -131,29 +131,41 @@
         (conj (problem [:delivery-addresses] :duplicate-labels)))))
 
 (defn- word-map-problems
-  "Problems of a map from full words to vectors of abbreviations, entries named by position."
-  [key-path word-map]
+  "Problems of a map from full words to abbreviation vectors, entries named by position."
+  [full-words key-path word-map]
   (if (map? word-map)
     (keep-indexed (fn [index [full-word variants]]
-                    (when-not (and (address/word-text? full-word) (vector? variants)
-                                   (every? address/word-text? variants))
-                      (problem (conj key-path index) :not-a-word-set)))
+                    (let [own (address/phrase-words full-word)]
+                      (cond
+                        (not (and (address/word-text? full-word) (vector? variants)
+                                  (every? address/word-text? variants)))
+                        (problem (conj key-path index) :not-a-word-set)
+                        (some #(contains? full-words (address/phrase-words %)) (remove #(= own (address/phrase-words %))
+                                                                                       variants))
+                        (problem (conj key-path index) :another-full-word))))
                   word-map)
     [(problem key-path :not-a-map)]))
 
 (defn- states-problems
   "Problems of the state names: a map of one word map per country."
-  [key-path states]
+  [full-words key-path states]
   (if (map? states)
-    (apply concat (map-indexed #(word-map-problems (conj key-path %1) (val %2)) states))
+    (apply concat (map-indexed #(word-map-problems full-words (conj key-path %1) (val %2)) states))
     [(problem key-path :not-a-map)]))
+
+(defn- full-words
+  "Every full word or phrase of the address words, as the words the address reader compares."
+  [{:keys [words states countries]}]
+  (let [word-maps (filter map? (concat [words countries] (when (map? states) (vals states))))]
+    (set (map address/phrase-words (filter string? (mapcat keys word-maps))))))
 
 (defn- address-words-problems
   "Problems with set address words: word maps for all fields, per country for states."
   [settings]
   (let [address-words (:address-words settings)
         part-problems (fn [k problems-of-part]
-                        (when (contains? address-words k) (problems-of-part [:address-words k] (get address-words k))))]
+                        (when (contains? address-words k)
+                          (problems-of-part (full-words address-words) [:address-words k] (get address-words k))))]
     (cond
       (not (contains? settings :address-words)) []
       (not (map? address-words)) [(problem [:address-words] :not-a-map)]

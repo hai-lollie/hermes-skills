@@ -290,6 +290,14 @@
       (is (= {:ready? false :problems [problem]}
              (answer! (install! (assoc local-settings :address-words words)) {:command :check-config}))))))
 
+(deftest a-local-abbreviation-that-is-another-full-word-stops-every-command
+  (let [config (install! (assoc local-settings :address-words {:words {"rua" ["avenida"]}}))
+        answer (answer! config {:command :check-config})]
+    (is (match? {:ready? false :problems [{:key [:address-words :words #(nat-int? %)] :problem :another-full-word}]}
+                answer))
+    (is (not (str/includes? (pr-str answer) "avenida"))))
+  (is (= {:ready? true :problems []} (answer! (install!) {:command :check-config}))))
+
 (deftest sign-in-follows-the-configured-password-system-order
   (let [config (install!)
         no-pass-cli {:pass-cli-installed?! (constantly false)}]

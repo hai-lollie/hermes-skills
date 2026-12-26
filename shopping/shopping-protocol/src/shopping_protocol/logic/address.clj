@@ -69,6 +69,11 @@
   [text]
   (vec (re-seq word-pattern (plain-text (str text)))))
 
+(defn phrase-words
+  "A full word, phrase or abbreviation as the words the address reader compares."
+  [text]
+  (address-tokens text))
+
 (defn word-text?
   "True for text the address reader sees as words: a letter, a digit or the # unit sign."
   [value]

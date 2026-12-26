@@ -57,7 +57,12 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   read; another key is `:unknown-keys`. In a word map, each full word and each
   abbreviation must be text with a letter, a digit or the `#` unit sign, the
   abbreviations in a vector; an entry that is not is `:not-a-word-set` under
-  its position, such as `[:address-words :states 1 0]`.
+  its position, such as `[:address-words :states 1 0]`. An abbreviation that
+  is itself another full word or phrase of the address words (shipped or
+  yours, such as `avenida` given for `rua`) is `:another-full-word` under its
+  entry's position: an abbreviation may only shorten its own word, never make
+  two different names the same. A name that no word set lists as a full word
+  cannot be detected this way, so add only real abbreviations.
 - Allowlist entries must be bare site names with at least two labels, at most
   253 characters, each label at most 63 (`:not-a-site-name`). Nothing else is
   checked: an entry such as `com.br` or `myshopify.com` passes and would allow

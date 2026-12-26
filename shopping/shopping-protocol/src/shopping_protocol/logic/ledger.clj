@@ -76,18 +76,20 @@
   "Check a purchase against the card's cap, this month's purchases and live reservations."
   [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount currency]} now zone hours]
   (refuse-unless-cents amount)
-  (assoc (cond
-           (nil? max-spend-month) {:verdict :no-cap}
-           (not= max-spend-currency currency) {:verdict :currency-mismatch :cap-currency max-spend-currency
-                                               :purchase-currency currency}
-           :else (let [spent (month-spent entries ending currency now zone)
-                       held (reserved entries ending currency now hours)
-                       cap (money/cents max-spend-month)
-                       remaining (money/cents (- max-spend-month spent held amount))]
-                   (if (neg? remaining)
-                     {:verdict :over-cap :spent spent :reserved held :cap cap :over-by (money/cents (- remaining))}
-                     {:verdict :within-cap :spent spent :reserved held :cap cap :remaining-after remaining})))
-         :stale-reservations (stale-reservations entries ending currency now hours)))
+  (let [spent (month-spent entries ending currency now zone)
+        held (reserved entries ending currency now hours)]
+    (assoc (cond
+             (nil? max-spend-month) {:verdict :no-cap}
+             (not= max-spend-currency currency) {:verdict :currency-mismatch :cap-currency max-spend-currency
+                                                 :purchase-currency currency}
+             :else (let [cap (money/cents max-spend-month)
+                         remaining (money/cents (- max-spend-month spent held amount))]
+                     (if (neg? remaining)
+                       {:verdict :over-cap :cap cap :over-by (money/cents (- remaining))}
+                       {:verdict :within-cap :cap cap :remaining-after remaining})))
+           :spent spent
+           :reserved held
+           :stale-reservations (stale-reservations entries ending currency now hours))))
 
 (def ^:private max-purchase-id 128)
 

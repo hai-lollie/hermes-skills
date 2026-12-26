@@ -44,14 +44,16 @@
               (cap-verdict card entries {:amount 500.01M :currency "BRL"}
                            "2026-12-26T12:00:00-03:00" zone))))
 
-(deftest a-card-without-a-cap-has-no-monthly-limit
-  (is (match? {:verdict :no-cap}
+(deftest a-card-without-a-cap-has-no-monthly-limit-but-reports-its-spending
+  (is (match? {:verdict :no-cap :spent 500.00M :reserved 0.00M}
               (cap-verdict (dissoc card :max-spend-month) entries {:amount 5000 :currency "BRL"}
                            "2026-12-26T12:00:00-03:00" zone))))
 
-(deftest a-purchase-in-another-currency-than-the-cap-cannot-be-checked
-  (is (match? {:verdict :currency-mismatch :cap-currency "BRL" :purchase-currency "USD"}
-              (cap-verdict card entries {:amount 10 :currency "USD"} "2026-12-26T12:00:00-03:00" zone))))
+(deftest a-purchase-in-another-currency-than-the-cap-cannot-be-checked-but-reports-its-spending
+  (is (match? {:verdict :currency-mismatch :cap-currency "BRL" :purchase-currency "USD" :spent 40.00M
+               :reserved 10.00M}
+              (cap-verdict card (conj entries (assoc (reservation-line "order-9" 10.00M now) :currency "USD"))
+                           {:amount 10 :currency "USD"} now zone))))
 
 (deftest a-purchase-amount-must-be-a-positive-number
   (doseq [[cap-card amount] [[card 0] [card -5] [card "10"] [card nil] [(dissoc card :max-spend-month) -5]

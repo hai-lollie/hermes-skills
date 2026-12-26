@@ -1,4 +1,5 @@
 (ns shopping-protocol.logic.money
+  (:require [clojure.string :as str])
   (:import [java.math RoundingMode]))
 
 (def ^:private max-scale 6)
@@ -41,8 +42,9 @@
   (boolean (and (string? value) (re-matches #"[A-Z]{3}" value))))
 
 (defn checked-currency
-  "The currency when it is three capital letters, else a refusal naming its field."
+  "A currency trimmed and in capitals; a refusal naming its field unless three letters."
   [field value]
-  (if (currency-code? value)
-    value
-    (throw (ex-info "The currency is not a three-letter code" {:reason :invalid-currency :field field}))))
+  (let [code (when (string? value) (str/upper-case (str/trim value)))]
+    (if (currency-code? code)
+      code
+      (throw (ex-info "The currency is not a three-letter code" {:reason :invalid-currency :field field})))))

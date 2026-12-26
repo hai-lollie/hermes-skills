@@ -551,9 +551,14 @@
       (is (= {:error :invalid-amount :field :amount}
              (answer! (install!) {:command :monthly-spend :card-ending "0000" :amount amount :currency "BRL"}))))))
 
-(deftest a-currency-that-is-not-three-capital-letters-is-refused-by-every-command-that-compares-it
+(deftest a-currency-is-trimmed-and-capitalised-and-refused-only-when-not-three-letters
   (let [config (install!)]
-    (doseq [currency [" BRL" "BRL " "brl"]]
+    (is (match? {:verdict :within-cap}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 10 :currency " brl"})))
+    (is (match? {:verdict :within-max :currency "BRL"}
+                (answer! config {:command :price-total :offer {:card-price 10 :currency "brl "}
+                                 :max-total 300 :max-currency "Brl"})))
+    (doseq [currency ["BR" "BRLL" "R$"]]
       (testing (pr-str currency)
         (is (= {:error :invalid-currency :field :currency}
                (answer! config {:command :monthly-spend :card-ending "0000" :amount 10 :currency currency})))
@@ -562,7 +567,9 @@
         (is (= {:error :invalid-currency :field :max-currency}
                (answer! config {:command :price-total :offer {:card-price 10 :currency "BRL"}
                                 :max-total 300 :max-currency currency})))))
-    (is (not (.exists (io/file *workspace* "private/ledger.edn"))))))
+    (is (not (.exists (io/file *workspace* "private/ledger.edn"))))
+    (is (match? {:verdict :reserved} (answer! config (assoc (reservation "order-1" 10) :currency "brl"))))
+    (is (match? [{:currency "BRL"}] (edn/read-string (slurp (io/file *workspace* "private/ledger.edn")))))))
 
 (deftest a-purchase-finer-than-cents-is-refused-and-the-ledger-stays-readable
   (let [config (install!)

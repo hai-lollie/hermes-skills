@@ -108,12 +108,13 @@ has 31 digits and is refused; `0.30000000000000004` has too many decimals).
 
 Currencies you pass to a command (`price-total`'s offer `:currency` and
 `:max-currency`, the `:currency` of `monthly-spend`, `reserve-budget` and
-`record-purchase`, and the settlement order's `:currency`) must be exactly
-three capital letters (`"BRL"`). Anything else, `" BRL"`, `"BRL "` and
-`"brl"` included, is refused as `{:error :invalid-currency :field <key>}`
-rather than compared, so a stray space can never turn into a currency
-mismatch. Only the bank's own charge currencies are read leniently (see Bank
-settlement), because they are copied from the bank's tool as they come.
+`record-purchase`, and the settlement order's `:currency`) are read without
+surrounding spaces and in capitals (`" brl "` is `BRL`, and the ledger stores
+`BRL`). One that is still not three letters (`"BR"`, `"R$"`, a blank) is
+refused as `{:error :invalid-currency :field <key>}` rather than compared.
+Card caps in the config (`:max-spend-currency`) must already be written as
+three capital letters. Bank charge currencies are read the same lenient way
+(see Bank settlement), but an unusable one there only makes a match ambiguous.
 
 ## Site check (before any sign-in or purchase step)
 
@@ -448,8 +449,8 @@ order to seven days after it. Negative amounts are credits and never count as
 payment. Charge currencies are read without surrounding spaces and in any
 letter case (` brl` is `BRL`); one that is blank, missing or not a
 three-letter code counts as unknown. The order's `:currency` is yours: it is
-optional, but when given it must be exactly three capital letters (see the
-amount limits above). A charge in another valid currency than the order is not
+optional, read the same way, and refused when it is still not three letters
+(see the amount limits above). A charge in another valid currency than the order is not
 the order's; a charge or order with an unknown currency stays a candidate, and
 a payment or refund that relies on it is only `:ambiguous`. When the order
 names a `:merchant`, the payment and the refund must also come from it: the

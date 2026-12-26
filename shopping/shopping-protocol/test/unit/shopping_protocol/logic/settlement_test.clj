@@ -287,8 +287,10 @@
          (settlement/settlement-verdict order [(assoc paid :currency " brl ")])))
   (is (= {:verdict :not-found-yet} (settlement/settlement-verdict order [(assoc paid :currency " usd")]))))
 
-(deftest an-order-currency-that-is-not-three-capital-letters-is-refused
-  (doseq [currency [" BRL" "BRL " "brl" " " "" "reais" 42]]
+(deftest an-order-currency-is-read-trimmed-and-in-capitals-and-refused-only-when-not-three-letters
+  (is (= {:verdict :settled :charge-ids ["paid"]}
+         (settlement/settlement-verdict (assoc order :currency " brl ") [(assoc paid :currency "BRL ")])))
+  (doseq [currency ["BR" " " "" "reais" 42]]
     (testing (pr-str currency)
       (is (= {:reason :invalid-currency :field :currency}
              (try (settlement/settlement-verdict (assoc order :currency currency) [paid])
@@ -321,9 +323,11 @@
 
 (deftest charge-currencies-and-statuses-are-compared-in-any-case
   (is (match? {:verdict :settled :charge-ids ["paid"]}
-              (settlement/settlement-verdict order [(assoc paid :currency "brl" :status " SETTLED ")])))
+              (settlement/settlement-verdict (assoc order :currency "BRL")
+                                             [(assoc paid :currency "brl" :status " SETTLED ")])))
   (is (match? {:verdict :authorized-not-posted}
-              (settlement/settlement-verdict order [(assoc paid :currency "Brl" :status "Pending")]))))
+              (settlement/settlement-verdict (assoc order :currency "brl")
+                                             [(assoc paid :currency "BRL" :status "Pending")]))))
 
 (deftest an-unknown-status-on-any-nearby-charge-is-reported
   (let [odd {:id "odd" :status "posted" :amount "35.00" :at "2027-01-10T10:00:00Z"}]

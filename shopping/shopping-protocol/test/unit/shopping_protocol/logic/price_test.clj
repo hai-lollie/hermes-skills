@@ -64,8 +64,13 @@
   (is (match? {:verdict :currency-mismatch :currency "BRL" :max-currency "USD" :card {:total 255.50M}}
               (price/budget-verdict (price/order-totals offer) {:max-total 300 :max-currency "USD"}))))
 
-(deftest a-currency-that-is-not-three-capital-letters-is-refused-not-compared
-  (doseq [currency [" BRL" "BRL " "brl" "" "R$" :BRL]]
+(deftest a-currency-is-read-trimmed-and-in-capitals-and-refused-only-when-not-three-letters
+  (doseq [currency [" BRL" "BRL " "brl" " Brl "]]
+    (testing (pr-str currency)
+      (is (match? {:verdict :within-max :currency "BRL"}
+                  (price/budget-verdict (price/order-totals (assoc offer :currency currency))
+                                        {:max-total 300 :max-currency currency})))))
+  (doseq [currency ["BR" "BRLL" "" " " "R$" :BRL]]
     (testing (pr-str currency)
       (is (= {:reason :invalid-currency :field :currency}
              (refusal #(price/budget-verdict (price/order-totals (assoc offer :currency currency))

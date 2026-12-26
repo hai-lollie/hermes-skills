@@ -55,8 +55,16 @@
               (cap-verdict card (conj entries (assoc (reservation-line "order-9" 10.00M now) :currency "USD"))
                            {:amount 10 :currency "USD"} now zone))))
 
-(deftest a-purchase-currency-that-is-not-three-capital-letters-is-refused-not-compared
-  (doseq [currency [" BRL" "BRL " "brl" "" nil]]
+(deftest a-purchase-currency-is-read-trimmed-and-in-capitals-and-refused-only-when-not-three-letters
+  (doseq [currency [" brl" "BRL "]]
+    (testing (pr-str currency)
+      (is (= (cap-verdict card entries {:amount 10 :currency "BRL"} now zone)
+             (cap-verdict card entries {:amount 10 :currency currency} now zone)))
+      (is (match? {:entries [{:currency "BRL"}]}
+                  (ledger/reserve card [] {:purchase-id "order-1" :amount 10 :currency currency :site "shop.example"
+                                           :at now}
+                                  zone hours)))))
+  (doseq [currency ["BR" "BRLL" " " "" nil]]
     (testing (pr-str currency)
       (is (= {:reason :invalid-currency :field :currency}
              (try (cap-verdict card entries {:amount 10 :currency currency} now zone)
@@ -85,7 +93,7 @@
 (deftest an-incomplete-purchase-is-not-recorded
   (let [complete {:purchase-id "order-1" :card-ending "0000" :amount 1 :currency "BRL" :at "2026-12-26T12:00:00Z"
                   :site "s.example"}]
-    (doseq [[field value] [[:card-ending "000"] [:amount -1] [:currency "brl"] [:at "today"] [:site ""] [:site 42]
+    (doseq [[field value] [[:card-ending "000"] [:amount -1] [:currency "BR"] [:at "today"] [:site ""] [:site 42]
                            [:amount ##Inf] [:amount 1/3] [:purchase-id nil] [:purchase-id ""] [:purchase-id "  "]
                            [:purchase-id 42] [:purchase-id (apply str (repeat 129 "x"))]]]
       (is (thrown? clojure.lang.ExceptionInfo (ledger/purchase-entry (assoc complete field value)))

@@ -16,6 +16,7 @@
    :credit-cards []
    :delivery-addresses []
    :waiting-time-user-reply 30
+   :reservation-hours 24
    :ledger-file "/home/user/.hermes/local/shopping-protocol/ledger.edn"
    :timezone nil
    :seller {:min-sales 100 :min-stars 4.0 :prior-sales 1000}})
@@ -90,6 +91,14 @@
                   (problems-of (assoc complete :waiting-time-user-reply minutes))))))
   (doseq [minutes [1 1440]]
     (is (= [] (problems-of (assoc complete :waiting-time-user-reply minutes))))))
+
+(deftest a-budget-reservation-lasts-a-whole-number-of-hours-up-to-a-week
+  (doseq [hours [0 -1 "24" 2.5 169 nil]]
+    (testing (pr-str hours)
+      (is (= [{:key [:reservation-hours] :problem :not-1-to-168-hours}]
+             (problems-of (assoc complete :reservation-hours hours))))))
+  (doseq [hours [1 168]]
+    (is (= [] (problems-of (assoc complete :reservation-hours hours))))))
 
 (deftest the-ledger-file-and-timezone-must-be-set
   (is (match? (m/in-any-order [{:key [:ledger-file] :problem :required}

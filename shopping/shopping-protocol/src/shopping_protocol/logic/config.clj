@@ -102,7 +102,8 @@
 
 (defn problems
   "What the user still has to set or fix in the merged config, each named by key path."
-  [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply ledger-file timezone]
+  [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply reservation-hours ledger-file
+           timezone]
     :as settings}]
   (vec (concat (password-problems (:password-systems settings))
                (allowlist-problems site-allowlist)
@@ -112,6 +113,8 @@
                (seller-problems (:seller settings))
                (when-not (and (integer? waiting-time-user-reply) (<= 1 waiting-time-user-reply 1440))
                  [(problem [:waiting-time-user-reply] :not-1-to-1440-minutes)])
+               (when-not (and (integer? reservation-hours) (<= 1 reservation-hours 168))
+                 [(problem [:reservation-hours] :not-1-to-168-hours)])
                (when (or (not (string? ledger-file)) (str/blank? ledger-file))
                  [(problem [:ledger-file] :required)])
                (cond (nil? timezone) [(problem [:timezone] :required)]

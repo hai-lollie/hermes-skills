@@ -152,7 +152,8 @@
                              :charge-ids (ids unknown)}
               (or (< 1 (count duplicates)) (seq flagged))
               {:verdict :possible-double-charge :charge-ids (ids duplicates) :review-ids (ids flagged)}
-              (seq credits) {:verdict :refunded :charge-ids (ids live)}
+              (some #(= "settled" (status %)) credits) {:verdict :refunded :charge-ids (ids live)}
+              (seq credits) {:verdict :refund-pending :charge-ids (ids live)}
               (= "settled" (status (first live))) {:verdict :settled :charge-ids (ids live)}
               (seq live) {:verdict :authorized-not-posted :charge-ids (ids live)}
               (seq matching) {:verdict :denied :charge-ids (ids matching)}

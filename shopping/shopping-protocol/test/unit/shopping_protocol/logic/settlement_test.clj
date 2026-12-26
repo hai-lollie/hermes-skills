@@ -120,8 +120,24 @@
 (deftest a-paid-order-that-was-refunded-is-reported-as-refunded
   (is (= {:verdict :refunded :charge-ids ["paid"] :credit-ids ["refund"]}
          (settlement/settlement-verdict order [paid
-                                               {:id "refund" :status "pending" :amount "-199.90"
+                                               {:id "refund" :status "settled" :amount "-199.90"
                                                 :at "2026-12-27T10:00:00Z"}]))))
+
+(deftest a-credit-that-has-not-settled-is-a-refund-still-pending
+  (doseq [credit-status ["pending" "authorized" "unsettled" " Pending "]]
+    (testing credit-status
+      (is (= {:verdict :refund-pending :charge-ids ["paid"] :credit-ids ["refund"]}
+             (settlement/settlement-verdict order [paid
+                                                   {:id "refund" :status credit-status :amount "-199.90"
+                                                    :at "2026-12-27T10:00:00Z"}]))))))
+
+(deftest a-settled-credit-beside-a-pending-one-means-refunded
+  (is (= {:verdict :refunded :charge-ids ["paid"] :credit-ids ["pending" "settled"]}
+         (settlement/settlement-verdict order [paid
+                                               {:id "pending" :status "pending" :amount "-199.90"
+                                                :at "2026-12-27T10:00:00Z"}
+                                               {:id "settled" :status "settled" :amount "-199.90"
+                                                :at "2026-12-28T10:00:00Z"}]))))
 
 (deftest a-smaller-credit-is-not-a-refund-of-the-order
   (is (match? {:verdict :settled :credit-ids m/absent}

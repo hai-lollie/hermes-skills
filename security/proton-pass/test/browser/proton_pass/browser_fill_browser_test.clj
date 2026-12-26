@@ -223,6 +223,17 @@
 
 (def ^:private store-passphrase "throwaway")
 
+(defn- end-process!
+  "Destroy a process forcibly and wait for it to end, keeping the thread's interrupted status."
+  [^Process process]
+  (.destroyForcibly process)
+  (let [interrupted? (atom (Thread/interrupted))]
+    (while (= ::interrupted (try (.waitFor process 10 TimeUnit/SECONDS)
+                                 (catch InterruptedException _ ::interrupted)))
+      (reset! interrupted? true))
+    (when @interrupted?
+      (.interrupt (Thread/currentThread)))))
+
 (defn- self-signed-store!
   "Create a throwaway key store holding a self-signed certificate, inside a directory."
   [directory]
@@ -234,25 +245,42 @@
                                                 "-storepass" store-passphrase "-keypass" store-passphrase])
                           (.redirectErrorStream true)
                           (.redirectOutput ProcessBuilder$Redirect/DISCARD)))]
-    (when-not (and (.waitFor keytool 60 TimeUnit/SECONDS) (zero? (.exitValue keytool)))
-      (.destroyForcibly keytool)
-      (throw (ex-info "keytool did not create the throwaway certificate" {})))
-    (with-open [stored (io/input-stream store-file)]
-      (doto (KeyStore/getInstance "PKCS12")
-        (.load stored (.toCharArray ^String store-passphrase))))))
+    (try
+      (when-not (and (.waitFor keytool 60 TimeUnit/SECONDS) (zero? (.exitValue keytool)))
+        (throw (ex-info "keytool did not create the throwaway certificate" {})))
+      (with-open [stored (io/input-stream store-file)]
+        (doto (KeyStore/getInstance "PKCS12")
+          (.load stored (.toCharArray ^String store-passphrase))))
+      (catch InterruptedException interruption
+        (.interrupt (Thread/currentThread))
+        (throw interruption))
+      (finally
+        (end-process! keytool)))))
+
+(defn- stop-bound-server!
+  "Stop a server whose port is bound, running it first: the JDK frees the port only of a server that ran."
+  [^HttpServer server]
+  (try (.start server)
+       (catch IllegalStateException _already-running nil))
+  (.stop server 0))
 
 (defn- tls-form-server!
   "Serve the synthetic sign-in pages over TLS on an ephemeral loopback port."
-  [directory]
-  (let [key-managers (doto (KeyManagerFactory/getInstance (KeyManagerFactory/getDefaultAlgorithm))
-                       (.init (self-signed-store! directory) (.toCharArray ^String store-passphrase)))
-        tls (doto (SSLContext/getInstance "TLS")
-              (.init (.getKeyManagers key-managers) nil nil))
-        server (doto (HttpsServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
-                 (.setHttpsConfigurator (HttpsConfigurator. tls)))]
-    (answer-with-sign-in-pages! server)
-    (.start server)
-    server))
+  ([directory] (tls-form-server! directory answer-with-sign-in-pages!))
+  ([directory answer!]
+   (let [key-managers (doto (KeyManagerFactory/getInstance (KeyManagerFactory/getDefaultAlgorithm))
+                        (.init (self-signed-store! directory) (.toCharArray ^String store-passphrase)))
+         tls (doto (SSLContext/getInstance "TLS")
+               (.init (.getKeyManagers key-managers) nil nil))
+         server (HttpsServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+     (try
+       (.setHttpsConfigurator server (HttpsConfigurator. tls))
+       (answer! server)
+       (.start server)
+       server
+       (catch Throwable failure
+         (stop-bound-server! server)
+         (throw failure))))))
 
 (defn- tls-sign-in-browser!
   "Serve the sign-in pages over TLS and start a headless browser that maps *.example names to them."
@@ -345,3 +373,55 @@
              (match? {:refusal java.net.BindException :first-port-open? false}
                      {:refusal refusal
                       :first-port-open? (port-open? (.getPort (.getAddress ^HttpServer (first @started))))})))
+
+(defn- throwaway-directory!
+  "Create a private directory for one flow, in the shape stop-sign-in-browser! releases."
+  []
+  {:profile-dir (str (Files/createTempDirectory "proton-pass-keystore" (make-array FileAttribute 0)))})
+
+(defn- live-children
+  "List the live child processes of this JVM."
+  []
+  (set (filter #(.isAlive ^ProcessHandle %) (iterator-seq (.iterator (.children (ProcessHandle/current)))))))
+
+(defn- interrupted-store-creation!
+  "Create the key store on a thread that is already interrupted; report how the helper left things."
+  [directory]
+  (let [children-before (live-children)
+        report (promise)
+        worker (Thread. (fn []
+                          (.interrupt (Thread/currentThread))
+                          (let [failure (try (self-signed-store! directory)
+                                             nil
+                                             (catch Throwable thrown (class thrown)))]
+                            (deliver report
+                                     {:failure failure
+                                      :thread-still-interrupted? (.isInterrupted (Thread/currentThread))
+                                      :keytool-children-left-alive
+                                      (count (set/difference (live-children) children-before))}))))]
+    (.start worker)
+    (deref report 30000 :no-report)))
+
+(defflow interrupted-certificate-creation-leaves-no-keytool-running-flow
+  {:init throwaway-directory! :cleanup stop-sign-in-browser!}
+  (flow/flow "an interrupted key store creation ends keytool, waits for it and keeps the thread interrupted"
+             [directory (flow/get-state :profile-dir)
+              report (flow/invoke #(interrupted-store-creation! directory))]
+             (match? {:failure InterruptedException :thread-still-interrupted? true :keytool-children-left-alive 0}
+                     report)))
+
+(defflow tls-server-that-fails-after-binding-its-port-is-stopped-flow
+  {:init throwaway-directory! :cleanup stop-sign-in-browser!}
+  (flow/flow "a failure while the bound TLS server is being set up leaves no listening port behind"
+             [directory (flow/get-state :profile-dir)
+              bound-port (flow/invoke #(atom nil))
+              refusal (flow/invoke
+                       #(try (tls-form-server! directory
+                                               (fn [^HttpServer server]
+                                                 (reset! bound-port (.getPort (.getAddress server)))
+                                                 (throw (IllegalStateException. "The pages could not be registered"))))
+                             (catch IllegalStateException e (class e))))]
+             (match? {:refusal IllegalStateException :port-was-bound? true :port-still-open? false}
+                     {:refusal refusal
+                      :port-was-bound? (pos-int? @bound-port)
+                      :port-still-open? (port-open? @bound-port)})))

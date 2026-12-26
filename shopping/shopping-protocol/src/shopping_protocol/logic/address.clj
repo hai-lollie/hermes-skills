@@ -147,9 +147,10 @@
 (defn- field-runs
   "The runs of phrases a field needs on the page: one run, its parts, or each number alone."
   [field text postcode index]
-  (let [phrases-of #(phrases (joined-postcode (address-tokens %) postcode) index)]
+  (let [phrases-of #(phrases (address-tokens %) index)]
     (case field
-      (:number :postcode) (map vector (phrases-of text))
+      :postcode (map vector (phrases (joined-postcode (address-tokens text) postcode) index))
+      :number (map vector (phrases-of text))
       :complement (mapcat (comp loose-runs phrases-of) (str/split text #"[,;]"))
       (remove empty? [(phrases-of text)]))))
 
@@ -220,14 +221,16 @@
   "The problems of each field: a required one missing, or another state or country."
   [address-words address configured shown-tokens postcode]
   (let [words-index (phrase-index (:words address-words))
-        shown-phrases (phrases shown-tokens words-index)
+        shown-phrases {:postcode (phrases (joined-postcode shown-tokens postcode) words-index)
+                       :other (phrases shown-tokens words-index)}
         part-of-a-field? (part-of-a-field words-index configured)]
     (for [field fields
           :let [text (get address field)
+                page (shown-phrases (if (= :postcode field) :postcode :other))
                 problem (cond
                           (nil? text) nil
                           (not (may-be-absent field))
-                          (when-not (field-found? (field-runs field text postcode words-index) shown-phrases) :missing)
+                          (when-not (field-found? (field-runs field text postcode words-index) page) :missing)
                           (#{:state :country} field)
                           (place-problem address-words configured field shown-tokens part-of-a-field?))]
           :when problem]
@@ -236,11 +239,10 @@
 (defn address-check
   "Roughly compare a checkout's address text with a configured one, naming only fields."
   [address shown address-words]
-  (let [postcode (postcode-digits (:postcode address))
-        configured (into {} (for [field fields :when (some? (get address field))]
-                              [field (joined-postcode (address-tokens (get address field)) postcode)]))
-        mismatches (field-problems address-words address configured (joined-postcode (address-tokens shown) postcode)
-                                   postcode)]
+  (let [configured (into {} (for [field fields :when (some? (get address field))]
+                              [field (address-tokens (get address field))]))
+        mismatches (field-problems address-words address configured (address-tokens shown)
+                                   (postcode-digits (:postcode address)))]
     (if (empty? mismatches)
       {:same-address? true}
       {:same-address? false :mismatches (vec mismatches)})))

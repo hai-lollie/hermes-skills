@@ -234,8 +234,9 @@ How the text is read:
   check rough.
 - The postcode's digit groups are joined: when your address writes the postcode
   as `01234-567`, `01234.567`, `01234 567` or `01234567`, the checkout may show
-  any of those. Other numbers are never joined: `1-2-3` is three numbers,
-  `1`, `2` and `3`, each of which must appear.
+  any of those. Joining is used only to find the postcode; other numbers are
+  never joined: `1-2-3` is three numbers, `1`, `2` and `3`, each of which
+  must appear, and a house number `90-210` is not found in a postcode `90210`.
 - A number with a letter stuck to it is its own number: `12B` matches only a
   configured `12B`, never `12, Bloco B`.
 - Neighbourhood, state and country may be left out by the checkout; when

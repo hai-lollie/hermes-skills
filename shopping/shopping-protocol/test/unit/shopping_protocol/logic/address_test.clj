@@ -116,6 +116,13 @@
 (deftest the-postcode-may-stand-anywhere-in-the-shown-text
   (is (= same (check home "Rua Exemplo, 123 - Apto 4, Bairro Teste 01234-567, Cidade Exemplo - SP"))))
 
+(deftest digit-groups-are-joined-only-to-find-the-postcode
+  (let [hyphenated {:label "Home" :street "Example Street" :number "90-210" :city "Town" :postcode "90210"}]
+    (is (= {:same-address? false :mismatches [{:field :number :problem :missing}]}
+           (check hyphenated "Example Street, Town 90210")))
+    (is (= same (check hyphenated "Example Street 90-210, Town 90210")))
+    (is (= same (check (assoc hyphenated :number "12") "Example Street 12, Town 90 210")))))
+
 (deftest another-block-letter-is-another-address
   (is (match? (refused {:field :complement :problem :missing})
               (check flat "Rua Flores 12, Bloco B, Apto 34, Cidade Exemplo, 01234-567"))))

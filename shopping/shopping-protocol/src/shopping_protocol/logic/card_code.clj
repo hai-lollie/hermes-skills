@@ -15,8 +15,7 @@
 
 (defn fill-request
   "Build the card-code fill request once the final click is allowed, or say what stops it."
-  [{:keys [site-allowlist credit-cards card-fields]} {:keys [site card-ending purpose approved-order]} click-verdict
-   suffixes]
+  [{:keys [site-allowlist credit-cards card-fields]} {:keys [site card-ending purpose approved-order]} click-verdict]
   (let [card-field (get card-fields site)
         {:keys [status card] :as card-choice} (choice/card-choice credit-cards card-ending)
         {:keys [vault item]} (:proton-pass-item card)]
@@ -25,7 +24,7 @@
       (not (true? (:click? click-verdict))) (refusal :not-approved {:click-verdict click-verdict})
       (nil? card-field) (refusal :card-field-not-configured {:site site})
       (nil? (site/allowlist-entry site-allowlist site)) (refusal :not-on-allowlist {:site site})
-      (not-every? #(:allowed? (site/purchase-verdict site-allowlist suffixes %)) (:page-origins card-field))
+      (not-every? #(:allowed? (site/purchase-verdict site-allowlist %)) (:page-origins card-field))
       (refusal :page-origin-not-allowlisted {:site site})
       (not= :chosen status) card-choice
       (not (and vault item)) (refusal :card-item-not-configured {:card-ending (:ending card)})

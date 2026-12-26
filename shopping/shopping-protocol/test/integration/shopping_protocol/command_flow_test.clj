@@ -76,21 +76,11 @@
               (answer! (install! nil) {:command :check-config}))))
 
 (deftest a-configured-install-is-ready
-  (is (match? {:ready? true :problems []} (answer! (install!) {:command :check-config}))))
+  (is (= {:ready? true :problems []} (answer! (install!) {:command :check-config}))))
 
 (deftest the-example-local-config-is-ready
-  (is (match? {:ready? true :problems []}
-              (answer! (install! (edn/read-string (slurp "config.local.example.edn"))) {:command :check-config}))))
-
-(deftest public-suffixes-from-the-bundled-list-are-refused-as-allowlist-entries
-  (is (match? {:ready? false
-               :problems [{:key [:site-allowlist 1] :problem :public-suffix}
-                          {:key [:site-allowlist 2] :problem :public-suffix}
-                          {:key [:site-allowlist 3] :problem :public-suffix}
-                          {:key [:site-allowlist 4] :problem :public-suffix}]}
-              (answer! (install! (assoc local-settings :site-allowlist ["shop.example" "com.br" "myshopify.com"
-                                                                        "github.io" "co.jp"]))
-                       {:command :check-config}))))
+  (is (= {:ready? true :problems []}
+         (answer! (install! (edn/read-string (slurp "config.local.example.edn"))) {:command :check-config}))))
 
 (deftest commands-wait-until-the-config-is-ready
   (is (match? {:error :config-not-ready :problems [{:key [:site-allowlist] :problem :required}]}
@@ -106,16 +96,12 @@
                 (answer! config {:command :check-site :url "https://shop.example/p/1"}
                          {:certificate-check! (constantly {:certificate :expired :host "shop.example"})})))))
 
-(deftest a-page-below-a-public-suffix-under-an-allowlist-entry-is-refused-with-the-bundled-list
-  (let [config (install! (assoc local-settings :site-allowlist ["shop.example" "amazonaws.com" "amazon.com.br"]))]
-    (is (match? {:ready? true :problems [] :warnings [{:key [:site-allowlist 1] :warning :has-public-suffixes-below}]}
-                (answer! config {:command :check-config})))
-    (is (match? {:allowed? false :reason :public-suffix-in-between :certificate m/absent}
-                (answer! config {:command :check-site :url "https://evil-shop.s3.af-south-1.amazonaws.com/p/1"})))
-    (is (match? {:allowed? false :reason :public-suffix-in-between}
-                (answer! config {:command :check-site :url "https://evil.instance.compute.amazonaws.com/p/1"})))
-    (is (match? {:allowed? true :allowlist-entry "amazon.com.br"}
-                (answer! config {:command :check-site :url "https://www.amazon.com.br/dp/1"})))))
+(deftest an-allowlist-entry-allows-every-host-below-it-through-check-site
+  (let [config (install! (assoc local-settings :site-allowlist ["shop.example" "platform.example"]))]
+    (is (= {:ready? true :problems []} (answer! config {:command :check-config})))
+    (is (match? {:allowed? true :host "customer.bucket.platform.example" :allowlist-entry "platform.example"
+                 :certificate {:certificate :valid :host "customer.bucket.platform.example"}}
+                (answer! config {:command :check-site :url "https://customer.bucket.platform.example/p/1"})))))
 
 (deftest prices-are-totalled-per-payment-method-against-the-maximum
   (is (match? {:verdict :over-max :currency "BRL" :card {:total 320.00M} :pix {:total 290.00M :within-max? true}}

@@ -12,8 +12,7 @@
             [shopping-protocol.logic.settlement :as settlement]
             [shopping-protocol.logic.site :as site]
             [shopping-protocol.plugin.certificate :as certificate]
-            [shopping-protocol.plugin.ledger-store :as ledger-store]
-            [shopping-protocol.plugin.public-suffix-list :as public-suffix-list])
+            [shopping-protocol.plugin.ledger-store :as ledger-store])
   (:import [java.time OffsetDateTime ZoneId]))
 
 (defn- now!
@@ -44,16 +43,15 @@
    :fill-card-code! #(proton-pass-card-code! (:proton-pass-config settings) %)})
 
 (defn- check-config
-  "Report what is left to set in the merged config, and warnings that do not block buying."
+  "Report what is left to set in the merged config."
   [settings _ _]
-  (let [suffixes (public-suffix-list/rule-set!)
-        problems (config/problems settings suffixes)]
-    {:ready? (empty? problems) :problems problems :warnings (config/warnings settings suffixes)}))
+  (let [problems (config/problems settings)]
+    {:ready? (empty? problems) :problems problems}))
 
 (defn- check-site
   "Allow a buying page only on an allowlisted HTTPS site whose certificate is valid."
   [settings {:keys [url]} {:keys [certificate-check!]}]
-  (let [verdict (site/purchase-verdict (:site-allowlist settings) (public-suffix-list/rule-set!) url)]
+  (let [verdict (site/purchase-verdict (:site-allowlist settings) url)]
     (if-not (:allowed? verdict)
       verdict
       (let [checked (certificate-check! {:host (:host verdict)})]
@@ -133,8 +131,7 @@
   "Fill the card's security code through Proton Pass, only once the final click is allowed."
   [settings options {:keys [fill-card-code!] :as effects}]
   (let [click-verdict (approval-check! settings options effects)
-        {:keys [status request] :as outcome} (card-code/fill-request settings options click-verdict
-                                                                     (public-suffix-list/rule-set!))]
+        {:keys [status request] :as outcome} (card-code/fill-request settings options click-verdict)]
     (if (= :ready status)
       (fill-card-code! request)
       outcome)))

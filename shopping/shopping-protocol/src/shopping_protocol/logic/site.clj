@@ -1,6 +1,5 @@
 (ns shopping-protocol.logic.site
-  (:require [clojure.string :as str]
-            [shopping-protocol.logic.public-suffix :as public-suffix])
+  (:require [clojure.string :as str])
   (:import [java.net URI URISyntaxException]))
 
 (defn- canonical-host
@@ -35,14 +34,9 @@
          (sort-by count >)
          first)))
 
-(defn- names-below
-  "The host and each parent domain of it down to, but not including, the allowlist entry."
-  [host entry]
-  (take-while #(not= entry %) (iterate #(second (str/split % #"\." 2)) host)))
-
 (defn purchase-verdict
-  "Whether a page may be bought on: HTTPS, default port, allowlisted, no suffix in between."
-  [allowlist suffixes url]
+  "Whether a page may be bought on: HTTPS, default port and an allowlisted host."
+  [allowlist url]
   (let [{:keys [scheme host port] :as address} (page-address url)
         entry (when address (allowlist-entry allowlist host))]
     (cond
@@ -50,6 +44,4 @@
       (not= "https" scheme) {:allowed? false :reason :not-https :host host}
       (not (#{-1 443} port)) {:allowed? false :reason :unexpected-port :host host}
       (nil? entry) {:allowed? false :reason :not-on-allowlist :host host}
-      (some #(public-suffix/public-suffix? suffixes %) (names-below host entry))
-      {:allowed? false :reason :public-suffix-in-between :host host :allowlist-entry entry}
       :else {:allowed? true :host host :allowlist-entry entry})))

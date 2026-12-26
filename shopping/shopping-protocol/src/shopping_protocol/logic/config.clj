@@ -1,7 +1,6 @@
 (ns shopping-protocol.logic.config
   (:require [clojure.string :as str]
             [shopping-protocol.logic.money :as money]
-            [shopping-protocol.logic.public-suffix :as public-suffix]
             [shopping-protocol.logic.site :as site])
   (:import [java.time ZoneId]))
 
@@ -34,15 +33,13 @@
                 (every? #(<= (count %) 63) (str/split entry #"\.")))))
 
 (defn- allowlist-problems
-  "Problems with the site allowlist: empty, not bare site names, or public suffixes."
-  [allowlist suffixes]
+  "Problems with the site allowlist: empty, or entries that are not bare site names."
+  [allowlist]
   (if (empty? allowlist)
     [(problem [:site-allowlist] :required)]
     (keep-indexed (fn [index entry]
-                    (cond (not (site-name? entry))
-                          (problem [:site-allowlist index] :not-a-site-name)
-                          (public-suffix/public-suffix? suffixes entry)
-                          (problem [:site-allowlist index] :public-suffix)))
+                    (when-not (site-name? entry)
+                      (problem [:site-allowlist index] :not-a-site-name)))
                   allowlist)))
 
 (defn- card-problems
@@ -79,7 +76,7 @@
 
 (defn- card-field-problems
   "Card-code field problems by position: a site off the allowlist, no or a bad page origin."
-  [allowlist card-fields suffixes]
+  [allowlist card-fields]
   (apply concat
          (map-indexed
           (fn [position [card-site {:keys [page-origins]}]]
@@ -90,7 +87,7 @@
               [(problem [:card-fields position :page-origins] :required)]
               :else
               (keep-indexed (fn [index origin]
-                              (when-not (:allowed? (site/purchase-verdict allowlist suffixes origin))
+                              (when-not (:allowed? (site/purchase-verdict allowlist origin))
                                 (problem [:card-fields position :page-origins index] :page-origin-not-allowlisted)))
                             page-origins)))
           card-fields)))
@@ -106,13 +103,12 @@
 (defn problems
   "What the user still has to set or fix in the merged config, each named by key path."
   [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply ledger-file timezone]
-    :as settings}
-   suffixes]
+    :as settings}]
   (vec (concat (password-problems (:password-systems settings))
-               (allowlist-problems site-allowlist suffixes)
+               (allowlist-problems site-allowlist)
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
-               (card-field-problems site-allowlist (:card-fields settings) suffixes)
+               (card-field-problems site-allowlist (:card-fields settings))
                (seller-problems (:seller settings))
                (when-not (and (integer? waiting-time-user-reply) (<= 1 waiting-time-user-reply 1440))
                  [(problem [:waiting-time-user-reply] :not-1-to-1440-minutes)])
@@ -120,11 +116,3 @@
                  [(problem [:ledger-file] :required)])
                (cond (nil? timezone) [(problem [:timezone] :required)]
                      (not (timezone? timezone)) [(problem [:timezone] :unknown-timezone)]))))
-
-(defn warnings
-  "Config facts that do not block buying but the user should know, each named by key path."
-  [{:keys [site-allowlist]} suffixes]
-  (vec (keep-indexed (fn [index entry]
-                       (when (and (string? entry) (public-suffix/suffixes-below? suffixes entry))
-                         {:key [:site-allowlist index] :warning :has-public-suffixes-below}))
-                     site-allowlist)))

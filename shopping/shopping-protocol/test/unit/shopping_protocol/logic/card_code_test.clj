@@ -2,8 +2,7 @@
   (:require [clojure.test :refer [deftest is testing]]
             [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
-            [shopping-protocol.logic.card-code :as card-code]
-            [shopping-protocol.logic.public-suffix :as public-suffix]))
+            [shopping-protocol.logic.card-code :as card-code]))
 
 (def ^:private card-field
   {:page-origins ["https://www.market.example"] :field-origin "https://fields.example" :selector "#securityCode"})
@@ -13,18 +12,16 @@
    :credit-cards [{:ending "0000" :bank-use-mcp false :proton-pass-item {:vault "Example Vault" :item "Example Card"}}]
    :card-fields {"market.example" card-field}})
 
-(def ^:private suffixes (public-suffix/rule-set "example\ncom\ns3.af-south-1.amazonaws.com\n"))
-
 (defn- approved-request
   "The fill request after the final click was allowed for an order on market.example paid with card 0000."
   [settings options]
   (card-code/fill-request settings (merge {:approved-order {:card-ending "0000" :site "market.example"}} options)
-                          {:click? true} suffixes))
+                          {:click? true}))
 
 (deftest a-fill-before-the-final-click-is-allowed-is-refused
   (is (= {:status :refused :reason :not-approved :click-verdict {:click? false :reason :ask-again :changed [:total]}}
          (card-code/fill-request settings {:site "market.example" :purpose "Pay" :approved-order {:card-ending "0000"}}
-                                 {:click? false :reason :ask-again :changed [:total]} suffixes))))
+                                 {:click? false :reason :ask-again :changed [:total]}))))
 
 (deftest a-fill-for-a-card-the-user-did-not-approve-is-refused
   (is (match? {:status :refused :reason :card-not-approved :card-ending "0000"}
@@ -53,15 +50,6 @@
               (approved-request (assoc-in settings [:card-fields "market.example" :page-origins]
                                           ["https://www.market.example" "http://www.market.example"])
                                 {:site "market.example" :purpose "Pay"}))))
-
-(def ^:private bucket-field
-  (assoc card-field :page-origins ["https://evil.s3.af-south-1.amazonaws.com"]))
-
-(deftest a-card-field-page-below-a-public-suffix-under-the-entry-is-refused
-  (is (match? {:status :refused :reason :page-origin-not-allowlisted :site "amazonaws.com"}
-              (approved-request (assoc settings :site-allowlist ["amazonaws.com"]
-                                       :card-fields {"amazonaws.com" bucket-field})
-                                {:site "amazonaws.com" :purpose "Pay"}))))
 
 (deftest a-configured-site-and-card-make-a-fill-request
   (is (match? {:status :ready

@@ -3,16 +3,12 @@
             [clojure.test :refer [deftest is testing]]
             [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
-            [shopping-protocol.logic.config :as config]
-            [shopping-protocol.logic.public-suffix :as public-suffix]))
-
-(def ^:private suffixes
-  (public-suffix/rule-set "com\nco.jp\ncom.br\nmyshopify.com\ngithub.io\ns3.af-south-1.amazonaws.com\n"))
+            [shopping-protocol.logic.config :as config]))
 
 (defn- problems-of
-  "The config problems of settings, judged against a small public suffix list."
+  "The config problems of settings."
   [settings]
-  (config/problems settings suffixes))
+  (config/problems settings))
 
 (def ^:private public-defaults
   {:password-systems [:proton-pass :hermes-vault]
@@ -47,11 +43,10 @@
       (is (match? [{:key [:site-allowlist 0] :problem :not-a-site-name}]
                   (problems-of (assoc complete :site-allowlist [entry])))))))
 
-(deftest an-allowlist-entry-must-name-one-site-not-a-public-suffix
-  (doseq [entry ["com.br" "myshopify.com" "github.io" "CO.JP"]]
+(deftest a-multi-label-entry-is-taken-as-written-so-the-user-reviews-shared-endings
+  (doseq [entry ["com.br" "platform.example" "CO.JP"]]
     (testing entry
-      (is (= [{:key [:site-allowlist 1] :problem :public-suffix}]
-             (problems-of (assoc complete :site-allowlist ["ebay.com" entry])))))))
+      (is (= [] (problems-of (assoc complete :site-allowlist ["ebay.com" entry])))))))
 
 (deftest card-endings-are-four-digits
   (doseq [ending ["000" "00000" "abcd" 1234 nil]]
@@ -147,20 +142,6 @@
         problems (problems-of (assoc complete :card-fields card-fields))]
     (is (= 2 (count problems)))
     (is (not (re-find #"private" (pr-str problems))))))
-
-(deftest an-allowlist-entry-with-public-suffixes-below-it-is-a-warning-not-a-problem
-  (let [settings (assoc complete :site-allowlist ["ebay.com" "amazonaws.com"])]
-    (is (= [] (problems-of settings)))
-    (is (= [{:key [:site-allowlist 1] :warning :has-public-suffixes-below}] (config/warnings settings suffixes)))))
-
-(deftest a-config-without-public-suffixes-below-its-entries-has-no-warnings
-  (is (= [] (config/warnings complete suffixes))))
-
-(deftest a-card-field-page-below-a-public-suffix-under-the-entry-is-refused
-  (is (= [{:key [:card-fields 0 :page-origins 0] :problem :page-origin-not-allowlisted}]
-         (problems-of (assoc complete :site-allowlist ["amazonaws.com"]
-                             :card-fields {"amazonaws.com" (assoc card-field :page-origins
-                                                                  ["https://evil.s3.af-south-1.amazonaws.com"])})))))
 
 (deftest a-monthly-cap-is-a-bounded-finite-amount
   (doseq [cap [##Inf ##NaN 1E-99999999M 1/3 "500"]]

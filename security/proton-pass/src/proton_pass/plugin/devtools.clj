@@ -4,7 +4,7 @@
   (:import [java.net URI]
            [java.net.http HttpClient HttpRequest HttpResponse$BodyHandlers WebSocket WebSocket$Listener]
            [java.time Duration]
-           [java.util.concurrent TimeUnit]))
+           [java.util.concurrent CompletableFuture TimeUnit]))
 
 (def ^:private command-timeout-ms 10000)
 
@@ -104,6 +104,13 @@
            {:reason :browser-unreachable
             :failure (.getName (class (or (.getCause failure) failure)))}))
 
+(defn release-opening!
+  "Cancel a socket that is still opening, and abort one that opened in the meantime."
+  [^CompletableFuture opening]
+  (when-not (.cancel opening true)
+    (when-let [^WebSocket opened (try (.getNow opening nil) (catch Exception _ nil))]
+      (.abort opened))))
+
 (defn- browser-socket!
   "Open a browser's own DevTools socket, letting go of an attempt that fails."
   [socket-address pending]
@@ -116,7 +123,7 @@
     (try
       (.get opening 5 TimeUnit/SECONDS)
       (catch Exception failure
-        (.cancel opening true)
+        (release-opening! opening)
         (throw (unreachable failure))))))
 
 (defn with-browser-target!

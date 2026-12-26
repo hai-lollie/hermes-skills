@@ -49,7 +49,7 @@ clojure -X:run :command :fill-card-code :vault '"<vault>"' :item '"<card item>"'
 rm -f "$dir/remote-browser"
 ```
 
-Never pass the address itself as an argument. The path is an EDN string, so it needs the inner quotes. Leave `:remote-browser` out to use the local browser: a command that carries it with an empty, `nil` or non-path value is refused, never sent to the local browser.
+Never pass the address itself as an argument. The path is an EDN string, so it needs the inner quotes. Leave `:remote-browser` out to go back to the configured browser selection: a `:devtools-endpoint` in `config.local.edn` if one is set (remove it to use the managed local browser), otherwise the managed local browser. A command that carries `:remote-browser` with an empty, `nil` or non-path value is refused, never sent to another browser.
 
 Personal overrides go in `config.local.edn` beside `config.edn`; it is git-ignored and deep-merged automatically. To use another directory, point `:config` at that directory's complete base `config.edn` (its sibling `config.local.edn` is merged too), never at the local file itself: `:config '"/path/to/config.edn"'`.
 

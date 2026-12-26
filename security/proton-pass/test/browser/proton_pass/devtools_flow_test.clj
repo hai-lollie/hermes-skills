@@ -11,8 +11,9 @@
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.lang ProcessHandle]
+           [java.net.http WebSocket]
            [java.nio.file Files]
-           [java.util.concurrent TimeUnit]
+           [java.util.concurrent CompletableFuture TimeUnit]
            [java.nio.file.attribute FileAttribute]))
 
 (def ^:private sign-in-page
@@ -288,6 +289,23 @@
                       :address-repeated? false
                       :released true}
                      outcome)))
+
+(defn- recording-socket
+  "A socket that only notes being aborted."
+  [aborted?]
+  (reify WebSocket
+    (abort [_] (reset! aborted? true))))
+
+(deftest an-opening-socket-is-let-go-whatever-state-it-reached-test
+  (let [aborted? (atom false)
+        opened-meanwhile (CompletableFuture/completedFuture (recording-socket aborted?))
+        still-opening (CompletableFuture.)
+        failed (CompletableFuture/failedFuture (java.io.IOException. "synthetic refusal"))]
+    (run! devtools/release-opening! [opened-meanwhile still-opening failed])
+    (is (= {:opened-meanwhile-aborted? true :still-opening-cancelled? true :failed-left-failed? true}
+           {:opened-meanwhile-aborted? @aborted?
+            :still-opening-cancelled? (.isCancelled still-opening)
+            :failed-left-failed? (and (.isCompletedExceptionally failed) (not (.isCancelled failed)))}))))
 
 (defflow a-real-browser-is-found-only-while-it-runs-flow
   {:init (fn [] (assoc (headless-chromium!) :workspace (workspace/workspace!)))

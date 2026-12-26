@@ -39,7 +39,7 @@
 (defn- amount
   "A signed charge amount given as a number or a short decimal string; negative is a credit."
   [value]
-  (let [parsed (try (when-not (and (string? value) (< max-amount-text (count value))) (bigdec value))
+  (let [parsed (try (when-not (and (string? value) (< max-amount-text (count value))) (money/decimal value))
                     (catch Exception _ nil))]
     (if (money/amount? parsed) parsed (refuse :amount value))))
 

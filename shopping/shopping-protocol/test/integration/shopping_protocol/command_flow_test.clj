@@ -549,6 +549,17 @@
          (answer! (install!) {:command :settlement-check
                               :order {:total "-199.90" :placed-at "2026-12-26T12:00:00-03:00"} :charges []}))))
 
+(deftest float-order-totals-and-charge-amounts-are-read-by-their-plain-value
+  (let [order {:placed-at "2026-12-26T12:00:00Z" :currency "BRL" :merchant "Example Store"}
+        charge {:id "charge-a" :status "settled" :at "2026-12-26T12:01:00Z" :currency "BRL" :title "EXAMPLE STORE"}]
+    (doseq [[total paid] [[1.0E8 100000000M] [100000000M 1.0E8] [1.0E-6 0.000001M] [0.000001M 1.0E-6]]]
+      (testing (pr-str total paid)
+        (is (= {:verdict :settled :charge-ids ["charge-a"]}
+               (answer! (install!) {:command :settlement-check :order (assoc order :total total)
+                                    :charges [(assoc charge :amount paid)]})))))
+    (is (= {:error :invalid-amount :field :total}
+           (answer! (install!) {:command :settlement-check :order (assoc order :total 1.0E30) :charges []})))))
+
 (deftest the-card-code-fill-hands-proton-pass-only-the-configured-request
   (let [requests (atom [])
         fill! (fn [request]

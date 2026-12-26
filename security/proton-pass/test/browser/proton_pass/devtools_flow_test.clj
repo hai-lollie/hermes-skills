@@ -276,6 +276,11 @@
                                (catch clojure.lang.ExceptionInfo e (ex-data e)))))]
              (match? {:reason :field-not-found} refusal)))
 
+(deftest a-frame-at-the-wanted-url-is-not-a-matching-page-test
+  (let [page {:type "page" :url "https://shop.example/"}]
+    (is (= page (devtools/matching-page #(= "https://shop.example/" %)
+                                        [{:type "iframe" :url "https://shop.example/"} page])))))
+
 (deftest browser-fixture-releases-its-profile-test
   (let [before (chromium-profiles)
         fixture (headless-chromium!)]

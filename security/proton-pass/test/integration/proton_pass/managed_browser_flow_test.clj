@@ -165,6 +165,41 @@
                       :running-with-a-broken-list :other-failure}
                      refusals)))
 
+(defn- target-offer!
+  "Ask for a target of a browser listing own and foreign targets; report what the chooser saw."
+  [{:keys [workspace servers]} id-once-chosen]
+  (let [current-path (atom browser-path)
+        offered (atom :never-asked)
+        server (loopback/answering-server!
+                (fn [port path]
+                  (if (= "/json/list" path)
+                    (do (reset! current-path id-once-chosen)
+                        (json/write-str
+                         [{:id "PAGE-1" :type "page" :url "https://shop.example/"
+                           :webSocketDebuggerUrl (str "ws://127.0.0.1:" port "/devtools/page/PAGE-1")}
+                          {:id "FRAME-1" :type "iframe" :url "https://fields.example/" :parentId "PAGE-1"
+                           :webSocketDebuggerUrl (str "ws://127.0.0.1:" port "/devtools/page/FRAME-1")}
+                          {:id "FRAME-2" :type "iframe" :url "https://fields.example/" :parentId "PAGE-1"
+                           :webSocketDebuggerUrl (str "ws://127.0.0.1:" (inc port) "/devtools/page/FRAME-2")}]))
+                    ((version-answer @current-path) port path))))]
+    (port-file! workspace "browser-data/shared" (str (serving! servers server) "\n" browser-path) 3000000)
+    {:refusal (try
+                (managed-browser/with-target! workspace
+                  (fn [targets] (reset! offered (mapv :id targets)) nil)
+                  (constantly :worked))
+                (catch clojure.lang.ExceptionInfo refusal (:reason (ex-data refusal))))
+     :offered @offered}))
+
+(defflow the-chooser-sees-only-the-browsers-own-targets-flow
+  {:init managed-browsers :cleanup stop-managed-browsers!}
+  (flow/flow "pages and frames on the browser's own port are offered, and a replaced browser is gone"
+             [state (flow/get-state identity)
+              outcomes (flow/invoke #(hash-map :running (target-offer! state browser-path)
+                                               :replaced (target-offer! state "/devtools/browser/another")))]
+             (match? {:running {:offered ["PAGE-1" "FRAME-1"] :refusal :page-not-found}
+                      :replaced {:offered ["PAGE-1" "FRAME-1"] :refusal :browser-not-found}}
+                     outcomes)))
+
 (defflow a-recheck-that-cannot-finish-keeps-the-original-failure-flow
   {:init managed-browsers :cleanup stop-managed-browsers!}
   (flow/flow "when the kernel's socket tables become unreadable, the first failure is still the one reported"

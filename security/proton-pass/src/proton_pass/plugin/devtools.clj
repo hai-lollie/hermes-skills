@@ -79,11 +79,14 @@
         (finally
           (.abort socket))))))
 
+(defn matching-page
+  "Choose the first listed page whose URL matches."
+  [page-url-matches? targets]
+  (first (filter #(and (= "page" (:type %)) (page-url-matches? (:url %))) targets)))
+
 (defn with-page!
   "Open the first trusted page whose URL matches and pass its command function to work."
   ([endpoint page-url-matches? work]
    (with-page! endpoint (constantly true) page-url-matches? work))
   ([endpoint trusted-page? page-url-matches? work]
-   (with-target! endpoint trusted-page?
-     (fn [targets] (first (filter #(and (= "page" (:type %)) (page-url-matches? (:url %))) targets)))
-     work)))
+   (with-target! endpoint trusted-page? (partial matching-page page-url-matches?) work)))

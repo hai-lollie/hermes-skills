@@ -56,14 +56,14 @@
       (.addSuppressed failure unfinished)
       false)))
 
-(defn with-page!
-  "Work on a page of the newest running browser, checked again before the work starts."
-  [hermes-home page-url-matches? work]
+(defn with-target!
+  "Work on the target choose-target picks among the browser's own, rechecked before work."
+  [hermes-home choose-target work]
   (let [user-id (current-user-id!)
         browser (running-browser! hermes-home user-id)
         working? (atom false)]
     (try
-      (devtools/with-page! (:endpoint browser) #(managed-browser/own-page? browser %) page-url-matches?
+      (devtools/with-target! (:endpoint browser) #(managed-browser/own-page? browser %) choose-target
         (fn [cdp!]
           (when-not (running?! user-id browser)
             (throw (browser-not-found)))
@@ -73,3 +73,8 @@
         (throw (if (and (not @working?) (replaced?! user-id browser failure))
                  (browser-not-found)
                  failure))))))
+
+(defn with-page!
+  "Work on a page of the newest running browser, checked again before the work starts."
+  [hermes-home page-url-matches? work]
+  (with-target! hermes-home (partial devtools/matching-page page-url-matches?) work))

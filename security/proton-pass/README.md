@@ -8,6 +8,7 @@ A Hermes skill that reads credentials from Proton Pass through `pass-cli` and an
 - Requires a specific audit reason, at most 300 characters, for every item read
 - Reads one field, the login's current one-time code, or only a login's website URLs
 - Inserts an identifier, password or one-time code into an open browser page through Chrome DevTools, checking the URL origin and the document's real origin on the very document that receives it
+- Lets a login item also match its site with or without a leading `www.` label when you switch that on; this is off by default (see [The www variant](#the-www-variant))
 - Inserts a saved card's security code into a checkout's card field frame, only for the card ending in the digits the caller names
 - Fills on a remote browser, such as a cloud browser session, when you list its host; this is off by default (see [Remote browsers](#remote-browsers))
 - Lists vault names or one vault's item titles and types (`discover`) inside its own session
@@ -66,10 +67,42 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
  :pat-entry "hermes/proton-pass-pat"
  :timeout-ms 30000
  :reason-max-length 300
- :remote-browser {:hosts []}}
+ :remote-browser {:hosts []}
+ :origin-rules {:www-variant false}}
 ```
 
-`config.local.edn` is ignored by git and deep-merged over these values; `config.local.example.edn` shows the remote-browser setting. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; it is used as given, without the check below. Otherwise the newest Hermes-managed Chromium that is still running is used, found through the `DevToolsActivePort` files of the throwaway profiles in `cache/browser/chromium`, the persistent ones in `browser-data` and the copy of your own browser profile in `browser-profile`, which Hermes makes when you let it use your real profile. With that copy, credentials are typed into a browser that also holds your copied logins. A browser counts only when a program of your own user listens on 127.0.0.1 at the file's port (read from `/proc/net/tcp` and `/proc/net/tcp6`) and answers within two seconds with the browser ID the file holds. A file left by a crashed browser is therefore skipped, even when another program has taken its port since; so is a browser too busy to answer in time. Only pages and frames whose DevTools address is on that same port are used, and the same check runs again once connected to the page, before any command is sent to it. Programs running as your own user are trusted.
+`config.local.edn` is ignored by git and deep-merged over these values; `config.local.example.edn` shows the remote-browser and origin-rule settings. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; it is used as given, without the check below. Otherwise the newest Hermes-managed Chromium that is still running is used, found through the `DevToolsActivePort` files of the throwaway profiles in `cache/browser/chromium`, the persistent ones in `browser-data` and the copy of your own browser profile in `browser-profile`, which Hermes makes when you let it use your real profile. With that copy, credentials are typed into a browser that also holds your copied logins. A browser counts only when a program of your own user listens on 127.0.0.1 at the file's port (read from `/proc/net/tcp` and `/proc/net/tcp6`) and answers within two seconds with the browser ID the file holds. A file left by a crashed browser is therefore skipped, even when another program has taken its port since; so is a browser too busy to answer in time. Only pages and frames whose DevTools address is on that same port are used, and the same check runs again once connected to the page, before any command is sent to it. Programs running as your own user are trusted.
+
+## The www variant
+
+A sign-in fill types a secret only when the page's origin (scheme, host and port) equals the origin of one of the login item's website URLs. Many items are saved for `https://example.com` while the site's sign-in form is on `https://www.example.com`, or the reverse, and that fill is refused with `:origin-mismatch`. To let both hosts of a site match, switch the rule on in `config.local.edn`:
+
+```clojure
+{:origin-rules {:www-variant true}}
+```
+
+It is off in the public configuration. `false`, an absent key or any value other than the boolean `true` keeps the exact check. The rule is read from the configuration only: an argument on a `fill` command cannot switch it on.
+
+With it on, each `https` item URL allows one more origin: its host without the leading `www.` label when it has one, otherwise its host with `www.` in front. Scheme and port stay the same. The page URL's origin, the document's real origin and the check that runs inside the document all use that same list of origins.
+
+| Item URL | Page | Result with `:www-variant true` |
+| --- | --- | --- |
+| `https://example.com/login` | `https://www.example.com/account` | accepted: `www.` added |
+| `https://www.example.com` | `https://example.com/login` | accepted: `www.` removed |
+| `https://shop.example:8443` | `https://www.shop.example:8443` | accepted: same port |
+| `https://example.com` | `https://login.example.com`, `https://m.example.com`, `https://www2.example.com`, `https://wwwexample.com` | refused: any other host is another origin |
+| `https://www.example.com` | `https://www.www.example.com` | refused: a host that starts with `www.` only has it removed |
+| `https://example.com` | `https://www.example.com:8443` | refused: another port |
+| `https://example.com` | `http://www.example.com` | refused: another scheme |
+| `http://example.com` | `http://www.example.com` | refused: an `http` item URL gets no variant |
+| `https://192.0.2.7`, `https://[2001:db8::1]`, `https://localhost`, `https://intranet` | any other host | refused: IP addresses and single-label hosts get no variant |
+| `https://www.com` | `https://com` | refused: removing `www.` must leave a name of at least two labels |
+
+A host written with a trailing dot (`https://example.com./`) and an item URL on port 0 get no variant either. The rule compares names only: no DNS lookup, no public-suffix list, no network.
+
+What the setting loosens: with it on, a secret saved for one of the two hosts can be typed on the other. The skill compares the two names and nothing else; it does not check that both hosts belong to the same owner. That holds for an ordinary site and its `www.` host, and the rule is unsafe wherever it does not hold: a `www.` host that someone else has taken over (for example through a DNS record left pointing at a service the owner no longer uses), or a `www.` name that is one customer's site under a domain shared by many customers. The rule applies to every login item at once, not to chosen items. Leave it off if you would rather add the second URL to the few items that need it, after confirming that origin as [SKILL.md](SKILL.md) describes.
+
+The card security code fill does not use the rule: its origins come from the command and are matched exactly. From Clojure, `browser-fill/fill-sign-in!` takes the rule in its request as `:origin-rules {:www-variant true}`; without that key the check is exact.
 
 ## Remote browsers
 
@@ -170,7 +203,7 @@ Before the agent fills a card code for the user:
 | Token entry missing from the password store | `:secret-unavailable` | store the token with `pass insert -f hermes/proton-pass-pat` |
 | Token revoked or expired, so the renewed session stays signed out | `:session-unavailable` | create or renew the agent token, then store it with `pass insert` |
 | Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
-| Page URL or the document's real origin differs from the item's URLs (a sandboxed page has an opaque origin) | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item |
+| Page URL or the document's real origin differs from the item's URLs (a sandboxed page has an opaque origin) | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item. When the page is the item's site with or without `www.`, the user may switch on [the www variant](#the-www-variant) |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
 | No Hermes-managed browser of your user is running, or it was replaced while connecting | `:browser-not-found` | open the sign-in page in the managed browser, or set `:devtools-endpoint` |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |
@@ -202,4 +235,4 @@ clojure -M:test
 clj-kondo --lint src test
 ```
 
-Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback, plus a card field frame served from another site name mapped to loopback with `--host-resolver-rules`, including one wrapped in a same-site frame of other content and one in a sandboxed frame. The remote-browser path is exercised against the same throwaway Chromium through the browser's own DevTools socket, and its address checks against loopback listeners; no test reaches a real remote browser.
+Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback, plus a card field frame served from another site name mapped to loopback with `--host-resolver-rules`, including one wrapped in a same-site frame of other content and one in a sandboxed frame. The www variant is covered by unit tests and by flows over a fake DevTools page only: the rule is `https`-only and the browser suite serves plain `http` on loopback. The remote-browser path is exercised against the same throwaway Chromium through the browser's own DevTools socket, and its address checks against loopback listeners; no test reaches a real remote browser.

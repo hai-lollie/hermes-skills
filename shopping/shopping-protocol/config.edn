@@ -6,7 +6,6 @@
  :timezone "UTC"
  :ledger-file "${HERMES_HOME}/shopping-protocol/ledger.edn"
  :local-notes nil
- :hardware-inventory nil
  :buyer {:invoice-name nil}
  :privacy {:tracker-blocking? false
            :type-postcode-in-calculators? true}

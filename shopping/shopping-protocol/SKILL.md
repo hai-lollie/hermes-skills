@@ -43,7 +43,6 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    | `:buyer :invoice-name` | Name to put on invoices when a checkout asks |
    | `:privacy` | `:tracker-blocking?` and `:type-postcode-in-calculators?` |
    | `:local-notes` | Optional private Markdown file with the user's own shopping rules; read it before buying |
-   | `:hardware-inventory` | Optional file listing the user's computers, for local AI hardware questions |
 
 2. Run `check-config`. It names every key still missing or malformed. Do not
    buy until it reports `:ready? true`.
@@ -58,7 +57,6 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
 - Searching Amazon, Mercado Livre, Shopee, Temu, eBay or smaller resellers
 - Comparing local alternatives, inexpensive imports and wholesale suppliers
 - Checking whether a product is available in Brazil or can be delivered there
-- Sizing an AI computer for a named local model, or assessing models for existing hardware
 
 ## Standing preferences
 
@@ -282,20 +280,11 @@ every site the user is signed in to, so open only the sites the task needs.
   when the user asks, from the order's own payment-update link, with the card
   the user named. Check the bank before and after to rule out a double charge.
 
-## Resale and import checks
-
-For regular resale, ask for the exact model code, manufacturer, country of
-origin, actual sheets per pack, packs per carton, carton price, minimum order
-quantity, carton dimensions and gross weight, production lead time, export
-documents and Portuguese-label options. Do not equate a consumer carton offer
-with a sustainable wholesale channel.
-
 ## References
 
 - [references/marketplace-search.md](references/marketplace-search.md): direct-search patterns, canonical product links, trackers and privacy, keycap fit.
 - [references/br-store-platforms.md](references/br-store-platforms.md): Brazilian shop platforms (Tray, Shopify, Magazord, Vnda, Westwing).
 - [references/visual-product-matching.md](references/visual-product-matching.md): visual search and confidence labels.
-- [references/local-ai-hardware.md](references/local-ai-hardware.md): read before estimating model fit, inference speed, benchmark quality or server cost.
 
 ## Never
 

@@ -12,7 +12,6 @@
  :waiting-time-user-reply 30
  :timezone "America/Sao_Paulo"
  :local-notes "${HERMES_HOME}/shopping-protocol/notes.md"
- :hardware-inventory "/home/user/notes/computers.md"
  :buyer {:invoice-name "Example Buyer"}
  :privacy {:tracker-blocking? true
            :type-postcode-in-calculators? false}}

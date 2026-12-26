@@ -1,6 +1,7 @@
 (ns shopping-protocol.logic.address
   (:require [clojure.set :as set]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [shopping-protocol.logic.letter-case :as letter-case])
   (:import [java.text Normalizer Normalizer$Form]))
 
 (def fields
@@ -59,7 +60,7 @@
   (-> (Normalizer/normalize (ascii-digits text) Normalizer$Form/NFKD)
       (str/replace #"[\p{M}\u200B\u200C\u200D\u2060\uFEFF&&[^\u3099\u309A]]" "")
       (Normalizer/normalize Normalizer$Form/NFC)
-      str/lower-case
+      letter-case/lower
       japanese-numbers))
 
 (defn- address-tokens

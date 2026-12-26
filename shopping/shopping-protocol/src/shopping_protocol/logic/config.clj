@@ -1,6 +1,7 @@
 (ns shopping-protocol.logic.config
   (:require [clojure.string :as str]
             [shopping-protocol.logic.address :as address]
+            [shopping-protocol.logic.letter-case :as letter-case]
             [shopping-protocol.logic.money :as money]
             [shopping-protocol.logic.site :as site])
   (:import [java.time ZoneId]))
@@ -127,7 +128,8 @@
   [addresses]
   (or (seq (map-list-problems :delivery-addresses addresses))
       (cond-> (vec (mapcat address-problems (range) addresses))
-        (not (apply distinct? (map #(let [label (:label %)] (when (string? label) (str/lower-case label))) addresses)))
+        (not (apply distinct? (map #(let [label (:label %)] (when (string? label) (letter-case/lower label)))
+                                   addresses)))
         (conj (problem [:delivery-addresses] :duplicate-labels)))))
 
 (def ^:private max-word-length 200)

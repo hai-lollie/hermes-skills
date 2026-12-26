@@ -230,6 +230,57 @@
         (is (match? (m/equals (merge {:address-label "Home" :same-address? (not (:mismatches expected))} expected))
                     (answer! config {:command :check-address :shown shown})))))))
 
+(defn- in-turkish!
+  "Run work with tr-TR as the JVM's default locale, restoring the previous one afterwards."
+  [work]
+  (let [before (java.util.Locale/getDefault)]
+    (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+    (try (work) (finally (java.util.Locale/setDefault before)))))
+
+(deftest an-upper-case-host-with-an-i-is-allowed-under-a-turkish-locale
+  (let [config (install! (assoc local-settings :site-allowlist ["example.it"]))]
+    (in-turkish!
+     #(is (match? {:allowed? true :allowlist-entry "example.it" :certificate {:certificate :valid}}
+                  (answer! config {:command :check-site :url "HTTPS://SHOP.EXAMPLE.IT/ITEM"}))))))
+
+(deftest an-upper-case-checkout-address-matches-under-a-turkish-locale
+  (let [config (install! (assoc local-settings :delivery-addresses [readme-address]))]
+    (in-turkish!
+     #(is (= {:address-label "Home" :same-address? true}
+             (answer! config {:command :check-address
+                              :shown "RUA EXEMPLO 123 APTO 4 CIDADE EXEMPLO SP 00000-000 BRASIL"}))))))
+
+(deftest an-address-label-is-chosen-in-any-case-under-a-turkish-locale
+  (let [office (assoc readme-address :label "Office")
+        config (install! (assoc local-settings :delivery-addresses [readme-address office]))]
+    (in-turkish!
+     (fn []
+       (is (match? {:status :chosen :address-label "Home"} (answer! config {:command :choose-address :label "HOME"})))
+       (is (match? {:status :chosen :address-label "Office"}
+                   (answer! config {:command :choose-address :label "OFFICE"})))))))
+
+(deftest bank-statuses-and-titles-in-capitals-are-read-under-a-turkish-locale
+  (let [order {:total "99.90" :placed-at "2026-12-26T12:00:00Z" :currency "BRL" :merchant "Livraria Exemplo"}
+        charge {:id "a" :amount "99.90" :at "2026-12-26T12:01:00Z" :currency "BRL" :title "LIVRARIA EXEMPLO"}
+        config (install!)]
+    (in-turkish!
+     (fn []
+       (is (= {:verdict :authorized-not-posted :charge-ids ["a"]}
+              (answer! config {:command :settlement-check :order order
+                               :charges [(assoc charge :status "PENDING")]})))
+       (is (= {:verdict :settled :charge-ids ["a"]}
+              (answer! config {:command :settlement-check :order order
+                               :charges [(assoc charge :status "SETTLED")]})))))))
+
+(deftest address-labels-differing-only-in-case-are-duplicates-under-a-turkish-locale
+  (doseq [[label other] [["Itens" "ITENS"] ["Livros" "LIVROS"]]]
+    (testing other
+      (let [config (install! (assoc local-settings :delivery-addresses [(assoc readme-address :label label)
+                                                                        (assoc readme-address :label other)]))]
+        (in-turkish!
+         #(is (= {:ready? false :problems [{:key [:delivery-addresses] :problem :duplicate-labels}]}
+                 (answer! config {:command :check-config}))))))))
+
 (deftest the-shipped-state-and-country-lists-follow-the-configured-country
   (let [check #(:mismatches (answer! (install! (assoc local-settings :delivery-addresses [%1])) {:command :check-address
                                                                                                  :shown %2}))

@@ -1,6 +1,6 @@
 (ns shopping-protocol.logic.money
-  (:import [java.math RoundingMode]
-           [java.util Locale]))
+  (:require [shopping-protocol.logic.letter-case :as letter-case])
+  (:import [java.math RoundingMode]))
 
 (def ^:private max-scale 6)
 
@@ -45,8 +45,8 @@
 (defn currency-of
   "A currency without surrounding spaces, in capitals, or nil unless three ASCII letters."
   [value]
-  (when-let [[_ ^String code] (when (string? value) (re-matches #"[\p{Z}\s]*([A-Za-z]{3})[\p{Z}\s]*" value))]
-    (.toUpperCase code Locale/ROOT)))
+  (when-let [[_ code] (when (string? value) (re-matches #"[\p{Z}\s]*([A-Za-z]{3})[\p{Z}\s]*" value))]
+    (letter-case/upper code)))
 
 (defn checked-currency
   "A currency without surrounding spaces, in capitals; refused unless three ASCII letters."

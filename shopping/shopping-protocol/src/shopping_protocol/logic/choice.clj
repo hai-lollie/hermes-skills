@@ -1,5 +1,5 @@
 (ns shopping-protocol.logic.choice
-  (:require [clojure.string :as str]))
+  (:require [shopping-protocol.logic.letter-case :as letter-case]))
 
 (defn card-choice
   "Pick the card: the named one only, else the only configured one, else ask the user."
@@ -16,7 +16,8 @@
   "Pick the address: the named label, else the only configured one, else ask the user."
   [addresses label]
   (cond
-    (some? label) (if-let [address (first (filter #(= (str/lower-case label) (str/lower-case (str (:label %))))
+    (some? label) (if-let [address (first (filter #(= (letter-case/lower (str label))
+                                                      (letter-case/lower (str (:label %))))
                                                   addresses))]
                     {:status :chosen :address address}
                     {:status :not-configured :address-label label})

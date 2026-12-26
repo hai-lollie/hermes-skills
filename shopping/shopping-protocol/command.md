@@ -126,8 +126,11 @@ Currencies you pass to a command (`price-total`'s offer `:currency` and
 surrounding spaces of any kind (non-breaking spaces included) and in capitals
 (`" brl "` is `BRL`, and the ledger stores `BRL`). It must be exactly three
 ASCII letters before it is put in capitals, so `"ßl"` or `"ſrl"` never turn
-into a code. Capitals are made the same way whatever the machine's language
-setting (`inr` is `INR` under a Turkish locale too). One that is not (`"BR"`, `"R$"`, a blank) is
+into a code. Capitals and lower case are made the same way whatever the
+machine's language setting, here and everywhere else the commands compare text
+(host names, address words and labels, bank statuses and titles): `inr` is
+`INR` and `SHOP.EXAMPLE.IT` is `shop.example.it` under a Turkish locale too.
+One that is not (`"BR"`, `"R$"`, a blank) is
 refused as `{:error :invalid-currency :field <key>}` rather than compared.
 Card caps in the config (`:max-spend-currency`) must already be written as
 three capital letters. Bank charge currencies are read the same lenient way

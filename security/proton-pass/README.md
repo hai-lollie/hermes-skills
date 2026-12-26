@@ -8,6 +8,7 @@ A Hermes skill that reads credentials from Proton Pass through `pass-cli` and an
 - Requires a specific audit reason, at most 300 characters, for every item read
 - Reads one field, the login's current one-time code, or only a login's website URLs
 - Inserts an identifier, password or one-time code into an open browser page through Chrome DevTools, checking the origin on the very document that receives it
+- Inserts a saved card's security code into a checkout's card field frame, only for the card ending in the digits the caller names
 - Lists vault names or one vault's item titles and types (`discover`) inside its own session
 - Prints outcomes only, never secret values
 
@@ -66,7 +67,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
  :reason-max-length 300}
 ```
 
-`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; it is used as given, without the check below. Otherwise the newest Hermes-managed Chromium that is still running is used, found through the `DevToolsActivePort` files of the throwaway profiles in `cache/browser/chromium`, the persistent ones in `browser-data` and the copy of your own browser profile in `browser-profile`, which Hermes makes when you let it use your real profile. With that copy, credentials are typed into a browser that also holds your copied logins. A browser counts only when a program of your own user listens on 127.0.0.1 at the file's port (read from `/proc/net/tcp` and `/proc/net/tcp6`) and answers within two seconds with the browser ID the file holds. A file left by a crashed browser is therefore skipped, even when another program has taken its port since; so is a browser too busy to answer in time. Only pages whose DevTools address is on that same port are used, and the same check runs again once connected to the page, before any command is sent to it. Programs running as your own user are trusted.
+`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; it is used as given, without the check below. Otherwise the newest Hermes-managed Chromium that is still running is used, found through the `DevToolsActivePort` files of the throwaway profiles in `cache/browser/chromium`, the persistent ones in `browser-data` and the copy of your own browser profile in `browser-profile`, which Hermes makes when you let it use your real profile. With that copy, credentials are typed into a browser that also holds your copied logins. A browser counts only when a program of your own user listens on 127.0.0.1 at the file's port (read from `/proc/net/tcp` and `/proc/net/tcp6`) and answers within two seconds with the browser ID the file holds. A file left by a crashed browser is therefore skipped, even when another program has taken its port since; so is a browser too busy to answer in time. Only pages and frames whose DevTools address is on that same port are used, and the same check runs again once connected to the page, before any command is sent to it. Programs running as your own user are trusted.
 
 ## Use from another skill
 
@@ -83,7 +84,23 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
                  "Authenticate the nightly backup")
 ```
 
-`proton-pass.plugin.pass-cli/Credentials` is the injection contract: `field!`, `one-time-code!` and `login-urls!`. Tests and other password managers can supply their own record.
+`proton-pass.plugin.pass-cli/Credentials` is the injection contract: `field!`, `one-time-code!`, `login-urls!` and `card!` (a card item's last four digits and security code only). Tests and other password managers can supply their own record.
+
+To fill a card's security code from Clojure, pass the credentials, a `:with-target!` effect and the request:
+
+```clojure
+(require '[proton-pass.plugin.card-fill :as card-fill]
+         '[proton-pass.plugin.managed-browser :as managed-browser])
+
+(card-fill/fill-card-code!
+ credentials
+ {:with-target! (fn [choose-target work] (managed-browser/with-target! hermes-home choose-target work))}
+ {:vault "<vault>" :item "<card item>" :card-ending "<last four digits>"
+  :page-origins ["https://shop.example"] :field-origin "https://fields.example"
+  :selector "#securityCode" :purpose "<why the payment is made>"})
+```
+
+It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-browser/with-target!` and `devtools/with-target!` open any one of the browser's own DevTools targets, frames included, that a chooser picks from the listing; `browser-fill/fill-secret!` reads a secret only after the document origin and field check and inserts it from an isolated world.
 
 ## Fallbacks
 
@@ -101,6 +118,10 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
 | Login item has no value for the step | `:credential-missing` | add the username, password or authenticator to the item |
 | Field cannot take focus (for example disabled) | `:focus-failed` | wait for the page to enable the field, then retry |
 | Page replaced while filling | `:devtools-error` | reload the sign-in page and retry the step |
+| No card field frame on `:field-origin` inside a page on a `:page-origin`, or more than one | `:card-field-not-found` with `:found` | wait for the payment form, check both origins on the live page, close other checkout tabs |
+| `:card-ending` is not four digits in a string | `:invalid-card-ending` | quote the last four digits: `:card-ending '"1111"'` |
+| Saved card does not end in `:card-ending` | `:wrong-card` | ask the user which card to use |
+| Card item has no security code | `:credential-missing` | add the security code to the card item |
 | Command stalls past `:timeout-ms` | `:command-timed-out` | retry later or raise `:timeout-ms` |
 | A command's processes not confirmed stopped | `:cleanup-failed` with `:process-group` | retry only when `pgrep -g <process-group>` exits with status 1 (no process matched) |
 
@@ -113,4 +134,4 @@ clojure -M:test
 clj-kondo --lint src test
 ```
 
-Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback.
+Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback, plus a card field frame served from another site name mapped to loopback with `--host-resolver-rules`.

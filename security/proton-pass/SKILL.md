@@ -20,7 +20,7 @@ Use whenever a tool or website needs a password, app password, API key or one-ti
 
 - If a PAT reaches chat or an attachment, say it is exposed and recommend revoking it; the user decides. Delete the attachment under `~/.hermes/attachments/` and scrub shell history lines containing `pst_` when asked. Never copy a token from chat into a command.
 - Never print a secret field. This skill's commands print only outcomes such as `{:filled :password}`.
-- Never type a secret with `fill_input` or any tool that puts the value in the transcript. Use the `fill` command below, which types from Proton Pass into the page without the value entering the transcript.
+- Never type a secret with `fill_input` or any tool that puts the value in the transcript. Use the `fill` and `fill-card-code` commands below, which type from Proton Pass into the page without the value entering the transcript.
 - Do not create, update or trash items unless the user asked for that specific change.
 
 ## Platform
@@ -67,8 +67,26 @@ On `:focus-failed` for a visible, enabled field, first activate the sign-in targ
 
 Submit with a coordinate click and verify navigation yourself. Scroll the submit button into view first (`scrollIntoView({block:'center'})`, then re-read its rectangle): the managed viewport is short, and a click on coordinates below it does nothing without any error. Proton's six-box two-factor form takes the whole code through `#totp` and submits by itself, so check the URL before clicking Authenticate. A CAPTCHA or human verification is the user's to solve.
 
+## Card security code at checkout
+
+When a checkout asks for the security code of a card saved in Proton Pass, fill it with `fill-card-code`; never read the code into the transcript or type it with another tool. Payment providers put the card fields in a frame served from their own origin, inside the shop's page.
+
+1. Ask the user which saved card to use and confirm its last four digits; never guess the card.
+2. Open the checkout in the managed browser. Take `:page-origin` from the checkout page the user is paying on, `:field-origin` from the `src` of the payment provider's card field frame on that page, and `:selector` from the field inside that frame.
+3. Run:
+
+   ```bash
+   clojure -X:run :command :fill-card-code :vault '"<vault>"' :item '"<card item>"' :card-ending '"<last four digits>"' \
+     :page-origin '"https://shop.example"' :field-origin '"https://fields.example"' \
+     :selector '"#securityCode"' :purpose '"<why the payment is made>"'
+   ```
+
+The command checks `:purpose` (at most 200 characters) and the four-digit `:card-ending` before reaching the browser or the vault. It then looks among the browser's own DevTools targets (the same browser checks as the sign-in fill) for exactly one frame on `:field-origin` whose parent is a page on one of the `:page-origin` values, and refuses with `:card-field-not-found` and the number found when there is none or more than one. In that frame it checks the document origin and the field (`:field-not-found` when the selector matches nothing) before reading the card item with the audit reason `Fill the card security code: <purpose>`. It refuses with `:wrong-card` unless the card number ends in `:card-ending`, and with `:credential-missing` when the card has no security code. The code is inserted from an isolated world that re-checks the frame's origin in the same task (`:origin-mismatch` otherwise). It prints only `{:filled :card-code, :card-ending "<last four digits>"}`.
+
+On `:card-field-not-found`, wait for the payment form to load and check both origins against the live page; with more than one match, close the other checkout tabs. On `:wrong-card`, ask the user which card to use; never retry with other digits on your own. Submitting the payment stays the user's decision unless they asked you to complete it.
+
 ## Reading items for other tools
 
-Library callers build credentials with `proton-pass.plugin.pass-cli/pass-cli` and call `field!`, `one-time-code!` or `login-urls!` with a reason. `field!` returns nil for an empty field (pass-cli's `Field does not exist`), so callers can fall back, for example from username to email. Every reason must be specific and at most 300 characters. For discovery without secrets, run `clojure -X:run :command :discover` (vault names) or add `:vault '"<vault>"'` (item titles and types). It uses the skill's resolved session, so it honours a `:session-dir` override, unlike bare `pass-cli` commands.
+Library callers build credentials with `proton-pass.plugin.pass-cli/pass-cli` and call `field!`, `one-time-code!`, `login-urls!` or `card!` with a reason. `card!` returns only a card item's last four digits and security code (`{:ending "1111" :security-code "..."}`), never the full number. `field!` returns nil for an empty field (pass-cli's `Field does not exist`), so callers can fall back, for example from username to email. Every reason must be specific and at most 300 characters. For discovery without secrets, run `clojure -X:run :command :discover` (vault names) or add `:vault '"<vault>"'` (item titles and types). It uses the skill's resolved session, so it honours a `:session-dir` override, unlike bare `pass-cli` commands.
 
 See [README.md](README.md) for configuration and fallbacks and [command.md](command.md) for exact commands.

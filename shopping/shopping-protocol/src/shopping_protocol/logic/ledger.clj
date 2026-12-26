@@ -76,6 +76,7 @@
   "Check a purchase against the card's cap, this month's purchases and live reservations."
   [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount currency]} now zone hours]
   (refuse-unless-cents amount)
+  (money/checked-currency :currency currency)
   (let [spent (month-spent entries ending currency now zone)
         held (reserved entries ending currency now hours)]
     (assoc (cond
@@ -109,7 +110,7 @@
   (offset-time :at at)
   (when-not (and (string? card-ending) (re-matches #"\d{4}" card-ending)) (refuse-entry :card-ending))
   (refuse-unless-cents amount)
-  (when-not (and (string? currency) (re-matches #"[A-Z]{3}" currency)) (refuse-entry :currency))
+  (money/checked-currency :currency currency)
   (when-not (and (string? site) (not (str/blank? site))) (refuse-entry :site))
   {:at at :card-ending card-ending :amount (money/cents amount) :currency currency :site site})
 

@@ -55,6 +55,18 @@
               (cap-verdict card (conj entries (assoc (reservation-line "order-9" 10.00M now) :currency "USD"))
                            {:amount 10 :currency "USD"} now zone))))
 
+(deftest a-purchase-currency-that-is-not-three-capital-letters-is-refused-not-compared
+  (doseq [currency [" BRL" "BRL " "brl" "" nil]]
+    (testing (pr-str currency)
+      (is (= {:reason :invalid-currency :field :currency}
+             (try (cap-verdict card entries {:amount 10 :currency currency} now zone)
+                  (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))
+      (is (= {:reason :invalid-currency :field :currency}
+             (try (ledger/reserve card [] {:purchase-id "order-1" :amount 10 :currency currency :site "shop.example"
+                                           :at now}
+                                  zone hours)
+                  (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
+
 (deftest a-purchase-amount-must-be-a-positive-number
   (doseq [[cap-card amount] [[card 0] [card -5] [card "10"] [card nil] [(dissoc card :max-spend-month) -5]
                              [card ##Inf] [card ##NaN] [card 1/3]]]

@@ -26,3 +26,15 @@
   "Round an amount to cents, half up."
   [amount]
   (.setScale (bigdec amount) 2 RoundingMode/HALF_UP))
+
+(defn currency-code?
+  "True for a currency written as exactly three capital letters, such as BRL."
+  [value]
+  (boolean (and (string? value) (re-matches #"[A-Z]{3}" value))))
+
+(defn checked-currency
+  "The currency when it is three capital letters, else a refusal naming its field."
+  [field value]
+  (if (currency-code? value)
+    value
+    (throw (ex-info "The currency is not a three-letter code" {:reason :invalid-currency :field field}))))

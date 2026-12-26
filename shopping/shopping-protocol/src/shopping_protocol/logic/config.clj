@@ -94,7 +94,7 @@
       (not (and (string? ending) (re-matches #"\d{4}" ending))) (conj (problem (at :ending) :not-four-digits))
       (and (some? max-spend-month) (not (and (money/amount? max-spend-month) (pos? max-spend-month))))
       (conj (problem (at :max-spend-month) :not-a-positive-amount))
-      (and (some? max-spend-month) (not (and (string? max-spend-currency) (re-matches #"[A-Z]{3}" max-spend-currency))))
+      (and (some? max-spend-month) (not (money/currency-code? max-spend-currency)))
       (conj (problem (at :max-spend-currency) :not-a-currency-code))
       (contains? card :bank-use-mcp) (conj (problem (at :bank-use-mcp) :replaced-by-bank-mcp))
       :always (into (bank-mcp-problems (at :bank-mcp) bank-mcp)))))

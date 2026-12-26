@@ -85,6 +85,15 @@ finite decimals with at most 6 decimal places and at most 30 digits, and no
 exponent above `E+6` (write `10000000`, not `1E+7`). Anything else is refused
 at once, so a number such as `1E-99999999M` cannot stall a command.
 
+Currencies you pass to a command (`price-total`'s offer `:currency` and
+`:max-currency`, the `:currency` of `monthly-spend`, `reserve-budget` and
+`record-purchase`, and the settlement order's `:currency`) must be exactly
+three capital letters (`"BRL"`). Anything else, `" BRL"`, `"BRL "` and
+`"brl"` included, is refused as `{:error :invalid-currency :field <key>}`
+rather than compared, so a stray space can never turn into a currency
+mismatch. Only the bank's own charge currencies are read leniently (see Bank
+settlement), because they are copied from the bank's tool as they come.
+
 ## Site check (before any sign-in or purchase step)
 
 ```bash
@@ -371,9 +380,11 @@ nothing.
 
 The payment is a charge of exactly the order total from an hour before the
 order to seven days after it. Negative amounts are credits and never count as
-payment. Currencies are read without surrounding spaces and in any letter case
-(` brl` is `BRL`); one that is blank, missing or not a three-letter code
-counts as unknown. A charge in another valid currency than the order is not
+payment. Charge currencies are read without surrounding spaces and in any
+letter case (` brl` is `BRL`); one that is blank, missing or not a
+three-letter code counts as unknown. The order's `:currency` is yours: it is
+optional, but when given it must be exactly three capital letters (see the
+amount limits above). A charge in another valid currency than the order is not
 the order's; a charge or order with an unknown currency stays a candidate, and
 a payment or refund that relies on it is only `:ambiguous`. When the order
 names a `:merchant`, the payment and the refund must also come from it: the

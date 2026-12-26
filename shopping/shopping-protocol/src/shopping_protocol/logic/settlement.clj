@@ -275,6 +275,7 @@
   "The bank's verdict on an order, or the ids of charges with unreadable times or conflicts."
   [order listed-charges]
   (refuse-unless-positive-total order)
+  (some->> (:currency order) (money/checked-currency :currency))
   (let [groups (filterv #(some (partial relevant? order) %) (charge-groups listed-charges))
         untimed (remove readable-time? (apply concat groups))]
     (if (seq untimed)

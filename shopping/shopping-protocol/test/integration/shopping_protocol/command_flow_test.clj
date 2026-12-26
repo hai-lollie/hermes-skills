@@ -432,6 +432,19 @@
       (is (= {:error :invalid-amount :field :amount}
              (answer! (install!) {:command :monthly-spend :card-ending "0000" :amount amount :currency "BRL"}))))))
 
+(deftest a-currency-that-is-not-three-capital-letters-is-refused-by-every-command-that-compares-it
+  (let [config (install!)]
+    (doseq [currency [" BRL" "BRL " "brl"]]
+      (testing (pr-str currency)
+        (is (= {:error :invalid-currency :field :currency}
+               (answer! config {:command :monthly-spend :card-ending "0000" :amount 10 :currency currency})))
+        (is (= {:error :invalid-currency :field :currency}
+               (answer! config (assoc (reservation "order-1" 10) :currency currency))))
+        (is (= {:error :invalid-currency :field :max-currency}
+               (answer! config {:command :price-total :offer {:card-price 10 :currency "BRL"}
+                                :max-total 300 :max-currency currency})))))
+    (is (not (.exists (io/file *workspace* "private/ledger.edn"))))))
+
 (deftest a-purchase-finer-than-cents-is-refused-and-the-ledger-stays-readable
   (let [config (install!)
         purchase {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :currency "BRL"

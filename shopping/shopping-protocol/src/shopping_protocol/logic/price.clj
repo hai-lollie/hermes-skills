@@ -45,7 +45,7 @@
         extras (+ (extra-amount :shipping shipping) (extra-amount :import-taxes import-taxes))
         card (method-total card-price quantity extras units)
         pix (some-> pix-price (method-total quantity extras units))]
-    {:currency currency
+    {:currency (some->> currency (money/checked-currency :currency))
      :card card
      :pix pix
      :pix-saving (some->> pix :total (- (:total card)) money/cents)}))
@@ -63,7 +63,8 @@
 (defn budget-verdict
   "Compare the exact totals with the user's maximum in its currency; the card total decides."
   [{:keys [card pix currency] :as totals} {:keys [max-total max-currency]}]
-  (let [shown-totals (-> totals (update :card shown) (update :pix shown))]
+  (let [shown-totals (-> totals (update :card shown) (update :pix shown))
+        max-currency (some->> max-currency (money/checked-currency :max-currency))]
     (cond
       (nil? max-total) (assoc shown-totals :verdict :confirm-prices-with-user)
       (not (money/amount? max-total)) (refuse-price :max-total max-total)

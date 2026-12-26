@@ -265,7 +265,7 @@
 (deftest without-a-currency-a-payment-or-refund-is-only-ambiguous
   (doseq [[case-name currency-order charges]
           [["order without currency" (dissoc order :currency) [paid]]
-           ["order with blank currency" (assoc order :currency " ") [(assoc paid :currency " ")]]
+           ["order without currency, payment with a blank one" (dissoc order :currency) [(assoc paid :currency " ")]]
            ["payment without currency" order [(dissoc paid :currency)]]
            ["order without currency, payment in USD" (dissoc order :currency) [(assoc paid :currency "USD")]]]]
     (testing case-name
@@ -280,14 +280,19 @@
       (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
              (settlement/settlement-verdict order [(assoc paid :currency currency)])))
       (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids [] :credit-ids ["refund"]}
-             (settlement/settlement-verdict order [(assoc refund :currency currency)])))
-      (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
-             (settlement/settlement-verdict (assoc order :currency currency) [paid]))))))
+             (settlement/settlement-verdict order [(assoc refund :currency currency)]))))))
 
-(deftest currencies-are-read-without-surrounding-spaces
+(deftest bank-charge-currencies-are-read-without-surrounding-spaces-and-in-any-case
   (is (= {:verdict :settled :charge-ids ["paid"]}
-         (settlement/settlement-verdict (assoc order :currency " brl ") [(assoc paid :currency "BRL ")])))
+         (settlement/settlement-verdict order [(assoc paid :currency " brl ")])))
   (is (= {:verdict :not-found-yet} (settlement/settlement-verdict order [(assoc paid :currency " usd")]))))
+
+(deftest an-order-currency-that-is-not-three-capital-letters-is-refused
+  (doseq [currency [" BRL" "BRL " "brl" " " "" "reais" 42]]
+    (testing (pr-str currency)
+      (is (= {:reason :invalid-currency :field :currency}
+             (try (settlement/settlement-verdict (assoc order :currency currency) [paid])
+                  (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
 
 (deftest without-a-merchant-a-payment-or-refund-is-only-ambiguous
   (doseq [anonymous [(dissoc order :merchant) (assoc order :merchant "  ") (assoc order :merchant 42)]]
@@ -314,13 +319,11 @@
     (is (match? {:verdict :refund-pending} (settlement/settlement-verdict bare [(assoc refund :status "pending")])))
     (is (match? {:verdict :denied} (settlement/settlement-verdict bare [(assoc paid :status "denied")])))))
 
-(deftest currencies-and-statuses-are-compared-in-any-case
+(deftest charge-currencies-and-statuses-are-compared-in-any-case
   (is (match? {:verdict :settled :charge-ids ["paid"]}
-              (settlement/settlement-verdict (assoc order :currency "BRL")
-                                             [(assoc paid :currency "brl" :status " SETTLED ")])))
+              (settlement/settlement-verdict order [(assoc paid :currency "brl" :status " SETTLED ")])))
   (is (match? {:verdict :authorized-not-posted}
-              (settlement/settlement-verdict (assoc order :currency "brl")
-                                             [(assoc paid :currency "BRL" :status "Pending")]))))
+              (settlement/settlement-verdict order [(assoc paid :currency "Brl" :status "Pending")]))))
 
 (deftest an-unknown-status-on-any-nearby-charge-is-reported
   (let [odd {:id "odd" :status "posted" :amount "35.00" :at "2027-01-10T10:00:00Z"}]

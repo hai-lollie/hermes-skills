@@ -77,10 +77,15 @@
       (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")
       str/trim))
 
+(defn- named?
+  "True for text that is not blank."
+  [value]
+  (and (string? value) (not (str/blank? value))))
+
 (defn- merchant-name
   "The order's merchant in comparable form, or nil when the order names none."
   [{:keys [merchant]}]
-  (when (and (string? merchant) (not (str/blank? merchant)))
+  (when (named? merchant)
     (merchant-text merchant)))
 
 (defn- from-merchant?
@@ -165,8 +170,15 @@
                     set)]
     (vec (keep (fn [[index charge]] (when (or (nil? (:id charge)) (latest index)) charge)) indexed))))
 
+(defn- ambiguity
+  "Why a paid or refunded verdict is unsure: a missing currency or merchant, else nil."
+  [order candidates]
+  (cond
+    (not-every? (comp named? :currency) (cons order candidates)) :missing-currency
+    (nil? (merchant-name order)) :missing-merchant))
+
 (defn settlement-verdict
-  "What the bank's charges say about an order: paid, pending, refunded, denied or doubled."
+  "The bank's verdict on an order: paid, pending, refunded, denied, doubled or ambiguous."
   [order listed-charges]
   (let [charges (latest-records listed-charges)
         matching (filterv #(order-charge? order %) charges)
@@ -176,16 +188,19 @@
         flagged (filterv (set (concat (filter #(lookalike? order %) others) (split-charges order others))) others)
         unknown (filterv #(and (not (known-statuses (status %))) (nearby? order %)) charges)
         live (filterv #(live-statuses (status %)) matching)
-        ids (fn [charges] (mapv :id charges))]
-    (cond-> (cond
-              (seq unknown) {:verdict :unknown-status :statuses (vec (distinct (map status unknown)))
-                             :charge-ids (ids unknown)}
-              (or (< 1 (count duplicates)) (seq flagged))
-              {:verdict :possible-double-charge :charge-ids (ids duplicates) :review-ids (ids flagged)}
-              (some #(= "settled" (status %)) credits) {:verdict :refunded :charge-ids (ids live)}
-              (seq credits) {:verdict :refund-pending :charge-ids (ids live)}
-              (= "settled" (status (first live))) {:verdict :settled :charge-ids (ids live)}
-              (seq live) {:verdict :authorized-not-posted :charge-ids (ids live)}
-              (seq matching) {:verdict :denied :charge-ids (ids matching)}
-              :else {:verdict :not-found-yet})
-      (seq credits) (assoc :credit-ids (ids credits)))))
+        ids (fn [charges] (mapv :id charges))
+        verdict (cond-> (cond
+                          (seq unknown) {:verdict :unknown-status :statuses (vec (distinct (map status unknown)))
+                                         :charge-ids (ids unknown)}
+                          (or (< 1 (count duplicates)) (seq flagged))
+                          {:verdict :possible-double-charge :charge-ids (ids duplicates) :review-ids (ids flagged)}
+                          (some #(= "settled" (status %)) credits) {:verdict :refunded :charge-ids (ids live)}
+                          (seq credits) {:verdict :refund-pending :charge-ids (ids live)}
+                          (= "settled" (status (first live))) {:verdict :settled :charge-ids (ids live)}
+                          (seq live) {:verdict :authorized-not-posted :charge-ids (ids live)}
+                          (seq matching) {:verdict :denied :charge-ids (ids matching)}
+                          :else {:verdict :not-found-yet})
+                  (seq credits) (assoc :credit-ids (ids credits)))
+        reason (when (#{:settled :refunded} (:verdict verdict)) (ambiguity order (concat live credits)))]
+    (cond-> verdict
+      reason (assoc :verdict :ambiguous :reason reason))))

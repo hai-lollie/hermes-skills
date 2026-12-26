@@ -4,17 +4,21 @@
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.settlement :as settlement]))
 
-(def ^:private order {:total 199.90M :placed-at "2026-12-26T12:00:00-03:00"})
+(def ^:private order {:total 199.90M :placed-at "2026-12-26T12:00:00-03:00" :currency "BRL" :merchant "Example Store"})
 
-(def ^:private paid {:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"})
+(def ^:private paid
+  {:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z" :currency "BRL" :title "EXAMPLE STORE"})
 
-(defn- charge [status amount at]
-  {:id (str status "-" amount "-" at) :status status :amount amount :at at})
+(defn- charge
+  "A charge in BRL from the order's merchant, its id made of its status, amount and time."
+  [status amount at]
+  {:id (str status "-" amount "-" at) :status status :amount amount :at at :currency "BRL" :title "Example Store"})
 
 (deftest one-settled-charge-of-the-order-total-means-paid
   (is (match? {:verdict :settled :charge-ids [string?]}
               (settlement/settlement-verdict order [(charge "settled" "199.90" "2026-12-26T15:01:00Z")
-                                                    (charge "settled" "50.00" "2026-12-26T15:05:00Z")]))))
+                                                    (assoc (charge "settled" "50.00" "2026-12-26T15:05:00Z")
+                                                           :title "Other Shop")]))))
 
 (deftest one-charge-listed-twice-counts-once
   (is (= {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order [paid paid]))))
@@ -83,53 +87,54 @@
                                                 :at "2026-12-27T15:01:00Z"}]))))
 
 (deftest another-live-charge-from-the-same-merchant-needs-review
-  (let [store-order (assoc order :merchant "Example Store")
-        paid {:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z" :title "EXAMPLE STORE*ORDER"}
+  (let [paid {:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z" :currency "BRL"
+              :title "EXAMPLE STORE*ORDER"}
         extra {:id "extra" :status "pending" :amount "35.00" :at "2026-12-28T10:00:00Z"
                :title "Example Store Marketplace"}]
     (is (= {:verdict :possible-double-charge :charge-ids ["paid"] :review-ids ["extra"]}
-           (settlement/settlement-verdict store-order [paid extra])))
-    (is (match? {:verdict :settled} (settlement/settlement-verdict store-order [paid (assoc extra :status "denied")])))
+           (settlement/settlement-verdict order [paid extra])))
+    (is (match? {:verdict :settled} (settlement/settlement-verdict order [paid (assoc extra :status "denied")])))
     (is (match? {:verdict :settled}
-                (settlement/settlement-verdict store-order [paid (assoc extra :title "Other Shop")])))
-    (is (match? {:verdict :settled} (settlement/settlement-verdict store-order [paid (dissoc extra :title)])))
-    (is (match? {:verdict :settled} (settlement/settlement-verdict order [paid extra])))))
+                (settlement/settlement-verdict order [paid (assoc extra :title "Other Shop")])))
+    (is (match? {:verdict :settled} (settlement/settlement-verdict order [paid (dissoc extra :title)])))
+    (is (= {:verdict :ambiguous :reason :missing-merchant :charge-ids ["paid"]}
+           (settlement/settlement-verdict (dissoc order :merchant) [paid extra])))))
+
+(def ^:private refund
+  {:id "refund" :status "settled" :amount "-199.90" :at "2026-12-27T10:00:00Z" :currency "BRL" :title "Example Store"})
 
 (deftest with-a-merchant-the-payment-and-the-refund-must-come-from-it
-  (let [store-order (assoc order :merchant "Example Store")
-        store-paid (assoc paid :title "EXAMPLE STORE*1")
-        refund {:id "refund" :status "settled" :amount "-199.90" :at "2026-12-27T10:00:00Z" :title "Example Store"}]
-    (is (match? {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict store-order [store-paid])))
+  (let [store-paid (assoc paid :title "EXAMPLE STORE*1")]
+    (is (match? {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order [store-paid])))
     (is (match? {:verdict :not-found-yet}
-                (settlement/settlement-verdict store-order [(assoc paid :title "Other Shop")])))
-    (is (match? {:verdict :not-found-yet} (settlement/settlement-verdict store-order [paid])))
+                (settlement/settlement-verdict order [(assoc paid :title "Other Shop")])))
+    (is (match? {:verdict :not-found-yet} (settlement/settlement-verdict order [(dissoc paid :title)])))
     (is (match? {:verdict :refunded :credit-ids ["refund"]}
-                (settlement/settlement-verdict store-order [store-paid refund])))
+                (settlement/settlement-verdict order [store-paid refund])))
     (is (match? {:verdict :settled :credit-ids m/absent}
-                (settlement/settlement-verdict store-order [store-paid (assoc refund :title "Other Shop")])))
+                (settlement/settlement-verdict order [store-paid (assoc refund :title "Other Shop")])))
     (is (match? {:verdict :settled :credit-ids m/absent}
-                (settlement/settlement-verdict store-order [store-paid (dissoc refund :title)])))))
+                (settlement/settlement-verdict order [store-paid (dissoc refund :title)])))))
 
 (deftest live-charges-from-one-merchant-that-add-up-to-the-total-need-review
-  (let [half {:status "settled" :amount "99.95" :at "2026-12-26T15:01:00Z" :title "Example Store"}]
+  (let [half {:status "settled" :amount "99.95" :at "2026-12-26T15:01:00Z" :title "Example Store"}
+        anonymous (dissoc order :merchant)]
     (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["one" "two"]}
-           (settlement/settlement-verdict order [(assoc half :id "one")
-                                                 (assoc half :id "two" :title "EXAMPLE STORE" :status "pending")])))
+           (settlement/settlement-verdict anonymous [(assoc half :id "one")
+                                                     (assoc half :id "two" :title "EXAMPLE STORE" :status "pending")])))
     (is (match? {:verdict :not-found-yet}
-                (settlement/settlement-verdict order [(assoc half :id "one")
-                                                      (assoc half :id "two" :title "Other Shop")])))
+                (settlement/settlement-verdict anonymous [(assoc half :id "one")
+                                                          (assoc half :id "two" :title "Other Shop")])))
     (is (match? {:verdict :not-found-yet}
-                (settlement/settlement-verdict order [(assoc half :id "one")
-                                                      (assoc half :id "two" :amount "50.00")])))
+                (settlement/settlement-verdict anonymous [(assoc half :id "one")
+                                                          (assoc half :id "two" :amount "50.00")])))
     (is (match? {:verdict :not-found-yet}
-                (settlement/settlement-verdict order [(dissoc (assoc half :id "one") :title)
-                                                      (dissoc (assoc half :id "two") :title)])))))
+                (settlement/settlement-verdict anonymous [(dissoc (assoc half :id "one") :title)
+                                                          (dissoc (assoc half :id "two") :title)])))))
 
 (deftest a-refund-later-in-the-month-is-still-reported
   (is (match? {:verdict :refunded :credit-ids ["refund"]}
-              (settlement/settlement-verdict order [paid
-                                                    {:id "refund" :status "settled" :amount "-199.90"
-                                                     :at "2027-01-20T10:00:00Z"}]))))
+              (settlement/settlement-verdict order [paid (assoc refund :at "2027-01-20T10:00:00Z")]))))
 
 (deftest a-reversed-charge-does-not-count-as-paid
   (is (match? {:verdict :denied}
@@ -148,30 +153,22 @@
 
 (deftest a-refund-of-the-order-total-is-never-a-payment
   (is (= {:verdict :refunded :charge-ids [] :credit-ids ["refund"]}
-         (settlement/settlement-verdict order [{:id "refund" :status "settled" :amount "-199.90"
-                                                :at "2026-12-26T15:01:00Z"}]))))
+         (settlement/settlement-verdict order [(assoc refund :at "2026-12-26T15:01:00Z")]))))
 
 (deftest a-paid-order-that-was-refunded-is-reported-as-refunded
   (is (= {:verdict :refunded :charge-ids ["paid"] :credit-ids ["refund"]}
-         (settlement/settlement-verdict order [paid
-                                               {:id "refund" :status "settled" :amount "-199.90"
-                                                :at "2026-12-27T10:00:00Z"}]))))
+         (settlement/settlement-verdict order [paid refund]))))
 
 (deftest a-credit-that-has-not-settled-is-a-refund-still-pending
   (doseq [credit-status ["pending" "authorized" "unsettled" " Pending "]]
     (testing credit-status
       (is (= {:verdict :refund-pending :charge-ids ["paid"] :credit-ids ["refund"]}
-             (settlement/settlement-verdict order [paid
-                                                   {:id "refund" :status credit-status :amount "-199.90"
-                                                    :at "2026-12-27T10:00:00Z"}]))))))
+             (settlement/settlement-verdict order [paid (assoc refund :status credit-status)]))))))
 
 (deftest a-settled-credit-beside-a-pending-one-means-refunded
   (is (= {:verdict :refunded :charge-ids ["paid"] :credit-ids ["pending" "settled"]}
-         (settlement/settlement-verdict order [paid
-                                               {:id "pending" :status "pending" :amount "-199.90"
-                                                :at "2026-12-27T10:00:00Z"}
-                                               {:id "settled" :status "settled" :amount "-199.90"
-                                                :at "2026-12-28T10:00:00Z"}]))))
+         (settlement/settlement-verdict order [paid (assoc refund :id "pending" :status "pending")
+                                               (assoc refund :id "settled" :at "2026-12-28T10:00:00Z")]))))
 
 (deftest a-smaller-credit-is-not-a-refund-of-the-order
   (is (match? {:verdict :settled :credit-ids m/absent}
@@ -179,18 +176,36 @@
                                                     (charge "settled" "-50.00" "2026-12-26T15:05:00Z")]))))
 
 (deftest a-charge-in-another-currency-is-not-the-order
-  (let [brl-order (assoc order :currency "BRL")]
-    (is (match? {:verdict :not-found-yet}
-                (settlement/settlement-verdict brl-order [(assoc (charge "settled" "199.90" "2026-12-26T15:01:00Z")
-                                                                 :currency "USD")])))
-    (is (match? {:verdict :settled}
-                (settlement/settlement-verdict brl-order [(assoc (charge "settled" "199.90" "2026-12-26T15:01:00Z")
-                                                                 :currency "BRL")])))
-    (is (match? {:verdict :settled}
-                (settlement/settlement-verdict brl-order [(charge "settled" "199.90" "2026-12-26T15:01:00Z")])))
-    (is (match? {:verdict :settled}
-                (settlement/settlement-verdict order [(assoc (charge "settled" "199.90" "2026-12-26T15:01:00Z")
-                                                             :currency "USD")])))))
+  (let [payment (charge "settled" "199.90" "2026-12-26T15:01:00Z")]
+    (is (match? {:verdict :not-found-yet} (settlement/settlement-verdict order [(assoc payment :currency "USD")])))
+    (is (match? {:verdict :settled} (settlement/settlement-verdict order [payment])))))
+
+(deftest without-a-currency-a-payment-or-refund-is-only-ambiguous
+  (doseq [[case-name currency-order charges]
+          [["order without currency" (dissoc order :currency) [paid]]
+           ["order with blank currency" (assoc order :currency " ") [(assoc paid :currency " ")]]
+           ["payment without currency" order [(dissoc paid :currency)]]
+           ["order without currency, payment in USD" (dissoc order :currency) [(assoc paid :currency "USD")]]]]
+    (testing case-name
+      (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
+             (settlement/settlement-verdict currency-order charges)))))
+  (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"] :credit-ids ["refund"]}
+         (settlement/settlement-verdict order [paid (dissoc refund :currency)]))))
+
+(deftest without-a-merchant-a-payment-or-refund-is-only-ambiguous
+  (doseq [anonymous [(dissoc order :merchant) (assoc order :merchant "  ") (assoc order :merchant 42)]]
+    (testing (pr-str (:merchant anonymous))
+      (is (= {:verdict :ambiguous :reason :missing-merchant :charge-ids ["paid"]}
+             (settlement/settlement-verdict anonymous [paid])))
+      (is (= {:verdict :ambiguous :reason :missing-merchant :charge-ids [] :credit-ids ["refund"]}
+             (settlement/settlement-verdict anonymous [refund]))))))
+
+(deftest verdicts-that-claim-no-payment-or-refund-need-no-currency-or-merchant
+  (let [bare (dissoc order :currency :merchant)]
+    (is (match? {:verdict :authorized-not-posted}
+                (settlement/settlement-verdict bare [(assoc paid :status "pending")])))
+    (is (match? {:verdict :refund-pending} (settlement/settlement-verdict bare [(assoc refund :status "pending")])))
+    (is (match? {:verdict :denied} (settlement/settlement-verdict bare [(assoc paid :status "denied")])))))
 
 (deftest currencies-and-statuses-are-compared-in-any-case
   (is (match? {:verdict :settled :charge-ids ["paid"]}
@@ -232,8 +247,9 @@
 
 (deftest some-charges-of-one-merchant-that-add-up-to-the-total-need-review
   (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["a" "c"]}
-         (settlement/settlement-verdict order [(part "a" "99.95" "Example Store") (part "b" "12.00" "Example Store")
-                                               (part "c" "99.95" "Example Store")]))))
+         (settlement/settlement-verdict (dissoc order :merchant)
+                                        [(part "a" "99.95" "Example Store") (part "b" "12.00" "Example Store")
+                                         (part "c" "99.95" "Example Store")]))))
 
 (deftest a-split-counts-up-to-six-charges
   (is (match? {:verdict :possible-double-charge :review-ids ["1" "2" "3" "4" "5" "6"]}

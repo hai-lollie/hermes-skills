@@ -88,18 +88,17 @@
   "A lower-case host of two or more DNS labels that ends in a name, so never an IP address."
   #"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*")
 
-(defn- www-variants
-  "List an https origin's variants with one leading www. label added or removed."
+(defn- www-variant
+  "Return an https origin with its leading www. label removed, or added when it has none."
   [[scheme host port]]
-  (let [label-keeps-port? (not (zero? port))]
-    (when (and (= "https" scheme) label-keeps-port? (re-matches site-name host))
-      (cond-> [[scheme (str "www." host) port]]
-        (and (str/starts-with? host "www.") (re-matches site-name (subs host 4)))
-        (conj [scheme (subs host 4) port])))))
+  (let [[_ www site] (re-matches #"(www\.)?(.*)" host)
+        label-keeps-port? (not (zero? port))]
+    (when (and (= "https" scheme) label-keeps-port? (re-matches site-name site))
+      [scheme (if www site (str "www." site)) port])))
 
 (defn sign-in-origins
   "List a login item's URLs plus, when the origin rules say so, their www variants."
   [origin-rules item-urls]
   (if (true? (:www-variant origin-rules))
-    (into (vec item-urls) (comp (keep origin) (mapcat www-variants) (map origin-text)) item-urls)
+    (into (vec item-urls) (comp (keep origin) (keep www-variant) (map origin-text)) item-urls)
     item-urls))

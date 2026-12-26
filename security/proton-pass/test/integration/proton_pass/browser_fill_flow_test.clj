@@ -269,8 +269,7 @@
                                         ["https://example.com" "https://shop.example"
                                          "https://www.example.com" "https://www.shop.example"])
                       :www-removed (assoc filled :origins-checked-in-document
-                                          ["https://www.example.com" "https://www.www.example.com"
-                                           "https://example.com"])}
+                                          ["https://www.example.com" "https://example.com"])}
                      attempts)))
 
 (defflow with-the-www-variant-on-another-subdomain-scheme-or-port-still-reads-no-secret-flow

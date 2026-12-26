@@ -55,5 +55,6 @@
                {:card-ending "0000" :amount -1 :currency "BRL" :at "2026-12-26T12:00:00Z" :site "s.example"}
                {:card-ending "0000" :amount 1 :currency "brl" :at "2026-12-26T12:00:00Z" :site "s.example"}
                {:card-ending "0000" :amount 1 :currency "BRL" :at "today" :site "s.example"}
-               {:card-ending "0000" :amount 1 :currency "BRL" :at "2026-12-26T12:00:00Z" :site ""}]]
+               {:card-ending "0000" :amount 1 :currency "BRL" :at "2026-12-26T12:00:00Z" :site ""}
+               {:card-ending "0000" :amount 1 :currency "BRL" :at "2026-12-26T12:00:00Z" :site 42}]]
     (is (thrown? clojure.lang.ExceptionInfo (ledger/purchase-entry bad)) (pr-str bad))))

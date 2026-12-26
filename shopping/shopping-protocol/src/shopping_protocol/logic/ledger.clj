@@ -60,5 +60,5 @@
   (when-not (and (string? card-ending) (re-matches #"\d{4}" card-ending)) (refuse-entry :card-ending))
   (when-not (and (number? amount) (pos? amount)) (refuse-entry :amount))
   (when-not (and (string? currency) (re-matches #"[A-Z]{3}" currency)) (refuse-entry :currency))
-  (when (str/blank? site) (refuse-entry :site))
+  (when-not (and (string? site) (not (str/blank? site))) (refuse-entry :site))
   {:at at :card-ending card-ending :amount (money amount) :currency currency :site site})

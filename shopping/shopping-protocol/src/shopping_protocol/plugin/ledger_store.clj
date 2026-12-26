@@ -1,6 +1,7 @@
 (ns shopping-protocol.plugin.ledger-store
   (:require [clojure.edn :as edn]
-            [clojure.java.io :as io])
+            [clojure.java.io :as io]
+            [shopping-protocol.logic.ledger :as ledger])
   (:import [java.nio.file CopyOption Files LinkOption StandardCopyOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
@@ -13,16 +14,28 @@
                                                                 (PosixFilePermissions/fromString "rwx------"))]))
       (Files/setPosixFilePermissions path (PosixFilePermissions/fromString "rwx------")))))
 
+(defn- invalid-ledger
+  "The refusal for a ledger file that is not a list of usable purchases."
+  []
+  (ex-info "The ledger file is not a list of purchases" {:reason :invalid-ledger}))
+
+(defn- ledger-text!
+  "Read the ledger file as EDN, turning reader errors into an invalid-ledger refusal."
+  [ledger]
+  (try (edn/read-string (slurp ledger))
+       (catch RuntimeException _ (throw (invalid-ledger)))))
+
 (defn entries!
-  "Read the purchases recorded in the ledger file; a missing file holds none."
+  "Read the purchases recorded in the ledger file, checking each; a missing file holds none."
   [file]
   (let [ledger (io/file file)]
     (if-not (Files/exists (.toPath ledger) (make-array LinkOption 0))
       []
-      (let [entries (edn/read-string (slurp ledger))]
+      (let [entries (ledger-text! ledger)]
         (when-not (and (vector? entries) (every? map? entries))
-          (throw (ex-info "The ledger file is not a list of purchases" {:reason :invalid-ledger})))
-        entries))))
+          (throw (invalid-ledger)))
+        (try (mapv ledger/purchase-entry entries)
+             (catch clojure.lang.ExceptionInfo _ (throw (invalid-ledger))))))))
 
 (defn record!
   "Append one purchase to the ledger via an owner-only temp file and an atomic move."

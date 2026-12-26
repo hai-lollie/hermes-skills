@@ -1,7 +1,7 @@
 (ns shopping-protocol.ledger-store-test
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.test :refer [deftest is use-fixtures]]
+            [clojure.test :refer [deftest is testing use-fixtures]]
             [shopping-protocol.plugin.ledger-store :as ledger-store])
   (:import [java.nio.file Files LinkOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
@@ -56,7 +56,36 @@
     (ledger-store/record! file entry)
     (is (= [entry] (edn/read-string (slurp file))))))
 
+(defn- refusal
+  "The ex-data of the refusal a ledger read throws, or nil when it reads."
+  [file]
+  (try (ledger-store/entries! file) nil
+       (catch clojure.lang.ExceptionInfo refused (ex-data refused))))
+
 (deftest a-ledger-that-is-not-a-list-of-purchases-is-refused
   (let [file (str *workspace* "/ledger.edn")]
     (spit file "{:not \"a vector\"}")
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"ledger" (ledger-store/entries! file)))))
+    (is (= {:reason :invalid-ledger} (refusal file)))))
+
+(deftest a-ledger-with-an-unusable-entry-is-refused-whole
+  (let [file (str *workspace* "/ledger.edn")]
+    (doseq [bad [(assoc entry :amount -10M) (assoc entry :amount "10") (assoc entry :card-ending "00")
+                 (assoc entry :at "yesterday") (assoc entry :currency "brl") (assoc entry :site 42)
+                 (assoc entry :site "") (dissoc entry :site) "not a map"]]
+      (testing (pr-str bad)
+        (spit file (pr-str [entry bad]))
+        (is (= {:reason :invalid-ledger} (refusal file)))))))
+
+(deftest a-ledger-the-reader-refuses-is-an-invalid-ledger
+  (let [file (str *workspace* "/ledger.edn")]
+    (doseq [text ["[#=(+ 1 2)]" "[#example/tag {}]" "[{:at" "[#inst \"2026-12-26T12:00:00Z\"]"]]
+      (testing text
+        (spit file text)
+        (is (= {:reason :invalid-ledger} (refusal file)))))))
+
+(deftest a-purchase-is-not-added-to-an-invalid-ledger
+  (let [file (str *workspace* "/ledger.edn")
+        text (pr-str [(assoc entry :amount -10M)])]
+    (spit file text)
+    (is (thrown? clojure.lang.ExceptionInfo (ledger-store/record! file entry)))
+    (is (= text (slurp file)))))

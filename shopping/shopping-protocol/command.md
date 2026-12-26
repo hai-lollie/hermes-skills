@@ -301,7 +301,9 @@ owner-only `<ledger-file>.lock` while it reads, decides and atomically replaces
 the file, so concurrent changes are all kept; reads need no lock because the
 file is only ever replaced whole. When another change holds the lock for more
 than 10 seconds it prints `{:error :ledger-busy}` and changes nothing: run it
-again. The ledger and its lock must be regular files: a link, folder, pipe or
+again. That 10 seconds is one deadline for the whole wait, for other changes
+in the same process and for the file lock together, so a change queued behind
+another never waits twice. The ledger and its lock must be regular files: a link, folder, pipe or
 device at either path is refused with `:ledger-not-a-file`, and the link is
 never replaced. Every entry is checked when the ledger is read (positive amount
 in whole cents, four-digit ending, ISO time, three-letter currency, site, and

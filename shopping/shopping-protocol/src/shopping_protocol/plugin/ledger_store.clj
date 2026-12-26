@@ -5,9 +5,11 @@
   (:import [java.nio.channels FileChannel OverlappingFileLockException]
            [java.nio.charset StandardCharsets]
            [java.nio.file CopyOption Files LinkOption OpenOption StandardCopyOption StandardOpenOption]
-           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
+           [java.util.concurrent TimeUnit]
+           [java.util.concurrent.locks ReentrantLock]))
 
-(def ^:private writers-here (Object.))
+(def ^:private ^ReentrantLock writers-here (ReentrantLock.))
 
 (def ^:private max-ledger-bytes (* 5 1024 1024))
 
@@ -81,15 +83,19 @@
     (FileChannel/open path #{StandardOpenOption/CREATE StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}
                       (owner-only-file))))
 
+(defn- busy
+  "The refusal for a ledger another change keeps locked past the wait."
+  []
+  (ex-info "Another purchase is being recorded" {:reason :ledger-busy}))
+
 (defn- exclusive-lock!
-  "Take the channel's exclusive lock, retrying every 100 ms until the wait ends, else busy."
-  [^FileChannel channel wait-ms]
-  (let [deadline (+ (System/nanoTime) (* wait-ms 1000000))]
-    (loop []
-      (or (try (.tryLock channel) (catch OverlappingFileLockException _ nil))
-          (if (< (System/nanoTime) deadline)
-            (do (Thread/sleep (long retry-ms)) (recur))
-            (throw (ex-info "Another purchase is being recorded" {:reason :ledger-busy})))))))
+  "Take the channel's exclusive lock, retrying every 100 ms until the deadline, else busy."
+  [^FileChannel channel deadline]
+  (loop []
+    (or (try (.tryLock channel) (catch OverlappingFileLockException _ nil))
+        (if (< (System/nanoTime) deadline)
+          (do (Thread/sleep (long retry-ms)) (recur))
+          (throw (busy))))))
 
 (defn- ledger-bytes
   "The entries as UTF-8 EDN, refused when they would pass the size the ledger is read up to."
@@ -115,12 +121,16 @@
   ([file change] (change! file change {}))
   ([file change {:keys [wait-ms] :or {wait-ms default-wait-ms}}]
    (let [ledger (.getAbsoluteFile (io/file file))
-         folder (.getParentFile ledger)]
+         folder (.getParentFile ledger)
+         deadline (+ (System/nanoTime) (* wait-ms 1000000))]
      (private-folder! folder)
-     (locking writers-here
+     (when-not (.tryLock writers-here (long wait-ms) TimeUnit/MILLISECONDS)
+       (throw (busy)))
+     (try
        (with-open [channel (lock-channel! ledger)
-                   _ (exclusive-lock! channel wait-ms)]
+                   _ (exclusive-lock! channel deadline)]
          (let [{:keys [outcome entries]} (change (entries! ledger))]
            (when entries
              (replace-ledger! folder ledger entries))
-           outcome))))))
+           outcome))
+       (finally (.unlock writers-here))))))

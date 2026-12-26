@@ -233,6 +233,20 @@
                 (catch clojure.lang.ExceptionInfo refused (ex-data refused)))))
     (is (= [] (ledger-store/entries! file)))))
 
+(deftest two-callers-here-give-up-within-one-wait-while-another-holds-the-lock
+  (let [file (str *workspace* "/ledger/ledger.edn")
+        timed (fn []
+                (let [started (System/nanoTime)
+                      reason (try (record! file entry {:wait-ms 400}) :recorded
+                                  (catch clojure.lang.ExceptionInfo refused (:reason (ex-data refused))))]
+                  [reason (quot (- (System/nanoTime) started) 1000000)]))]
+    (holding-the-lock! file
+                       (fn []
+                         (let [results (mapv deref (mapv (fn [_] (future (timed))) (range 2)))]
+                           (is (= [:ledger-busy :ledger-busy] (mapv first results)))
+                           (is (every? #(< % 700) (map second results)) (pr-str results)))))
+    (is (= [] (ledger-store/entries! file)))))
+
 (deftest a-purchase-is-recorded-once-the-lock-comes-free
   (let [file (str *workspace* "/ledger/ledger.edn")
         released (promise)

@@ -278,6 +278,15 @@
     (is (match? {:verdict :reserved}
                 (answer! config (reservation "order-2" 300) later)))))
 
+(deftest a-retried-reservation-after-its-hold-went-stale-is-renewed-at-the-current-time
+  (let [config (install! (assoc local-settings :reservation-hours 1))
+        later {:now! (constantly "2026-12-26T13:00:01-03:00")}]
+    (answer! config (reservation "order-1" 200))
+    (is (match? {:verdict :reserved :renewed? true :reserved 0.00M}
+                (answer! config (reservation "order-1" 200) later)))
+    (is (match? [{:purchase-id "order-1" :at "2026-12-26T13:00:01-03:00"}]
+                (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
+
 (deftest a-reservation-needs-a-card-choice
   (is (match? {:status :ask-user}
               (answer! (install!) (dissoc (reservation "order-1" 10) :card-ending)))))

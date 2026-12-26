@@ -160,17 +160,20 @@
       :else {:outcome {:recorded? true :already-recorded? true}})))
 
 (defn reserve
-  "Hold an order's amount on the card until bought or released, only when it fits the cap."
+  "Hold an order's amount on the card while it fits the cap; a live identical hold is kept."
   [card entries request zone hours]
   (let [{:keys [purchase-id at] :as line} (entry (assoc request :kind :reservation :card-ending (:ending card)))
         earlier (line-for entries purchase-id)
-        verdict (monthly-cap-verdict card entries line at zone hours)]
+        others (without entries purchase-id)
+        verdict (monthly-cap-verdict card others line at zone hours)]
     (cond
-      (and (reservation? earlier) (same-details? earlier line))
+      (not (or (nil? earlier) (and (reservation? earlier) (same-details? earlier line))))
+      {:outcome {:error :purchase-id-conflict}}
+      (live-reservation? at hours earlier)
       {:outcome {:verdict :reserved :purchase-id purchase-id :already-reserved? true}}
-      earlier {:outcome {:error :purchase-id-conflict}}
       (#{:within-cap :no-cap} (:verdict verdict))
-      {:outcome (assoc verdict :verdict :reserved :purchase-id purchase-id) :entries (conj entries line)}
+      {:outcome (cond-> (assoc verdict :verdict :reserved :purchase-id purchase-id) earlier (assoc :renewed? true))
+       :entries (conj others line)}
       :else {:outcome verdict})))
 
 (defn release

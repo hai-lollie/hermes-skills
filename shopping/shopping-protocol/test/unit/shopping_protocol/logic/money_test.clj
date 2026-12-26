@@ -37,3 +37,13 @@
       (is (= {:reason :invalid-currency :field :currency}
              (try (money/checked-currency :currency value)
                   (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
+
+(deftest a-currency-is-put-in-capitals-the-same-way-in-every-default-locale
+  (let [before (java.util.Locale/getDefault)]
+    (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+    (try
+      (doseq [[value code] [["inr" "INR"] [" idr " "IDR"] ["Mxn" "MXN"]]]
+        (testing value
+          (is (= code (money/checked-currency :currency value)))
+          (is (= code (money/currency-of value)))))
+      (finally (java.util.Locale/setDefault before)))))

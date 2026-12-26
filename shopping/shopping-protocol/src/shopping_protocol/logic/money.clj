@@ -1,6 +1,6 @@
 (ns shopping-protocol.logic.money
-  (:require [clojure.string :as str])
-  (:import [java.math RoundingMode]))
+  (:import [java.math RoundingMode]
+           [java.util Locale]))
 
 (def ^:private max-scale 6)
 
@@ -45,7 +45,8 @@
 (defn currency-of
   "A currency without surrounding spaces, in capitals, or nil unless three ASCII letters."
   [value]
-  (some-> (when (string? value) (re-matches #"[\p{Z}\s]*([A-Za-z]{3})[\p{Z}\s]*" value)) second str/upper-case))
+  (when-let [[_ ^String code] (when (string? value) (re-matches #"[\p{Z}\s]*([A-Za-z]{3})[\p{Z}\s]*" value))]
+    (.toUpperCase code Locale/ROOT)))
 
 (defn checked-currency
   "A currency without surrounding spaces, in capitals; refused unless three ASCII letters."

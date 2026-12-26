@@ -227,6 +227,61 @@
       (is (= {:error :purchase-id-conflict} (answer! config (assoc purchase :amount 250))))
       (is (= recorded (slurp ledger))))))
 
+(defn- reservation
+  "A reserve-budget command for card 0000 in BRL on shop.example."
+  [purchase-id amount]
+  {:command :reserve-budget :purchase-id purchase-id :card-ending "0000" :amount amount :currency "BRL"
+   :site "shop.example"})
+
+(deftest two-reservations-at-once-never-pass-the-cap-together
+  (let [config (install!)
+        verdicts (->> ["order-1" "order-2"]
+                      (mapv #(future (answer! config (reservation % 200))))
+                      (map (comp :verdict deref)))]
+    (is (= [:over-cap :reserved] (sort verdicts)))
+    (is (match? [{:kind :reservation :amount 200.00M}]
+                (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
+
+(deftest a-reservation-over-the-cap-writes-nothing
+  (let [config (install!)]
+    (is (match? {:verdict :over-cap :spent 0.00M :reserved 0.00M :over-by 1.00M}
+                (answer! config (reservation "order-1" 301))))
+    (is (not (.exists (io/file *workspace* "private/ledger.edn"))))))
+
+(deftest a-reserved-order-becomes-a-purchase-when-it-is-recorded
+  (let [config (install!)]
+    (is (match? {:verdict :reserved :purchase-id "order-1" :remaining-after 100.00M}
+                (answer! config (reservation "order-1" 200))))
+    (is (match? {:verdict :over-cap :spent 0.00M :reserved 200.00M}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 150 :currency "BRL"})))
+    (is (= {:recorded? true :entries 1}
+           (answer! config (assoc (reservation "order-1" 200) :command :record-purchase))))
+    (is (match? {:verdict :within-cap :spent 200.00M :reserved 0.00M}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 100 :currency "BRL"})))))
+
+(deftest a-released-reservation-frees-the-budget
+  (let [config (install!)]
+    (answer! config (reservation "order-1" 200))
+    (is (= {:released? true :purchase-id "order-1"}
+           (answer! config {:command :release-budget :purchase-id "order-1"})))
+    (is (match? {:verdict :within-cap :reserved 0.00M}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 300 :currency "BRL"})))
+    (is (= {:released? false :reason :not-reserved}
+           (answer! config {:command :release-budget :purchase-id "order-1"})))))
+
+(deftest a-reservation-older-than-the-configured-hours-stops-counting
+  (let [config (install! (assoc local-settings :reservation-hours 1))
+        later {:now! (constantly "2026-12-26T13:00:01-03:00")}]
+    (answer! config (reservation "order-1" 200))
+    (is (match? {:verdict :within-cap :reserved 0.00M :stale-reservations ["order-1"]}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 300 :currency "BRL"} later)))
+    (is (match? {:verdict :reserved}
+                (answer! config (reservation "order-2" 300) later)))))
+
+(deftest a-reservation-needs-a-card-choice
+  (is (match? {:status :ask-user}
+              (answer! (install!) (dissoc (reservation "order-1" 10) :card-ending)))))
+
 (deftest a-cap-check-needs-a-positive-amount
   (doseq [amount [0 -5 "200"]]
     (testing (pr-str amount)

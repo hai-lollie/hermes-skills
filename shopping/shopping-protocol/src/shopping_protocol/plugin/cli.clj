@@ -114,6 +114,22 @@
                                   (now! (:timezone settings)) (:timezone settings) (:reservation-hours settings))
       choice)))
 
+(defn- reserve-budget!
+  "Reserve an order's amount on the card's cap under the ledger lock, at the current time."
+  [settings {:keys [card-ending] :as options} {:keys [now!]}]
+  (let [{:keys [status card] :as choice} (choice/card-choice (:credit-cards settings) card-ending)
+        zone (:timezone settings)]
+    (if (= :chosen status)
+      (let [request (assoc options :at (now! zone))]
+        (ledger-store/change! (:ledger-file settings)
+                              #(ledger/reserve card % request zone (:reservation-hours settings))))
+      choice)))
+
+(defn- release-budget!
+  "Release an unused budget reservation under the ledger lock."
+  [settings {:keys [purchase-id]} _]
+  (ledger-store/change! (:ledger-file settings) #(ledger/release % purchase-id)))
+
 (defn- record-purchase!
   "Record a placed order once per purchase id, at the current time only."
   [settings options {:keys [now!]}]
@@ -147,6 +163,8 @@
    :sign-in-route sign-in-route!
    :approval-check approval-check!
    :monthly-spend monthly-spend!
+   :reserve-budget reserve-budget!
+   :release-budget release-budget!
    :record-purchase record-purchase!
    :settlement-check settlement-check
    :fill-card-code fill-card-code!})

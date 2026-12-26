@@ -32,3 +32,8 @@
 (deftest origin-label-drops-default-ports-test
   (is (= "https://account.proton.me" (access/origin-label "https://account.proton.me:443/login")))
   (is (= "https://account.proton.me:8443" (access/origin-label "https://account.proton.me:8443/"))))
+
+(deftest a-value-that-is-not-a-url-string-has-no-origin-test
+  (doseq [value [nil 443 :https "https://" "null"]]
+    (is (nil? (access/origin-label value)) (pr-str value))
+    (is (false? (access/origin-allowed? ["https://shop.example"] value)) (pr-str value))))

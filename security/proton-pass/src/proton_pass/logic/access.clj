@@ -57,15 +57,16 @@
 (def ^:private default-ports {"http" 80 "https" 443})
 
 (defn- origin
-  "Return the scheme, host and port triple of an absolute URL with default ports implicit."
+  "Return the scheme, host and port of an absolute URL string with default ports implicit."
   [url]
-  (try
-    (let [uri (URI. url)
-          scheme (some-> (.getScheme uri) str/lower-case)
-          port (.getPort uri)]
-      (when (and scheme (.getHost uri))
-        [scheme (str/lower-case (.getHost uri)) (if (= port (default-ports scheme)) -1 port)]))
-    (catch java.net.URISyntaxException _ nil)))
+  (when (string? url)
+    (try
+      (let [uri (URI. url)
+            scheme (some-> (.getScheme uri) str/lower-case)
+            port (.getPort uri)]
+        (when (and scheme (.getHost uri))
+          [scheme (str/lower-case (.getHost uri)) (if (= port (default-ports scheme)) -1 port)]))
+      (catch java.net.URISyntaxException _ nil))))
 
 (defn origin-allowed?
   "Tell whether a page URL shares an exact origin with one of the item's URLs."

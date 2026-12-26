@@ -200,6 +200,16 @@
       (is (= {:verdict :ambiguous :reason :missing-merchant :charge-ids [] :credit-ids ["refund"]}
              (settlement/settlement-verdict anonymous [refund]))))))
 
+(deftest a-merchant-that-normalizes-to-under-three-characters-or-no-letter-is-missing
+  (doseq [merchant ["\u0301" "*2" " 2/3" "St" "St*3" "12345" "---"]]
+    (testing (pr-str merchant)
+      (is (= {:verdict :ambiguous :reason :missing-merchant :charge-ids ["paid"]}
+             (settlement/settlement-verdict (assoc order :merchant merchant) [paid])))))
+  (doseq [[merchant title] [["Sto" "EXAMPLE STORE"] ["12a" "SHOP 12A"]]]
+    (testing merchant
+      (is (= {:verdict :settled :charge-ids ["paid"]}
+             (settlement/settlement-verdict (assoc order :merchant merchant) [(assoc paid :title title)]))))))
+
 (deftest verdicts-that-claim-no-payment-or-refund-need-no-currency-or-merchant
   (let [bare (dissoc order :currency :merchant)]
     (is (match? {:verdict :authorized-not-posted}

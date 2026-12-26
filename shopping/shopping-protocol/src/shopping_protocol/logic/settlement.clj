@@ -83,10 +83,12 @@
   (and (string? value) (not (str/blank? value))))
 
 (defn- merchant-name
-  "The order's merchant in comparable form, or nil when the order names none."
+  "The order's comparable merchant, or nil unless it keeps three characters and a letter."
   [{:keys [merchant]}]
-  (when (named? merchant)
-    (merchant-text merchant)))
+  (when (string? merchant)
+    (let [comparable (merchant-text merchant)]
+      (when (and (<= 3 (count comparable)) (re-find #"\p{L}" comparable))
+        comparable))))
 
 (defn- from-merchant?
   "True when the order names a merchant and the charge's title contains it."

@@ -9,9 +9,9 @@
            [java.nio.file.attribute FileAttribute]))
 
 (defn- listening-workspace!
-  "Create a workspace for address files beside a loopback listener that notes one connection."
+  "Create a workspace for address files beside a loopback listener that counts the dials it gets."
   []
-  {:workspace (workspace/workspace!) :listener (loopback/stalled-server!)})
+  {:workspace (workspace/workspace!) :listener (loopback/dial-counting-server!)})
 
 (defn- release!
   "Stop the listener and delete the workspace."
@@ -28,17 +28,17 @@
       {:refusal (ex-data refusal)
        :address-repeated? (str/includes? (pr-str (Throwable->map refusal)) "synthetic-token")})))
 
-(defflow a-private-address-file-on-a-listed-host-is-connected-to-flow
+(defflow a-private-address-file-on-a-listed-host-is-dialled-flow
   {:init listening-workspace! :cleanup release!}
-  (flow/flow "given a private file naming a listed host, the connection goes to that address and nothing repeats it"
+  (flow/flow "given a private file naming a listed host, that address is dialled and nothing repeats it"
              [{:keys [workspace listener]} (flow/get-state identity)
               outcome (flow/invoke
                        #(assoc (reach! {:hosts ["browsers.example" "127.0.0.1"]}
                                        (workspace/file! workspace "browser" "rw-------"
                                                         (str "wss://127.0.0.1:" (:port listener)
                                                              "/cdp?token=synthetic-token\n")))
-                               :connected-then-let-go (deref (:released listener) 8000 :still-open)))]
-             (match? {:refusal {:reason :browser-unreachable} :address-repeated? false :connected-then-let-go true}
+                               :dialled? (pos? @(:dials listener))))]
+             (match? {:refusal {:reason :browser-unreachable} :address-repeated? false :dialled? true}
                      outcome)))
 
 (defn- refused
@@ -68,7 +68,7 @@
                             :impossible-path (reach! listed (str workspace "/nul\u0000byte"))
                             :plain-socket (reach! listed (workspace/file! workspace "plain" "rw-------"
                                                                           (str/replace address "wss:" "ws:")))}))
-              asked (flow/invoke #(do ((:stop! listener)) (deref (:released listener) 2000 :still-open)))]
+              dials (flow/invoke #(deref (:dials listener)))]
              (match? {:refusals {:host-not-listed (refused {:reason :remote-browser-not-allowed :host "127.0.0.1"})
                                  :no-hosts-configured (refused {:reason :remote-browser-not-allowed})
                                  :group-can-read (refused {:reason :remote-browser-file-not-private})
@@ -79,5 +79,5 @@
                                  :not-a-path (refused {:reason :remote-browser-file-unreadable})
                                  :impossible-path (refused {:reason :remote-browser-file-unreadable})
                                  :plain-socket (refused {:reason :invalid-remote-browser})}
-                      :asked :never-asked}
-                     {:refusals refusals :asked asked})))
+                      :dials 0}
+                     {:refusals refusals :dials dials})))

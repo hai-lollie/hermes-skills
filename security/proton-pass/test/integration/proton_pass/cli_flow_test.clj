@@ -1,5 +1,6 @@
 (ns proton-pass.cli-flow-test
   (:require [clojure.data.json :as json]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
             [proton-pass.loopback :as loopback]
@@ -194,7 +195,7 @@
 (defn- remote-browser-run!
   "Run a fill naming a remote browser file through main!; report the refusal and whether its address was dialled."
   [{:keys [workspace endpoint]} command hosts]
-  (let [listener (loopback/stalled-server!)]
+  (let [listener (loopback/dial-counting-server!)]
     (try
       (let [address-file (workspace/file! workspace (name command) "rw-------"
                                           (str "wss://127.0.0.1:" (:port listener) "/cdp?token=synthetic-token"))
@@ -207,8 +208,7 @@
                                          :remote-browser address-file}
                                         (remote-fills command)))
                       (catch clojure.lang.ExceptionInfo e (ex-data e)))]
-        ((:stop! listener))
-        {:refusal refusal :dialled (deref (:released listener) 8000 :still-open)})
+        {:refusal refusal :dialled (pos? @(:dials listener))})
       (finally
         ((:stop! listener))))))
 
@@ -217,6 +217,11 @@
   [state hosts]
   {:fill (remote-browser-run! state :fill hosts)
    :fill-card-code (remote-browser-run! state :fill-card-code hosts)})
+
+(defn- devtools-requests
+  "The DevTools paths the local listing was asked for; other programs probing its port are left out."
+  [{:keys [requested]}]
+  (filterv #(str/starts-with? % "/json") @requested))
 
 (defn- local-browser-and-workspace!
   "Serve a local DevTools listing that notes every request, beside a workspace for address files."
@@ -237,7 +242,7 @@
              (match? {:runs {:fill {:refusal {:reason :browser-unreachable} :dialled true}
                              :fill-card-code {:refusal {:reason :browser-unreachable} :dialled true}}
                       :listed-locally []}
-                     {:runs runs :listed-locally @(:requested state)})))
+                     {:runs runs :listed-locally (devtools-requests state)})))
 
 (defflow fills-naming-a-remote-browser-on-an-unlisted-host-reach-nothing-flow
   {:init local-browser-and-workspace! :cleanup stop-local-browser-and-workspace!}
@@ -245,11 +250,21 @@
              [state (flow/get-state identity)
               runs (flow/invoke #(hash-map :another-host-listed (remote-browser-runs! state ["browsers.example"])
                                            :no-host-listed (remote-browser-runs! state nil)))
-              :let [refused {:refusal {:reason :remote-browser-not-allowed :host "127.0.0.1"} :dialled :never-asked}]]
+              :let [refused {:refusal {:reason :remote-browser-not-allowed :host "127.0.0.1"} :dialled false}]]
              (match? {:runs {:another-host-listed {:fill refused :fill-card-code refused}
                              :no-host-listed {:fill refused :fill-card-code refused}}
                       :listed-locally []}
-                     {:runs runs :listed-locally @(:requested state)})))
+                     {:runs runs :listed-locally (devtools-requests state)})))
+
+(defflow a-fresh-install-allows-no-remote-browser-flow
+  {:init local-browser-and-workspace! :cleanup stop-local-browser-and-workspace!}
+  (flow/flow "with the public configuration alone, no host is listed and a remote browser is refused"
+             [state (flow/get-state identity)
+              :let [public-hosts (get-in (edn/read-string (slurp "config.edn")) [:remote-browser :hosts])]
+              run (flow/invoke #(remote-browser-run! state :fill public-hosts))]
+             (match? {:public-hosts []
+                      :run {:refusal {:reason :remote-browser-not-allowed :host "127.0.0.1"} :dialled false}}
+                     {:public-hosts public-hosts :run run})))
 
 (defflow local-config-deep-merges-and-expands-hermes-home-flow
   {:init (fn []

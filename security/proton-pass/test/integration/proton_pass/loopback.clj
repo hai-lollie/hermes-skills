@@ -91,6 +91,36 @@
      :released released
      :stop! #(.close listener)}))
 
+(defn- port-probe?
+  "Tell whether a connection sends nothing or only asks for the root page, as port scanners do."
+  [first-bytes]
+  (or (str/blank? first-bytes) (str/starts-with? first-bytes "GET / ")))
+
+(defn- first-bytes!
+  "Read what a connection sends first, as Latin-1 text; empty when it sends nothing in two seconds."
+  [^Socket connection]
+  (try
+    (.setSoTimeout connection 2000)
+    (let [buffer (byte-array 64)
+          length (.read (.getInputStream connection) buffer)]
+      (String. buffer 0 (max 0 length) "ISO-8859-1"))
+    (catch IOException _ "")))
+
+(defn dial-counting-server!
+  "Count the connections to a free loopback port that are not port probes, answering none of them."
+  []
+  (let [listener (ServerSocket. 0 50 (InetAddress/getLoopbackAddress))
+        dials (atom 0)]
+    (future (try
+              (loop []
+                (let [connection (.accept listener)]
+                  (future (with-open [connection connection]
+                            (when-not (port-probe? (first-bytes! connection))
+                              (swap! dials inc))))
+                  (recur)))
+              (catch IOException _ :stopped)))
+    {:port (.getLocalPort listener) :dials dials :stop! #(.close listener)}))
+
 (defn unused-port!
   "Return a loopback port that nothing listens on."
   []

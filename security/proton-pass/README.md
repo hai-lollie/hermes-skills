@@ -81,7 +81,7 @@ By default, a sign-in fill types a secret only when the page's origin (scheme, h
 {:origin-rules {:www-variant true}}
 ```
 
-It is off in the public configuration. `false`, an absent key or any value other than the boolean `true` keeps the exact check. The rule is read from the configuration the command loads: `fill` has no argument for it, and an `:origin-rules` argument is ignored.
+It is off in the public configuration. `false` or an absent `:www-variant` keeps the exact check. Any other value (`"true"`, `1`, `nil`), or an `:origin-rules` that is not a map, is refused rather than read as on or as off: `fill` stops with `:invalid-setting`, naming `:origin-rules`, before it reads anything from Proton Pass or touches the browser. `status`, `discover` and `fill-card-code` never read the setting and keep working. A misspelt key inside the map is not detected; it leaves the rule off. The rule is read from the configuration the command loads. `fill` has no argument for it, on purpose, and ignores an `:origin-rules` argument: the switch loosens a security check, so it cannot be turned on for one call.
 
 With it on, each eligible item URL allows one more origin, its www variant: its host without the leading `www.` label when it has one, otherwise its host with `www.` in front. Scheme and port stay the same. A host that already starts with `www.` only has that label removed; it never gains a second one. The page URL's origin, the document's real origin and the check that runs inside the document all use that same list of origins.
 
@@ -114,7 +114,7 @@ A host written with a trailing dot (`https://example.com./`) and an item URL on 
 
 What the setting loosens: with it on, a secret saved for one of the two hosts can be typed on the other. The skill compares the two names and nothing else; it does not check that both hosts belong to the same owner. That holds for an ordinary site and its `www.` host, and the rule is unsafe wherever it does not hold: a `www.` host that someone else has taken over (for example through a DNS record left pointing at a service the owner no longer uses), or a `www.` name that is one customer's site under a domain shared by many customers. The rule applies to every login item at once, not to chosen items. Leave it off if you would rather add the second URL to the few items that need it, after confirming that origin as [SKILL.md](SKILL.md) describes.
 
-The card security code fill does not use the rule: its origins come from the command and are matched exactly. From Clojure, `browser-fill/fill-sign-in!` takes the rule in its request as `:origin-rules {:www-variant true}`; without that key the check is exact.
+The card security code fill does not use the rule: its origins come from the command and are matched exactly. From Clojure, `browser-fill/fill-sign-in!` takes the rule in its request as `:origin-rules {:www-variant true}`; without that key the check is exact, and a malformed value is refused with `:invalid-setting` before the item is read.
 
 ## Remote browsers
 
@@ -216,6 +216,7 @@ Before the agent fills a card code for the user:
 | Token revoked or expired, so the renewed session stays signed out | `:session-unavailable` | create or renew the agent token, then store it with `pass insert` |
 | Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
 | Page URL or the document's real origin differs from the item's URLs (a sandboxed page has an opaque origin) | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item. When the page is the www variant of an eligible item URL, as [The www variant](#the-www-variant) defines it, the user may switch that rule on; it does not help for any other pair |
+| `:origin-rules` in the configuration is not a map, or its `:www-variant` is neither `true` nor `false` | `:invalid-setting` with `:setting` | write `:origin-rules {:www-variant false}`, or `true`, in `config.local.edn`; which one is the user's decision |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
 | No Hermes-managed browser of your user is running, or it was replaced while connecting | `:browser-not-found` | open the sign-in page in the managed browser, or set `:devtools-endpoint` |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |

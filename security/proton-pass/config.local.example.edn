@@ -8,7 +8,8 @@
 
  ;; Set :www-variant to true to let the sign-in fill (identifier, password, one-time code) also
  ;; accept the login item's site with one leading "www." label added or removed. false or absent
- ;; means exact origins only. With true:
+ ;; means exact origins only. Write the boolean itself: any other value, such as "true" or 1,
+ ;; makes the sign-in fill refuse with :invalid-setting instead of guessing. With true:
  ;;   an item URL on https://example.com also allows https://www.example.com, and one on
  ;;   https://www.example.com also allows https://example.com (same port, https only);
  ;;   https://login.example.com, https://www2.example.com and http://www.example.com stay refused,

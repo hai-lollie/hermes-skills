@@ -1,11 +1,19 @@
 (ns proton-pass.workspace
-  (:import [java.nio.file Files FileVisitOption Path]
-           [java.nio.file.attribute FileAttribute]))
+  (:import [java.nio.file Files FileVisitOption OpenOption Path]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 (defn workspace!
   "Create a private throwaway directory for one flow."
   []
   (str (Files/createTempDirectory "proton-pass-flow" (make-array FileAttribute 0))))
+
+(defn file!
+  "Write text into a workspace file with the given permissions and return its path."
+  [workspace file-name permissions text]
+  (let [path (Path/of workspace (into-array String [file-name]))]
+    (Files/writeString path text (make-array OpenOption 0))
+    (Files/setPosixFilePermissions path (PosixFilePermissions/fromString permissions))
+    (str path)))
 
 (defn delete-workspace!
   "Delete the flow's workspace tree without following links, for a defflow :cleanup."

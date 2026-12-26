@@ -186,6 +186,71 @@
              (match? {:refusal {:reason :card-field-not-found :found 0} :listed? true}
                      {:refusal refusal :listed? (boolean (some #{"/json/list"} @requested))})))
 
+(def ^:private remote-fills
+  {:fill {:item "Example Login" :step :password :selector "#password" :page-origin "https://account.proton.me"}
+   :fill-card-code {:item "Example Card" :card-ending "1111" :page-origin "https://shop.example"
+                    :field-origin "https://fields.example" :selector "#securityCode"}})
+
+(defn- remote-browser-run!
+  "Run a fill naming a remote browser file through main!; report the refusal and whether its address was dialled."
+  [{:keys [workspace endpoint]} command hosts]
+  (let [listener (loopback/stalled-server!)]
+    (try
+      (let [address-file (workspace/file! workspace (name command) "rw-------"
+                                          (str "wss://127.0.0.1:" (:port listener) "/cdp?token=synthetic-token"))
+            refusal (try
+                      (cli/main! (merge {:command command
+                                         :settings (assoc settings :command "/nonexistent/pass-cli"
+                                                          :devtools-endpoint endpoint
+                                                          :remote-browser {:hosts hosts})
+                                         :vault "Agent Vault" :purpose "Remote browser flow"
+                                         :remote-browser address-file}
+                                        (remote-fills command)))
+                      (catch clojure.lang.ExceptionInfo e (ex-data e)))]
+        ((:stop! listener))
+        {:refusal refusal :dialled (deref (:released listener) 8000 :still-open)})
+      (finally
+        ((:stop! listener))))))
+
+(defn- remote-browser-runs!
+  "Run both fills against a remote browser under one list of allowed hosts."
+  [state hosts]
+  {:fill (remote-browser-run! state :fill hosts)
+   :fill-card-code (remote-browser-run! state :fill-card-code hosts)})
+
+(defn- local-browser-and-workspace!
+  "Serve a local DevTools listing that notes every request, beside a workspace for address files."
+  []
+  (assoc (configured-browser!) :workspace (workspace/workspace!)))
+
+(defn- stop-local-browser-and-workspace!
+  "Stop the local listing and delete the workspace."
+  [{:keys [server] :as state}]
+  ((:stop! server))
+  (workspace/delete-workspace! state))
+
+(defflow fills-naming-a-remote-browser-on-a-listed-host-dial-only-its-address-flow
+  {:init local-browser-and-workspace! :cleanup stop-local-browser-and-workspace!}
+  (flow/flow "with the host listed, both fills dial the remote address before any vault read, never the local browser"
+             [state (flow/get-state identity)
+              runs (flow/invoke #(remote-browser-runs! state ["browsers.example" "127.0.0.1"]))]
+             (match? {:runs {:fill {:refusal {:reason :browser-unreachable} :dialled true}
+                             :fill-card-code {:refusal {:reason :browser-unreachable} :dialled true}}
+                      :listed-locally []}
+                     {:runs runs :listed-locally @(:requested state)})))
+
+(defflow fills-naming-a-remote-browser-on-an-unlisted-host-reach-nothing-flow
+  {:init local-browser-and-workspace! :cleanup stop-local-browser-and-workspace!}
+  (flow/flow "without the host listed, both fills are refused before any connection, vault read or local browser"
+             [state (flow/get-state identity)
+              runs (flow/invoke #(hash-map :another-host-listed (remote-browser-runs! state ["browsers.example"])
+                                           :no-host-listed (remote-browser-runs! state nil)))
+              :let [refused {:refusal {:reason :remote-browser-not-allowed :host "127.0.0.1"} :dialled :never-asked}]]
+             (match? {:runs {:another-host-listed {:fill refused :fill-card-code refused}
+                             :no-host-listed {:fill refused :fill-card-code refused}}
+                      :listed-locally []}
+                     {:runs runs :listed-locally @(:requested state)})))
+
 (defflow local-config-deep-merges-and-expands-hermes-home-flow
   {:init (fn []
            (let [workspace (workspace/workspace!)]

@@ -2,4 +2,5 @@
  :session-dir "${HERMES_HOME}/pass-cli-session"
  :pat-entry "hermes/proton-pass-pat"
  :timeout-ms 30000
- :reason-max-length 300}
+ :reason-max-length 300
+ :remote-browser {:hosts []}}

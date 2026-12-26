@@ -20,6 +20,10 @@
   (is (match? {:card {:total 99.90M :unit-cost 99.90M}}
               (price/order-totals {:card-price 99.9}))))
 
+(deftest a-unit-cost-that-does-not-divide-evenly-is-rounded-to-cents
+  (is (match? {:card {:total 10.00M :unit-cost 3.33M}}
+              (price/order-totals {:card-price 10 :units-per-pack 3}))))
+
 (deftest a-total-within-the-maximum-may-go-ahead
   (is (match? {:verdict :within-max :card {:within-max? true} :pix {:within-max? true}}
               (price/budget-verdict (price/order-totals offer) 300))))

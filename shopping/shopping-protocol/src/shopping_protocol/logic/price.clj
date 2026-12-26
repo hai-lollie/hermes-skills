@@ -36,7 +36,7 @@
   [unit-price quantity extras units]
   (let [total (money (+ (* unit-price quantity) extras))]
     {:total total
-     :unit-cost (money (/ total (* quantity units)))}))
+     :unit-cost (.divide total (bigdec (* quantity units)) cents java.math.RoundingMode/HALF_UP)}))
 
 (defn order-totals
   "Card (1x) and Pix totals of an offer, with shipping, import taxes and unit cost."

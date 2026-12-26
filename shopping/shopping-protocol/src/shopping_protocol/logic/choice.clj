@@ -38,14 +38,19 @@
       (str/replace #"(\d)[-.](\d)" "$1$2")))
 
 (defn- address-tokens
-  "An address's words, letters and numbers in order; a letter stuck to a number stays on it."
+  "An address's words, letters and numbers in order, any script; a number keeps its letters."
   [text]
-  (re-seq #"\d+[a-z]*|[a-z]+" (plain-text text)))
+  (re-seq #"\d+\p{L}*|\p{L}+" (plain-text text)))
 
 (defn- numeral?
   "True when an address token is a number, with or without letters after it."
   [token]
   (boolean (re-find #"^\d" token)))
+
+(defn- single-letter?
+  "True when an address token is one letter of any script, counted by code point."
+  [token]
+  (and (not (numeral? token)) (= 1 (.codePointCount ^String token 0 (count token)))))
 
 (defn- labelled-numbers
   "How often each house, flat or block number of up to four digits follows each token."
@@ -69,7 +74,7 @@
     (boolean (and (not-any? foreign-numeral? (code-points shown))
                   (some numeral? wanted)
                   (every? (set seen) wanted)
-                  (every? known (filter #(or (numeral? %) (= 1 (count %))) seen))
+                  (every? known (filter #(or (numeral? %) (single-letter? %)) seen))
                   (= (labelled-numbers wanted) (labelled-numbers (filter known seen)))))))
 
 (defn address-choice

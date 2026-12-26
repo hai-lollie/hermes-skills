@@ -95,6 +95,20 @@
 (deftest a-stray-letter-is-another-address
   (is (not (choice/same-address? home "Rua Exemplo, 123 - Apto 4 B, Bairro Teste, Cidade Exemplo - SP, 01234-567"))))
 
+(def ^:private cyrillic {:label "Home" :matches "улица Ленина 12, Москва, 101000"})
+
+(deftest words-in-any-script-must-match
+  (is (choice/same-address? cyrillic "УЛИЦА ЛЕНИНА 12 - МОСКВА - 101000"))
+  (doseq [shown ["улица Мира 12, Москва, 101000" "улица Ленина 12, Казань, 101000"]]
+    (testing shown
+      (is (not (choice/same-address? cyrillic shown)))))
+  (is (not (choice/same-address? {:matches "Οδός Αθηνάς 12, 10551"} "Οδός Ερμού 12, 10551"))))
+
+(deftest a-stray-letter-in-any-script-is-another-address
+  (doseq [shown ["улица Ленина 12 Б, Москва, 101000" "улица Ленина 12, Москва, 101000 \uD840\uDC00"]]
+    (testing shown
+      (is (not (choice/same-address? cyrillic shown))))))
+
 (deftest sign-in-uses-the-first-available-password-system-in-configured-order
   (is (match? {:status :chosen :password-system :hermes-vault}
               (choice/sign-in-route [:proton-pass :hermes-vault] #{:hermes-vault})))

@@ -152,9 +152,10 @@ postcode digit groups: when your address writes the postcode as `01234-567`,
 It prints `:same-address? true` only when all of these hold:
 
 - every word, single letter (`Bloco C`) and number of the configured address
-  appears in the shown one;
+  appears in the shown one, words and letters of any script included (Cyrillic,
+  Greek and other scripts are compared as words, never dropped);
 - the shown text has no number the configured address lacks (an extra
-  delivery line fails), and no single letter it lacks (`Apto 4 B` fails when
+  delivery line fails), and no single letter of any script it lacks (`Apto 4 B` fails when
   you configured `Apto 4`);
 - a number with a letter stuck to it is its own number: `12B` matches only a
   configured `12B`, never `12, Bloco B`;

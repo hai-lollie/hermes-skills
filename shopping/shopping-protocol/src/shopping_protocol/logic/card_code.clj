@@ -9,17 +9,21 @@
   (merge {:status :refused :reason reason} details))
 
 (defn fill-request
-  "Build the card-code fill request for a site and card from config, or say what stops it."
-  [{:keys [site-allowlist credit-cards card-fields]} {:keys [site card-ending purpose]}]
+  "Build the card-code fill request once the final click is allowed, or say what stops it."
+  [{:keys [site-allowlist credit-cards card-fields]} {:keys [site card-ending purpose approved-order]} click-verdict]
   (let [card-field (get card-fields site)
         {:keys [status card] :as card-choice} (choice/card-choice credit-cards card-ending)
         {:keys [vault item]} (:proton-pass-item card)]
     (cond
       (or (nil? purpose) (str/blank? purpose)) (refusal :missing-purpose {})
+      (not (true? (:click? click-verdict))) (refusal :not-approved {:click-verdict click-verdict})
       (nil? card-field) (refusal :card-field-not-configured {:site site})
       (nil? (site/allowlist-entry site-allowlist site)) (refusal :not-on-allowlist {:site site})
+      (not-every? #(:allowed? (site/purchase-verdict site-allowlist %)) (:page-origins card-field))
+      (refusal :page-origin-not-allowlisted {:site site})
       (not= :chosen status) card-choice
       (not (and vault item)) (refusal :card-item-not-configured {:card-ending (:ending card)})
+      (not= (:card-ending approved-order) (:ending card)) (refusal :card-not-approved {:card-ending (:ending card)})
       :else {:status :ready
              :request {:vault vault :item item :card-ending (:ending card)
                        :page-origin (:page-origins card-field) :field-origin (:field-origin card-field)

@@ -53,6 +53,16 @@
                                            :field-origin "https://fields.example"
                                            :selector "#securityCode"}})))
 
+(def ^:private kettle-order
+  {:item "Kettle EK-100" :quantity 1 :seller "Example Store" :item-price 199.90M :shipping 0M :total 199.90M
+   :arrival-date "2026-12-30" :address "Home" :card-ending "0000" :invoice-name "Example Buyer" :installments 1
+   :currency "BRL" :payment-method :credit-card})
+
+(def ^:private card-code-fill
+  {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay order 1"
+   :approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}
+   :approved-order kettle-order :current-order kettle-order})
+
 (defn- answer!
   "Run one command through cli/answer! with quiet effects and return what it printed, read back as EDN."
   ([config options] (answer! config options {}))
@@ -213,27 +223,42 @@
         fill! (fn [request]
                 (swap! requests conj request)
                 {:filled :card-code :card-ending "0000"})
-        printed (with-out-str
-                  (cli/answer! (install! card-code-settings)
-                               {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay order 1"}
-                               (assoc quiet-effects :fill-card-code! fill!)))]
+        printed (with-out-str (cli/answer! (install! card-code-settings) card-code-fill
+                                           (assoc quiet-effects :fill-card-code! fill!)))]
     (is (match? [{:vault "Example Vault" :item "Example Card" :card-ending "0000"
                   :page-origin ["https://www.shop.example"] :field-origin "https://fields.example"
                   :selector "#securityCode" :purpose "Pay order 1"}]
                 @requests))
     (is (= {:filled :card-code :card-ending "0000"} (edn/read-string printed)))))
 
+(deftest a-card-code-fill-without-an-allowed-final-click-never-reaches-proton-pass
+  (let [requests (atom [])
+        fill-effects {:fill-card-code! #(swap! requests conj %)}
+        config (install! card-code-settings)]
+    (testing "the order changed since the approval"
+      (is (match? {:status :refused :reason :not-approved
+                   :click-verdict {:click? false :reason :ask-again :changed [:total]}}
+                  (answer! config (assoc card-code-fill :current-order (assoc kettle-order :total 250M)) fill-effects))))
+    (testing "the approval expired"
+      (is (match? {:status :refused :reason :not-approved :click-verdict {:approval {:status :expired}}}
+                  (answer! config (assoc-in card-code-fill [:approval :asked-at] "2026-12-26T11:00:00-03:00")
+                           fill-effects))))
+    (testing "the approved order was paid with another card"
+      (is (match? {:status :refused :reason :card-not-approved}
+                  (answer! config (assoc card-code-fill :approved-order (assoc kettle-order :card-ending "1111")
+                                         :current-order (assoc kettle-order :card-ending "1111"))
+                           fill-effects))))
+    (is (= [] @requests))))
+
 (deftest a-card-code-fill-that-config-does-not-allow-never-reaches-proton-pass
   (let [requests (atom [])]
     (is (match? {:status :refused :reason :card-field-not-configured}
-                (answer! (install!) {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay"}
-                         {:fill-card-code! #(swap! requests conj %)})))
+                (answer! (install!) card-code-fill {:fill-card-code! #(swap! requests conj %)})))
     (is (= [] @requests))))
 
 (deftest a-card-code-refusal-from-proton-pass-is-printed-as-its-reason
   (is (match? {:error :wrong-card}
-              (answer! (install! card-code-settings)
-                       {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay"}
+              (answer! (install! card-code-settings) card-code-fill
                        {:fill-card-code! (fn [_] (throw (ex-info "The saved card does not end in the expected digits"
                                                                  {:reason :wrong-card})))}))))
 

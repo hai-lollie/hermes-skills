@@ -129,9 +129,10 @@
   (settlement/settlement-verdict order charges))
 
 (defn- fill-card-code!
-  "Fill the chosen card's security code at the configured site through Proton Pass."
-  [settings options {:keys [fill-card-code!]}]
-  (let [{:keys [status request] :as outcome} (card-code/fill-request settings options)]
+  "Fill the card's security code through Proton Pass, only once the final click is allowed."
+  [settings options {:keys [fill-card-code!] :as effects}]
+  (let [{:keys [status request] :as outcome} (card-code/fill-request settings options
+                                                                     (approval-check! settings options effects))]
     (if (= :ready status)
       (fill-card-code! request)
       outcome)))

@@ -141,21 +141,26 @@
                   word-map)
     [(problem key-path :not-a-map)]))
 
+(defn- states-problems
+  "Problems of the state names: a map of one word map per country."
+  [key-path states]
+  (if (map? states)
+    (apply concat (map-indexed #(word-map-problems (conj key-path %1) (val %2)) states))
+    [(problem key-path :not-a-map)]))
+
 (defn- address-words-problems
-  "Problems with the address words: word maps for all fields, per country for states."
-  [address-words]
-  (cond
-    (nil? address-words) []
-    (not (map? address-words)) [(problem [:address-words] :not-a-map)]
-    (seq (dissoc address-words :words :states :countries)) [(problem [:address-words] :unknown-keys)]
-    :else (let [{:keys [words states countries]} address-words]
-            (concat (some->> words (word-map-problems [:address-words :words]))
-                    (cond (nil? states) []
-                          (map? states) (apply concat (map-indexed #(word-map-problems [:address-words :states %1]
-                                                                                       (val %2))
-                                                                   states))
-                          :else [(problem [:address-words :states] :not-a-map)])
-                    (some->> countries (word-map-problems [:address-words :countries]))))))
+  "Problems with set address words: word maps for all fields, per country for states."
+  [settings]
+  (let [address-words (:address-words settings)
+        part-problems (fn [k problems-of-part]
+                        (when (contains? address-words k) (problems-of-part [:address-words k] (get address-words k))))]
+    (cond
+      (not (contains? settings :address-words)) []
+      (not (map? address-words)) [(problem [:address-words] :not-a-map)]
+      (seq (dissoc address-words :words :states :countries)) [(problem [:address-words] :unknown-keys)]
+      :else (concat (part-problems :words word-map-problems)
+                    (part-problems :states states-problems)
+                    (part-problems :countries word-map-problems)))))
 
 (defn- united-words
   "A word map whose words keep every shipped abbreviation and gain the user's."
@@ -238,7 +243,7 @@
                (allowlist-problems site-allowlist)
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
-               (address-words-problems (:address-words settings))
+               (address-words-problems settings)
                (card-field-problems site-allowlist (:card-fields settings))
                (seller-problems (:seller settings))
                (timing-problems waiting-time-user-reply reservation-hours)

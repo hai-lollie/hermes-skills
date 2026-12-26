@@ -52,7 +52,7 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   differ only in case are `:duplicate-labels`.
 - `:address-words` must be a map of `:words`, `:states` (a map of word maps,
   one per country) and `:countries`, each of which may be left out. Anything
-  else, a list or vector included, is `:not-a-map` under its key (such as
+  else, `nil`, a list or a vector included, is `:not-a-map` under its key (such as
   `[:address-words]` or `[:address-words :states 0]`), checked before it is
   read; another key is `:unknown-keys`. In a word map, each full word and each
   abbreviation must be text with a letter, a digit or the `#` unit sign, the

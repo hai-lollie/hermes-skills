@@ -214,6 +214,17 @@
       (is (= [{:key [:address-words :states 0] :problem :not-a-map}]
              (problems-of (assoc complete :address-words {:states {:brazil value}})))))))
 
+(deftest nil-address-words-or-a-nil-part-are-named-never-silently-dropped
+  (is (= [{:key [:address-words] :problem :not-a-map}] (problems-of (assoc complete :address-words nil))))
+  (doseq [k [:words :states :countries]]
+    (testing k
+      (is (= [{:key [:address-words k] :problem :not-a-map}]
+             (problems-of (assoc complete :address-words {k nil}))))))
+  (is (= [{:key [:address-words :states 0] :problem :not-a-map}]
+         (problems-of (assoc complete :address-words {:states {:brazil nil}}))))
+  (is (= [{:key [:address-words :words 0] :problem :not-a-word-set}]
+         (problems-of (assoc complete :address-words {:words {"rua" nil}})))))
+
 (deftest local-address-words-are-added-to-the-shipped-ones-never-replacing-them
   (let [shipped {:words {"rua" ["r"] "avenida" ["av"]}
                  :states {:brazil {"sao paulo" ["sp"]}}

@@ -281,6 +281,15 @@
     (testing (pr-str problem)
       (is (= {:ready? false :problems [problem]} (answer! (install! local) {:command :check-config}))))))
 
+(deftest a-local-file-that-blanks-the-address-words-is-not-ready
+  (doseq [[words problem] [[nil {:key [:address-words] :problem :not-a-map}]
+                           [{:words nil} {:key [:address-words :words] :problem :not-a-map}]
+                           [{:states nil} {:key [:address-words :states] :problem :not-a-map}]
+                           [{:countries nil} {:key [:address-words :countries] :problem :not-a-map}]]]
+    (testing (pr-str words)
+      (is (= {:ready? false :problems [problem]}
+             (answer! (install! (assoc local-settings :address-words words)) {:command :check-config}))))))
+
 (deftest sign-in-follows-the-configured-password-system-order
   (let [config (install!)
         no-pass-cli {:pass-cli-installed?! (constantly false)}]

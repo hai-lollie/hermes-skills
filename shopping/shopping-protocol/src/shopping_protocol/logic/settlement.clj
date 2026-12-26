@@ -68,6 +68,10 @@
         at (moment :at (:at charge))]
     (not (or (.isBefore at (.minus placed window-before)) (.isAfter at (.plus placed span))))))
 
+(def ^:private instalment-mark
+  #"(?x) \s* (?: \*\s*\d+ | \s\(\s*\d+\s*/\s*\d+\s*\)
+                | \s(?:parc(?:ela|\.)?\s*)?\d+\s*(?:/|de)\s*\d+ | \sparc(?:ela|\.)?\s*\d+ ) \s*$")
+
 (defn- merchant-text
   "A title in lower case without accents, zero-width marks, extra spaces or instalments."
   [text]
@@ -75,7 +79,7 @@
       (str/replace #"[\p{M}\u200B\u200C\u200D\u2060\uFEFF]" "")
       str/lower-case
       (str/replace #"\s+" " ")
-      (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")
+      (str/replace instalment-mark "")
       str/trim))
 
 (defn- merchant-name

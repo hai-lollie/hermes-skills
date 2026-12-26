@@ -362,6 +362,16 @@
                                                (part "2" "66.63" "EXAMPLE  STORE 2/3")
                                                (part "3" "66.64" "Example Store parcela 3")]))))
 
+(deftest instalments-written-as-n-de-m-or-in-brackets-or-parc-are-one-series
+  (doseq [titles [["Example Store 1 de 3" "EXAMPLE STORE 2 DE 3" "Example Store 3 de 3"]
+                  ["Example Store (1/3)" "EXAMPLE STORE ( 2 / 3 )" "Example Store (3/3)"]
+                  ["EXAMPLE STORE PARC 01/03" "Example Store parc. 2/3" "EXAMPLE STORE PARC 3 DE 3"]
+                  ["Example Store 1/3" "EXAMPLE STORE (2/3)" "Example Store 3 de 3"]]]
+    (testing (first titles)
+      (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["1" "2" "3"]}
+             (settlement/settlement-verdict (dissoc order :merchant)
+                                            (mapv part ["1" "2" "3"] ["66.63" "66.63" "66.64"] titles)))))))
+
 (deftest some-charges-of-one-merchant-that-add-up-to-the-total-need-review
   (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["a" "c"]}
          (settlement/settlement-verdict (dissoc order :merchant)

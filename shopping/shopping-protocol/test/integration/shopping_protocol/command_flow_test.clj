@@ -90,6 +90,10 @@
     (is (match? {:status :chosen :card {:ending "1111"}} (answer! config {:command :choose-card :card-ending "1111"})))
     (is (match? {:status :chosen :address-label "Home"} (answer! config {:command :choose-address})))))
 
+(deftest asking-for-a-card-prints-only-the-endings
+  (is (match? (m/equals {:status :ask-user :card-endings ["0000" "1111"]})
+              (answer! (install!) {:command :choose-card}))))
+
 (deftest choosing-an-address-never-prints-the-address-itself
   (is (not (str/includes? (with-out-str (cli/main! {:config (install!) :effects quiet-effects
                                                     :command :choose-address}))

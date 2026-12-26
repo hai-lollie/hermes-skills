@@ -56,10 +56,11 @@
   (price/budget-verdict (price/order-totals offer) max-total))
 
 (defn- choose-card
-  "Pick the card to pay with from config."
+  "Pick the card to pay with from config, showing only its public fields."
   [settings {:keys [card-ending]} _]
-  (update (choice/card-choice (:credit-cards settings) card-ending) :card select-keys
-          [:ending :max-spend-month :max-spend-currency :bank-use-mcp]))
+  (let [{:keys [card] :as choice} (choice/card-choice (:credit-cards settings) card-ending)]
+    (cond-> choice
+      card (assoc :card (select-keys card [:ending :max-spend-month :max-spend-currency :bank-use-mcp])))))
 
 (defn- choose-address
   "Pick the delivery address from config, naming it by label only."

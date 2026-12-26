@@ -55,15 +55,21 @@
                      devtools-endpoint (devtools/with-target! devtools-endpoint (constantly true) choose-target work)
                      :else (managed-browser/with-target! (hermes-home!) choose-target work)))})
 
+(defn- refuse-malformed-origin-rules
+  "Refuse malformed origin rules before the browser or the vault is reached."
+  [settings]
+  (access/origin-rules settings))
+
 (defn- fill!
   "Fill one sign-in step on the open page whose origin matches the request."
-  [credentials effects origin-rules {:keys [vault item step selector page-origin purpose]}]
+  [credentials effects settings {:keys [vault item step selector page-origin purpose]}]
+  (refuse-malformed-origin-rules settings)
   ((:with-page! effects)
    #(= page-origin (access/origin-label %))
    (fn [cdp!]
-     (browser-fill/fill-sign-in! credentials cdp! {:item {:vault vault :item item} :step step
-                                                   :selector selector :purpose purpose
-                                                   :origin-rules origin-rules}))))
+     (browser-fill/fill-sign-in! credentials cdp! (merge {:item {:vault vault :item item} :step step
+                                                          :selector selector :purpose purpose}
+                                                         (select-keys settings [:origin-rules]))))))
 
 (defn- fill-card-code!
   "Fill a saved card's security code into the checkout's card field from command arguments."
@@ -81,7 +87,7 @@
         credentials (pass-cli/pass-cli settings effects)
         outcome (case command
                   :status {:session (pass-cli/ensure-session! credentials)}
-                  :fill (fill! credentials effects (:origin-rules settings) request)
+                  :fill (fill! credentials effects settings request)
                   :fill-card-code (fill-card-code! credentials effects request)
                   :discover (pass-cli/discover! credentials (:vault request))
                   (throw (ex-info "Unknown command. Use status, discover, fill or fill-card-code."

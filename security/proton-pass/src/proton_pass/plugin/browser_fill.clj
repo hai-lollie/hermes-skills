@@ -130,8 +130,9 @@
 
 (defn fill-sign-in!
   "Insert one sign-in secret into a field whose document is on an origin the item allows."
-  [credentials cdp! {:keys [item step selector purpose origin-rules]}]
-  (let [purpose (access/access-reason purpose purpose-max-length)
+  [credentials cdp! {:keys [item step selector purpose] :as request}]
+  (let [origin-rules (access/origin-rules request)
+        purpose (access/access-reason purpose purpose-max-length)
         urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))
         origins (access/sign-in-origins origin-rules urls)]
     (fill-secret! cdp! {:origins origins :selector selector} #(present-secret! credentials item step purpose))

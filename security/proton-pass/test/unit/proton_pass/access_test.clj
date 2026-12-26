@@ -182,3 +182,24 @@
     (is (= (cond-> [item-url] variant (conj variant))
            (access/sign-in-origins {:www-variant true} [item-url]))
         item-url)))
+
+(deftest origin-rules-that-are-absent-or-well-formed-are-returned-test
+  (doseq [[holder rules] [[{} nil]
+                          [nil nil]
+                          [{:timeout-ms 1000} nil]
+                          [{:origin-rules {}} {}]
+                          [{:origin-rules {:www-variant false}} {:www-variant false}]
+                          [{:origin-rules {:www-variant true}} {:www-variant true}]
+                          [{:origin-rules {:later-rule "anything"}} {:later-rule "anything"}]]]
+    (is (= rules (access/origin-rules holder)) (pr-str holder))))
+
+(deftest malformed-origin-rules-are-refused-without-repeating-the-value-test
+  (doseq [malformed [nil "on" true false 1 :yes [] [:www-variant true] #{:www-variant}
+                     {:www-variant "true"} {:www-variant "false"} {:www-variant 1} {:www-variant 0}
+                     {:www-variant :yes} {:www-variant nil} {:www-variant {}} {:www-variant [true]}]]
+    (let [refusal (try (access/origin-rules {:origin-rules malformed})
+                       (catch clojure.lang.ExceptionInfo thrown thrown))]
+      (is (= {:reason :invalid-setting :setting :origin-rules} (ex-data refusal)) (pr-str malformed))
+      (is (= "The :origin-rules setting is invalid: set its :www-variant to true or false in config.local.edn"
+             (ex-message refusal))
+          (pr-str malformed)))))

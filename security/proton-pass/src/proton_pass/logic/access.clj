@@ -102,6 +102,22 @@
         (when (and (re-matches site-name site) (<= (count variant-host) longest-dns-name))
           [scheme variant-host port])))))
 
+(defn- well-formed-origin-rules?
+  "Tell whether origin rules are a map whose :www-variant, when present, is a boolean."
+  [rules]
+  (and (map? rules) (or (not (contains? rules :www-variant)) (boolean? (:www-variant rules)))))
+
+(defn origin-rules
+  "Return the origin rules a settings or request map carries, refusing a malformed value."
+  [holder]
+  (when (contains? holder :origin-rules)
+    (let [rules (:origin-rules holder)]
+      (when-not (well-formed-origin-rules? rules)
+        (throw (ex-info (str "The :origin-rules setting is invalid: "
+                             "set its :www-variant to true or false in config.local.edn")
+                        {:reason :invalid-setting :setting :origin-rules})))
+      rules)))
+
 (defn sign-in-origins
   "List a login item's URLs plus, when the origin rules say so, their www variants."
   [origin-rules item-urls]

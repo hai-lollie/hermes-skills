@@ -9,8 +9,9 @@ security codes and optional sign-in.
 
 ## What it does
 
-- Refuses buying pages that are not HTTPS, not on the user's site allowlist, or
-  whose TLS certificate is untrusted, expired or for another host.
+- Refuses buying pages that are not HTTPS, not on your site allowlist, below a
+  public suffix under their allowlist entry, or whose TLS certificate is
+  untrusted, expired or for another host.
 - Ranks marketplace sellers by trust, weighing the rating by sales volume, and
   flags impossible reputations.
 - States card (1x) and Pix totals separately, with shipping, import taxes and
@@ -55,16 +56,38 @@ Because an entry allows everything below it, it must name one site, never a
 shared ending. Public suffixes such as `com.br`, `com` and `co.jp`, and platform
 domains such as `myshopify.com` or `github.io`, would allow every shop under
 them, so `check-config` refuses them, using the bundled Mozilla Public Suffix
-List. An allowlisted page still needs HTTPS on the default port and a valid
-certificate for its host.
+List. An entry can also have public suffixes below it: `amazonaws.com` is one
+company's site, but `s3.af-south-1.amazonaws.com` is a public suffix whose
+subdomains belong to that platform's customers. `check-site` refuses any host
+where the host itself, or any name between it and your entry, is a public
+suffix, and `check-config` warns you about such entries
+(`:has-public-suffixes-below`) without blocking them. When two entries cover a
+host, the more specific one decides. An allowlisted page still needs HTTPS on
+the default port and a valid certificate for its host.
 
 | Entry | Result |
 | --- | --- |
 | `ebay.com` | Allowed: `ebay.com`, `www.ebay.com` |
 | `amazon.co.jp` | Allowed: `amazon.co.jp`, `www.amazon.co.jp` |
 | `example.com` | Allowed: `example.com`, `pay.example.com` |
+| `amazonaws.com` | Allowed: `console.amazonaws.com`. Refused: `evil-shop.s3.af-south-1.amazonaws.com` (`:public-suffix-in-between`). `check-config` warns |
 | `co.jp` | Refused by `check-config` (`:public-suffix`) |
 | `myshopify.com` | Refused by `check-config` (`:public-suffix`) |
+
+The certificate check does not look up revocation: a certificate the issuer
+revoked but that is otherwise valid still passes. Revocation checking is
+deliberately left out.
+
+## Running commands
+
+Run only the documented `clojure -X:run :command ...` invocations from
+[command.md](command.md). `clojure -X` lets whoever runs it call any function
+on the classpath, so the commands' refusal of `:effects` and `:config`
+protects you from injected arguments to those commands, not from someone who
+can already run arbitrary code. Never run `clojure -X` with another function,
+with `-Sdeps` or with an eval option. Every command prints exactly one EDN map;
+an unexpected failure prints `{:error :internal-error :type "<exception
+class>"}` without its message.
 
 ## Public Suffix List
 

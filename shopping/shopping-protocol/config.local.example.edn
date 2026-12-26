@@ -3,6 +3,9 @@
  ; www.ebay.com and every other subdomain, never look-alikes such as evil-ebay.com.
  ; List one site per entry: public suffixes such as "com.br" or platform domains
  ; such as "myshopify.com" would allow every shop under them, so check-config refuses them.
+ ; A host below a public suffix under an entry (evil-shop.s3.af-south-1.amazonaws.com
+ ; under "amazonaws.com") belongs to someone else, so check-site refuses it and
+ ; check-config warns about such entries (:has-public-suffixes-below).
  :site-allowlist ["ebay.com" "amazon.co.jp" "mercadolivre.com.br"]
  :credit-cards [{:ending "0000"
                  :max-spend-month 1000
@@ -13,12 +16,14 @@
                  :bank-use-mcp true}]
  :delivery-addresses [{:label "Home"
                        :matches "Example Street 1, Apt 2, Example District, Example City - EX, 00000-000, Exampleland"}]
+ ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440.
  :waiting-time-user-reply 30
  :timezone "America/Sao_Paulo"
  :local-notes "${HERMES_HOME}/shopping-protocol/notes.md"
  :buyer {:invoice-name "Example Buyer"}
  :privacy {:tracker-blocking? true
            :type-postcode-in-calculators? false}
+ ; Per allowlisted site: at least one page origin, each of which must pass check-site.
  :card-fields {"mercadolivre.com.br" {:page-origins ["https://www.mercadolivre.com.br"]
                                       :field-origin "https://ccap-internal-secure-fields-prod.mercadopago.com"
                                       :selector "#securityCode"}}}

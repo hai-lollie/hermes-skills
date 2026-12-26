@@ -192,6 +192,21 @@
   (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"] :credit-ids ["refund"]}
          (settlement/settlement-verdict order [paid (dissoc refund :currency)]))))
 
+(deftest a-charge-with-a-blank-or-unusable-currency-stays-a-candidate-and-is-only-ambiguous
+  (doseq [currency [" " "" "reais" "BR" 42]]
+    (testing (pr-str currency)
+      (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
+             (settlement/settlement-verdict order [(assoc paid :currency currency)])))
+      (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids [] :credit-ids ["refund"]}
+             (settlement/settlement-verdict order [(assoc refund :currency currency)])))
+      (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
+             (settlement/settlement-verdict (assoc order :currency currency) [paid]))))))
+
+(deftest currencies-are-read-without-surrounding-spaces
+  (is (= {:verdict :settled :charge-ids ["paid"]}
+         (settlement/settlement-verdict (assoc order :currency " brl ") [(assoc paid :currency "BRL ")])))
+  (is (= {:verdict :not-found-yet} (settlement/settlement-verdict order [(assoc paid :currency " usd")]))))
+
 (deftest without-a-merchant-a-payment-or-refund-is-only-ambiguous
   (doseq [anonymous [(dissoc order :merchant) (assoc order :merchant "  ") (assoc order :merchant 42)]]
     (testing (pr-str (:merchant anonymous))

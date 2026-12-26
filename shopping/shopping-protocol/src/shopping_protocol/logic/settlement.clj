@@ -49,12 +49,13 @@
   (when (string? value) (str/lower-case (str/trim value))))
 
 (defn- currency-code
-  "A currency named in upper case, so brl and BRL are the same."
+  "A currency as a trimmed upper-case three-letter code, or nil when it is not one."
   [value]
-  (if (string? value) (str/upper-case value) value))
+  (when (string? value)
+    (re-matches #"[A-Z]{3}" (str/upper-case (str/trim value)))))
 
 (defn- same-currency?
-  "True unless the order and the charge name different currencies, ignoring letter case."
+  "True unless the order and the charge name two different valid currency codes."
   [order charge]
   (let [ordered (currency-code (:currency order))
         charged (currency-code (:currency charge))]
@@ -76,11 +77,6 @@
       (str/replace #"\s+" " ")
       (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")
       str/trim))
-
-(defn- named?
-  "True for text that is not blank."
-  [value]
-  (and (string? value) (not (str/blank? value))))
 
 (defn- merchant-name
   "The order's comparable merchant, or nil unless it keeps three characters and a letter."
@@ -176,7 +172,7 @@
   "Why a paid or refunded verdict is unsure: a missing currency or merchant, else nil."
   [order candidates]
   (cond
-    (not-every? (comp named? :currency) (cons order candidates)) :missing-currency
+    (not-every? (comp currency-code :currency) (cons order candidates)) :missing-currency
     (nil? (merchant-name order)) :missing-merchant))
 
 (defn settlement-verdict

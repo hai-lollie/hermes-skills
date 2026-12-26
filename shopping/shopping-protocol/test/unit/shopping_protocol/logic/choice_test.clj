@@ -59,6 +59,42 @@
 (deftest a-reformatted-block-and-flat-address-is-the-same-address
   (is (choice/same-address? block-flat "RUA FLORES 12 - BLOCO C - APTO 34 - CIDADE EXEMPLO - CEP 01234567")))
 
+(deftest a-postcode-split-by-a-space-is-the-same-postcode
+  (is (choice/same-address? home "Rua Exemplo 123, Apto 4, Bairro Teste, Cidade Exemplo SP, 01234 567")))
+
+(deftest digits-from-any-script-count-as-the-same-numbers
+  (doseq [shown ["Rua Exemplo, \uFF11\uFF12\uFF13 - Apto \uFF14, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, \u0661\u0662\u0663 - Apto \u0664, Bairro Teste, Cidade Exemplo - SP, 01234-567"]]
+    (testing shown
+      (is (choice/same-address? home shown)))))
+
+(deftest other-numbers-in-any-script-are-another-address
+  (doseq [shown ["Rua Exemplo, 123 - Apto 4\uFF14, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto 4\u0664, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto 4\uD835\uDFD2, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto 4 \u2163, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto 4 \u2463, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto \u2463, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto 4\u00B2, Bairro Teste, Cidade Exemplo - SP, 01234-567"]]
+    (testing shown
+      (is (not (choice/same-address? home shown))))))
+
+(deftest numbers-moved-to-other-labels-in-an-extra-copy-are-another-address
+  (doseq [shown ["Rua Flores 34, Apto 12, Bloco C, Cidade Exemplo, 01234-567 (Rua Flores 12 Apto 34)"
+                 "Rua Flores 12, Bloco C, Apto 34, Apto 12, Cidade Exemplo, 01234-567"]]
+    (testing shown
+      (is (not (choice/same-address? block-flat shown))))))
+
+(def ^:private block-b {:label "Flat" :matches "Rua Flores 12, Bloco B, Apto 34, Cidade Exemplo, 01234-567"})
+
+(deftest a-number-with-a-letter-is-not-the-number-and-a-separate-letter
+  (is (not (choice/same-address? block-b "Rua Flores 12B, Bloco, Apto 34, Cidade Exemplo, 01234-567")))
+  (is (choice/same-address? {:matches "Rua Flores 12B, Apto 34, Cidade Exemplo, 01234-567"}
+                            "RUA FLORES 12B - APTO 34 - CIDADE EXEMPLO - 01234567")))
+
+(deftest a-stray-letter-is-another-address
+  (is (not (choice/same-address? home "Rua Exemplo, 123 - Apto 4 B, Bairro Teste, Cidade Exemplo - SP, 01234-567"))))
+
 (deftest sign-in-uses-the-first-available-password-system-in-configured-order
   (is (match? {:status :chosen :password-system :hermes-vault}
               (choice/sign-in-route [:proton-pass :hermes-vault] #{:hermes-vault})))

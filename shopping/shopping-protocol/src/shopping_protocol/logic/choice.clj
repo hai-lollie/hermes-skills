@@ -13,40 +13,64 @@
     (= 1 (count cards)) {:status :chosen :card (first cards)}
     :else {:status :ask-user :card-endings (mapv :ending cards)}))
 
-(defn- plain-text
-  "Lower-case text without accents, with digit groups such as postcodes joined."
+(defn- code-points
+  "The Unicode code points of a text, in order."
   [text]
-  (-> (Normalizer/normalize (str text) Normalizer$Form/NFD)
+  (seq (.toArray (.codePoints ^String (str text)))))
+
+(defn- foreign-numeral?
+  "True for a numeral that is not a decimal digit, such as a Roman IV or a circled 4."
+  [code-point]
+  (contains? #{(int Character/LETTER_NUMBER) (int Character/OTHER_NUMBER)} (Character/getType (int code-point))))
+
+(defn- ascii-digits
+  "The text with every decimal digit of any script written as an ASCII digit."
+  [text]
+  (apply str (map #(if (Character/isDigit (int %)) (Character/digit (int %) 10) (Character/toString (int %)))
+                  (code-points text))))
+
+(defn- plain-text
+  "Lower-case NFKD text without accents, with ASCII digits and joined postcodes."
+  [text]
+  (-> (Normalizer/normalize (ascii-digits text) Normalizer$Form/NFKD)
       (str/replace #"\p{M}" "")
       str/lower-case
       (str/replace #"(\d)[-.](\d)" "$1$2")))
 
 (defn- address-tokens
-  "The words, single letters and numbers of an address, in order."
+  "An address's words, letters and numbers in order; a letter stuck to a number stays on it."
   [text]
-  (re-seq #"[a-z]+|\d+" (plain-text text)))
+  (re-seq #"\d+[a-z]*|[a-z]+" (plain-text text)))
 
-(defn- digits?
-  "True when an address token is a number."
+(defn- numeral?
+  "True when an address token is a number, with or without letters after it."
   [token]
-  (boolean (re-matches #"\d+" token)))
+  (boolean (re-find #"^\d" token)))
 
 (defn- labelled-numbers
-  "Each house, flat or block number of up to four digits with the token just before it."
+  "How often each house, flat or block number of up to four digits follows each token."
   [tokens]
-  (filter (fn [[_ number]] (and (digits? number) (<= (count number) 4))) (map vector tokens (rest tokens))))
+  (frequencies (filter (fn [[_ number]] (re-matches #"\d{1,4}[a-z]*" number)) (map vector tokens (rest tokens)))))
+
+(defn- joined-postcodes
+  "Join two neighbouring digit groups that together make a configured postcode."
+  [tokens postcodes]
+  (reduce (fn [joined token]
+            (let [postcode (str (peek joined) token)]
+              (if (and (seq joined) (postcodes postcode)) (conj (pop joined) postcode) (conj joined token))))
+          [] tokens))
 
 (defn same-address?
-  "True when the shown address has every configured token and label, and no other number."
+  "True when the shown address has the configured tokens and labelled numbers, nothing more."
   [{:keys [matches]} shown]
   (let [wanted (address-tokens matches)
         known (set wanted)
-        seen (address-tokens shown)
-        seen-known (filter known seen)]
-    (boolean (and (some digits? wanted)
+        seen (joined-postcodes (address-tokens shown) (set (filter #(re-matches #"\d{5,}" %) wanted)))]
+    (boolean (and (not-any? foreign-numeral? (code-points shown))
+                  (some numeral? wanted)
                   (every? (set seen) wanted)
-                  (every? known (filter digits? seen))
-                  (every? (set (labelled-numbers seen-known)) (labelled-numbers wanted))))))
+                  (every? known (filter #(or (numeral? %) (= 1 (count %))) seen))
+                  (= (labelled-numbers wanted) (labelled-numbers (filter known seen)))))))
 
 (defn address-choice
   "Pick the address: the named label, else the only configured one, else ask the user."

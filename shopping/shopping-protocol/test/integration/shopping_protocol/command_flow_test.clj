@@ -6,7 +6,8 @@
             [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.plugin.cli :as cli])
-  (:import [java.nio.file Files]
+  (:import [java.nio.channels FileChannel]
+           [java.nio.file Files OpenOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute]
            [java.time OffsetDateTime]))
 
@@ -291,6 +292,32 @@
     (is (= [:over-cap :reserved] (sort verdicts)))
     (is (match? [{:kind :reservation :amount 200.00M}]
                 (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
+
+(defn- holding-the-ledger-lock!
+  "Hold the workspace ledger's lock from another channel while work runs; return what work returns."
+  [work]
+  (let [lock-file (io/file *workspace* "private/ledger.edn.lock")]
+    (.mkdirs (.getParentFile lock-file))
+    (with-open [channel (FileChannel/open (.toPath lock-file)
+                                          (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/WRITE]))
+                _ (.lock channel)]
+      (work))))
+
+(deftest the-time-of-a-reservation-or-purchase-is-read-once-the-ledger-lock-is-held
+  (doseq [command [:reserve-budget :record-purchase]]
+    (testing command
+      (let [config (install!)
+            sampled (promise)
+            released (atom nil)
+            clock {:now! (fn [_] (deliver sampled (System/nanoTime)) "2026-12-26T12:00:00-03:00")}
+            run (holding-the-ledger-lock!
+                 (fn []
+                   (let [run (future (answer! config (assoc (reservation (name command) 10) :command command) clock))]
+                     (Thread/sleep 300)
+                     (reset! released (System/nanoTime))
+                     run)))]
+        (is (match? {:error m/absent} @run))
+        (is (<= @released @sampled))))))
 
 (deftest a-reservation-over-the-cap-writes-nothing
   (let [config (install!)]

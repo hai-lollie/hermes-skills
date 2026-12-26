@@ -294,7 +294,8 @@ purchase id, time, card ending, amount, currency and site. Entries written
 before purchase ids existed have neither kind nor purchase id and count as
 purchases. Its folder is created owner-only when missing; an existing folder
 keeps its permissions. `reserve-budget` and `record-purchase` always use the
-current time; `record-purchase` refuses a caller's `:at` (`{:error
+current time, read once the ledger lock is held (so a change that waited for
+the lock is timed when it is made); `record-purchase` refuses a caller's `:at` (`{:error
 :unsupported-option :option :at}`). Every change holds an exclusive lock on the
 owner-only `<ledger-file>.lock` while it reads, decides and atomically replaces
 the file, so concurrent changes are all kept; reads need no lock because the

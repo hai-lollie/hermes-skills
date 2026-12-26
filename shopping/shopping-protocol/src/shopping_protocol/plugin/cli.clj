@@ -134,16 +134,16 @@
 (def ^:private off-allowlist {:error :not-on-allowlist :field :site})
 
 (defn- reserve-budget!
-  "Reserve an order's amount on the card's cap under the ledger lock, at the current time."
+  "Reserve an order's amount on the card's cap under the ledger lock, timed once it is held."
   [settings {:keys [card-ending site] :as options} {:keys [now!]}]
   (let [{:keys [status card] :as choice} (choice/card-choice (:credit-cards settings) card-ending)
         zone (:timezone settings)]
     (cond
       (not (allowlisted-site? settings site)) off-allowlist
       (not= :chosen status) choice
-      :else (let [request (assoc options :at (now! zone))]
-              (ledger-store/change! (:ledger-file settings)
-                                    #(ledger/reserve card % request zone (:reservation-hours settings)))))))
+      :else (ledger-store/change! (:ledger-file settings)
+                                  #(ledger/reserve card % (assoc options :at (now! zone)) zone
+                                                   (:reservation-hours settings))))))
 
 (defn- release-budget!
   "Release an unused budget reservation under the ledger lock."
@@ -151,13 +151,13 @@
   (ledger-store/change! (:ledger-file settings) #(ledger/release % purchase-id)))
 
 (defn- record-purchase!
-  "Record a placed order once per purchase id, at the current time only."
+  "Record a placed order once per purchase id, at the time the ledger lock is held."
   [settings {:keys [site] :as options} {:keys [now!]}]
   (cond
     (contains? options :at) {:error :unsupported-option :option :at}
     (not (allowlisted-site? settings site)) off-allowlist
-    :else (let [request (assoc options :at (now! (:timezone settings)))]
-            (ledger-store/change! (:ledger-file settings) #(ledger/record-purchase % request)))))
+    :else (ledger-store/change! (:ledger-file settings)
+                                #(ledger/record-purchase % (assoc options :at (now! (:timezone settings)))))))
 
 (defn- settlement-check
   "Read the bank's charges for a placed order."

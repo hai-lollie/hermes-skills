@@ -95,6 +95,21 @@
     (is (match? {:verdict :settled} (settlement/settlement-verdict store-order [paid (dissoc extra :title)])))
     (is (match? {:verdict :settled} (settlement/settlement-verdict order [paid extra])))))
 
+(deftest with-a-merchant-the-payment-and-the-refund-must-come-from-it
+  (let [store-order (assoc order :merchant "Example Store")
+        store-paid (assoc paid :title "EXAMPLE STORE*1")
+        refund {:id "refund" :status "settled" :amount "-199.90" :at "2026-12-27T10:00:00Z" :title "Example Store"}]
+    (is (match? {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict store-order [store-paid])))
+    (is (match? {:verdict :not-found-yet}
+                (settlement/settlement-verdict store-order [(assoc paid :title "Other Shop")])))
+    (is (match? {:verdict :not-found-yet} (settlement/settlement-verdict store-order [paid])))
+    (is (match? {:verdict :refunded :credit-ids ["refund"]}
+                (settlement/settlement-verdict store-order [store-paid refund])))
+    (is (match? {:verdict :settled :credit-ids m/absent}
+                (settlement/settlement-verdict store-order [store-paid (assoc refund :title "Other Shop")])))
+    (is (match? {:verdict :settled :credit-ids m/absent}
+                (settlement/settlement-verdict store-order [store-paid (dissoc refund :title)])))))
+
 (deftest live-charges-from-one-merchant-that-add-up-to-the-total-need-review
   (let [half {:status "settled" :amount "99.95" :at "2026-12-26T15:01:00Z" :title "Example Store"}]
     (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["one" "two"]}

@@ -67,11 +67,38 @@
         at (moment :at (:at charge))]
     (not (or (.isBefore at (.minus placed window-before)) (.isAfter at (.plus placed span))))))
 
+(defn- merchant-text
+  "A merchant name or title in lower case without accents, extra spaces or instalment marks."
+  [text]
+  (-> (Normalizer/normalize ^String text Normalizer$Form/NFKD)
+      (str/replace #"\p{M}" "")
+      str/lower-case
+      (str/replace #"\s+" " ")
+      (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")
+      str/trim))
+
+(defn- merchant-name
+  "The order's merchant in comparable form, or nil when the order names none."
+  [{:keys [merchant]}]
+  (when (and (string? merchant) (not (str/blank? merchant)))
+    (merchant-text merchant)))
+
+(defn- from-merchant?
+  "True when the order names a merchant and the charge's title contains it."
+  [order {:keys [title]}]
+  (let [merchant (merchant-name order)]
+    (boolean (and merchant (string? title) (str/includes? (merchant-text title) merchant)))))
+
+(defn- merchant-fits?
+  "True when the order names no merchant or the charge comes from it."
+  [order charge]
+  (or (nil? (merchant-name order)) (from-merchant? order charge)))
+
 (defn- order-charge?
   "True when a charge has the order's total and currency and falls in the payment window."
   [order charge]
   (and (== (amount (:total order)) (amount (:amount charge))) (same-currency? order charge)
-       (near-order? order window-after charge)))
+       (merchant-fits? order charge) (near-order? order window-after charge)))
 
 (defn- nearby?
   "True for a charge in the order's currency inside the thirty-day review window."
@@ -86,7 +113,8 @@
 (defn- order-refund?
   "True when a live credit gives back the order's total inside the review window."
   [order charge]
-  (and (reviewable? order charge) (== (- (amount (:total order))) (amount (:amount charge)))))
+  (and (reviewable? order charge) (== (- (amount (:total order))) (amount (:amount charge)))
+       (merchant-fits? order charge)))
 
 (defn- duplicate?
   "True when a live charge of the order's total falls inside the review window."
@@ -99,22 +127,11 @@
   (let [paid (amount (:amount charge))]
     (and (reviewable? order charge) (pos? paid) (not (== (amount (:total order)) paid)))))
 
-(defn- merchant-text
-  "A merchant name or title in lower case without accents, extra spaces or instalment marks."
-  [text]
-  (-> (Normalizer/normalize ^String text Normalizer$Form/NFKD)
-      (str/replace #"\p{M}" "")
-      str/lower-case
-      (str/replace #"\s+" " ")
-      (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")
-      str/trim))
-
 (defn- lookalike?
   "True when a charge comes from the order's merchant or is within 1% of its total."
-  [{:keys [merchant total]} {:keys [title] :as charge}]
-  (let [total (amount total)]
-    (or (and (string? merchant) (not (str/blank? merchant)) (string? title)
-             (str/includes? (merchant-text title) (merchant-text merchant)))
+  [order charge]
+  (let [total (amount (:total order))]
+    (or (from-merchant? order charge)
         (<= (abs (- (amount (:amount charge)) total)) (* total near-total-share)))))
 
 (defn- splits

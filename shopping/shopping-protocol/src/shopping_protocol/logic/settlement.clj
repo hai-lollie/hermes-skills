@@ -156,17 +156,50 @@
        vals
        (mapcat #(if (< max-split-group (count %)) % (apply concat (splits (amount total) %))))))
 
-(defn- latest-records
-  "Each charge id's latest record, the later listed on a tie, and every id-less charge."
+(defn- charge-id
+  "A charge's id when it is non-blank text, else nil so the charge is never merged."
+  [{:keys [id]}]
+  (when (and (string? id) (not (str/blank? id))) id))
+
+(defn- charge-groups
+  "Each charge's records in first-listed order: one group per usable id or id-less charge."
   [charges]
-  (let [indexed (map-indexed vector charges)
-        latest (->> indexed
-                    (filter (comp some? :id second))
-                    (group-by (comp :id second))
-                    vals
-                    (map #(first (last (sort-by (fn [[_ charge]] (moment :at (:at charge))) %))))
-                    set)]
-    (vec (keep (fn [[index charge]] (when (or (nil? (:id charge)) (latest index)) charge)) indexed))))
+  (let [keyed (map-indexed (fn [index charge] [(or (charge-id charge) index) charge]) charges)
+        grouped (group-by first keyed)]
+    (map #(mapv second (grouped %)) (distinct (map first keyed)))))
+
+(defn- what-was-charged
+  "What every record of one charge must agree on: signed amount, currency and title."
+  [{:keys [title] :as charge}]
+  [(amount (:amount charge)) (currency-code (:currency charge)) (when (string? title) (merchant-text title))])
+
+(defn- status-class
+  "Where a charge's status stands: :settled, :live before settling, :failed or :unknown."
+  [charge]
+  (let [value (status charge)]
+    (cond (= "settled" value) :settled
+          (live-statuses value) :live
+          (failed-statuses value) :failed
+          :else :unknown)))
+
+(defn- latest
+  "The record with the latest time, or nil for none."
+  [records]
+  (last (sort-by #(moment :at (:at %)) records)))
+
+(defn- current-record
+  "The record that tells a charge's status now, or nil when its records contradict."
+  [records]
+  (let [{:keys [settled live failed unknown]} (group-by status-class records)
+        progressed (latest (or settled live))
+        ended (latest failed)]
+    (cond
+      (not (apply = (map what-was-charged records))) nil
+      unknown (when (apply = (map status records)) (latest unknown))
+      (nil? ended) progressed
+      (nil? progressed) ended
+      (.isAfter (moment :at (:at ended)) (moment :at (:at progressed))) ended
+      (.isBefore (moment :at (:at ended)) (moment :at (:at progressed))) progressed)))
 
 (defn- ambiguity
   "Why a paid or refunded verdict is unsure: a missing currency or merchant, else nil."
@@ -175,11 +208,10 @@
     (not-every? (comp currency-code :currency) (cons order candidates)) :missing-currency
     (nil? (merchant-name order)) :missing-merchant))
 
-(defn settlement-verdict
-  "The bank's verdict on an order: paid, pending, refunded, denied, doubled or ambiguous."
-  [order listed-charges]
-  (let [charges (latest-records listed-charges)
-        matching (filterv #(order-charge? order %) charges)
+(defn- charges-verdict
+  "The verdict on an order from the current record of each charge."
+  [order charges]
+  (let [matching (filterv #(order-charge? order %) charges)
         credits (filterv #(order-refund? order %) charges)
         duplicates (filterv #(duplicate? order %) charges)
         others (filterv #(other-payment? order %) charges)
@@ -202,3 +234,12 @@
         reason (when (#{:settled :refunded} (:verdict verdict)) (ambiguity order (concat live credits)))]
     (cond-> verdict
       reason (assoc :verdict :ambiguous :reason reason))))
+
+(defn settlement-verdict
+  "The bank's verdict on an order, or the charge ids whose records conflict."
+  [order listed-charges]
+  (let [groups (charge-groups listed-charges)
+        conflicting (mapv (comp :id first) (remove current-record groups))]
+    (if (seq conflicting)
+      {:verdict :conflicting-records :ids conflicting}
+      (charges-verdict order (mapv current-record groups)))))

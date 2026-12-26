@@ -23,21 +23,76 @@
 (deftest one-charge-listed-twice-counts-once
   (is (= {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order [paid paid]))))
 
-(deftest the-latest-record-of-a-charge-gives-its-status
-  (let [pending (assoc paid :status "pending")
-        posted (assoc paid :at "2026-12-27T10:00:00Z")]
-    (is (match? {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order [posted pending])))
-    (is (match? {:verdict :authorized-not-posted}
-                (settlement/settlement-verdict order [(assoc posted :status "pending") paid])))))
+(deftest a-settled-record-of-a-charge-outranks-a-pending-one-whatever-their-times-or-order
+  (let [later "2026-12-27T10:00:00Z"]
+    (doseq [[case-name records] [["settled later" [(assoc paid :status "pending") (assoc paid :at later)]]
+                                 ["settled earlier" [paid (assoc paid :status "pending" :at later)]]
+                                 ["same time, settled first" [paid (assoc paid :status "pending")]]
+                                 ["same time, settled last" [(assoc paid :status "pending") paid]]]]
+      (testing case-name
+        (is (= {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order records)))))))
 
-(deftest records-of-a-charge-at-the-same-time-keep-the-one-listed-last
-  (is (match? {:verdict :settled} (settlement/settlement-verdict order [(assoc paid :status "pending") paid])))
-  (is (match? {:verdict :authorized-not-posted}
-              (settlement/settlement-verdict order [paid (assoc paid :status "pending")]))))
+(deftest a-failed-record-of-a-charge-outranks-the-others-only-when-it-is-later
+  (let [later "2026-12-27T10:00:00Z"
+        earlier "2026-12-26T15:00:00Z"]
+    (doseq [[case-name records verdict]
+            [["reversed later" [paid (assoc paid :status "reversed" :at later)] :denied]
+             ["reversed later, listed first" [(assoc paid :status "reversed" :at later) paid] :denied]
+             ["reversed earlier" [(assoc paid :status "reversed" :at earlier) paid] :settled]
+             ["reversed earlier, listed last" [paid (assoc paid :status "reversed" :at earlier)] :settled]
+             ["canceled after pending" [(assoc paid :status "pending") (assoc paid :status "canceled" :at later)]
+              :denied]
+             ["pending after canceled" [(assoc paid :status "canceled") (assoc paid :status "pending" :at later)]
+              :authorized-not-posted]]]
+      (testing case-name
+        (is (match? {:verdict verdict :charge-ids ["paid"]} (settlement/settlement-verdict order records)))))))
+
+(deftest a-failed-and-a-live-record-of-a-charge-at-the-same-time-are-conflicting
+  (doseq [records [[paid (assoc paid :status "reversed")] [(assoc paid :status "reversed") paid]
+                   [(assoc paid :status "denied") (assoc paid :status "pending")]]]
+    (testing (pr-str (map :status records))
+      (is (= {:verdict :conflicting-records :ids ["paid"]} (settlement/settlement-verdict order records))))))
+
+(deftest records-of-one-charge-with-the-same-kind-of-status-count-once
+  (is (= {:verdict :denied :charge-ids ["paid"]}
+         (settlement/settlement-verdict order [(assoc paid :status "denied")
+                                               (assoc paid :status "canceled" :at "2026-12-27T10:00:00Z")])))
+  (is (= {:verdict :authorized-not-posted :charge-ids ["paid"]}
+         (settlement/settlement-verdict order [(assoc paid :status "pending") (assoc paid :status "authorized")]))))
 
 (deftest charges-without-an-id-are-never-merged
   (is (match? {:verdict :possible-double-charge}
               (settlement/settlement-verdict order [(dissoc paid :id) (dissoc paid :id)]))))
+
+(deftest charges-with-a-blank-or-non-text-id-are-never-merged
+  (doseq [id [" " "" 42 :paid]]
+    (testing (pr-str id)
+      (is (match? {:verdict :possible-double-charge}
+                  (settlement/settlement-verdict order [(assoc paid :id id) (assoc paid :id id)]))))))
+
+(deftest records-of-one-charge-that-disagree-on-what-was-charged-make-the-whole-check-conflicting
+  (doseq [[field value] [[:amount "199.91"] [:amount "-199.90"] [:currency "USD"] [:currency nil]
+                         [:title "Other Shop"] [:title nil]]]
+    (testing (pr-str field value)
+      (is (= {:verdict :conflicting-records :ids ["paid"]}
+             (settlement/settlement-verdict order [paid (assoc paid field value)])))))
+  (is (= {:verdict :conflicting-records :ids ["a" "b"]}
+         (settlement/settlement-verdict order [(assoc paid :id "a") (assoc paid :id "good" :amount "-5.00") (assoc paid :id "b")
+                                               (assoc paid :id "b" :amount "1.00")
+                                               (assoc paid :id "a" :title "Other Shop")]))))
+
+(deftest records-of-one-charge-written-differently-still-agree
+  (is (= {:verdict :settled :charge-ids ["paid"]}
+         (settlement/settlement-verdict order [paid (assoc paid :amount 199.9M :currency " brl" :title "Example  store"
+                                                           :status "authorized")]))))
+
+(deftest an-unknown-status-beside-another-status-of-the-same-charge-is-conflicting
+  (is (= {:verdict :conflicting-records :ids ["paid"]}
+         (settlement/settlement-verdict order [paid (assoc paid :status "posted")])))
+  (is (= {:verdict :conflicting-records :ids ["paid"]}
+         (settlement/settlement-verdict order [(assoc paid :status "odd") (assoc paid :status "posted")])))
+  (is (= {:verdict :unknown-status :statuses ["posted"] :charge-ids ["paid"]}
+         (settlement/settlement-verdict order [(assoc paid :status "posted") (assoc paid :status " Posted")]))))
 
 (deftest an-unsettled-charge-is-authorized-but-not-posted
   (is (match? {:verdict :authorized-not-posted}

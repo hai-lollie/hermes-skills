@@ -11,6 +11,12 @@
         (str/lower-case (.getHost uri))))
     (catch java.net.URISyntaxException _ nil)))
 
+(defn- listed-hosts
+  "The lower-cased hosts of a list or set of allowed hosts; none for any other value."
+  [allowed-hosts]
+  (when (or (sequential? allowed-hosts) (set? allowed-hosts))
+    (set (map (comp str/lower-case str) allowed-hosts))))
+
 (defn browser-address
   "Return a remote browser's wss address when its host is listed, refusing every other one."
   [allowed-hosts address-text]
@@ -18,7 +24,7 @@
         host (socket-host address)]
     (when-not host
       (throw (ex-info "The remote browser address must be a wss:// address" {:reason :invalid-remote-browser})))
-    (when-not (and (sequential? allowed-hosts) (some #{host} (map (comp str/lower-case str) allowed-hosts)))
+    (when-not (contains? (listed-hosts allowed-hosts) host)
       (throw (ex-info "The remote browser's host is not an allowed one"
                       {:reason :remote-browser-not-allowed :host host})))
     address))

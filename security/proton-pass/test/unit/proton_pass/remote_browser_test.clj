@@ -23,12 +23,14 @@
             :another-port "wss://browsers.example:8443/cdp"
             :host-in-capitals "wss://Browsers.EXAMPLE/cdp"
             :listed-in-capitals address
+            :listed-in-a-set address
             :scheme-in-capitals "WSS://browsers.example/cdp"}
            {:as-written (outcome allowed-hosts address)
             :from-a-file (outcome allowed-hosts (str "  " address "\n"))
             :another-port (outcome allowed-hosts "wss://browsers.example:8443/cdp")
             :host-in-capitals (outcome allowed-hosts "wss://Browsers.EXAMPLE/cdp")
             :listed-in-capitals (outcome ["Browsers.Example"] address)
+            :listed-in-a-set (outcome #{"cloud.example" "browsers.example"} address)
             :scheme-in-capitals (outcome allowed-hosts "WSS://browsers.example/cdp")}))))
 
 (deftest text-that-is-not-a-wss-address-is-refused-test
@@ -54,7 +56,8 @@
       (is (match? {:reason :remote-browser-not-allowed :host host} (outcome allowed-hosts address-text))
           (pr-str address-text))))
   (testing "no listed host, or a list that is not a list of hosts, allows no remote browser"
-    (doseq [hosts [nil [] [""] [nil] "browsers.example" [:browsers.example]]]
+    (doseq [hosts [nil [] #{} [""] [nil] "browsers.example" [:browsers.example]
+                   {"browsers.example" "browsers.example"}]]
       (is (match? {:reason :remote-browser-not-allowed :host "browsers.example"} (outcome hosts address))
           (pr-str hosts)))))
 

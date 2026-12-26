@@ -30,7 +30,8 @@
 
 (defn with-target!
   "Work on the target choose-target picks in the remote browser an address file names."
-  [{:keys [hosts]} address-file choose-target work]
-  (devtools/with-browser-target! (remote-browser/browser-address hosts (address-text! address-file))
-    choose-target
-    work))
+  [remote-settings address-file choose-target work]
+  (let [hosts (when (map? remote-settings) (:hosts remote-settings))]
+    (devtools/with-browser-target! (remote-browser/browser-address hosts (address-text! address-file))
+      choose-target
+      work)))

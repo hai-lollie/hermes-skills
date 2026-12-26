@@ -49,11 +49,12 @@
     :else []))
 
 (defn- weighted-stars
-  "The rating pulled toward the minimum by prior sales, so few sales weigh less."
+  "The rating pulled toward the minimum by prior sales, in doubles; few sales weigh less."
   [{:keys [sales stars] :as candidate} {:keys [prior-sales min-stars]}]
   (if (possible-reputation? candidate)
-    (/ (+ (* sales stars) (* prior-sales min-stars)) (+ sales prior-sales))
-    0))
+    (/ (+ (* (double sales) (double stars)) (* (double prior-sales) (double min-stars)))
+       (+ (double sales) (double prior-sales)))
+    0.0))
 
 (defn- ranking-key
   "Sort key: impossible reputations last, then tier, worst flag, weighted rating and sales."

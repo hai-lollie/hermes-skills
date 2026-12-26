@@ -109,3 +109,11 @@
               (seller/ranking [{:seller-name "Site" :site-itself? true :stars 49}
                                {:seller-name "Good" :sales 150 :stars 4.4}]
                               thresholds))))
+
+(deftest decimal-ratings-never-break-the-weighed-rating
+  (doseq [limits [(assoc thresholds :min-stars 4) (assoc thresholds :min-stars 4.0M) thresholds]]
+    (testing (pr-str limits)
+      (is (match? [{:seller-name "Busy"} {:seller-name "New" :flags [:low-volume]}]
+                  (seller/ranking [{:seller-name "New" :sales 3 :stars 4.7M}
+                                   {:seller-name "Busy" :sales 900 :stars 4.7M}]
+                                  limits))))))

@@ -100,6 +100,11 @@
   (doseq [hours [1 168]]
     (is (= [] (problems-of (assoc complete :reservation-hours hours))))))
 
+(deftest an-approval-window-longer-than-a-budget-reservation-is-refused
+  (is (= [{:key [:waiting-time-user-reply] :problem :approval-outlives-reservation}]
+         (problems-of (assoc complete :waiting-time-user-reply 61 :reservation-hours 1))))
+  (is (= [] (problems-of (assoc complete :waiting-time-user-reply 60 :reservation-hours 1)))))
+
 (deftest the-ledger-file-and-timezone-must-be-set
   (is (match? (m/in-any-order [{:key [:ledger-file] :problem :required}
                                {:key [:timezone] :problem :unknown-timezone}])

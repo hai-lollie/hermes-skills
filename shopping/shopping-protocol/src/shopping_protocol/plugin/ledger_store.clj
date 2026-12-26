@@ -2,11 +2,12 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [shopping-protocol.logic.ledger :as ledger])
-  (:import [java.nio.channels FileChannel OverlappingFileLockException]
+  (:import [java.io IOException]
+           [java.nio.channels FileChannel OverlappingFileLockException]
            [java.nio.charset StandardCharsets]
-           [java.nio.file AccessDeniedException CopyOption Files LinkOption OpenOption StandardCopyOption
-            StandardOpenOption]
-           [java.nio.file.attribute FileAttribute PosixFilePermissions]
+           [java.nio.file AccessDeniedException CopyOption Files LinkOption NoSuchFileException OpenOption
+            StandardCopyOption StandardOpenOption]
+           [java.nio.file.attribute BasicFileAttributes FileAttribute PosixFilePermissions]
            [java.util.concurrent TimeUnit]
            [java.util.concurrent.locks ReentrantLock]))
 
@@ -45,11 +46,11 @@
   (ex-info "The ledger, its lock or its folder may not be opened" {:reason :ledger-access-denied}))
 
 (defn- path-kind!
-  "Whether a path is missing, a regular file or anything else, without following links."
+  "Whether a path is missing, a regular file or else, not following links; else denied."
   [path]
-  (cond (not (Files/exists path no-follow)) :missing
-        (Files/isRegularFile path no-follow) :file
-        :else :other))
+  (try (if (.isRegularFile (Files/readAttributes path BasicFileAttributes no-follow)) :file :other)
+       (catch NoSuchFileException _ :missing)
+       (catch IOException _ (throw (access-denied)))))
 
 (defn- ledger-text!
   "Read the ledger as EDN up to its size limit; anything unreadable is an invalid ledger."

@@ -498,6 +498,24 @@
       (is (= {:error :ledger-access-denied} (answer! config (reservation "order-2" 10))))
       (finally (Files/setPosixFilePermissions (.toPath lock-file) (PosixFilePermissions/fromString "rw-------"))))))
 
+(deftest a-ledger-folder-the-user-may-not-open-stops-every-ledger-command
+  (let [config (install!)
+        folder (io/file *workspace* "private")
+        purchase {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :amount 250
+                  :currency "BRL" :site "shop.example"}]
+    (is (match? {:recorded? true} (answer! config purchase)))
+    (Files/setPosixFilePermissions (.toPath folder) (PosixFilePermissions/fromString "---------"))
+    (try
+      (doseq [request [{:command :monthly-spend :card-ending "0000" :amount 100 :currency "BRL"}
+                       (reservation "order-2" 10)
+                       (assoc purchase :purchase-id "order-3")
+                       {:command :release-budget :purchase-id "order-2"}]]
+        (testing (:command request)
+          (is (= {:error :ledger-access-denied} (answer! config request)))))
+      (finally (Files/setPosixFilePermissions (.toPath folder) (PosixFilePermissions/fromString "rwx------"))))
+    (is (match? {:verdict :over-cap :spent 250.00M}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 100 :currency "BRL"})))))
+
 (deftest a-reservation-older-than-the-configured-hours-stops-counting
   (let [config (install! (assoc local-settings :reservation-hours 1))
         later {:now! (constantly "2026-12-26T13:00:01-03:00")}]

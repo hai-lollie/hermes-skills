@@ -118,6 +118,20 @@
                        (catch clojure.lang.ExceptionInfo refused (ex-data refused))))))))
     (is (= [entry] (ledger-store/entries! file)))))
 
+(deftest a-ledger-folder-that-cannot-be-searched-is-denied-never-read-as-empty
+  (let [folder (str *workspace* "/ledger")
+        file (str folder "/ledger.edn")]
+    (record! file entry)
+    (doseq [permission-string ["---------" "rw-------" "r--------"]]
+      (testing permission-string
+        (with-permissions! folder permission-string
+          #(is (= {:reason :ledger-access-denied}
+                  (try (ledger-store/entries! file) nil
+                       (catch clojure.lang.ExceptionInfo refused (ex-data refused))))))))
+    (is (= [entry] (ledger-store/entries! file)))
+    (is (= [] (ledger-store/entries! (str folder "/missing.edn"))))
+    (is (= [] (ledger-store/entries! (str *workspace* "/missing-folder/ledger.edn"))))))
+
 (defn- refusal
   "The ex-data of the refusal a ledger read throws, or nil when it reads."
   [file]

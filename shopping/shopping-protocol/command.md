@@ -380,9 +380,12 @@ another never waits twice. The ledger and its lock must be regular files: a
 link, folder, pipe or
 device at either path is refused with `:ledger-not-a-file`, and the link is
 never replaced. When the user's file permissions do not let the command open
-the ledger, its `.lock` file or write in its folder (for example a lock file
-left with mode `000`), it prints `{:error :ledger-access-denied}` and changes
-nothing: fix the permissions (`chmod 600` on the files, `700` on the folder).
+the ledger, its `.lock` file or its folder (for example a lock file left with
+mode `000`, or a folder that cannot be searched or read), every command that
+reads the ledger (`monthly-spend`, `reserve-budget`, `record-purchase`,
+`release-budget`) prints `{:error :ledger-access-denied}` and changes nothing;
+only a ledger that genuinely does not exist yet counts as empty. Fix the
+permissions (`chmod 600` on the files, `700` on the folder).
 Every entry is checked when the ledger is read (positive amount
 in whole cents, four-digit ending, ISO time, three-letter currency, site, and
 kind and purchase id together or neither); one bad entry, two entries sharing

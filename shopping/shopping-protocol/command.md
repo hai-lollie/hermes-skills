@@ -1,0 +1,127 @@
+# Shopping Protocol command reference
+
+Exact shell invocations. Run from the skill directory. Every command prints one
+EDN map. A refusal prints `{:error <reason> :field <key>}` and never the refused
+value. Personal values live in `config.local.edn` beside `config.edn`
+(git-ignored, deep-merged). To use another directory, point `:config` at that
+directory's complete `config.edn`: `:config '"/path/to/config.edn"'`.
+
+`clojure -X` reads arguments as EDN, so strings need EDN quotes inside shell
+quotes (`:url '"https://shop.example/p/1"'`).
+
+## Setup check
+
+```bash
+clojure -X:run :command :check-config
+```
+
+Prints `{:ready? true :problems []}`, or every missing or malformed key by its
+path, for example `{:key [:credit-cards 0 :ending] :problem :not-four-digits}`.
+
+## Site check (before any sign-in or purchase step)
+
+```bash
+clojure -X:run :command :check-site :url '"https://www.shop.example/p/1"'
+```
+
+`:allowed? true` only for HTTPS on the default port, a host on
+`:site-allowlist` (or its subdomain) and a valid TLS certificate for that host.
+Otherwise `:reason` is `:not-https`, `:unexpected-port`, `:not-on-allowlist`,
+`:malformed-url` or `:bad-certificate` (with `:certificate` naming `:untrusted`,
+`:expired`, `:not-yet-valid`, `:hostname-mismatch`, `:unreachable` or
+`:handshake-failed`). `:handshake-failed` can be a transient network failure:
+retry once, and treat a repeat as a refusal.
+
+## Sellers
+
+```bash
+clojure -X:run :command :rank-sellers \
+  :sellers '[{:seller-name "Tiny Shop" :sales 10 :stars 5.0} {:seller-name "Busy Shop" :sales 25000 :stars 4.6}]'
+```
+
+Optional seller keys: `:site-itself? true`, `:official-store? true`. Thresholds
+come from `:seller {:min-sales .. :min-stars ..}`.
+
+## Prices (Pix and card)
+
+```bash
+clojure -X:run :command :price-total \
+  :offer '{:card-price 120.00M :pix-price 108.00M :quantity 2 :shipping 15.50M :import-taxes 0 :units-per-pack 10}' \
+  :max-total 300
+```
+
+Prints the card (1x) and Pix totals and unit costs, `:pix-saving`, and
+`:verdict` `:within-max`, `:over-max` (with `:over-by`) or, without
+`:max-total`, `:confirm-prices-with-user`.
+
+## Card, address and sign-in
+
+```bash
+clojure -X:run :command :choose-card
+clojure -X:run :command :choose-card :card-ending '"0000"'
+clojure -X:run :command :choose-address
+clojure -X:run :command :choose-address :label '"Home"'
+clojure -X:run :command :check-address :label '"Home"' :shown '"<address text the checkout shows>"'
+clojure -X:run :command :sign-in-route
+clojure -X:run :command :sign-in-route :unavailable '[:hermes-vault]'
+```
+
+`:status` is `:chosen`, `:ask-user` (several configured, none named) or
+`:not-configured`. Addresses are named by label only; the address text is never
+printed. `:sign-in-route` treats `:proton-pass` as available when `pass-cli` is
+on `PATH`; pass `:unavailable` for systems the agent found unusable (for
+example no vault item for the site).
+
+## Approval before the final click
+
+```bash
+clojure -X:run :command :approval-check \
+  :approval '{:asked-at "2026-12-26T10:00:00-03:00" :answer :yes :answered-at "2026-12-26T10:05:00-03:00"}' \
+  :approved-order '<order map the user approved>' \
+  :current-order '<order map as the review page shows it now>'
+```
+
+Order maps carry `:item :quantity :seller :item-price :shipping :total
+:arrival-date :address :card-ending :invoice-name :installments`. Prints
+`:click? true` only for an explicit `:yes` inside `:waiting-time-user-reply`
+minutes, a complete approved order and no changed field; otherwise `:reason`
+is `:not-approved`, `:incomplete-order` (with `:missing`) or `:ask-again` (with
+`:changed`).
+
+## Monthly cap and ledger
+
+```bash
+clojure -X:run :command :monthly-spend :card-ending '"0000"' :amount 199.90M :currency '"BRL"'
+clojure -X:run :command :record-purchase :card-ending '"0000"' :amount 199.90M :currency '"BRL"' :site '"shop.example"'
+```
+
+The ledger (`:ledger-file`) keeps only time, card ending, amount, currency and
+site. Its folder is created owner-only when missing; an existing folder keeps
+its permissions.
+
+## Bank settlement
+
+Read the bank's charges around the order time (for example through the bank's
+MCP), then pass them as `{:id :status :amount :at}` maps, `:amount` as a
+decimal string or number and `:at` as an ISO time with offset:
+
+```bash
+clojure -X:run :command :settlement-check \
+  :order '{:total "199.90" :placed-at "2026-12-26T12:00:00-03:00"}' \
+  :charges '[{:id "a" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}]'
+```
+
+`:verdict` is `:settled`, `:authorized-not-posted`, `:denied`,
+`:possible-double-charge`, `:unknown-status` or `:not-found-yet`.
+
+## Development
+
+```bash
+clojure -M:test
+clj-kondo --lint src test
+clojure-lsp diagnostics --raw --filenames src,test
+for source in $(find src -name '*.clj'); do
+  clojure -M:mutate "$source" --test-command "clojure -M:test" \
+    --test-roots test/unit,test/integration --no-coverage --max-workers 2 || exit 1
+done
+```

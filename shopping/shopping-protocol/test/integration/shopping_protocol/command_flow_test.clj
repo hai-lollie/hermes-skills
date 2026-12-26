@@ -185,7 +185,8 @@
         order kettle-order
         approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}
         late-approval (assoc approval :asked-at "2026-12-26T11:00:00-03:00" :answered-at "2026-12-26T11:20:00-03:00")
-        check {:command :approval-check :approval approval :approved-order order :current-order order :page-url review-page}]
+        check {:command :approval-check :approval approval :approved-order order :current-order order
+               :page-url review-page}]
     (is (match? {:approval {:status :approved} :click? true}
                 (answer! config check)))
     (is (match? {:click? false :reason :ask-again :changed [:total]}

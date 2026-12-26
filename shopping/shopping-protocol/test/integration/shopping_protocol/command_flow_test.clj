@@ -269,6 +269,19 @@
     (is (= {:released? false :reason :not-reserved}
            (answer! config {:command :release-budget :purchase-id "order-1"})))))
 
+(deftest a-ledger-where-two-lines-share-a-purchase-id-is-never-changed
+  (let [config (install!)
+        file (io/file *workspace* "private/ledger.edn")
+        reserved {:kind :reservation :purchase-id "order-1" :at "2026-12-26T11:00:00-03:00" :card-ending "0000"
+                  :amount 200.00M :currency "BRL" :site "shop.example"}
+        text (pr-str [reserved (assoc reserved :kind :purchase)])]
+    (.mkdirs (.getParentFile file))
+    (spit file text)
+    (is (= {:error :invalid-ledger} (answer! config {:command :release-budget :purchase-id "order-1"})))
+    (is (= {:error :invalid-ledger} (answer! config (assoc (reservation "order-1" 200) :command :record-purchase))))
+    (is (= {:error :invalid-ledger} (answer! config (reservation "order-2" 10))))
+    (is (= text (slurp file)))))
+
 (deftest a-reservation-older-than-the-configured-hours-stops-counting
   (let [config (install! (assoc local-settings :reservation-hours 1))
         later {:now! (constantly "2026-12-26T13:00:01-03:00")}]

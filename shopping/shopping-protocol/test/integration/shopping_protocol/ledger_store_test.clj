@@ -122,6 +122,14 @@
         (spit file text)
         (is (= {:reason :invalid-ledger} (refusal file)))))))
 
+(deftest a-ledger-where-two-lines-share-a-purchase-id-is-refused
+  (let [file (str *workspace* "/ledger.edn")
+        reserved (assoc entry :kind :reservation :purchase-id "order-1")]
+    (spit file (pr-str [reserved (assoc reserved :kind :purchase)]))
+    (is (= {:reason :invalid-ledger} (refusal file)))
+    (spit file (pr-str [entry entry reserved]))
+    (is (= [entry entry reserved] (ledger-store/entries! file)))))
+
 (deftest a-purchase-is-not-added-to-an-invalid-ledger
   (let [file (str *workspace* "/ledger.edn")
         text (pr-str [(assoc entry :amount -10M)])]

@@ -122,6 +122,15 @@
                      (assoc (line-fields line) :kind kind :purchase-id purchase-id))
     :else (refuse-entry :kind)))
 
+(defn stored-entries
+  "Check every stored ledger line, refusing the ledger whole when two share a purchase id."
+  [lines]
+  (let [checked (mapv entry lines)
+        purchase-ids (keep :purchase-id checked)]
+    (when-not (= (count purchase-ids) (count (set purchase-ids)))
+      (throw (ex-info "Two ledger lines share a purchase id" {:reason :duplicate-purchase-id})))
+    checked))
+
 (defn purchase-entry
   "The ledger line for a placed order: kind, purchase id, time, card, amount and site only."
   [request]

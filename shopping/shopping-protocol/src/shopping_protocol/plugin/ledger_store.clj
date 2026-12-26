@@ -55,7 +55,7 @@
     (catch Throwable _ (throw (invalid-ledger)))))
 
 (defn entries!
-  "Read the purchases recorded in the ledger file, checking each; a missing file holds none."
+  "Read and check the ledger file's lines and purchase ids; a missing file holds none."
   [file]
   (let [path (.toPath (io/file file))]
     (case (path-kind! path)
@@ -64,7 +64,7 @@
       (let [entries (ledger-text! path)]
         (when-not (and (vector? entries) (every? map? entries))
           (throw (invalid-ledger)))
-        (try (mapv ledger/entry entries)
+        (try (ledger/stored-entries entries)
              (catch clojure.lang.ExceptionInfo _ (throw (invalid-ledger))))))))
 
 (defn- owner-only-file

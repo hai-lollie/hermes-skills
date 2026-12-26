@@ -241,6 +241,16 @@
               (try (ledger/reserve card [] (assoc order-2 :purchase-id " ") zone hours)
                    (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))
 
+(deftest a-stored-ledger-where-two-lines-share-a-purchase-id-is-refused-whole
+  (let [reserved (reservation-line "order-2" 400.00M now)]
+    (doseq [lines [[reserved (ledger/purchase-entry order-2)] [legacy-line reserved legacy-line reserved]]]
+      (testing (count lines)
+        (is (match? {:reason :duplicate-purchase-id}
+                    (try (ledger/stored-entries lines)
+                         (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))))
+    (is (= [legacy-line legacy-line reserved (ledger/purchase-entry purchase)]
+           (ledger/stored-entries [legacy-line legacy-line reserved (assoc (ledger/purchase-entry purchase) :item "x")])))))
+
 (deftest recording-a-reserved-purchase-turns-the-reservation-into-the-purchase
   (let [held [legacy-line (reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00")]]
     (is (= {:outcome {:recorded? true :entries 2} :entries [legacy-line (ledger/purchase-entry order-2)]}

@@ -1,0 +1,134 @@
+(ns proton-pass.card-fill-browser-test
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [proton-pass.loopback :as loopback]
+            [proton-pass.plugin.card-fill :as card-fill]
+            [proton-pass.plugin.devtools :as devtools]
+            [proton-pass.plugin.pass-cli :as pass-cli]
+            [state-flow.api :as flow :refer [defflow]]
+            [state-flow.assertions.matcher-combinators :refer [match?]])
+  (:import [java.lang ProcessHandle]
+           [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]
+           [java.util.concurrent TimeUnit]))
+
+(defrecord SavedCard [card]
+  pass-cli/Credentials
+  (field! [_ _item-field _reason] nil)
+  (one-time-code! [_ _item _reason] nil)
+  (login-urls! [_ _item _reason] nil)
+  (card! [_ _item _reason] card))
+
+(defn- checkout-page
+  "Answer the checkout page, which embeds the card field from another site, and the field itself."
+  [port path]
+  (if (= "/checkout" path)
+    (str "<!doctype html><input id=\"securityCode\"><iframe src=\"http://fields.example:" port "/field\"></iframe>")
+    "<!doctype html><form><input id=\"cardNumber\"><input id=\"securityCode\"></form>"))
+
+(defn- stop-checkout-browser!
+  "Stop the browser with its helpers and the checkout server, then delete the temporary profile."
+  [{:keys [^Process browser server profile-dir]}]
+  (when browser
+    (let [processes (cons (.toHandle browser) (iterator-seq (.iterator (.descendants (.toHandle browser)))))]
+      (run! #(.destroyForcibly ^ProcessHandle %) processes)
+      (run! #(.get (.onExit ^ProcessHandle %) 5 TimeUnit/SECONDS) processes)))
+  (when server
+    ((:stop! server)))
+  (when profile-dir
+    (loop [attempts 20]
+      (doseq [entry (reverse (file-seq (io/file profile-dir)))]
+        (io/delete-file entry true))
+      (when (and (.exists (io/file profile-dir)) (pos? attempts))
+        (Thread/sleep 100)
+        (recur (dec attempts))))))
+
+(defn- devtools-endpoint!
+  "Wait for Chromium to publish its DevTools port in the profile directory."
+  [profile-dir]
+  (let [port-file (io/file profile-dir "DevToolsActivePort")]
+    (loop [attempts 100]
+      (cond
+        (and (.exists port-file) (seq (slurp port-file)))
+        (str "http://127.0.0.1:" (first (str/split-lines (slurp port-file))))
+        (zero? attempts) (throw (ex-info "Chromium did not publish a DevTools port" {}))
+        :else (do (Thread/sleep 100) (recur (dec attempts)))))))
+
+(defn- checkout-browser!
+  "Serve a checkout on shop.example with its card field on fields.example, opened in headless Chromium."
+  []
+  (let [acquired (atom {:server (loopback/answering-server! checkout-page)})]
+    (try
+      (swap! acquired assoc :profile-dir
+             (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0))))
+      (swap! acquired assoc :browser
+             (.start (ProcessBuilder. ["chromium-browser" "--headless=new" "--no-first-run" "--disable-breakpad"
+                                       "--disable-crash-reporter" "--password-store=basic"
+                                       "--host-resolver-rules=MAP *.example 127.0.0.1"
+                                       "--remote-debugging-port=0" (str "--user-data-dir=" (:profile-dir @acquired))
+                                       (str "http://shop.example:" (:port (:server @acquired)) "/checkout")])))
+      (let [{:keys [server profile-dir]} @acquired]
+        (assoc @acquired
+               :endpoint (devtools-endpoint! profile-dir)
+               :shop-origin (str "http://shop.example:" (:port server))
+               :field-origin (str "http://fields.example:" (:port server))))
+      (catch Exception failure
+        (stop-checkout-browser! @acquired)
+        (throw failure)))))
+
+(defn- on-target!
+  "Run work on the first listed target that is a page or frame on the given origin."
+  [endpoint target-type origin work]
+  (devtools/with-target! endpoint (constantly true)
+    (fn [targets] (first (filter #(and (= target-type (:type %)) (str/starts-with? (str (:url %)) origin)) targets)))
+    work))
+
+(defn- field-value!
+  "Read the security code field of the page or frame on an origin, nil while it is not loaded."
+  [endpoint target-type origin]
+  (try
+    (on-target! endpoint target-type origin
+                (fn [cdp!]
+                  (get-in (cdp! "Runtime.evaluate" {:expression "document.querySelector('#securityCode')?.value"
+                                                    :returnByValue true})
+                          [:result :value])))
+    (catch clojure.lang.ExceptionInfo _ nil)))
+
+(defn- await-card-field!
+  "Wait until the card field's frame is listed and its field has loaded."
+  [{:keys [endpoint field-origin]}]
+  (loop [attempts 100]
+    (cond
+      (some? (field-value! endpoint "iframe" field-origin)) true
+      (zero? attempts) (throw (ex-info "The card field did not load" {}))
+      :else (do (Thread/sleep 50) (recur (dec attempts))))))
+
+(defn- card-fill-attempt!
+  "Fill the code for a checkout request and read both security code fields back."
+  [{:keys [endpoint shop-origin field-origin] :as browser} overrides]
+  (await-card-field! browser)
+  {:outcome (try (card-fill/fill-card-code!
+                  (->SavedCard {:ending "1111" :security-code "123"})
+                  {:with-target! #(devtools/with-target! endpoint (constantly true) %1 %2)}
+                  (merge {:vault "Agent Vault" :item "Example Card" :card-ending "1111"
+                          :page-origins [shop-origin] :field-origin field-origin
+                          :selector "#securityCode" :purpose "Browser suite"}
+                         overrides))
+                 (catch clojure.lang.ExceptionInfo e {:refusal (:reason (ex-data e))}))
+   :card-field (field-value! endpoint "iframe" field-origin)
+   :checkout-field (field-value! endpoint "page" shop-origin)})
+
+(defflow real-card-field-in-a-cross-site-frame-receives-the-code-flow
+  {:init checkout-browser! :cleanup stop-checkout-browser!}
+  (flow/flow "the code lands in the card field's own frame and nowhere on the checkout page"
+             [browser (flow/get-state identity)
+              attempt (flow/invoke #(card-fill-attempt! browser {}))]
+             (match? {:outcome {:filled :card-code :card-ending "1111"} :card-field "123" :checkout-field ""}
+                     attempt)))
+
+(defflow real-card-field-of-an-unexpected-origin-receives-nothing-flow
+  {:init checkout-browser! :cleanup stop-checkout-browser!}
+  (flow/flow "a card field whose origin is not the expected one is not found and stays empty"
+             [browser (flow/get-state identity)
+              attempt (flow/invoke #(card-fill-attempt! browser {:field-origin "http://fields.example.invalid"}))]
+             (match? {:outcome {:refusal :card-field-not-found} :card-field "" :checkout-field ""} attempt)))

@@ -3,7 +3,8 @@
             [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [shopping-protocol.plugin.ledger-store :as ledger-store])
-  (:import [java.nio.file Files LinkOption]
+  (:import [java.nio.channels FileChannel]
+           [java.nio.file Files LinkOption OpenOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 (def ^:dynamic *workspace* nil)
@@ -100,3 +101,86 @@
     (spit file text)
     (is (thrown? clojure.lang.ExceptionInfo (ledger-store/record! file entry)))
     (is (= text (slurp file)))))
+
+(defn- path-of
+  "The NIO path of a file name."
+  [file]
+  (.toPath (io/file file)))
+
+(deftest a-ledger-that-is-a-link-is-refused-and-its-target-left-alone
+  (let [target (str *workspace* "/elsewhere.edn")
+        file (str *workspace* "/ledger.edn")]
+    (spit target (pr-str [entry]))
+    (Files/createSymbolicLink (path-of file) (path-of target) (make-array FileAttribute 0))
+    (is (= {:reason :ledger-not-a-file} (refusal file)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (ledger-store/record! file entry)))
+    (is (Files/isSymbolicLink (path-of file)))
+    (is (= (pr-str [entry]) (slurp target)))))
+
+(deftest a-dangling-link-is-refused-rather-than-replaced
+  (let [file (str *workspace* "/ledger.edn")]
+    (Files/createSymbolicLink (path-of file) (path-of (str *workspace* "/missing.edn")) (make-array FileAttribute 0))
+    (is (= {:reason :ledger-not-a-file} (refusal file)))
+    (is (thrown? clojure.lang.ExceptionInfo (ledger-store/record! file entry)))
+    (is (Files/isSymbolicLink (path-of file)))))
+
+(deftest a-ledger-that-is-a-folder-or-a-pipe-is-refused
+  (let [folder (str *workspace* "/folder.edn")
+        pipe (str *workspace* "/pipe.edn")]
+    (.mkdir (io/file folder))
+    (assert (zero? (.waitFor (.start (ProcessBuilder. ^java.util.List ["mkfifo" pipe])))))
+    (doseq [file [folder pipe]]
+      (is (= {:reason :ledger-not-a-file} (deref (future (refusal file)) 5000 :timed-out)) file))))
+
+(deftest a-lock-file-that-is-a-link-or-folder-is-refused
+  (let [file (str *workspace* "/ledger.edn")
+        target (str *workspace* "/target")]
+    (Files/createSymbolicLink (path-of (str file ".lock")) (path-of target) (make-array FileAttribute 0))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (ledger-store/record! file entry)))
+    (is (not (.exists (io/file target))))
+    (Files/delete (path-of (str file ".lock")))
+    (.mkdir (io/file (str file ".lock")))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (ledger-store/record! file entry)))
+    (is (not (.exists (io/file file))))))
+
+(deftest a-ledger-over-five-megabytes-is-refused
+  (let [file (str *workspace* "/ledger.edn")]
+    (spit file (str "[]" (apply str (repeat (* 5 1024 1024) " "))))
+    (is (= {:reason :invalid-ledger} (refusal file)))
+    (spit file (str "[]" (apply str (repeat (- (* 5 1024 1024) 2) " "))))
+    (is (= [] (ledger-store/entries! file)))))
+
+(deftest a-ledger-nested-too-deep-for-the-reader-is-an-invalid-ledger
+  (let [file (str *workspace* "/ledger.edn")]
+    (spit file (str (apply str (repeat 200000 "[")) (apply str (repeat 200000 "]"))))
+    (is (= {:reason :invalid-ledger} (refusal file)))))
+
+(defn- holding-the-lock!
+  "Hold the ledger's lock from another channel while work runs."
+  [file work]
+  (.mkdirs (.getParentFile (io/file file)))
+  (with-open [channel (FileChannel/open (path-of (str file ".lock"))
+                                        (into-array OpenOption [StandardOpenOption/CREATE StandardOpenOption/WRITE]))
+              _ (.lock channel)]
+    (work)))
+
+(deftest a-purchase-waits-for-the-lock-and-then-gives-up-as-busy
+  (let [file (str *workspace* "/ledger/ledger.edn")
+        started (System/nanoTime)]
+    (holding-the-lock! file
+                       #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"being recorded"
+                                              (ledger-store/record! file entry {:wait-ms 300}))))
+    (is (<= 300 (quot (- (System/nanoTime) started) 1000000)))
+    (is (= {:reason :ledger-busy}
+           (try (holding-the-lock! file #(ledger-store/record! file entry {:wait-ms 0}))
+                (catch clojure.lang.ExceptionInfo refused (ex-data refused)))))
+    (is (= [] (ledger-store/entries! file)))))
+
+(deftest a-purchase-is-recorded-once-the-lock-comes-free
+  (let [file (str *workspace* "/ledger/ledger.edn")
+        released (promise)
+        holder (future (holding-the-lock! file #(deref released 2000 nil)))]
+    (Thread/sleep 200)
+    (future (Thread/sleep 300) (deliver released true))
+    (is (= [entry] (ledger-store/record! file entry {:wait-ms 5000})))
+    @holder))

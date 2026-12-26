@@ -2,11 +2,20 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [shopping-protocol.logic.ledger :as ledger])
-  (:import [java.nio.channels FileChannel]
-           [java.nio.file CopyOption Files LinkOption StandardCopyOption StandardOpenOption]
+  (:import [java.nio.channels FileChannel OverlappingFileLockException]
+           [java.nio.charset StandardCharsets]
+           [java.nio.file CopyOption Files LinkOption OpenOption StandardCopyOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 (def ^:private writers-here (Object.))
+
+(def ^:private max-ledger-bytes (* 5 1024 1024))
+
+(def ^:private default-wait-ms 10000)
+
+(def ^:private retry-ms 100)
+
+(def ^:private no-follow (into-array LinkOption [LinkOption/NOFOLLOW_LINKS]))
 
 (defn- private-folder!
   "Create the ledger's folder owner-only when missing; an existing folder is left as it is."
@@ -22,19 +31,37 @@
   []
   (ex-info "The ledger file is not a list of purchases" {:reason :invalid-ledger}))
 
+(defn- not-a-file
+  "The refusal for a ledger or lock path that is a link, folder, device or pipe."
+  []
+  (ex-info "The ledger path is not a regular file" {:reason :ledger-not-a-file}))
+
+(defn- path-kind!
+  "Whether a path is missing, a regular file or anything else, without following links."
+  [path]
+  (cond (not (Files/exists path no-follow)) :missing
+        (Files/isRegularFile path no-follow) :file
+        :else :other))
+
 (defn- ledger-text!
-  "Read the ledger file as EDN, turning reader errors into an invalid-ledger refusal."
-  [ledger]
-  (try (edn/read-string (slurp ledger))
-       (catch RuntimeException _ (throw (invalid-ledger)))))
+  "Read the ledger as EDN up to its size limit; anything unreadable is an invalid ledger."
+  [path]
+  (try
+    (with-open [stream (Files/newInputStream path (into-array OpenOption [LinkOption/NOFOLLOW_LINKS]))]
+      (let [content (.readNBytes stream (inc max-ledger-bytes))]
+        (when (< max-ledger-bytes (alength content))
+          (throw (invalid-ledger)))
+        (edn/read-string (String. content StandardCharsets/UTF_8))))
+    (catch Throwable _ (throw (invalid-ledger)))))
 
 (defn entries!
   "Read the purchases recorded in the ledger file, checking each; a missing file holds none."
   [file]
-  (let [ledger (io/file file)]
-    (if-not (Files/exists (.toPath ledger) (make-array LinkOption 0))
-      []
-      (let [entries (ledger-text! ledger)]
+  (let [path (.toPath (io/file file))]
+    (case (path-kind! path)
+      :missing []
+      :other (throw (not-a-file))
+      (let [entries (ledger-text! path)]
         (when-not (and (vector? entries) (every? map? entries))
           (throw (invalid-ledger)))
         (try (mapv ledger/purchase-entry entries)
@@ -46,26 +73,39 @@
   (into-array FileAttribute [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
 
 (defn- lock-channel!
-  "Open the ledger's sibling .lock file for writing, creating it owner-only when missing."
+  "Open the ledger's sibling .lock file for writing, owner-only and never through a link."
   [ledger]
-  (FileChannel/open (.toPath (io/file (str (.getPath ledger) ".lock")))
-                    #{StandardOpenOption/CREATE StandardOpenOption/WRITE}
-                    (owner-only-file)))
+  (let [path (.toPath (io/file (str (.getPath ledger) ".lock")))]
+    (when (= :other (path-kind! path))
+      (throw (not-a-file)))
+    (FileChannel/open path #{StandardOpenOption/CREATE StandardOpenOption/WRITE LinkOption/NOFOLLOW_LINKS}
+                      (owner-only-file))))
+
+(defn- exclusive-lock!
+  "Take the channel's exclusive lock, retrying every 100 ms until the wait ends, else busy."
+  [^FileChannel channel wait-ms]
+  (let [deadline (+ (System/nanoTime) (* wait-ms 1000000))]
+    (loop []
+      (or (try (.tryLock channel) (catch OverlappingFileLockException _ nil))
+          (if (< (System/nanoTime) deadline)
+            (do (Thread/sleep (long retry-ms)) (recur))
+            (throw (ex-info "Another purchase is being recorded" {:reason :ledger-busy})))))))
 
 (defn record!
   "Append one purchase under an exclusive lock via an owner-only temp file and atomic move."
-  [file entry]
-  (let [ledger (.getAbsoluteFile (io/file file))
-        folder (.getParentFile ledger)]
-    (private-folder! folder)
-    (locking writers-here
-      (with-open [channel (lock-channel! ledger)
-                  _ (.lock channel)]
-        (let [entries (conj (entries! ledger) entry)
-              temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp" (owner-only-file))]
-          (try
-            (spit (.toFile temporary) (pr-str entries))
-            (Files/move temporary (.toPath ledger)
-                        (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
-            (finally (Files/deleteIfExists temporary)))
-          entries)))))
+  ([file entry] (record! file entry {}))
+  ([file entry {:keys [wait-ms] :or {wait-ms default-wait-ms}}]
+   (let [ledger (.getAbsoluteFile (io/file file))
+         folder (.getParentFile ledger)]
+     (private-folder! folder)
+     (locking writers-here
+       (with-open [channel (lock-channel! ledger)
+                   _ (exclusive-lock! channel wait-ms)]
+         (let [entries (conj (entries! ledger) entry)
+               temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp" (owner-only-file))]
+           (try
+             (spit (.toFile temporary) (pr-str entries))
+             (Files/move temporary (.toPath ledger)
+                         (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
+             (finally (Files/deleteIfExists temporary)))
+           entries))))))

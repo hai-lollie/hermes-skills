@@ -28,34 +28,70 @@
   [text zone]
   (YearMonth/from (.atZoneSameInstant (offset-time :at text) (ZoneId/of zone))))
 
+(defn- reservation?
+  "True for a ledger line that holds budget for an order not placed yet."
+  [line]
+  (= :reservation (:kind line)))
+
+(defn- live-reservation?
+  "True for a reservation made no longer ago than the reservation hours."
+  [now hours {:keys [at] :as line}]
+  (and (reservation? line)
+       (not (.isBefore (offset-time :at at) (.minusHours (offset-time :at now) hours)))))
+
+(defn- card-lines
+  "The ledger lines of one card in one currency."
+  [entries card-ending currency]
+  (filter #(and (= card-ending (:card-ending %)) (= currency (:currency %))) entries))
+
 (defn month-spent
-  "What this card spent in this currency during the local month that contains now."
+  "What this card's purchases spent in this currency in the local month that contains now."
   [entries card-ending currency now zone]
   (let [month (local-month now zone)]
-    (->> entries
-         (filter #(and (= card-ending (:card-ending %)) (= currency (:currency %))))
+    (->> (card-lines entries card-ending currency)
+         (remove reservation?)
          (filter #(= month (local-month (:at %) zone)))
          (map :amount)
          (reduce + 0M)
          money/cents)))
 
+(defn- reserved
+  "What this card's live reservations hold in this currency, made in any month."
+  [entries card-ending currency now hours]
+  (->> (card-lines entries card-ending currency)
+       (filter #(live-reservation? now hours %))
+       (map :amount)
+       (reduce + 0M)
+       money/cents))
+
+(defn- stale-reservations
+  "Purchase ids of this card's reservations in this currency that are too old to count."
+  [entries card-ending currency now hours]
+  (->> (card-lines entries card-ending currency)
+       (filter reservation?)
+       (remove #(live-reservation? now hours %))
+       (mapv :purchase-id)))
+
 (defn monthly-cap-verdict
-  "Check a purchase against the card's monthly cap and what the ledger holds this month."
-  [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount currency]} now zone]
+  "Check a purchase against the card's cap, this month's purchases and live reservations."
+  [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount currency]} now zone hours]
   (refuse-unless-cents amount)
-  (cond
-    (nil? max-spend-month) {:verdict :no-cap}
-    (not= max-spend-currency currency) {:verdict :currency-mismatch :cap-currency max-spend-currency
-                                        :purchase-currency currency}
-    :else (let [spent (month-spent entries ending currency now zone)
-                remaining (money/cents (- max-spend-month spent amount))]
-            (if (neg? remaining)
-              {:verdict :over-cap :spent spent :cap (money/cents max-spend-month) :over-by (money/cents (- remaining))}
-              {:verdict :within-cap :spent spent :cap (money/cents max-spend-month) :remaining-after remaining}))))
+  (assoc (cond
+           (nil? max-spend-month) {:verdict :no-cap}
+           (not= max-spend-currency currency) {:verdict :currency-mismatch :cap-currency max-spend-currency
+                                               :purchase-currency currency}
+           :else (let [spent (month-spent entries ending currency now zone)
+                       held (reserved entries ending currency now hours)
+                       cap (money/cents max-spend-month)
+                       remaining (money/cents (- max-spend-month spent held amount))]
+                   (if (neg? remaining)
+                     {:verdict :over-cap :spent spent :reserved held :cap cap :over-by (money/cents (- remaining))}
+                     {:verdict :within-cap :spent spent :reserved held :cap cap :remaining-after remaining})))
+         :stale-reservations (stale-reservations entries ending currency now hours)))
 
 (def ^:private max-purchase-id 128)
 
-(def ^:private kinds #{:purchase})
+(def ^:private kinds #{:purchase :reservation})
 
 (def ^:private details [:card-ending :amount :currency :site])
 
@@ -94,14 +130,52 @@
   [line other]
   (= (select-keys line details) (select-keys other details)))
 
+(defn- line-for
+  "The ledger line recorded under a purchase id, or nil."
+  [entries purchase-id]
+  (first (filter #(= purchase-id (:purchase-id %)) entries)))
+
+(defn- without
+  "The ledger lines other than the one recorded under a purchase id."
+  [entries purchase-id]
+  (filterv #(not= purchase-id (:purchase-id %)) entries))
+
+(defn- appended
+  "A ledger change that adds the line after the given entries and reports the outcome."
+  [entries line outcome]
+  (let [updated (conj entries line)]
+    {:outcome (assoc outcome :entries (count updated)) :entries updated}))
+
 (defn record-purchase
-  "Record a placed order once: a same-detail retry writes nothing, other details conflict."
+  "Record a placed order once, replacing its reservation; other details on its id conflict."
   [entries request]
-  (let [line (purchase-entry request)
-        earlier (first (filter #(= (:purchase-id line) (:purchase-id %)) entries))]
+  (let [{:keys [purchase-id] :as line} (purchase-entry request)
+        earlier (line-for entries purchase-id)]
     (cond
-      (nil? earlier) (let [updated (conj entries line)]
-                       {:outcome {:recorded? true :entries (count updated)} :entries updated})
-      (and (= :purchase (:kind earlier)) (same-details? earlier line))
-      {:outcome {:recorded? true :already-recorded? true}}
-      :else {:outcome {:error :purchase-id-conflict}})))
+      (nil? earlier) (appended entries line {:recorded? true})
+      (not (same-details? earlier line)) {:outcome {:error :purchase-id-conflict}}
+      (reservation? earlier) (appended (without entries purchase-id) line {:recorded? true})
+      :else {:outcome {:recorded? true :already-recorded? true}})))
+
+(defn reserve
+  "Hold an order's amount on the card until bought or released, only when it fits the cap."
+  [card entries request zone hours]
+  (let [{:keys [purchase-id at] :as line} (entry (assoc request :kind :reservation :card-ending (:ending card)))
+        earlier (line-for entries purchase-id)
+        verdict (monthly-cap-verdict card entries line at zone hours)]
+    (cond
+      (and (reservation? earlier) (same-details? earlier line))
+      {:outcome {:verdict :reserved :purchase-id purchase-id :already-reserved? true}}
+      earlier {:outcome {:error :purchase-id-conflict}}
+      (#{:within-cap :no-cap} (:verdict verdict))
+      {:outcome (assoc verdict :verdict :reserved :purchase-id purchase-id) :entries (conj entries line)}
+      :else {:outcome verdict})))
+
+(defn release
+  "Drop an unused reservation; a recorded purchase or an unknown purchase id stays as it is."
+  [entries purchase-id]
+  (refuse-unless-purchase-id purchase-id)
+  (case (:kind (line-for entries purchase-id))
+    :reservation {:outcome {:released? true :purchase-id purchase-id} :entries (without entries purchase-id)}
+    :purchase {:outcome {:released? false :reason :already-recorded}}
+    {:outcome {:released? false :reason :not-reserved}}))

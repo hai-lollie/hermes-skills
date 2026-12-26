@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.ledger-test
   (:require [clojure.test :refer [deftest is testing]]
+            [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.ledger :as ledger]))
 
@@ -15,35 +16,50 @@
    {:at "2026-12-10T10:00:00-03:00" :card-ending "1111" :amount 999M :currency "BRL" :site "shop.example"}
    {:at "2026-12-11T10:00:00-03:00" :card-ending "0000" :amount 40M :currency "USD" :site "shop.example"}])
 
+(def ^:private hours 24)
+
+(defn- cap-verdict
+  "The monthly cap verdict with budget reservations lasting a day."
+  [cap-card lines order now zone]
+  (ledger/monthly-cap-verdict cap-card lines order now zone hours))
+
+(def ^:private now "2026-12-26T12:00:00-03:00")
+
+(defn- reservation-line
+  "A stored reservation of card 0000 in BRL on shop.example."
+  [purchase-id amount at]
+  {:kind :reservation :purchase-id purchase-id :at at :card-ending "0000" :amount amount :currency "BRL"
+   :site "shop.example"})
+
 (deftest the-month-counts-only-this-card-currency-and-local-month
   (is (== 500 (ledger/month-spent entries "0000" "BRL" "2026-12-26T12:00:00-03:00" zone))))
 
 (deftest a-purchase-that-fits-the-monthly-cap-may-go-ahead
   (is (match? {:verdict :within-cap :spent 500M :remaining-after 0M}
-              (ledger/monthly-cap-verdict card entries {:amount 500 :currency "BRL"}
-                                          "2026-12-26T12:00:00-03:00" zone))))
+              (cap-verdict card entries {:amount 500 :currency "BRL"}
+                           "2026-12-26T12:00:00-03:00" zone))))
 
 (deftest a-purchase-over-the-monthly-cap-stops
   (is (match? {:verdict :over-cap :over-by 0.01M}
-              (ledger/monthly-cap-verdict card entries {:amount 500.01M :currency "BRL"}
-                                          "2026-12-26T12:00:00-03:00" zone))))
+              (cap-verdict card entries {:amount 500.01M :currency "BRL"}
+                           "2026-12-26T12:00:00-03:00" zone))))
 
 (deftest a-card-without-a-cap-has-no-monthly-limit
   (is (match? {:verdict :no-cap}
-              (ledger/monthly-cap-verdict (dissoc card :max-spend-month) entries {:amount 5000 :currency "BRL"}
-                                          "2026-12-26T12:00:00-03:00" zone))))
+              (cap-verdict (dissoc card :max-spend-month) entries {:amount 5000 :currency "BRL"}
+                           "2026-12-26T12:00:00-03:00" zone))))
 
 (deftest a-purchase-in-another-currency-than-the-cap-cannot-be-checked
   (is (match? {:verdict :currency-mismatch :cap-currency "BRL" :purchase-currency "USD"}
-              (ledger/monthly-cap-verdict card entries {:amount 10 :currency "USD"} "2026-12-26T12:00:00-03:00" zone))))
+              (cap-verdict card entries {:amount 10 :currency "USD"} "2026-12-26T12:00:00-03:00" zone))))
 
 (deftest a-purchase-amount-must-be-a-positive-number
   (doseq [[cap-card amount] [[card 0] [card -5] [card "10"] [card nil] [(dissoc card :max-spend-month) -5]
                              [card ##Inf] [card ##NaN] [card 1/3]]]
     (testing (pr-str amount)
       (is (match? {:reason :invalid-amount :field :amount}
-                  (try (ledger/monthly-cap-verdict cap-card entries {:amount amount :currency "BRL"}
-                                                   "2026-12-26T12:00:00-03:00" zone)
+                  (try (cap-verdict cap-card entries {:amount amount :currency "BRL"}
+                                    "2026-12-26T12:00:00-03:00" zone)
                        (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
 
 (deftest a-recorded-purchase-keeps-only-what-the-cap-needs
@@ -121,6 +137,94 @@
 
 (deftest a-cap-check-refuses-an-amount-that-is-not-whole-cents
   (is (match? {:reason :invalid-amount :field :amount}
-              (try (ledger/monthly-cap-verdict card entries {:amount 0.001M :currency "BRL"}
-                                               "2026-12-26T12:00:00-03:00" zone)
+              (try (cap-verdict card entries {:amount 0.001M :currency "BRL"}
+                                "2026-12-26T12:00:00-03:00" zone)
                    (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))
+
+(deftest live-reservations-count-against-the-cap-and-are-reported-apart
+  (let [held (conj entries (reservation-line "order-9" 100.00M "2026-12-26T11:00:00-03:00"))]
+    (is (match? {:verdict :within-cap :spent 500.00M :reserved 100.00M :remaining-after 0.00M :stale-reservations []}
+                (cap-verdict card held {:amount 400 :currency "BRL"} now zone)))
+    (is (match? {:verdict :over-cap :spent 500.00M :reserved 100.00M :over-by 0.01M}
+                (cap-verdict card held {:amount 400.01M :currency "BRL"} now zone)))))
+
+(deftest a-reservation-made-last-month-still-holds-budget-while-it-is-live
+  (is (match? {:verdict :within-cap :spent 0.00M :reserved 100.00M :remaining-after 800.00M}
+              (cap-verdict card [(reservation-line "order-9" 100.00M "2026-11-30T23:00:00-03:00")]
+                           {:amount 100 :currency "BRL"} "2026-12-01T01:00:00-03:00" zone))))
+
+(deftest reservations-of-another-card-or-currency-do-not-count
+  (is (match? {:verdict :within-cap :reserved 0.00M}
+              (cap-verdict card [(assoc (reservation-line "order-9" 100.00M now) :card-ending "1111")
+                                 (assoc (reservation-line "order-8" 100.00M now) :currency "USD")]
+                           {:amount 100 :currency "BRL"} now zone))))
+
+(deftest a-reservation-older-than-the-reservation-hours-stops-counting-and-is-reported-stale
+  (let [lines [(reservation-line "old" 100.00M "2026-12-25T11:59:59-03:00")
+               (reservation-line "edge" 50.00M "2026-12-25T12:00:00-03:00")]]
+    (is (match? {:verdict :within-cap :reserved 50.00M :stale-reservations ["old"]}
+                (cap-verdict card lines {:amount 100 :currency "BRL"} now zone)))
+    (is (match? {:verdict :no-cap :stale-reservations ["old"]}
+                (cap-verdict (dissoc card :max-spend-month) lines {:amount 100 :currency "BRL"} now zone)))))
+
+(def ^:private order-2
+  {:purchase-id "order-2" :card-ending "0000" :amount 400M :currency "BRL" :site "shop.example" :at now})
+
+(deftest a-reservation-that-fits-the-cap-is-added-to-the-ledger
+  (is (match? {:outcome {:verdict :reserved :purchase-id "order-2" :spent 500.00M :reserved 0.00M
+                         :remaining-after 100.00M}
+               :entries (conj entries (reservation-line "order-2" 400.00M now))}
+              (ledger/reserve card entries order-2 zone hours))))
+
+(deftest a-reservation-takes-the-chosen-card-ending
+  (is (match? {:entries [(reservation-line "order-2" 400.00M now)]}
+              (ledger/reserve card [] (dissoc order-2 :card-ending) zone hours))))
+
+(deftest a-reservation-over-the-cap-writes-nothing
+  (is (= {:outcome {:verdict :over-cap :spent 500.00M :reserved 0.00M :cap 1000.00M :over-by 0.01M
+                    :stale-reservations []}}
+         (ledger/reserve card entries (assoc order-2 :amount 500.01M) zone hours))))
+
+(deftest a-reservation-in-another-currency-than-the-cap-writes-nothing
+  (is (match? {:outcome {:verdict :currency-mismatch} :entries m/absent}
+              (ledger/reserve card entries (assoc order-2 :currency "USD") zone hours))))
+
+(deftest a-card-without-a-cap-reserves-any-amount
+  (is (match? {:outcome {:verdict :reserved :purchase-id "order-2"}
+               :entries [(reservation-line "order-2" 9999.00M now)]}
+              (ledger/reserve (dissoc card :max-spend-month) [] (assoc order-2 :amount 9999) zone hours))))
+
+(deftest a-repeated-reservation-is-already-reserved-and-a-reused-id-is-a-conflict
+  (let [held [(reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00")]]
+    (is (= {:outcome {:verdict :reserved :purchase-id "order-2" :already-reserved? true}}
+           (ledger/reserve card held order-2 zone hours)))
+    (is (= {:outcome {:error :purchase-id-conflict}}
+           (ledger/reserve card held (assoc order-2 :amount 300) zone hours)))
+    (is (= {:outcome {:error :purchase-id-conflict}}
+           (ledger/reserve card [(ledger/purchase-entry order-2)] order-2 zone hours)))))
+
+(deftest a-reservation-needs-a-usable-purchase-id
+  (is (match? {:reason :invalid-purchase-id :field :purchase-id}
+              (try (ledger/reserve card [] (assoc order-2 :purchase-id " ") zone hours)
+                   (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))
+
+(deftest recording-a-reserved-purchase-turns-the-reservation-into-the-purchase
+  (let [held [legacy-line (reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00")]]
+    (is (= {:outcome {:recorded? true :entries 2} :entries [legacy-line (ledger/purchase-entry order-2)]}
+           (ledger/record-purchase held order-2)))
+    (is (= {:outcome {:error :purchase-id-conflict}}
+           (ledger/record-purchase held (assoc order-2 :amount 401))))))
+
+(deftest releasing-a-reservation-drops-only-that-reservation
+  (let [held [legacy-line (reservation-line "order-2" 400.00M now) (reservation-line "order-3" 10.00M now)]]
+    (is (= {:outcome {:released? true :purchase-id "order-2"}
+            :entries [legacy-line (reservation-line "order-3" 10.00M now)]}
+           (ledger/release held "order-2")))))
+
+(deftest a-recorded-purchase-or-an-unknown-id-is-not-released
+  (is (= {:outcome {:released? false :reason :already-recorded}}
+         (ledger/release [(ledger/purchase-entry order-2)] "order-2")))
+  (is (= {:outcome {:released? false :reason :not-reserved}}
+         (ledger/release [legacy-line] "order-2")))
+  (is (match? {:reason :invalid-purchase-id}
+              (try (ledger/release [] "") (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))

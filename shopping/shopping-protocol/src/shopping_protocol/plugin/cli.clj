@@ -111,7 +111,7 @@
     (if (= :chosen status)
       (ledger/monthly-cap-verdict card (ledger-store/entries! (:ledger-file settings))
                                   {:amount amount :currency currency}
-                                  (now! (:timezone settings)) (:timezone settings))
+                                  (now! (:timezone settings)) (:timezone settings) (:reservation-hours settings))
       choice)))
 
 (defn- record-purchase!

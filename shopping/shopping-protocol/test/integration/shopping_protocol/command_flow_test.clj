@@ -218,6 +218,25 @@
                 (answer! (install!) final-click-check expired)))
     (is (= ["www.shop.example"] @hosts))))
 
+(defn- clock-crossing-the-deadline
+  "A clock inside the approval window on its first reading and past the deadline afterwards."
+  []
+  (let [readings (atom ["2026-12-26T12:00:00-03:00" "2026-12-26T12:20:01-03:00"])]
+    (fn [_]
+      (let [[now & later] @readings]
+        (when (seq later) (reset! readings later))
+        now))))
+
+(deftest an-approval-that-expires-during-the-certificate-check-allows-no-click
+  (is (match? {:click? false :approval {:status :expired}}
+              (answer! (install!) final-click-check {:now! (clock-crossing-the-deadline)}))))
+
+(deftest a-card-code-fill-whose-approval-expires-during-the-certificate-check-fills-nothing
+  (let [requests (atom [])]
+    (answer! (install! card-code-settings) card-code-fill
+             {:now! (clock-crossing-the-deadline) :fill-card-code! #(swap! requests conj %)})
+    (is (= [] @requests))))
+
 (deftest the-certificate-is-checked-only-for-a-click-that-is-otherwise-allowed
   (let [hosts (atom [])
         expired {:certificate-check! (fn [{:keys [host]}] (swap! hosts conj host) {:certificate :expired :host host})}]

@@ -108,13 +108,19 @@
 (defn- approval-check!
   "Decide whether the final order click may happen now, on this review page."
   [settings {:keys [approval approved-order current-order page-url]} {:keys [now!] :as effects}]
-  (let [status (approval/approval-status (assoc approval :waiting-minutes (:waiting-time-user-reply settings))
-                                         (now! (:timezone settings)))
+  (let [verdict-at (fn [now]
+                     (let [status (approval/approval-status
+                                   (assoc approval :waiting-minutes (:waiting-time-user-reply settings)) now)]
+                       (assoc (approval/final-click-verdict status approved-order current-order) :approval status)))
         page-problem (site/approved-page-problem (:site-allowlist settings) page-url (:site approved-order))
-        verdict (if page-problem
-                  {:click? false :reason page-problem}
-                  (approval/final-click-verdict status approved-order current-order))]
-    (assoc (cond->> verdict (:click? verdict) (certified-click settings page-url effects)) :approval status)))
+        first-look (verdict-at (now! (:timezone settings)))]
+    (cond
+      page-problem {:click? false :reason page-problem :approval (:approval first-look)}
+      (not (:click? first-look)) first-look
+      :else (let [certified (certified-click settings page-url effects first-look)]
+              (if (:click? certified)
+                (verdict-at (now! (:timezone settings)))
+                (assoc certified :approval (:approval first-look)))))))
 
 (defn- monthly-spend!
   "Check a purchase against the card's monthly cap using the ledger."

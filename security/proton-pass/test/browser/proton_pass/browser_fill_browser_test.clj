@@ -304,19 +304,35 @@
         (stop-sign-in-browser! @acquired)
         (throw failure)))))
 
+(defrecord ReadRecordingCredentials [credentials reads]
+  pass-cli/Credentials
+  (field! [_ item-field reason]
+    (swap! reads conj :field)
+    (pass-cli/field! credentials item-field reason))
+  (one-time-code! [_ item reason]
+    (swap! reads conj :one-time-code)
+    (pass-cli/one-time-code! credentials item reason))
+  (login-urls! [_ item reason]
+    (swap! reads conj :urls)
+    (pass-cli/login-urls! credentials item reason))
+  (card! [_ item reason]
+    (swap! reads conj :card)
+    (pass-cli/card! credentials item reason)))
+
 (defn- www-variant-fill-attempt
-  "Open the TLS sign-in page on one host and fill the password of an item saved for another host."
+  "Open the TLS sign-in page on one host, fill the password of an item saved for another, report the reads."
   [{:keys [with-page! port]} origin-rules item-host page-host]
   (with-page! #(not (str/starts-with? % "chrome"))
     (fn [cdp!]
       (open-page! cdp! (str "https://" page-host ":" port "/login"))
-      (let [credentials (->ItemCredentials [(str "https://" item-host ":" port "/")] (constantly nil))
-            outcome (try (browser-fill/fill-sign-in! credentials cdp!
+      (let [reads (atom [])
+            item-credentials (->ItemCredentials [(str "https://" item-host ":" port "/")] (constantly nil))
+            outcome (try (browser-fill/fill-sign-in! (->ReadRecordingCredentials item-credentials reads) cdp!
                                                      {:item {:vault "Agent Vault" :item "Example Login"}
                                                       :step :password :selector "#password"
                                                       :purpose "Browser suite" :origin-rules origin-rules})
                          (catch clojure.lang.ExceptionInfo e {:refusal (:reason (ex-data e))}))]
-        {:outcome outcome :fields (field-values cdp!)}))))
+        {:outcome outcome :fields (field-values cdp!) :reads @reads}))))
 
 (defflow real-browser-with-the-www-variant-on-receives-the-secret-on-the-items-site-with-or-without-www-flow
   {:init tls-sign-in-browser! :cleanup stop-sign-in-browser!}
@@ -325,21 +341,22 @@
               www-added (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
                                                                 "shop.example" "www.shop.example"))
               www-removed (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
-                                                                  "www.shop.example" "shop.example"))]
-             (match? {:www-added {:outcome {:filled :password} :fields ["" "synthetic-password"]}
-                      :www-removed {:outcome {:filled :password} :fields ["" "synthetic-password"]}}
+                                                                  "www.shop.example" "shop.example"))
+              :let [filled {:outcome {:filled :password} :fields ["" "synthetic-password"] :reads [:urls :field]}]]
+             (match? {:www-added filled :www-removed filled}
                      {:www-added www-added :www-removed www-removed})))
 
 (defflow real-browser-www-page-or-other-subdomain-receives-nothing-unless-the-variant-allows-it-flow
   {:init tls-sign-in-browser! :cleanup stop-sign-in-browser!}
-  (flow/flow "the www host with the rule off, and another subdomain with the rule on, keep empty fields"
+  (flow/flow (str "the www host with the rule off, and another subdomain with the rule on, keep empty fields:"
+                  " only the item's URL list is read, no secret field or code")
              [fixture (flow/get-state identity)
               variant-off (flow/invoke #(www-variant-fill-attempt fixture {:www-variant false}
                                                                   "shop.example" "www.shop.example"))
               other-subdomain (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
-                                                                      "shop.example" "login.shop.example"))]
-             (match? {:variant-off {:outcome {:refusal :origin-mismatch} :fields ["" ""]}
-                      :other-subdomain {:outcome {:refusal :origin-mismatch} :fields ["" ""]}}
+                                                                      "shop.example" "login.shop.example"))
+              :let [refused {:outcome {:refusal :origin-mismatch} :fields ["" ""] :reads [:urls]}]]
+             (match? {:variant-off refused :other-subdomain refused}
                      {:variant-off variant-off :other-subdomain other-subdomain})))
 
 (defflow failed-browser-start-releases-servers-and-profile-flow

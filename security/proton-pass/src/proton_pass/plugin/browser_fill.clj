@@ -130,8 +130,9 @@
 
 (defn fill-sign-in!
   "Insert one sign-in secret into a page field whose document still has the item's origin."
-  [credentials cdp! {:keys [item step selector purpose]}]
+  [credentials cdp! {:keys [item step selector purpose origin-rules]}]
   (let [purpose (access/access-reason purpose purpose-max-length)
-        urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))]
-    (fill-secret! cdp! {:origins urls :selector selector} #(present-secret! credentials item step purpose))
+        urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))
+        origins (access/sign-in-origins origin-rules urls)]
+    (fill-secret! cdp! {:origins origins :selector selector} #(present-secret! credentials item step purpose))
     {:filled step :selector selector}))

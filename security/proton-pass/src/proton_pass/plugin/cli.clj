@@ -57,12 +57,13 @@
 
 (defn- fill!
   "Fill one sign-in step on the open page whose origin matches the request."
-  [credentials effects {:keys [vault item step selector page-origin purpose]}]
+  [credentials effects origin-rules {:keys [vault item step selector page-origin purpose]}]
   ((:with-page! effects)
    #(= page-origin (access/origin-label %))
    (fn [cdp!]
      (browser-fill/fill-sign-in! credentials cdp! {:item {:vault vault :item item} :step step
-                                                   :selector selector :purpose purpose}))))
+                                                   :selector selector :purpose purpose
+                                                   :origin-rules origin-rules}))))
 
 (defn- fill-card-code!
   "Fill a saved card's security code into the checkout's card field from command arguments."
@@ -80,7 +81,7 @@
         credentials (pass-cli/pass-cli settings effects)
         outcome (case command
                   :status {:session (pass-cli/ensure-session! credentials)}
-                  :fill (fill! credentials effects request)
+                  :fill (fill! credentials effects (:origin-rules settings) request)
                   :fill-card-code (fill-card-code! credentials effects request)
                   :discover (pass-cli/discover! credentials (:vault request))
                   (throw (ex-info "Unknown command. Use status, discover, fill or fill-card-code."

@@ -70,6 +70,103 @@
                       :last-command "Runtime.callFunctionOn"}
                      {:outcome outcome :chosen @chosen :last-command (last @typed)})))
 
+(defn- example-login-answer
+  "Answer like an active pass-cli session whose login item is saved for example.com, recording each request."
+  [calls]
+  (let [item-view (assoc-in (json/read-str (fixture "item-view.json"))
+                            ["item" "content" "content" "Login" "urls"]
+                            ["https://shop.example/" "https://example.com/login"])]
+    (fn [{[command _ & options] :arguments :as request}]
+      (swap! calls conj request)
+      (case command
+        "info" {:exit 0 :out (fixture "info.json") :err ""}
+        "item" (if (some #{"json"} options)
+                 {:exit 0 :out (json/write-str item-view) :err ""}
+                 {:exit 0 :out "synthetic-password\n" :err ""})))))
+
+(defn- fake-www-page
+  "Build a fake DevTools sign-in page on www.example.com whose document checks the origins it is handed."
+  [inserted]
+  (fn [method params]
+    (case method
+      "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url "https://www.example.com/login"
+                                               :securityOrigin "https://www.example.com"}}}
+      "Page.createIsolatedWorld" {:executionContextId 100}
+      "Runtime.evaluate" {:result {:objectId "document-0"}}
+      "DOM.getDocument" {:root {:nodeId 1}}
+      "DOM.querySelector" {:nodeId 7}
+      "Runtime.callFunctionOn" (let [[origins _parents selector secret] (map :value (:arguments params))]
+                                 (if (some #{"https://www.example.com"} origins)
+                                   (do (swap! inserted conj [selector secret])
+                                       {:result {:value {:status "filled"}}})
+                                   {:result {:value {:status "origin-mismatch"
+                                                     :origin "https://www.example.com"}}})))))
+
+(defn- www-page-fill-run!
+  "Run fill through main! for an item saved on example.com and a page on www.example.com; report what happened."
+  [request]
+  (let [calls (atom [])
+        inserted (atom [])
+        outcome (try (cli/main! (merge {:command :fill :vault "Agent Vault" :item "Example Login" :step :password
+                                        :selector "#password" :page-origin "https://www.example.com"
+                                        :purpose "Sign in to the shop"
+                                        :effects {:run-command! (example-login-answer calls)
+                                                  :with-page! (fn [_page-url-matches? work]
+                                                                (work (fake-www-page inserted)))}}
+                                       request))
+                     (catch clojure.lang.ExceptionInfo e {:refusal (ex-data e)}))]
+    {:outcome outcome :inserted @inserted
+     :reasons (keep #(get-in % [:environment "PROTON_PASS_AGENT_REASON"]) @calls)}))
+
+(def ^:private www-page-refused
+  {:outcome {:refusal {:reason :origin-mismatch :page-origin "https://www.example.com"}}
+   :inserted []
+   :reasons ["Check the sign-in page origin: Sign in to the shop"]})
+
+(def ^:private www-page-filled
+  {:outcome {:filled :password :selector "#password"}
+   :inserted [["#password" "synthetic-password"]]
+   :reasons ["Check the sign-in page origin: Sign in to the shop" "Fill the password: Sign in to the shop"]})
+
+(defflow fill-takes-the-www-variant-from-the-settings-flow
+  (flow/flow "the origin rule in the settings decides whether the www host of the item's site is filled"
+             [runs (flow/invoke
+                    #(hash-map :on (www-page-fill-run! {:settings (assoc settings :origin-rules {:www-variant true})})
+                               :off (www-page-fill-run! {:settings (assoc settings :origin-rules {:www-variant false})})
+                               :absent (www-page-fill-run! {:settings settings})))]
+             (match? {:on www-page-filled :off www-page-refused :absent www-page-refused} runs)))
+
+(defflow a-command-line-key-cannot-switch-the-www-variant-on-flow
+  (flow/flow "a fill command that carries the origin rule itself is still decided by the settings"
+             [runs (flow/invoke
+                    #(hash-map :nested (www-page-fill-run! {:settings settings :origin-rules {:www-variant true}})
+                               :flat (www-page-fill-run! {:settings settings :www-variant true})))]
+             (match? {:nested www-page-refused :flat www-page-refused} runs)))
+
+(defn- installed-configuration!
+  "Copy the public configuration into a workspace, beside a local file when local settings are given."
+  [local-settings]
+  (let [workspace (workspace/workspace!)]
+    (workspace/file! workspace "config.edn" "rw-------" (slurp "config.edn"))
+    (when local-settings
+      (workspace/file! workspace "config.local.edn" "rw-------" (pr-str local-settings)))
+    {:workspace workspace :config-path (str workspace "/config.edn")}))
+
+(defflow a-fresh-install-leaves-the-www-variant-off-flow
+  {:init #(installed-configuration! nil) :cleanup workspace/delete-workspace!}
+  (flow/flow "with the public configuration alone, the www host of the item's site reads no secret"
+             [config-path (flow/get-state :config-path)
+              run (flow/invoke #(www-page-fill-run! {:config config-path}))]
+             (match? {:public-rules {:www-variant false} :run www-page-refused}
+                     {:public-rules (:origin-rules (edn/read-string (slurp "config.edn"))) :run run})))
+
+(defflow the-www-variant-switched-on-in-the-local-configuration-fills-the-www-page-flow
+  {:init #(installed-configuration! {:origin-rules {:www-variant true}}) :cleanup workspace/delete-workspace!}
+  (flow/flow "a local configuration file that switches the rule on lets the www host of the item's site be filled"
+             [config-path (flow/get-state :config-path)
+              run (flow/invoke #(www-page-fill-run! {:config config-path}))]
+             (match? www-page-filled run)))
+
 (defn- card-answer
   "Answer like an active pass-cli session holding the synthetic card item, recording each request."
   [calls]
@@ -144,6 +241,66 @@
                                                       (catch clojure.lang.ExceptionInfo e (ex-data e)))))]
              (match? {:other-only {:chosen "FRAME-2"}
                       :both {:reason :card-field-not-found :found 2}}
+                     runs)))
+
+(defn- card-code-run-with-the-www-variant-on!
+  "Run fill-card-code through main! with the www variant on; report the outcome, insertions and card reads."
+  [{:keys [targets frame-origin parent-origin]
+    :or {targets checkout-targets frame-origin "https://fields.example" parent-origin "https://shop.example"}}]
+  (let [calls (atom [])
+        inserted (atom [])
+        frame (fake-card-frame inserted parent-origin)
+        frame-on-its-origin (fn [method params]
+                              (if (= "Page.getFrameTree" method)
+                                {:frameTree {:frame {:id "card-frame" :url (str frame-origin "/secure")
+                                                     :securityOrigin frame-origin}}}
+                                (frame method params)))
+        outcome (try (with-out-str
+                       (cli/main! {:command :fill-card-code
+                                   :settings (assoc settings :origin-rules {:www-variant true})
+                                   :vault "Agent Vault" :item "Example Card" :card-ending "1111"
+                                   :page-origin "https://shop.example" :field-origin "https://fields.example"
+                                   :selector "#securityCode" :purpose "Pay for the order"
+                                   :effects {:run-command! (card-answer calls)
+                                             :with-target! (fn [choose-target work]
+                                                             (choose-target targets)
+                                                             (work frame-on-its-origin))}}))
+                     (catch clojure.lang.ExceptionInfo e {:refusal (ex-data e)}))]
+    {:outcome outcome :inserted @inserted
+     :reasons (keep #(get-in % [:environment "PROTON_PASS_AGENT_REASON"]) @calls)}))
+
+(defflow fill-card-code-gains-no-www-variant-from-the-origin-rules-flow
+  (flow/flow "with the www variant on, the card field and the checkout must still be on exactly the named origins"
+             [runs (flow/invoke
+                    #(hash-map
+                      :as-named (card-code-run-with-the-www-variant-on! {})
+                      :field-document-on-www (card-code-run-with-the-www-variant-on!
+                                              {:frame-origin "https://www.fields.example"})
+                      :checkout-above-on-www (card-code-run-with-the-www-variant-on!
+                                              {:parent-origin "https://www.shop.example"})
+                      :field-listed-on-www (card-code-run-with-the-www-variant-on!
+                                            {:targets [{:id "PAGE-1" :type "page" :url "https://shop.example/checkout"}
+                                                       {:id "FRAME-1" :type "iframe" :parentId "PAGE-1"
+                                                        :url "https://www.fields.example/secure"}]})
+                      :checkout-listed-on-www (card-code-run-with-the-www-variant-on!
+                                               {:targets [{:id "PAGE-1" :type "page"
+                                                           :url "https://www.shop.example/checkout"}
+                                                          {:id "FRAME-1" :type "iframe" :parentId "PAGE-1"
+                                                           :url "https://fields.example/secure"}]})))
+              :let [nothing-read {:inserted [] :reasons []}]]
+             (match? {:as-named {:outcome "{:filled :card-code, :card-ending \"1111\"}\n"
+                                 :inserted [["#securityCode" "123"]]
+                                 :reasons ["Fill the card security code: Pay for the order"]}
+                      :field-document-on-www (assoc nothing-read :outcome
+                                                    {:refusal {:reason :origin-mismatch
+                                                               :page-origin "https://www.fields.example"}})
+                      :checkout-above-on-www (assoc nothing-read :outcome
+                                                    {:refusal {:reason :parent-origin-mismatch
+                                                               :parent-origin "https://www.shop.example"}})
+                      :field-listed-on-www (assoc nothing-read :outcome
+                                                  {:refusal {:reason :card-field-not-found :found 0}})
+                      :checkout-listed-on-www (assoc nothing-read :outcome
+                                                     {:refusal {:reason :card-field-not-found :found 0}})}
                      runs)))
 
 (defflow fill-card-code-without-a-field-origin-touches-nothing-flow

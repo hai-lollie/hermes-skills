@@ -1,0 +1,82 @@
+(ns shopping-protocol.logic.config-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [matcher-combinators.matchers :as m]
+            [matcher-combinators.test :refer [match?]]
+            [shopping-protocol.logic.config :as config]))
+
+(def ^:private public-defaults
+  {:password-systems [:proton-pass :hermes-vault]
+   :site-allowlist []
+   :credit-cards []
+   :delivery-addresses []
+   :waiting-time-user-reply 30
+   :ledger-file "/home/user/.hermes/shopping-protocol/ledger.edn"
+   :timezone "UTC"
+   :seller {:min-sales 100 :min-stars 4.0}})
+
+(def ^:private complete
+  (assoc public-defaults
+         :site-allowlist ["ebay.com" "amazon.co.jp"]
+         :credit-cards [{:ending "0000" :max-spend-month 500 :max-spend-currency "BRL" :bank-use-mcp false}]
+         :delivery-addresses [{:label "Home" :matches "Example Street 1, Example City, 00000-000"}]))
+
+(deftest a-complete-config-has-no-problems
+  (is (= [] (config/problems complete))))
+
+(deftest a-fresh-install-names-every-key-the-user-must-set
+  (is (match? (m/in-any-order [{:key [:site-allowlist] :problem :required}
+                               {:key [:credit-cards] :problem :required}
+                               {:key [:delivery-addresses] :problem :required}])
+              (config/problems public-defaults))))
+
+(deftest allowlist-entries-are-bare-site-names
+  (doseq [entry ["https://ebay.com" "ebay.com/shop" "*.ebay.com" "" "com" "ebay..com" "ebay.com:443" 42]]
+    (testing (pr-str entry)
+      (is (match? [{:key [:site-allowlist 0] :problem :not-a-site-name}]
+                  (config/problems (assoc complete :site-allowlist [entry])))))))
+
+(deftest card-endings-are-four-digits
+  (doseq [ending ["000" "00000" "abcd" 1234 nil]]
+    (testing (pr-str ending)
+      (is (match? [{:key [:credit-cards 0 :ending] :problem :not-four-digits}]
+                  (config/problems (assoc-in complete [:credit-cards 0 :ending] ending)))))))
+
+(deftest a-monthly-cap-needs-a-positive-amount-and-a-currency-code
+  (is (match? [{:key [:credit-cards 0 :max-spend-month] :problem :not-a-positive-amount}]
+              (config/problems (assoc-in complete [:credit-cards 0 :max-spend-month] 0))))
+  (is (match? [{:key [:credit-cards 0 :max-spend-currency] :problem :not-a-currency-code}]
+              (config/problems (assoc-in complete [:credit-cards 0 :max-spend-currency] "reais")))))
+
+(deftest a-card-without-a-cap-needs-no-currency
+  (is (= [] (config/problems (update-in complete [:credit-cards 0] dissoc :max-spend-month :max-spend-currency)))))
+
+(deftest the-bank-flag-is-a-boolean
+  (is (match? [{:key [:credit-cards 0 :bank-use-mcp] :problem :not-a-boolean}]
+              (config/problems (assoc-in complete [:credit-cards 0 :bank-use-mcp] "yes")))))
+
+(deftest two-cards-with-the-same-ending-are-ambiguous
+  (is (match? [{:key [:credit-cards] :problem :duplicate-endings}]
+              (config/problems (update complete :credit-cards conj {:ending "0000" :bank-use-mcp true})))))
+
+(deftest addresses-need-text-and-distinct-labels-when-there-are-several
+  (is (match? [{:key [:delivery-addresses 0 :matches] :problem :required}]
+              (config/problems (assoc-in complete [:delivery-addresses 0 :matches] " "))))
+  (is (match? [{:key [:delivery-addresses] :problem :duplicate-labels}]
+              (config/problems (update complete :delivery-addresses conj {:label "home" :matches "Other 2, 11111"})))))
+
+(deftest password-systems-are-known-ones-in-order
+  (is (match? [{:key [:password-systems] :problem :unknown-password-system}]
+              (config/problems (assoc complete :password-systems [:proton-pass :sticky-note]))))
+  (is (match? [{:key [:password-systems] :problem :required}]
+              (config/problems (assoc complete :password-systems [])))))
+
+(deftest the-reply-wait-is-a-positive-number-of-minutes
+  (doseq [minutes [0 -5 "30" 2.5]]
+    (testing (pr-str minutes)
+      (is (match? [{:key [:waiting-time-user-reply] :problem :not-positive-minutes}]
+                  (config/problems (assoc complete :waiting-time-user-reply minutes)))))))
+
+(deftest the-ledger-file-and-timezone-must-be-set
+  (is (match? (m/in-any-order [{:key [:ledger-file] :problem :required}
+                               {:key [:timezone] :problem :unknown-timezone}])
+              (config/problems (assoc complete :ledger-file "" :timezone "Mars/Olympus")))))

@@ -1,0 +1,67 @@
+(ns shopping-protocol.logic.config
+  (:require [clojure.string :as str])
+  (:import [java.time ZoneId]))
+
+(def password-systems #{:proton-pass :hermes-vault})
+
+(def ^:private site-name #"(?i)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?")
+
+(defn- problem [key-path kind] {:key key-path :problem kind})
+
+(defn- timezone? [zone]
+  (try (ZoneId/of (str zone)) true
+       (catch Exception _ false)))
+
+(defn- password-problems [systems]
+  (cond (empty? systems) [(problem [:password-systems] :required)]
+        (not-every? password-systems systems) [(problem [:password-systems] :unknown-password-system)]
+        :else []))
+
+(defn- allowlist-problems [allowlist]
+  (if (empty? allowlist)
+    [(problem [:site-allowlist] :required)]
+    (keep-indexed (fn [index entry]
+                    (when-not (and (string? entry) (re-matches site-name entry))
+                      (problem [:site-allowlist index] :not-a-site-name)))
+                  allowlist)))
+
+(defn- card-problems [index {:keys [ending max-spend-month max-spend-currency bank-use-mcp]}]
+  (let [at #(vector :credit-cards index %)]
+    (cond-> []
+      (not (and (string? ending) (re-matches #"\d{4}" ending))) (conj (problem (at :ending) :not-four-digits))
+      (and (some? max-spend-month) (not (and (number? max-spend-month) (pos? max-spend-month))))
+      (conj (problem (at :max-spend-month) :not-a-positive-amount))
+      (and (some? max-spend-month) (not (and (string? max-spend-currency) (re-matches #"[A-Z]{3}" max-spend-currency))))
+      (conj (problem (at :max-spend-currency) :not-a-currency-code))
+      (not (boolean? bank-use-mcp)) (conj (problem (at :bank-use-mcp) :not-a-boolean)))))
+
+(defn- cards-problems [cards]
+  (if (empty? cards)
+    [(problem [:credit-cards] :required)]
+    (cond-> (vec (mapcat card-problems (range) cards))
+      (not (apply distinct? (map :ending cards))) (conj (problem [:credit-cards] :duplicate-endings)))))
+
+(defn- addresses-problems [addresses]
+  (if (empty? addresses)
+    [(problem [:delivery-addresses] :required)]
+    (cond-> (vec (keep-indexed (fn [index {:keys [matches]}]
+                                 (when (or (not (string? matches)) (str/blank? matches))
+                                   (problem [:delivery-addresses index :matches] :required)))
+                               addresses))
+      (not (apply distinct? (map #(some-> % :label str/lower-case) addresses)))
+      (conj (problem [:delivery-addresses] :duplicate-labels)))))
+
+(defn problems
+  "Everything in the merged config the user still has to set or fix, each named by its key path."
+  [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply ledger-file timezone]
+    :as settings}]
+  (vec (concat (password-problems (:password-systems settings))
+               (allowlist-problems site-allowlist)
+               (cards-problems credit-cards)
+               (addresses-problems delivery-addresses)
+               (when-not (and (integer? waiting-time-user-reply) (pos? waiting-time-user-reply))
+                 [(problem [:waiting-time-user-reply] :not-positive-minutes)])
+               (when (or (not (string? ledger-file)) (str/blank? ledger-file))
+                 [(problem [:ledger-file] :required)])
+               (when-not (timezone? timezone)
+                 [(problem [:timezone] :unknown-timezone)]))))

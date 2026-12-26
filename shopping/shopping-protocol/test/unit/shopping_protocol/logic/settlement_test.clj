@@ -141,3 +141,70 @@
     (is (match? {:verdict :settled}
                 (settlement/settlement-verdict order [(assoc (charge "settled" "199.90" "2026-12-26T15:01:00Z")
                                                              :currency "USD")])))))
+
+(deftest currencies-and-statuses-are-compared-in-any-case
+  (is (match? {:verdict :settled :charge-ids ["paid"]}
+              (settlement/settlement-verdict (assoc order :currency "BRL")
+                                             [(assoc paid :currency "brl" :status " SETTLED ")])))
+  (is (match? {:verdict :authorized-not-posted}
+              (settlement/settlement-verdict (assoc order :currency "brl")
+                                             [(assoc paid :currency "BRL" :status "Pending")]))))
+
+(deftest an-unknown-status-on-any-nearby-charge-is-reported
+  (let [odd {:id "odd" :status "posted" :amount "35.00" :at "2027-01-10T10:00:00Z"}]
+    (is (= {:verdict :unknown-status :statuses ["posted"] :charge-ids ["odd"]}
+           (settlement/settlement-verdict order [paid odd])))
+    (is (match? {:verdict :unknown-status :statuses [nil] :charge-ids ["odd"]}
+                (settlement/settlement-verdict order [paid (dissoc odd :status)])))
+    (is (match? {:verdict :settled}
+                (settlement/settlement-verdict order [paid (assoc odd :at "2027-01-26T10:00:00Z")])))
+    (is (match? {:verdict :settled}
+                (settlement/settlement-verdict (assoc order :currency "BRL") [paid (assoc odd :currency "USD")])))))
+
+(deftest merchant-names-match-without-accents-spacing-or-instalment-marks
+  (let [store-order (assoc order :merchant "Exemplo  Lojã")]
+    (doseq [title ["EXEMPLO LOJA*2" "Exemplo   Loja 2/3" "exemplo loja parcela 2" "EXEMPLO LOJÁ"]]
+      (testing title
+        (is (= {:verdict :possible-double-charge :charge-ids ["paid"] :review-ids ["extra"]}
+               (settlement/settlement-verdict store-order [paid {:id "extra" :status "pending" :amount "35.00"
+                                                                 :at "2026-12-28T10:00:00Z" :title title}])))))))
+
+(defn- part
+  "A live charge of one instalment of the order, with the given id, amount and statement title."
+  [id amount title]
+  {:id id :status "settled" :amount amount :at "2026-12-26T15:01:00Z" :title title})
+
+(deftest instalments-with-numbered-titles-that-add-up-to-the-total-need-review
+  (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["1" "2" "3"]}
+         (settlement/settlement-verdict order [(part "1" "66.63" "Example Store 1/3")
+                                               (part "2" "66.63" "EXAMPLE  STORE 2/3")
+                                               (part "3" "66.64" "Example Store parcela 3")]))))
+
+(deftest some-charges-of-one-merchant-that-add-up-to-the-total-need-review
+  (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["a" "c"]}
+         (settlement/settlement-verdict order [(part "a" "99.95" "Example Store") (part "b" "12.00" "Example Store")
+                                               (part "c" "99.95" "Example Store")]))))
+
+(deftest a-split-counts-up-to-six-charges
+  (is (match? {:verdict :possible-double-charge :review-ids ["1" "2" "3" "4" "5" "6"]}
+              (settlement/settlement-verdict order (conj (mapv #(part (str %) "33.30" "Shop") (range 1 6))
+                                                         (part "6" "33.40" "Shop")))))
+  (is (match? {:verdict :not-found-yet}
+              (settlement/settlement-verdict order (conj (mapv #(part (str %) "28.50" "Shop") (range 1 7))
+                                                         (part "7" "28.90" "Shop"))))))
+
+(deftest a-merchant-with-more-than-twenty-other-charges-is-listed-whole-for-review
+  (is (match? {:verdict :possible-double-charge :review-ids #(= 21 (count %))}
+              (settlement/settlement-verdict order (mapv #(part (str %) "1.00" "Shop") (range 21)))))
+  (is (match? {:verdict :not-found-yet}
+              (settlement/settlement-verdict order (mapv #(part (str %) "1.00" "Shop") (range 20))))))
+
+(deftest an-amount-with-a-huge-exponent-or-length-is-refused-at-once
+  (let [started (System/nanoTime)]
+    (doseq [amount ["1E-99999999" 1E-99999999M "1E+99999999" (apply str (repeat 100 "9")) "0.0000001"
+                    (str (apply str (repeat 70 "0")) "1.00")]]
+      (testing (subs (pr-str amount) 0 (min 20 (count (pr-str amount))))
+        (is (match? {:reason :invalid-charge :field :amount}
+                    (try (settlement/settlement-verdict order [(charge "settled" amount "2026-12-26T15:01:00Z")])
+                         (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))))
+    (is (> 2000 (quot (- (System/nanoTime) started) 1000000)))))

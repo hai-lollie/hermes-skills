@@ -1,6 +1,8 @@
 (ns shopping-protocol.logic.settlement
-  (:require [clojure.string :as str])
-  (:import [java.time Duration OffsetDateTime]
+  (:require [clojure.string :as str]
+            [shopping-protocol.logic.money :as money])
+  (:import [java.text Normalizer Normalizer$Form]
+           [java.time Duration OffsetDateTime]
            [java.time.format DateTimeParseException]))
 
 (def ^:private live-statuses #{"settled" "unsettled" "pending" "authorized"})
@@ -15,6 +17,14 @@
 
 (def ^:private near-total-share 0.01M)
 
+(def ^:private known-statuses (into live-statuses failed-statuses))
+
+(def ^:private max-split 6)
+
+(def ^:private max-split-group 20)
+
+(def ^:private max-amount-text 64)
+
 (defn- refuse
   "Throw for a charge field that cannot be read."
   [field value]
@@ -27,15 +37,28 @@
        (catch DateTimeParseException _ (refuse field text))))
 
 (defn- amount
-  "A signed charge amount given as a number or a decimal string; negative is a credit."
+  "A signed charge amount given as a number or a short decimal string; negative is a credit."
   [value]
-  (try (bigdec value)
-       (catch Exception _ (refuse :amount value))))
+  (let [parsed (try (when-not (and (string? value) (< max-amount-text (count value))) (bigdec value))
+                    (catch Exception _ nil))]
+    (if (money/amount? parsed) parsed (refuse :amount value))))
+
+(defn- status
+  "A charge's status in lower case without surrounding spaces; nil unless it is text."
+  [{value :status}]
+  (when (string? value) (str/lower-case (str/trim value))))
+
+(defn- currency-code
+  "A currency named in upper case, so brl and BRL are the same."
+  [value]
+  (if (string? value) (str/upper-case value) value))
 
 (defn- same-currency?
-  "True unless both the order and the charge name a currency and the two differ."
+  "True unless the order and the charge name different currencies, ignoring letter case."
   [order charge]
-  (or (nil? (:currency order)) (nil? (:currency charge)) (= (:currency order) (:currency charge))))
+  (let [ordered (currency-code (:currency order))
+        charged (currency-code (:currency charge))]
+    (or (nil? ordered) (nil? charged) (= ordered charged))))
 
 (defn- near-order?
   "True when a charge falls from an hour before the order to the given span after it."
@@ -50,10 +73,15 @@
   (and (== (amount (:total order)) (amount (:amount charge))) (same-currency? order charge)
        (near-order? order window-after charge)))
 
+(defn- nearby?
+  "True for a charge in the order's currency inside the thirty-day review window."
+  [order charge]
+  (and (same-currency? order charge) (near-order? order review-window-after charge)))
+
 (defn- reviewable?
   "True for a live charge in the order's currency inside the thirty-day review window."
   [order charge]
-  (and (live-statuses (:status charge)) (same-currency? order charge) (near-order? order review-window-after charge)))
+  (and (live-statuses (status charge)) (nearby? order charge)))
 
 (defn- order-refund?
   "True when a live credit gives back the order's total inside the review window."
@@ -71,23 +99,42 @@
   (let [paid (amount (:amount charge))]
     (and (reviewable? order charge) (pos? paid) (not (== (amount (:total order)) paid)))))
 
+(defn- merchant-text
+  "A merchant name or title in lower case without accents, extra spaces or instalment marks."
+  [text]
+  (-> (Normalizer/normalize ^String text Normalizer$Form/NFKD)
+      (str/replace #"\p{M}" "")
+      str/lower-case
+      (str/replace #"\s+" " ")
+      (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")
+      str/trim))
+
 (defn- lookalike?
   "True when a charge comes from the order's merchant or is within 1% of its total."
   [{:keys [merchant total]} {:keys [title] :as charge}]
   (let [total (amount total)]
     (or (and (string? merchant) (not (str/blank? merchant)) (string? title)
-             (str/includes? (str/lower-case title) (str/lower-case merchant)))
+             (str/includes? (merchant-text title) (merchant-text merchant)))
         (<= (abs (- (amount (:amount charge)) total)) (* total near-total-share)))))
 
+(defn- splits
+  "Every combination of up to six charges, in order, whose amounts add up to the total."
+  [total charges]
+  (letfn [(grow [chosen sum remaining]
+            (concat (when (== sum total) [chosen])
+                    (when (< (count chosen) max-split)
+                      (mapcat #(grow (conj chosen (first %)) (+ sum (amount (:amount (first %)))) (rest %))
+                              (take-while seq (iterate rest remaining))))))]
+    (grow [] 0M charges)))
+
 (defn- split-charges
-  "Charges from one merchant title that together add up to the order's total."
+  "Charges of one title of which up to six add up to the total; a group over twenty whole."
   [{:keys [total]} charges]
   (->> charges
        (filter (comp string? :title))
-       (group-by (comp str/lower-case :title))
+       (group-by (comp merchant-text :title))
        vals
-       (filter #(and (< 1 (count %)) (== (amount total) (reduce + (map (comp amount :amount) %)))))
-       (apply concat)))
+       (mapcat #(if (< max-split-group (count %)) % (apply concat (splits (amount total) %))))))
 
 (defn settlement-verdict
   "What the bank's charges say about an order: paid, pending, refunded, denied or doubled."
@@ -97,15 +144,16 @@
         duplicates (filterv #(duplicate? order %) charges)
         others (filterv #(other-payment? order %) charges)
         flagged (filterv (set (concat (filter #(lookalike? order %) others) (split-charges order others))) others)
-        unknown (remove (into live-statuses failed-statuses) (map :status matching))
-        live (filterv #(live-statuses (:status %)) matching)
+        unknown (filterv #(and (not (known-statuses (status %))) (nearby? order %)) charges)
+        live (filterv #(live-statuses (status %)) matching)
         ids (fn [charges] (mapv :id charges))]
     (cond-> (cond
-              (seq unknown) {:verdict :unknown-status :statuses (vec (distinct unknown)) :charge-ids (ids matching)}
+              (seq unknown) {:verdict :unknown-status :statuses (vec (distinct (map status unknown)))
+                             :charge-ids (ids unknown)}
               (or (< 1 (count duplicates)) (seq flagged))
               {:verdict :possible-double-charge :charge-ids (ids duplicates) :review-ids (ids flagged)}
               (seq credits) {:verdict :refunded :charge-ids (ids live)}
-              (= "settled" (:status (first live))) {:verdict :settled :charge-ids (ids live)}
+              (= "settled" (status (first live))) {:verdict :settled :charge-ids (ids live)}
               (seq live) {:verdict :authorized-not-posted :charge-ids (ids live)}
               (seq matching) {:verdict :denied :charge-ids (ids matching)}
               :else {:verdict :not-found-yet})

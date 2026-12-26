@@ -69,18 +69,18 @@
       (catch java.net.URISyntaxException _ nil))))
 
 (defn origin-allowed?
-  "Tell whether a page URL shares an exact origin with one of the item's URLs."
-  [item-urls page-url]
+  "Tell whether a page URL shares an exact origin with one of the allowed URLs."
+  [allowed-urls page-url]
   (let [page-origin (origin page-url)]
-    (boolean (and page-origin (some #{page-origin} (keep origin item-urls))))))
+    (boolean (and page-origin (some #{page-origin} (keep origin allowed-urls))))))
 
 (defn- origin-text
-  "Render an origin as scheme, host and explicit port."
+  "Render an origin as scheme, host and port, leaving a default port out."
   [[scheme host port]]
   (str scheme "://" host (when (pos? port) (str ":" port))))
 
 (defn origin-label
-  "Render a URL's origin as scheme, host and explicit port, or nil when it has none."
+  "Render a URL's origin with a default port left out, or nil when the URL has no origin."
   [url]
   (some-> (origin url) origin-text))
 

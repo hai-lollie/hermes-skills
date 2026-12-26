@@ -6,7 +6,7 @@
 (def ^:private order
   {:item "Example Kettle 1.7 L (model EK-100)" :quantity 1 :seller "Example Store" :item-price 199.90M
    :shipping 0M :total 199.90M :arrival-date "2026-12-30" :address "Home" :card-ending "0000"
-   :invoice-name "Example Buyer" :installments 1})
+   :invoice-name "Example Buyer" :installments 1 :currency "BRL" :payment-method :credit-card})
 
 (def ^:private asked {:asked-at "2026-12-26T10:00:00Z" :waiting-minutes 30})
 
@@ -51,6 +51,25 @@
 
 (deftest a-field-missing-from-the-current-order-counts-as-changed
   (is (= [:card-ending] (approval/order-changes order (dissoc order :card-ending)))))
+
+(deftest the-currency-and-payment-method-are-part-of-the-approved-order
+  (is (match? {:click? false :reason :incomplete-order :missing [:currency :payment-method]}
+              (approval/final-click-verdict {:status :approved} (dissoc order :currency :payment-method)
+                                            (dissoc order :currency :payment-method))))
+  (is (= [:currency :payment-method]
+         (approval/order-changes order (assoc order :currency "USD" :payment-method :pix)))))
+
+(deftest a-key-only-one-order-has-counts-as-changed
+  (is (= [:coupon :gift-wrap]
+         (approval/order-changes (assoc order :coupon "EXAMPLE10") (assoc order :gift-wrap true)))))
+
+(deftest extra-keys-compare-numbers-by-amount
+  (is (= [] (approval/order-changes (assoc order :discount 10M) (assoc order :discount 10.0)))))
+
+(deftest an-extra-key-that-changed-stops-the-click
+  (is (match? {:click? false :reason :ask-again :changed [:total :protection-plan]}
+              (approval/final-click-verdict {:status :approved} order
+                                            (assoc order :total 250M :protection-plan "12 months")))))
 
 (deftest the-final-click-needs-an-approval-and-an-unchanged-order
   (is (match? {:click? true}

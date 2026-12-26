@@ -6,7 +6,7 @@
 
 (def order-fields
   [:item :quantity :seller :item-price :shipping :total :arrival-date :address :card-ending :invoice-name
-   :installments])
+   :installments :currency :payment-method])
 
 (defn- moment
   "Read an ISO time with offset, refusing anything else."
@@ -45,9 +45,12 @@
   (if (and (number? a) (number? b)) (== a b) (= a b)))
 
 (defn order-changes
-  "The order fields whose current value differs from the approved one."
+  "The keys whose value differs between the approved and current order, extra keys included."
   [approved current]
-  (filterv #(not (and (contains? current %) (same-value? (get approved %) (get current %)))) order-fields))
+  (let [extra-keys (sort-by str (remove (set order-fields) (distinct (concat (keys approved) (keys current)))))]
+    (filterv #(not (and (contains? approved %) (contains? current %)
+                        (same-value? (get approved %) (get current %))))
+             (concat order-fields extra-keys))))
 
 (defn final-click-verdict
   "Allow the final click only for an approved, complete order whose fields are unchanged."

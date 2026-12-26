@@ -127,7 +127,7 @@
   (let [config (install!)
         order {:item "Kettle EK-100" :quantity 1 :seller "Example Store" :item-price 199.90M :shipping 0M
                :total 199.90M :arrival-date "2026-12-30" :address "Home" :card-ending "0000"
-               :invoice-name "Example Buyer" :installments 1}
+               :invoice-name "Example Buyer" :installments 1 :currency "BRL" :payment-method :credit-card}
         approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}
         late-approval (assoc approval :asked-at "2026-12-26T11:00:00-03:00" :answered-at "2026-12-26T11:20:00-03:00")
         check {:command :approval-check :approval approval :approved-order order :current-order order}]

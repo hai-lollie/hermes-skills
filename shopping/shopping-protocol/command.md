@@ -109,8 +109,10 @@ has 31 digits and is refused; `0.30000000000000004` has too many decimals).
 Currencies you pass to a command (`price-total`'s offer `:currency` and
 `:max-currency`, the `:currency` of `monthly-spend`, `reserve-budget` and
 `record-purchase`, and the settlement order's `:currency`) are read without
-surrounding spaces and in capitals (`" brl "` is `BRL`, and the ledger stores
-`BRL`). One that is still not three letters (`"BR"`, `"R$"`, a blank) is
+surrounding spaces of any kind (non-breaking spaces included) and in capitals
+(`" brl "` is `BRL`, and the ledger stores `BRL`). It must be exactly three
+ASCII letters before it is put in capitals, so `"ßl"` or `"ſrl"` never turn
+into a code. One that is not (`"BR"`, `"R$"`, a blank) is
 refused as `{:error :invalid-currency :field <key>}` rather than compared.
 Card caps in the config (`:max-spend-currency`) must already be written as
 three capital letters. Bank charge currencies are read the same lenient way

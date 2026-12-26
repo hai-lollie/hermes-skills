@@ -275,7 +275,7 @@
          (settlement/settlement-verdict order [paid (dissoc refund :currency)]))))
 
 (deftest a-charge-with-a-blank-or-unusable-currency-stays-a-candidate-and-is-only-ambiguous
-  (doseq [currency [" " "" "reais" "BR" 42]]
+  (doseq [currency [" " "" "reais" "BR" 42 "\u00DFl" "\u017Frl"]]
     (testing (pr-str currency)
       (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
              (settlement/settlement-verdict order [(assoc paid :currency currency)])))
@@ -283,8 +283,10 @@
              (settlement/settlement-verdict order [(assoc refund :currency currency)]))))))
 
 (deftest bank-charge-currencies-are-read-without-surrounding-spaces-and-in-any-case
-  (is (= {:verdict :settled :charge-ids ["paid"]}
-         (settlement/settlement-verdict order [(assoc paid :currency " brl ")])))
+  (doseq [currency [" brl " "\u00A0BRL\u00A0" "\u2003Brl"]]
+    (is (= {:verdict :settled :charge-ids ["paid"]}
+           (settlement/settlement-verdict order [(assoc paid :currency currency)]))
+        (pr-str currency)))
   (is (= {:verdict :not-found-yet} (settlement/settlement-verdict order [(assoc paid :currency " usd")]))))
 
 (deftest an-order-currency-is-read-trimmed-and-in-capitals-and-refused-only-when-not-three-letters

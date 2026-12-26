@@ -49,10 +49,9 @@
   (when (string? value) (str/lower-case (str/trim value))))
 
 (defn- currency-code
-  "A currency as a trimmed upper-case three-letter code, or nil when it is not one."
+  "A charge or order currency as three capital letters, or nil when it is not one."
   [value]
-  (when (string? value)
-    (re-matches #"[A-Z]{3}" (str/upper-case (str/trim value)))))
+  (money/currency-of value))
 
 (defn- same-currency?
   "True unless the order and the charge name two different valid currency codes."

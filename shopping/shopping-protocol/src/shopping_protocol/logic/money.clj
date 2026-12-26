@@ -41,10 +41,13 @@
   [value]
   (boolean (and (string? value) (re-matches #"[A-Z]{3}" value))))
 
+(defn currency-of
+  "A currency without surrounding spaces, in capitals, or nil unless three ASCII letters."
+  [value]
+  (some-> (when (string? value) (re-matches #"[\p{Z}\s]*([A-Za-z]{3})[\p{Z}\s]*" value)) second str/upper-case))
+
 (defn checked-currency
-  "A currency trimmed and in capitals; a refusal naming its field unless three letters."
+  "A currency without surrounding spaces, in capitals; refused unless three ASCII letters."
   [field value]
-  (let [code (when (string? value) (str/upper-case (str/trim value)))]
-    (if (currency-code? code)
-      code
-      (throw (ex-info "The currency is not a three-letter code" {:reason :invalid-currency :field field})))))
+  (or (currency-of value)
+      (throw (ex-info "The currency is not a three-letter code" {:reason :invalid-currency :field field}))))

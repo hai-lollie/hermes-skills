@@ -332,8 +332,14 @@ every site the user is signed in to, so open only the sites the task needs.
 - Click the final order button only after `approval-check` allowed it, and only
   once.
 - The site can show a bank authorization page (`Autorizar forma de pagamento`,
-  3-D Secure) after the click. Wait and re-read it; never click the order
-  button twice.
+  3-D Secure) after the click. Notify the user as soon as it opens: it
+  usually has a countdown of a few minutes, within which the user must approve
+  or deny the payment in their bank's app. Click nothing meanwhile (never the
+  order button twice); the page updates by itself, and when the time runs out
+  the payment is denied. Then check the order and the bank's charges as below.
+  If no charge exists, tell the user and retry the payment on the same order
+  from its payment-update link, never by placing a second order, with a new
+  notification when the bank check opens again.
 - Run `record-purchase` for the placed order with the same purchase id you
   reserved, so the monthly cap counts it and the reservation becomes the
   purchase. It always records the current time, and it records the order even
@@ -373,9 +379,11 @@ every site the user is signed in to, so open only the sites the task needs.
   order's `:merchant`: it is a heuristic on the descriptor, not proof of who
   charged, so pass the name exactly as the statement shows it, at least three
   characters with a letter.
-- On a declined payment, never place a second order. Report it, and retry only
-  when the user asks, from the order's own payment-update link, with the card
-  the user named. Check the bank before and after to rule out a double charge.
+- On a declined payment, never place a second order. Report it. After a bank
+  check that timed out or was denied, retry on the same order as described
+  above; otherwise retry only when the user asks, from the order's own
+  payment-update link, with the card the user named. Check the bank before and
+  after to rule out a double charge.
 
 ## Refund checks
 

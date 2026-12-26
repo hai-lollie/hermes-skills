@@ -50,8 +50,16 @@ date and cost, payment method, billing data and total.
 ## After the final click
 
 A bank check can open (`/auth/card/validation/pages/threeds/`, "Conclua a
-validação do seu banco"). Click nothing and re-read the page until it changes:
-it can clear without any action in the browser. If it stays, ask the user to
-approve it in their bank's app. `/checkout/finisher/feedback` with
-`Compra aprovada` is the result page, and its `purchase_id` is the order number.
-Items from two sellers can appear as one bank charge under one seller's name.
+validação do seu banco"). When it opens, notify the user at once: it shows a
+countdown of about 2 to 3 minutes, and within that time the user must open
+their bank's app and approve or deny the payment there. Click nothing in the
+browser; the page updates by itself once the user answers. If the time runs
+out, the payment is denied.
+
+Afterwards, check the order and the bank's charges (`settlement-check`, see
+SKILL.md, "After an approved purchase"). If no charge exists, tell the user and
+retry the payment on the same order from its payment-update link, never by
+placing a second order, and notify the user again when the bank check opens
+for that retry. `/checkout/finisher/feedback` with `Compra aprovada` is the
+result page, and its `purchase_id` is the order number. Items from two sellers
+can appear as one bank charge under one seller's name.

@@ -37,3 +37,87 @@
   (doseq [value [nil 443 :https "https://" "null"]]
     (is (nil? (access/origin-label value)) (pr-str value))
     (is (false? (access/origin-allowed? ["https://shop.example"] value)) (pr-str value))))
+
+(deftest sign-in-origins-are-the-item-urls-alone-unless-the-www-variant-is-switched-on-test
+  (let [item-urls ["https://example.com/login" "https://www.shop.example/" "not a url"]]
+    (doseq [origin-rules [nil {} {:www-variant false} {:www-variant nil} {:www-variant "true"} {:www-variant 1}
+                          {:other-rule true} true]]
+      (is (= item-urls (access/sign-in-origins origin-rules item-urls)) (pr-str origin-rules)))))
+
+(defn- allowed-with-the-www-variant?
+  "Tell whether a page is allowed for one item URL when the www variant is switched on."
+  [item-url page-url]
+  (access/origin-allowed? (access/sign-in-origins {:www-variant true} [item-url]) page-url))
+
+(deftest an-item-url-also-allows-its-host-with-one-leading-www-label-added-test
+  (doseq [[item-url page-url] [["https://example.com/login" "https://www.example.com/account/sign-in?next=1"]
+                               ["https://example.com/login" "https://example.com/"]
+                               ["https://shop.example:8443/" "https://www.shop.example:8443/login"]
+                               ["https://example.com:443/" "https://www.example.com/"]
+                               ["https://Example.COM/" "https://WWW.example.com/"]
+                               ["https://www.example.com/" "https://www.www.example.com/"]]]
+    (is (true? (allowed-with-the-www-variant? item-url page-url)) (pr-str [item-url page-url]))))
+
+(deftest an-item-url-on-a-www-host-also-allows-the-host-with-that-one-label-removed-test
+  (doseq [[item-url page-url] [["https://www.example.com/login" "https://example.com/account"]
+                               ["https://www.shop.example:8443/" "https://shop.example:8443/"]
+                               ["https://WWW.Example.com/" "https://example.COM/"]
+                               ["https://www.www.example.com/" "https://www.example.com/"]]]
+    (is (true? (allowed-with-the-www-variant? item-url page-url)) (pr-str [item-url page-url]))))
+
+(deftest the-www-variant-allows-no-other-host-scheme-or-port-test
+  (doseq [[item-url page-url] [["https://example.com/" "https://login.example.com/"]
+                               ["https://example.com/" "https://m.example.com/"]
+                               ["https://example.com/" "https://www2.example.com/"]
+                               ["https://example.com/" "https://wwwexample.com/"]
+                               ["https://example.com/" "https://www.www.example.com/"]
+                               ["https://example.com/" "https://www.example.com.shop.example/"]
+                               ["https://example.com/" "https://www.example.com:8443/"]
+                               ["https://example.com:8443/" "https://www.example.com/"]
+                               ["https://example.com/" "http://www.example.com/"]
+                               ["https://www.example.com/" "https://login.example.com/"]
+                               ["https://www.example.com/" "https://www2.example.com/"]
+                               ["https://www.example.com/" "http://example.com/"]
+                               ["https://www.example.com:8443/" "https://example.com/"]
+                               ["https://www.www.example.com/" "https://example.com/"]
+                               ["https://login.example.com/" "https://example.com/"]
+                               ["https://m.example.com/" "https://www.example.com/"]
+                               ["https://www2.example.com/" "https://example.com/"]
+                               ["https://wwwexample.com/" "https://example.com/"]
+                               ["http://example.com/" "http://www.example.com/"]
+                               ["http://example.com/" "https://www.example.com/"]
+                               ["http://www.example.com/" "http://example.com/"]
+                               ["http://www.example.com/" "https://example.com/"]
+                               ["http://example.com:8080/" "http://www.example.com:8080/"]]]
+    (is (false? (allowed-with-the-www-variant? item-url page-url)) (pr-str [item-url page-url]))))
+
+(deftest only-a-host-name-of-several-labels-gets-a-www-variant-test
+  (doseq [[item-url variants] [["https://192.0.2.7/login" []]
+                               ["https://192.0.2.7:8443/" []]
+                               ["https://[2001:db8::1]/" []]
+                               ["https://[2001:db8::1]:8443/" []]
+                               ["https://[::ffff:192.0.2.7]/" []]
+                               ["https://localhost/" []]
+                               ["https://localhost:8443/" []]
+                               ["https://intranet/" []]
+                               ["https://www/" []]
+                               ["https://www./" []]
+                               ["https://2130706433/" []]
+                               ["https://example.com./" []]
+                               ["https://www.example.com./" []]
+                               ["https://www.com/" ["https://www.www.com"]]
+                               ["https://www.localhost:8443/" ["https://www.www.localhost:8443"]]]]
+    (is (= (into [item-url] variants) (access/sign-in-origins {:www-variant true} [item-url])) item-url)))
+
+(deftest sign-in-origins-keep-every-item-url-and-then-list-the-www-variants-test
+  (is (= ["https://example.com/login" "not a url" "https://www.shop.example:8443/" "http://example.com/"
+          "https://www.example.com" "https://www.www.shop.example:8443" "https://shop.example:8443"]
+         (access/sign-in-origins {:www-variant true}
+                                 ["https://example.com/login" "not a url" "https://www.shop.example:8443/"
+                                  "http://example.com/"]))))
+
+(deftest an-item-url-on-port-zero-gets-no-www-variant-test
+  (doseq [item-url ["https://example.com:0/" "https://www.example.com:0/"]]
+    (is (= [item-url] (access/sign-in-origins {:www-variant true} [item-url])) item-url)
+    (is (false? (allowed-with-the-www-variant? item-url "https://www.example.com/")) item-url)
+    (is (false? (allowed-with-the-www-variant? item-url "https://example.com/")) item-url)))

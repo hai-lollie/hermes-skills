@@ -74,8 +74,32 @@
   (let [page-origin (origin page-url)]
     (boolean (and page-origin (some #{page-origin} (keep origin item-urls))))))
 
+(defn- origin-text
+  "Render an origin as scheme, host and explicit port."
+  [[scheme host port]]
+  (str scheme "://" host (when (pos? port) (str ":" port))))
+
 (defn origin-label
   "Render a URL's origin as scheme, host and explicit port, or nil when it has none."
   [url]
-  (when-let [[scheme host port] (origin url)]
-    (str scheme "://" host (when (pos? port) (str ":" port)))))
+  (some-> (origin url) origin-text))
+
+(def ^:private site-name
+  "A lower-case host of two or more DNS labels that ends in a name, so never an IP address."
+  #"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*")
+
+(defn- www-variants
+  "List an https origin's variants with one leading www. label added or removed."
+  [[scheme host port]]
+  (let [label-keeps-port? (not (zero? port))]
+    (when (and (= "https" scheme) label-keeps-port? (re-matches site-name host))
+      (cond-> [[scheme (str "www." host) port]]
+        (and (str/starts-with? host "www.") (re-matches site-name (subs host 4)))
+        (conj [scheme (subs host 4) port])))))
+
+(defn sign-in-origins
+  "List a login item's URLs plus, when the origin rules say so, their www variants."
+  [origin-rules item-urls]
+  (if (true? (:www-variant origin-rules))
+    (into (vec item-urls) (comp (keep origin) (mapcat www-variants) (map origin-text)) item-urls)
+    item-urls))

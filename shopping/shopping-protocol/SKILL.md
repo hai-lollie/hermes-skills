@@ -255,13 +255,12 @@ then official stores, then sellers `rank-sellers` puts first.
    prompt is not the first place the user sees the alternatives or part numbers.
 4. Take the chosen item to the order review page, because discounts, taxes and
    delivery dates are only final there. Check the shown address with
-   `check-address`, passing the page's address text as it is. It compares
-   field by field and fails when the street, number, complement, city or
-   postcode is not found as configured (abbreviations such as `R.` for `Rua`
-   count), when the house number does not stand beside its street, when
-   another state or country is shown, or when the page shows any number,
-   numeral or single letter the configured address does not have (an extra
-   delivery line, `12B` for `12, Bloco B`), whatever script it is written in.
+   `check-address`, passing the page's address text as it is. It is a rough
+   check against an obviously different address: it fails when a word or
+   number of the street, house number, complement, city or postcode is nowhere
+   on the page (abbreviations such as `R.` for `Rua` count), or when another
+   state or country is shown. It does not prove the page shows only that
+   address, so also read the address yourself and ask the user when unsure.
    On `:same-address? false`, tell the user which fields failed
    (`:mismatches`) and do not go on until the page shows the configured
    address; never change the configured address to make the check pass.

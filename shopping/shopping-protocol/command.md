@@ -188,42 +188,44 @@ clojure -X:run :command :sign-in-route :unavailable '[:hermes-vault]'
 and `:bank-mcp` (server and tool names), never its vault item. Addresses are
 named by label only; the address text is never printed.
 
-`check-address` prints `{:address-label "Home" :same-address? true}`, or
-`:same-address? false` with `:mismatches`, a vector of `{:field <key>
-:problem <keyword>}` maps in field order, then problems of the whole text
-without `:field`. Neither the configured address nor the shown text is ever
-printed. The problems are:
+`check-address` is a rough check against an obviously different address:
+another street, house number, flat, city or postcode, such as a relative's
+address saved in the same account. It is not proof against a text crafted to
+pass, so the agent still reads the address on the review page itself and asks
+the user when unsure. It prints `{:address-label "Home" :same-address? true}`,
+or `:same-address? false` with `:mismatches`, a vector of `{:field <key>
+:problem <keyword>}` maps in field order. Neither the configured address nor
+the shown text is ever printed. The problems are:
 
 | Problem | Meaning |
 | --- | --- |
-| `{:field <key> :problem :missing}` | `:street`, `:number`, `:complement` (when configured), `:city` or `:postcode` is not found as configured |
-| `{:field :state/:country :problem :different}` | the shown text names another state of the configured state's list (Brazil or the United States) or another country of the country list |
-| `{:field :number :problem :moved}` | the house number does not stand right before or after its street |
-| `{:problem :foreign-numeral}` | a numeral that is not a decimal digit: a Roman `Ⅳ`, a circled `④`, a superscript `²`, a compatibility symbol such as `㏣` |
-| `{:problem :extra-number}` | a number the configured address lacks (an extra delivery line, `Apto 44` for `Apto 4`) |
-| `{:problem :extra-letter}` | a single letter of any script the configured address lacks (`Apto 4 B`, `Б`, `β`, a lone CJK character) |
+| `{:field <key> :problem :missing}` | a word or number of `:street`, `:number`, `:complement` (when configured), `:city` or `:postcode` is nowhere in the shown text |
+| `{:field :state/:country :problem :different}` | the shown text names another state of the configured state's list (Brazil or the United States) or another country of the country list, outside the words of the other configured fields |
 
 How the text is read:
 
 - Case, accents, punctuation, line breaks and zero-width characters are
-  ignored; compatibility forms are read as their letters (`nº` is `no`) and
-  the digits of any script as ASCII digits (`١٢٣` and `１２３` are `123`).
-  Japanese kana keep their voicing marks (`ガ` is not `カ`).
-- Each field is looked for as a run of words in the shown text, and the words
-  of one field are never used for another. Longer fields are looked for first,
-  so a city named like its street cannot take the street's words. Words that
-  belong to no field (`CEP`, `nº`) are ignored, but numbers and single
-  letters never are (see the table), so pass only the address lines: a
-  recipient's initial (`Jane Q. Example`) fails as a single letter.
+  ignored; compatibility forms are read as their plain letters and digits
+  (`nº` is `no`, `④` and `⁴` are `4`, `Ⅳ` is `iv`), and the digits of any
+  script as ASCII digits (`١٢٣` and `１２３` are `123`). Japanese kana keep
+  their voicing marks (`ガ` is not `カ`).
+- Every word and number of a required field must appear somewhere in the
+  shown text, in any order and in any place. Fields may share words, and
+  anything else on the page (`CEP`, `nº`, a recipient's name, a second
+  address line, `U.S.A.`) is ignored. So `Apto nº 4, Bloco C` matches a
+  configured `Bloco C, Apto 4`, but so does a page where the `4` belongs to
+  another line: this is what makes the check rough.
 - The postcode's digit groups are joined: when your address writes the postcode
   as `01234-567`, `01234.567`, `01234 567` or `01234567`, the checkout may show
-  any of those. The postcode may stand anywhere in the text. Other numbers are
-  never joined: `1-2-3` is three numbers, not `123`.
+  any of those. Other numbers are never joined: `1-2-3` is three numbers,
+  `1`, `2` and `3`, each of which must appear.
 - A number with a letter stuck to it is its own number: `12B` matches only a
   configured `12B`, never `12, Bloco B`.
 - Neighbourhood, state and country may be left out by the checkout; when
-  shown, a different state or country fails (`:different`). A different
-  neighbourhood cannot be told from other words and is not detected.
+  shown, a different state or country fails (`:different`), unless that name
+  is part of another configured field (a street called `Rua Rio de Janeiro`,
+  `Al.` for a configured `Alameda`). A different neighbourhood is not
+  detected.
 - Abbreviations come from `:address-words` (shipped in `config.edn`, extended
   in `config.local.edn`): each full word has a vector of abbreviations, and a
   shown word matches a configured one when they are written alike or share a
@@ -233,19 +235,21 @@ How the text is read:
   is `Nossa Senhora`, `S/N` and `sem número` are the same number. `:states`
   words count only for `:state` and `:countries` words only for `:country`,
   so a configured city `São Paulo` is never satisfied by a lone `SP`.
-- Japanese text is compared one character at a time, since it has no spaces:
-  every character of a configured Japanese field must be found, in order, as a
-  run. Whole kanji numerals from 1 to 9999 right before `丁目`, `番` or `号`
+- Japanese text has no spaces, so a run of Japanese characters in a configured
+  field must appear inside a run of Japanese characters on the page
+  (`千代田区` is found in `東京都千代田区千代田`). Whole kanji numerals from 1
+  to 9999 right before `丁目`, `番` or `号`
   (`号室` included) are read as numbers (`十二` is `12`, `百一` is `101`,
   `二千三百四十五` is `2345`); a numeral is read whole or not at all, so one
   that is not well formed (`一一`) or is part of a larger one (`一万一`) stays
-  text and fails the check. Those marks after a number (`号室` stays, as the
+  text and is not that number. Those marks after a number (`号室` stays, as the
   room's label), `番地` and their romaji (`chome`,
   `banchi`, `ban`, `go`) are read as separators, so `1-2-3`, `1丁目2番3号` and
-  `1丁目2-3` are the same number. `〒` is ignored. A `:state`, `:city` or
-  `:neighbourhood` ending in `都`, `道`, `府`, `県`, `市`, `区`, `町`, `村` or their
-  romaji (`-to`, `-ku`, `-shi`, ...) also matches without that suffix, but only
-  when no other suffix follows (`府中市` never matches `府中町`).
+  `1丁目2-3` are the same number. `〒` is ignored. A `:state` ending in `都`,
+  `道`, `府`, `県` or their romaji (`-to`, `-do`, `-fu`, `-ken`) also matches
+  without that suffix (`東京都` is found as `東京`). A city keeps its suffix
+  (`千代田区` is not found as `千代田`, which is often also the street name),
+  so write the city the way checkouts show it.
 
 `:sign-in-route` treats `:proton-pass` as available when `pass-cli` is
 on `PATH`; pass `:unavailable` for systems the agent found unusable (for

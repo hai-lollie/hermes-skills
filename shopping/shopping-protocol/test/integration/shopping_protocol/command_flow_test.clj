@@ -171,7 +171,7 @@
                             :shown "EXAMPLE STREET 12 - Sample District - Sample City - 00000000"})))
     (is (= {:address-label "Home" :same-address? false
             :mismatches [{:field :number :problem :missing} {:field :city :problem :missing}
-                         {:field :postcode :problem :missing} {:problem :extra-number}]}
+                         {:field :postcode :problem :missing}]}
            (answer! config {:command :check-address :label "Home" :shown "Example Street 13, Sample District"})))))
 
 (deftest a-failed-address-check-prints-fields-and-problems-never-the-address
@@ -215,16 +215,32 @@
     (doseq [[shown expected]
             [["R. Exemplo, 123 - Ap. 4 - Bairro Exemplo - Cidade Exemplo/SP - 00000000" {:same-address? true}]
              ["RUA EXEMPLO Nº 123 APARTAMENTO 4, CIDADE EXEMPLO, CEP 00000-000" {:same-address? true}]
-             ["Rua Exemplo, 123 - Apto 44, Cidade Exemplo, 00000-000"
-              {:mismatches (m/embeds [{:field :complement :problem :missing}])}]
-             ["Rua Exemplo, 4 - Apto 123, Cidade Exemplo, 00000-000"
-              {:mismatches (m/embeds [{:field :complement :problem :missing}])}]
-             ["Rua Exemplo, 123 - Apto 4 B, Cidade Exemplo, 00000-000" {:mismatches [{:problem :extra-letter}]}]
+             ["Rua Exemplo, 125 - Apto 4, Cidade Exemplo, 00000-000" {:mismatches [{:field :number :problem :missing}]}]
+             ["Rua Exemplo, 123 - Apto 5, Cidade Exemplo, 00000-000"
+              {:mismatches [{:field :complement :problem :missing}]}]
+             ["Avenida Outra, 123 - Apto 4, Cidade Exemplo, 00000-000"
+              {:mismatches [{:field :street :problem :missing}]}]
+             ["Rua Exemplo, 123 - Apto 4, Vila Longe, 00000-000" {:mismatches [{:field :city :problem :missing}]}]
+             ["Rua Exemplo, 123 - Apto 4, Cidade Exemplo, 11111-111"
+              {:mismatches [{:field :postcode :problem :missing}]}]
              ["Rua Exemplo, 123 - Apto 4, Cidade Exemplo/RJ, 00000-000"
               {:mismatches [{:field :state :problem :different}]}]
              ["Rua Exemplo, 123 - Apto 4, SP, 00000-000" {:mismatches [{:field :city :problem :missing}]}]]]
       (testing shown
-        (is (match? expected (answer! config {:command :check-address :shown shown})))))))
+        (is (match? (m/equals (merge {:address-label "Home" :same-address? (not (:mismatches expected))} expected))
+                    (answer! config {:command :check-address :shown shown})))))))
+
+(deftest the-rough-check-reads-number-labels-country-initials-and-flat-parts-in-any-order
+  (let [brazil (assoc readme-address :complement "Bloco C, Apto 4")
+        usa {:label "Home" :street "Example Street" :number "123" :city "Sample City" :state "CA"
+             :postcode "90210" :country "United States"}]
+    (doseq [[address shown] [[brazil "Rua Exemplo, n° 123, Apto nº 4, Bloco C, Cidade Exemplo SP, 00000-000"]
+                             [brazil "Rua Exemplo, N. 123, Bl. C, Ap. 4, Cidade Exemplo, 00000000"]
+                             [usa "123 Example St, Sample City CA 90210 U.S.A."]]]
+      (testing shown
+        (is (= {:address-label "Home" :same-address? true}
+               (answer! (install! (assoc local-settings :delivery-addresses [address]))
+                        {:command :check-address :shown shown})))))))
 
 (def ^:private tokyo-flat
   {:label "Home" :street "千代田" :number "1-2-3" :complement "101号室" :city "千代田区" :state "東京都"

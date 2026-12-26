@@ -91,12 +91,21 @@
             (do (Thread/sleep (long retry-ms)) (recur))
             (throw (ex-info "Another purchase is being recorded" {:reason :ledger-busy})))))))
 
+(defn- ledger-bytes
+  "The entries as UTF-8 EDN, refused when they would pass the size the ledger is read up to."
+  [entries]
+  (let [content (.getBytes ^String (pr-str entries) StandardCharsets/UTF_8)]
+    (when (< max-ledger-bytes (alength content))
+      (throw (ex-info "The ledger would grow past its size limit" {:reason :ledger-too-large})))
+    content))
+
 (defn- replace-ledger!
   "Write entries to an owner-only temp file and move it over the ledger atomically."
   [folder ledger entries]
-  (let [temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp" (owner-only-file))]
+  (let [content (ledger-bytes entries)
+        temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp" (owner-only-file))]
     (try
-      (spit (.toFile temporary) (pr-str entries))
+      (Files/write temporary ^bytes content (into-array OpenOption []))
       (Files/move temporary (.toPath ledger)
                   (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
       (finally (Files/deleteIfExists temporary)))))

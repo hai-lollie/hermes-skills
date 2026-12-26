@@ -308,7 +308,9 @@ in whole cents, four-digit ending, ISO time, three-letter currency, site, and
 kind and purchase id together or neither); one bad entry, two entries sharing
 a purchase id, unreadable EDN or a file over 5 MiB refuses the whole ledger
 with `:invalid-ledger`, and no command changes such a ledger: the file stays
-byte for byte as it was until the user fixes it. Entries from before purchase
+byte for byte as it was until the user fixes it. A change whose new ledger
+would pass 5 MiB is refused with `{:error :ledger-too-large}` before anything
+is written, so the ledger never grows past the size it can be read at. Entries from before purchase
 ids (neither kind nor purchase id) may repeat.
 `monthly-spend`, `reserve-budget` and `record-purchase` refuse an `:amount`
 that is not a positive amount in whole cents (`0.001` or `199.905` is refused,

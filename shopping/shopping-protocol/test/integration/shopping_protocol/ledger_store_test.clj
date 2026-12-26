@@ -190,6 +190,28 @@
     (spit file (str (apply str (repeat 200000 "[")) (apply str (repeat 200000 "]"))))
     (is (= {:reason :invalid-ledger} (refusal file)))))
 
+(defn- ledger-of-size
+  "Ledger entries whose EDN text is exactly the given number of characters, padded with one character."
+  [size padding]
+  [{:site (apply str (repeat (- size 12) padding))}])
+
+(deftest a-change-that-would-pass-the-read-limit-is-refused-and-the-ledger-kept
+  (let [file (str *workspace* "/ledger/ledger.edn")
+        limit (* 5 1024 1024)]
+    (record! file entry)
+    (let [before (slurp file)]
+      (doseq [entries [(ledger-of-size (inc limit) "x") (ledger-of-size (+ 12 (quot limit 2)) "\u00e9")]]
+        (is (= {:reason :ledger-too-large}
+               (try (ledger-store/change! file (constantly {:outcome :written :entries entries}))
+                    (catch clojure.lang.ExceptionInfo refused (ex-data refused))))))
+      (is (true? (= before (slurp file)))))))
+
+(deftest a-change-up-to-the-read-limit-is-written
+  (let [file (str *workspace* "/ledger/ledger.edn")
+        limit (* 5 1024 1024)]
+    (is (= :written (ledger-store/change! file (constantly {:outcome :written :entries (ledger-of-size limit "x")}))))
+    (is (= limit (.length (io/file file))))))
+
 (defn- holding-the-lock!
   "Hold the ledger's lock from another channel while work runs."
   [file work]

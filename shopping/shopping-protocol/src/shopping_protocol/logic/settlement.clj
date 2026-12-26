@@ -147,13 +147,22 @@
                               (take-while seq (iterate rest remaining))))))]
     (grow [] 0M charges)))
 
+(defn- currency-groups
+  "One title's charges per known currency; those with no usable currency join each group."
+  [charges]
+  (let [by-code (group-by (comp currency-code :currency) charges)
+        unknown (get by-code nil [])
+        known (vals (dissoc by-code nil))]
+    (if (seq known) (map #(into % unknown) known) [unknown])))
+
 (defn- split-charges
-  "Charges of one title of which up to six add up to the total; a group over twenty whole."
+  "Charges of one title and currency where up to six make the total; a group over 20 whole."
   [{:keys [total]} charges]
   (->> charges
        (filter (comp string? :title))
        (group-by (comp merchant-text :title))
        vals
+       (mapcat currency-groups)
        (mapcat #(if (< max-split-group (count %)) % (apply concat (splits (amount total) %))))))
 
 (defn- charge-id

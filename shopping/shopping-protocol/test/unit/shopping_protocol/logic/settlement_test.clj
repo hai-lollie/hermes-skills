@@ -359,6 +359,22 @@
               (settlement/settlement-verdict order (conj (mapv #(part (str %) "28.50" "Shop") (range 1 7))
                                                          (part "7" "28.90" "Shop"))))))
 
+(deftest a-split-never-adds-up-charges-in-two-known-currencies
+  (let [half {:status "settled" :amount "99.95" :at "2026-12-26T15:01:00Z" :title "Example Store"}
+        unsure (dissoc order :merchant :currency)]
+    (is (match? {:verdict :not-found-yet}
+                (settlement/settlement-verdict unsure [(assoc half :id "one" :currency "BRL")
+                                                       (assoc half :id "two" :currency "USD")])))
+    (doseq [other-currency ["brl " nil " "]]
+      (testing (pr-str other-currency)
+        (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["one" "two"]}
+               (settlement/settlement-verdict unsure [(assoc half :id "one" :currency "BRL")
+                                                      (assoc half :id "two" :currency other-currency)])))))
+    (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["one" "three"]}
+           (settlement/settlement-verdict unsure [(assoc half :id "one" :currency "BRL")
+                                                  (assoc half :id "two" :currency "USD" :amount "10.00")
+                                                  (assoc half :id "three")])))))
+
 (deftest a-merchant-with-more-than-twenty-other-charges-is-listed-whole-for-review
   (is (match? {:verdict :possible-double-charge :review-ids #(= 21 (count %))}
               (settlement/settlement-verdict order (mapv #(part (str %) "1.00" "Shop") (range 21)))))

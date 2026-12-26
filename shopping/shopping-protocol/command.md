@@ -383,8 +383,10 @@ repeated spaces or a trailing instalment mark (`*2`, ` 2/3`, ` parcela 2`).
 - `:possible-double-charge` when two live charges of the total fall within 30
   days (`:charge-ids`), or when any other live charge in those 30 days comes
   from the order's `:merchant` (part of `:title`), is within 1% of the total,
-  or is one of two to six charges with the same title that add up to the total
-  (`:review-ids`). A title with more than 20 such other charges is listed
+  or  is one of two to six charges with the same title that add up to the total
+  (`:review-ids`); a split never adds up charges in two different known
+  currencies, while a charge without a usable currency may join either. A
+  title with more than 20 such other charges in one currency is listed
   whole under `:review-ids`;
 - `:refunded` when a settled credit of the whole total falls within 30 days;
 - `:refund-pending` when a credit of the whole total falls within 30 days but

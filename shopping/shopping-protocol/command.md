@@ -114,6 +114,11 @@ with a decimal point and no `M` (a float, such as `199.9` or `1.0E7`) is read
 by its plain value, whatever notation it prints in: `1.0E7` and `10000000.0`
 are both `10000000`, and the same limits apply to that plain value (`1.0E30`
 has 31 digits and is refused; `0.30000000000000004` has too many decimals).
+A purchase amount for `monthly-spend`, `reserve-budget` or `record-purchase`
+must also still fit 30 digits once written in cents, as the ledger stores it:
+`1.0E27` (`1000000000000000000000000000.00`) is accepted, while `1.0E28` or a
+29-digit whole number is refused as `{:error :invalid-amount :field :amount}`
+and the ledger is left byte for byte as it was.
 
 Currencies you pass to a command (`price-total`'s offer `:currency` and
 `:max-currency`, the `:currency` of `monthly-spend`, `reserve-budget` and

@@ -654,6 +654,28 @@
     (is (match? {:verdict :within-cap :spent 10.00M}
                 (answer! config {:command :monthly-spend :card-ending "0000" :amount 1 :currency "BRL"})))))
 
+(deftest an-amount-too-long-once-written-in-cents-never-reaches-the-ledger
+  (let [config (install!)
+        file (io/file *workspace* "private/ledger.edn")
+        purchase {:command :record-purchase :card-ending "1111" :currency "BRL" :site "shop.example"}
+        reserve {:command :reserve-budget :card-ending "1111" :currency "BRL" :site "shop.example"}
+        spent #(:spent (answer! config {:command :monthly-spend :card-ending "1111" :amount 1 :currency "BRL"}))]
+    (answer! config (assoc purchase :purchase-id "order-0" :amount 10))
+    (doseq [[label amount] [["float 1.0E28" 1.0E28] ["29-digit integer" (bigint 1e28)]]]
+      (testing label
+        (let [before (slurp file)]
+          (is (= {:error :invalid-amount :field :amount}
+                 (answer! config (assoc purchase :purchase-id "order-1" :amount amount))))
+          (is (= {:error :invalid-amount :field :amount}
+                 (answer! config (assoc reserve :purchase-id "order-2" :amount amount))))
+          (is (= before (slurp file))))))
+    (is (match? {:recorded? true} (answer! config (assoc purchase :purchase-id "order-3" :amount 1.0E27))))
+    (is (match? {:verdict :reserved}
+                (answer! config (assoc reserve :purchase-id "order-4" :amount (bigint 1e27)))))
+    (is (== (+ 10M 1E27M) (spent)))
+    (is (== 1E27M (:reserved (answer! config {:command :monthly-spend :card-ending "1111" :amount 1
+                                              :currency "BRL"}))))))
+
 (deftest bank-charges-are-read-against-the-order
   (let [charge {:status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}]
     (is (match? {:verdict :possible-double-charge}

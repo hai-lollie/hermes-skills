@@ -26,15 +26,16 @@
         (float? value) (and (Double/isFinite value) (bounded-decimal? (decimal value)))
         :else (and (integer? value) (bounded-decimal? (bigdec value)))))
 
-(defn whole-cents?
-  "True for a positive amount with at most two decimal places once trailing zeros go."
-  [value]
-  (and (amount? value) (pos? value) (<= (.scale (.stripTrailingZeros (bigdec value))) 2)))
-
 (defn cents
   "Round an amount to cents, half up."
   [amount]
   (.setScale (bigdec amount) 2 RoundingMode/HALF_UP))
+
+(defn whole-cents?
+  "True for a positive amount exact to the cent, at most thirty digits once in cents."
+  [value]
+  (and (amount? value) (pos? value) (<= (.scale (.stripTrailingZeros (bigdec value))) 2)
+       (<= (.precision ^BigDecimal (cents value)) max-digits)))
 
 (defn currency-code?
   "True for a currency written as exactly three capital letters, such as BRL."

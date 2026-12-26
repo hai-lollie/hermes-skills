@@ -9,9 +9,8 @@ security codes and optional sign-in.
 
 ## What it does
 
-- Refuses buying pages that are not HTTPS, not on your site allowlist, below a
-  public suffix under their allowlist entry, or whose TLS certificate is
-  untrusted, expired or for another host.
+- Refuses buying pages that are not HTTPS, not on your site allowlist, or
+  whose TLS certificate is untrusted, expired or for another host.
 - Ranks marketplace sellers by trust, weighing the rating by sales volume, and
   flags impossible reputations.
 - States card (1x) and Pix totals separately, with shipping, import taxes and
@@ -48,31 +47,30 @@ command refuses to run until then. A fresh install must set `:site-allowlist`,
 
 Every site you may buy from must be listed in `:site-allowlist`, and every
 other site is refused. Each entry is a bare site name and matches by suffix: it
-allows that site and every subdomain of it. The entry `example.com` allows
-`example.com`, `www.example.com` and `pay.example.com`. It never matches
-look-alikes such as `example.com.evil.invalid` or `evil-example.com`.
+allows that site and every subdomain of it, however deep. The entry
+`example.com` allows `example.com`, `www.example.com` and
+`shop.pay.example.com`. Look-alikes never match: `example.com.evil.invalid`
+and `evil-example.com` are refused.
 
-Because an entry allows everything below it, it must name one site, never a
-shared ending. Public suffixes such as `com.br`, `com` and `co.jp`, and platform
-domains such as `myshopify.com` or `github.io`, would allow every shop under
-them, so `check-config` refuses them, using the bundled Mozilla Public Suffix
-List. An entry can also have public suffixes below it: `amazonaws.com` is one
-company's site, but `s3.af-south-1.amazonaws.com` is a public suffix whose
-subdomains belong to that platform's customers. `check-site` refuses any host
-where the host itself, or any name between it and your entry, is a public
-suffix, and `check-config` warns you about such entries
-(`:has-public-suffixes-below`) without blocking them. When two entries cover a
-host, the more specific one decides. An allowlisted page still needs HTTPS on
-the default port and a valid certificate for its host.
+**Add entries with care.** Because an entry allows everything below it, it
+must name one site you trust. Never add a shared ending such as `com.br`,
+`com` or `co.jp`, or a platform domain where many unrelated sellers live
+(`myshopify.com`, `github.io`, `amazonaws.com`): such an entry would allow
+every site under it, including any stranger's shop or page. Nothing in the
+skill detects such an entry (only a single label such as `com` is refused, as
+not a site name), so review the list yourself before saving it.
 
-| Entry | Result |
+| Entry | Your decision |
 | --- | --- |
-| `ebay.com` | Allowed: `ebay.com`, `www.ebay.com` |
-| `amazon.co.jp` | Allowed: `amazon.co.jp`, `www.amazon.co.jp` |
-| `example.com` | Allowed: `example.com`, `pay.example.com` |
-| `amazonaws.com` | Allowed: `console.amazonaws.com`. Refused: `evil-shop.s3.af-south-1.amazonaws.com` (`:public-suffix-in-between`). `check-config` warns |
-| `co.jp` | Refused by `check-config` (`:public-suffix`) |
-| `myshopify.com` | Refused by `check-config` (`:public-suffix`) |
+| `ebay.com` | Fine to add: allows `ebay.com`, `www.ebay.com` |
+| `amazon.co.jp` | Fine to add: allows `amazon.co.jp`, `www.amazon.co.jp` |
+| `com.br` | Do not add: it would allow every `.com.br` site |
+| `myshopify.com` | Do not add: it would allow every shop hosted there |
+| `amazonaws.com` | Do not add: it would allow every customer's bucket and app there |
+
+When two entries cover a host, the more specific one is reported as
+`:allowlist-entry`. An allowlisted page still needs HTTPS on the default port
+and a valid certificate for its host.
 
 The certificate check does not look up revocation: a certificate the issuer
 revoked but that is otherwise valid still passes. Revocation checking is
@@ -88,18 +86,6 @@ can already run arbitrary code. Never run `clojure -X` with another function,
 with `-Sdeps` or with an eval option. Every command prints exactly one EDN map;
 an unexpected failure prints `{:error :internal-error :type "<exception
 class>"}` without its message.
-
-## Public Suffix List
-
-`resources/public_suffix_list.dat` is Mozilla's
-[Public Suffix List](https://publicsuffix.org/), MPL-2.0 (see the license
-header at the top of the file, kept intact). It was downloaded on 2026-12-26
-(list version `2026-12-23_14-22-00_UTC`) from
-`https://publicsuffix.org/list/public_suffix_list.dat`. Both its ICANN and
-private sections count. To refresh it, download the file again with
-`curl -fsSL -o resources/public_suffix_list.dat https://publicsuffix.org/list/public_suffix_list.dat`,
-update the date and version above, run the tests and open a PR that replaces
-the file.
 
 ## Privacy
 

@@ -26,26 +26,22 @@ who can run other code. Never run `clojure -X` with another function, with
 clojure -X:run :command :check-config
 ```
 
-Prints `{:ready? true :problems [] :warnings []}`, or every missing or
+Prints `{:ready? true :problems []}`, or every missing or
 malformed key by its path, for example `{:key [:credit-cards 0 :ending]
 :problem :not-four-digits}`. Problems never repeat your configured text: list
 entries and `:card-fields` entries are named by position (`[:card-fields 0]`
 is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
 `:delivery-addresses` and `:timezone`.
 
-- Allowlist entries must be bare site names of at most 253 characters, each
-  label at most 63 (`:not-a-site-name`), and not a public suffix themselves
-  (`:public-suffix` for `com.br`, `co.jp`, `myshopify.com` or `github.io`,
-  checked against the bundled Mozilla Public Suffix List).
-- An entry that has public suffixes below it (`amazonaws.com` has
-  `s3.af-south-1.amazonaws.com`) is not a problem but a warning:
-  `{:key [:site-allowlist 1] :warning :has-public-suffixes-below}`. `check-site`
-  refuses the hosts under those suffixes.
+- Allowlist entries must be bare site names with at least two labels, at most
+  253 characters, each label at most 63 (`:not-a-site-name`). Nothing else is
+  checked: an entry such as `com.br` or `myshopify.com` passes and would allow
+  every site under it, so review the list yourself (see the README's site
+  allowlist section).
 - A `:card-fields` entry whose site is off the allowlist is `:not-on-allowlist`;
   one without a non-empty `:page-origins` list is `:required`; a page origin
   that would fail `check-site` (not HTTPS, another port, a host off the
-  allowlist or below a public suffix under its entry) is
-  `:page-origin-not-allowlisted`.
+  allowlist) is `:page-origin-not-allowlisted`.
 - `:waiting-time-user-reply` must be a whole number of minutes from 1 to 1440
   (`:not-1-to-1440-minutes`); a card's `:max-spend-month` must be a positive
   amount within the amount limits below (`:not-a-positive-amount`).
@@ -65,12 +61,10 @@ clojure -X:run :command :check-site :url '"https://www.shop.example/p/1"'
 ```
 
 `:allowed? true` only for HTTPS on the default port, a host on
-`:site-allowlist` (or its subdomain) with no public suffix between the host and
-its most specific allowlist entry, and a valid TLS certificate for that host.
-Otherwise `:reason` is `:not-https`, `:unexpected-port`, `:not-on-allowlist`,
-`:public-suffix-in-between` (for example `evil-shop.s3.af-south-1.amazonaws.com`
-under the entry `amazonaws.com`: the host itself or any name between it and the
-entry is a public suffix, so another customer owns it), `:malformed-url` or
+`:site-allowlist` or any subdomain below an entry, however deep (the most
+specific matching entry is printed as `:allowlist-entry`), and a valid TLS
+certificate for that host. Otherwise `:reason` is `:not-https`,
+`:unexpected-port`, `:not-on-allowlist`, `:malformed-url` or
 `:bad-certificate` (with `:certificate` naming `:untrusted`, `:expired`,
 `:not-yet-valid`, `:hostname-mismatch`, `:unreachable` or `:handshake-failed`).
 `:handshake-failed` can be a transient network failure: retry once, and treat a

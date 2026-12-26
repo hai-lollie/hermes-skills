@@ -103,3 +103,9 @@
                                    {:seller-name "Mystery" :sales 900}
                                    {:seller-name "Good" :sales 150 :stars 4.4}]
                                   thresholds))))))
+
+(deftest the-site-itself-with-an-impossible-number-is-an-invalid-reputation
+  (is (match? [{:seller-name "Good"} {:seller-name "Site" :flags [:invalid-reputation]}]
+              (seller/ranking [{:seller-name "Site" :site-itself? true :stars 49}
+                               {:seller-name "Good" :sales 150 :stars 4.4}]
+                              thresholds))))

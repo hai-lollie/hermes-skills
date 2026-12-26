@@ -87,8 +87,8 @@
               [(problem [:card-fields position :page-origins] :required)]
               :else
               (keep-indexed (fn [index origin]
-                              (when-not (:allowed? (site/purchase-verdict allowlist origin))
-                                (problem [:card-fields position :page-origins index] :page-origin-not-allowlisted)))
+                              (some->> (site/page-origin-problem allowlist card-site origin)
+                                       (problem [:card-fields position :page-origins index])))
                             page-origins)))
           card-fields)))
 

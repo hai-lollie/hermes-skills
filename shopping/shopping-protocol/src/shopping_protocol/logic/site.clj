@@ -45,3 +45,11 @@
       (not (#{-1 443} port)) {:allowed? false :reason :unexpected-port :host host}
       (nil? entry) {:allowed? false :reason :not-on-allowlist :host host}
       :else {:allowed? true :host host :allowlist-entry entry})))
+
+(defn page-origin-problem
+  "Why a card-field page origin does not belong to the card-field site, or nil when it does."
+  [allowlist card-site origin]
+  (let [{:keys [allowed?] entry :allowlist-entry} (purchase-verdict allowlist origin)]
+    (cond
+      (not allowed?) :page-origin-not-allowlisted
+      (not= entry (allowlist-entry allowlist card-site)) :page-origin-not-this-site)))

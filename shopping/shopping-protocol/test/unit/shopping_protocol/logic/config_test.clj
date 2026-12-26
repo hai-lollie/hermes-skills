@@ -123,8 +123,18 @@
   {:page-origins ["https://www.amazon.co.jp" "https://amazon.co.jp"] :field-origin "https://fields.example"
    :selector "#securityCode"})
 
-(deftest a-card-field-entry-on-the-allowlist-with-allowlisted-pages-is-fine
-  (is (= [] (problems-of (assoc complete :card-fields {"amazon.co.jp" card-field "www.ebay.com" card-field})))))
+(deftest a-card-field-entry-on-the-allowlist-with-its-own-pages-is-fine
+  (let [ebay-field (assoc card-field :page-origins ["https://www.ebay.com" "https://ebay.com"])]
+    (is (= [] (problems-of (assoc complete :card-fields {"amazon.co.jp" card-field "www.ebay.com" ebay-field}))))))
+
+(deftest a-card-field-page-of-another-allowlisted-site-is-refused-by-position
+  (doseq [[allowlist origin] [[["ebay.com" "amazon.co.jp"] "https://www.ebay.com"]
+                              [["amazon.co.jp" "pay.amazon.co.jp"] "https://pay.amazon.co.jp"]]]
+    (testing origin
+      (is (= [{:key [:card-fields 0 :page-origins 1] :problem :page-origin-not-this-site}]
+             (problems-of (assoc complete :site-allowlist allowlist
+                                 :card-fields {"amazon.co.jp" (assoc card-field :page-origins
+                                                                     ["https://amazon.co.jp" origin])})))))))
 
 (deftest a-card-field-entry-for-a-site-off-the-allowlist-is-refused-by-position
   (doseq [card-site ["other.example" :amazon.co.jp]]
@@ -142,7 +152,8 @@
 (deftest a-card-field-entry-needs-page-origins
   (doseq [origins [[] nil "https://www.amazon.co.jp"]]
     (testing (pr-str origins)
-      (let [card-fields (array-map "ebay.com" card-field "amazon.co.jp" (assoc card-field :page-origins origins))]
+      (let [card-fields (array-map "ebay.com" (assoc card-field :page-origins ["https://ebay.com"])
+                                   "amazon.co.jp" (assoc card-field :page-origins origins))]
         (is (= [{:key [:card-fields 1 :page-origins] :problem :required}]
                (problems-of (assoc complete :card-fields card-fields))))))))
 

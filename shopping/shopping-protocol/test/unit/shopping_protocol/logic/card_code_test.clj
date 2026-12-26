@@ -51,6 +51,14 @@
                                           ["https://www.market.example" "http://www.market.example"])
                                 {:site "market.example" :purpose "Pay"}))))
 
+(deftest a-card-field-page-of-another-allowlisted-site-is-refused
+  (is (match? {:status :refused :reason :page-origin-not-this-site :site "market.example"}
+              (approved-request (-> settings
+                                    (update :site-allowlist conj "other.example")
+                                    (assoc-in [:card-fields "market.example" :page-origins]
+                                              ["https://www.market.example" "https://www.other.example"]))
+                                {:site "market.example" :purpose "Pay"}))))
+
 (deftest a-configured-site-and-card-make-a-fill-request
   (is (match? {:status :ready
                :request (m/equals {:vault "Example Vault" :item "Example Card" :card-ending "0000"

@@ -56,7 +56,7 @@
 (def ^:private kettle-order
   {:item "Kettle EK-100" :quantity 1 :seller "Example Store" :item-price 199.90M :shipping 0M :total 199.90M
    :arrival-date "2026-12-30" :address "Home" :card-ending "0000" :invoice-name "Example Buyer" :installments 1
-   :currency "BRL" :payment-method :credit-card})
+   :currency "BRL" :payment-method :credit-card :site "shop.example"})
 
 (def ^:private card-code-fill
   {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay order 1"
@@ -177,9 +177,7 @@
 
 (deftest the-final-click-needs-a-fresh-yes-to-the-same-order
   (let [config (install!)
-        order {:item "Kettle EK-100" :quantity 1 :seller "Example Store" :item-price 199.90M :shipping 0M
-               :total 199.90M :arrival-date "2026-12-30" :address "Home" :card-ending "0000"
-               :invoice-name "Example Buyer" :installments 1 :currency "BRL" :payment-method :credit-card}
+        order kettle-order
         approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}
         late-approval (assoc approval :asked-at "2026-12-26T11:00:00-03:00" :answered-at "2026-12-26T11:20:00-03:00")
         check {:command :approval-check :approval approval :approved-order order :current-order order}]
@@ -281,6 +279,15 @@
   (let [requests (atom [])]
     (is (match? {:status :refused :reason :card-field-not-configured}
                 (answer! (install!) card-code-fill {:fill-card-code! #(swap! requests conj %)})))
+    (is (= [] @requests))))
+
+(deftest a-card-code-fill-for-another-site-than-the-approved-order-never-reaches-proton-pass
+  (let [requests (atom [])
+        other-order (assoc kettle-order :site "other.example")]
+    (is (match? {:status :refused :reason :site-not-approved :site "shop.example"}
+                (answer! (install! card-code-settings)
+                         (assoc card-code-fill :approved-order other-order :current-order other-order)
+                         {:fill-card-code! #(swap! requests conj %)})))
     (is (= [] @requests))))
 
 (deftest a-card-code-refusal-from-proton-pass-is-printed-as-its-reason

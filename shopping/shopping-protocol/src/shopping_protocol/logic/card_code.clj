@@ -8,6 +8,11 @@
   [reason details]
   (merge {:status :refused :reason reason} details))
 
+(defn- approved-site?
+  "True when the approved order's site has the same allowlist entry as the fill's site."
+  [allowlist site {approved :site}]
+  (and (string? approved) (= (site/allowlist-entry allowlist site) (site/allowlist-entry allowlist approved))))
+
 (defn fill-request
   "Build the card-code fill request once the final click is allowed, or say what stops it."
   [{:keys [site-allowlist credit-cards card-fields]} {:keys [site card-ending purpose approved-order]} click-verdict
@@ -25,6 +30,7 @@
       (not= :chosen status) card-choice
       (not (and vault item)) (refusal :card-item-not-configured {:card-ending (:ending card)})
       (not= (:card-ending approved-order) (:ending card)) (refusal :card-not-approved {:card-ending (:ending card)})
+      (not (approved-site? site-allowlist site approved-order)) (refusal :site-not-approved {:site site})
       :else {:status :ready
              :request {:vault vault :item item :card-ending (:ending card)
                        :page-origin (:page-origins card-field) :field-origin (:field-origin card-field)

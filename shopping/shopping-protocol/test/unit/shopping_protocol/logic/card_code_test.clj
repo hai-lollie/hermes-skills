@@ -16,9 +16,10 @@
 (def ^:private suffixes (public-suffix/rule-set "example\ncom\ns3.af-south-1.amazonaws.com\n"))
 
 (defn- approved-request
-  "The fill request after the final click was allowed for an order paid with card 0000."
+  "The fill request after the final click was allowed for an order on market.example paid with card 0000."
   [settings options]
-  (card-code/fill-request settings (merge {:approved-order {:card-ending "0000"}} options) {:click? true} suffixes))
+  (card-code/fill-request settings (merge {:approved-order {:card-ending "0000" :site "market.example"}} options)
+                          {:click? true} suffixes))
 
 (deftest a-fill-before-the-final-click-is-allowed-is-refused
   (is (= {:status :refused :reason :not-approved :click-verdict {:click? false :reason :ask-again :changed [:total]}}
@@ -28,7 +29,24 @@
 (deftest a-fill-for-a-card-the-user-did-not-approve-is-refused
   (is (match? {:status :refused :reason :card-not-approved :card-ending "0000"}
               (approved-request settings {:site "market.example" :purpose "Pay"
-                                          :approved-order {:card-ending "1111"}}))))
+                                          :approved-order {:card-ending "1111" :site "market.example"}}))))
+
+(deftest a-fill-on-another-site-than-the-approved-order-is-refused
+  (let [two-sites (-> settings
+                      (update :site-allowlist conj "other.example")
+                      (assoc-in [:card-fields "other.example" :page-origins] ["https://other.example"]))]
+    (doseq [approved-site ["other.example" nil "" :market.example "market.example.evil.invalid"]]
+      (testing (pr-str approved-site)
+        (is (match? {:status :refused :reason :site-not-approved :site "market.example"}
+                    (approved-request two-sites {:site "market.example" :purpose "Pay"
+                                                 :approved-order {:card-ending "0000" :site approved-site}})))))))
+
+(deftest the-approved-site-may-be-written-as-any-host-of-the-same-allowlist-entry
+  (doseq [approved-site ["MARKET.EXAMPLE." "www.market.example"]]
+    (testing approved-site
+      (is (match? {:status :ready}
+                  (approved-request settings {:site "market.example" :purpose "Pay"
+                                              :approved-order {:card-ending "0000" :site approved-site}}))))))
 
 (deftest a-card-field-page-off-the-allowlist-is-refused
   (is (match? {:status :refused :reason :page-origin-not-allowlisted :site "market.example"}
@@ -71,7 +89,7 @@
     (testing "the named card is used"
       (is (match? {:status :ready :request {:item "Other Card" :card-ending "1111"}}
                   (approved-request two-cards {:site "market.example" :card-ending "1111" :purpose "Pay"
-                                               :approved-order {:card-ending "1111"}}))))
+                                               :approved-order {:card-ending "1111" :site "market.example"}}))))
     (testing "an unknown ending is refused"
       (is (match? {:status :not-configured :card-ending "9999"}
                   (approved-request two-cards {:site "market.example" :card-ending "9999" :purpose "Pay"}))))))

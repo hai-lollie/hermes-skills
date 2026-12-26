@@ -27,12 +27,13 @@
 (defn allowlist-entry
   "The most specific allowlist entry that covers host, or nil."
   [allowlist host]
-  (->> allowlist
-       (map canonical-host)
-       (remove str/blank?)
-       (filter #(same-site? host %))
-       (sort-by count >)
-       first))
+  (let [host (canonical-host host)]
+    (->> allowlist
+         (map canonical-host)
+         (remove str/blank?)
+         (filter #(same-site? host %))
+         (sort-by count >)
+         first)))
 
 (defn- names-below
   "The host and each parent domain of it down to, but not including, the allowlist entry."

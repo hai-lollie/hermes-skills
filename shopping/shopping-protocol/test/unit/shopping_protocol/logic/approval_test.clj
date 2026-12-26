@@ -6,7 +6,7 @@
 (def ^:private order
   {:item "Example Kettle 1.7 L (model EK-100)" :quantity 1 :seller "Example Store" :item-price 199.90M
    :shipping 0M :total 199.90M :arrival-date "2026-12-30" :address "Home" :card-ending "0000"
-   :invoice-name "Example Buyer" :installments 1 :currency "BRL" :payment-method :credit-card})
+   :invoice-name "Example Buyer" :installments 1 :currency "BRL" :payment-method :credit-card :site "shop.example"})
 
 (def ^:private asked {:asked-at "2026-12-26T10:00:00Z" :waiting-minutes 30})
 
@@ -104,6 +104,24 @@
   (is (match? {:click? false :reason :incomplete-order :missing [:shipping :invoice-name]}
               (approval/final-click-verdict {:status :approved} (dissoc order :shipping :invoice-name)
                                             (dissoc order :shipping :invoice-name)))))
+
+(deftest the-site-is-part-of-the-approved-order
+  (is (match? {:click? false :reason :incomplete-order :missing [:site]}
+              (approval/final-click-verdict {:status :approved} (dissoc order :site) (dissoc order :site))))
+  (is (= [:site] (approval/order-changes order (assoc order :site "other.example")))))
+
+(deftest a-false-blank-or-non-finite-field-is-missing-from-the-approved-order
+  (doseq [[field value] [[:total false] [:invoice-name "  "] [:invoice-name ""] [:shipping ##NaN] [:total ##Inf]
+                         [:installments ##-Inf]]]
+    (testing (pr-str field value)
+      (is (match? {:click? false :reason :incomplete-order :missing [field]}
+                  (approval/final-click-verdict {:status :approved} (assoc order field value)
+                                                (assoc order field value)))))))
+
+(deftest zero-and-other-present-values-are-not-missing
+  (is (match? {:click? true}
+              (approval/final-click-verdict {:status :approved} (assoc order :shipping 0 :installments 1/1)
+                                            (assoc order :shipping 0 :installments 1/1)))))
 
 (deftest unreadable-times-are-refused
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"time"

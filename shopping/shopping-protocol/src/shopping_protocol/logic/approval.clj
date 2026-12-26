@@ -1,4 +1,5 @@
 (ns shopping-protocol.logic.approval
+  (:require [clojure.string :as str])
   (:import [java.time Duration OffsetDateTime]
            [java.time.format DateTimeParseException]))
 
@@ -6,7 +7,7 @@
 
 (def order-fields
   [:item :quantity :seller :item-price :shipping :total :arrival-date :address :card-ending :invoice-name
-   :installments :currency :payment-method])
+   :installments :currency :payment-method :site])
 
 (defn- moment
   "Read an ISO time with offset, refusing anything else."
@@ -49,10 +50,16 @@
                         (same-value? (get approved %) (get current %))))
              (concat order-fields extra-keys))))
 
+(defn- missing-value?
+  "True for an order value that shows nothing: nil, false, blank text or a non-finite float."
+  [value]
+  (or (nil? value) (false? value) (and (string? value) (str/blank? value))
+      (and (float? value) (not (Double/isFinite value)))))
+
 (defn final-click-verdict
   "Allow the final click only for an approved, complete order whose fields are unchanged."
   [{:keys [status]} approved current]
-  (let [missing (filterv #(nil? (get approved %)) order-fields)
+  (let [missing (filterv #(missing-value? (get approved %)) order-fields)
         changed (order-changes approved current)]
     (cond
       (not= :approved status) {:click? false :reason :not-approved :status status}

@@ -19,12 +19,11 @@ date and cost, payment method, billing data and total.
 
 - The preselected delivery can be a paid faster one even when the product page
   advertises free shipping. Show the free and the paid dates with their prices.
-- `Faturamento` is the name on the invoice and can default to an old one.
-  `Alterar`, then `Adicionar novos dados`, takes CPF, first and last name. It
-  applies to this purchase, but the saved list kept the old name as default, so
-  check it on every order. Type the first and last name from config
-  `:buyer :invoice-name`, split where the user's tax record splits it. Follow
-  any invoice-name rule in the user's `:skill-steer` file.
+- `Faturamento` is the name on the invoice. `Alterar`, then `Adicionar novos
+  dados`, takes CPF, first and last name. Check on every order that it matches
+  config `:buyer :invoice-name`; when it does not, type the first and last name
+  from that key, split where the user's tax record splits it. Follow any
+  invoice-name rule in the user's `:skill-steer` file.
 - A warranty offer (`/protections/hub/attach`) can open before the review page.
   Click `Agora não`.
 - Set delivery and billing first, because changing them can reset the card.

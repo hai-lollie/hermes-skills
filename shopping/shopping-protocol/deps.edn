@@ -1,4 +1,4 @@
-{:paths ["src"]
+{:paths ["src" "resources"]
  :deps {org.clojure/clojure {:mvn/version "1.12.3"}
         org.clojure/data.json {:mvn/version "2.5.2"}
         proton-pass/proton-pass {:local/root "../../security/proton-pass"}}

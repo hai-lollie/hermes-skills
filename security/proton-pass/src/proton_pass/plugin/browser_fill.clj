@@ -104,10 +104,8 @@
   "With parent origins given, refuse a document embedded by a page on another origin."
   [cdp! parent-urls]
   (when (some? parent-urls)
-    (let [parent (get-in (cdp! "Runtime.callFunctionOn" {:objectId (isolated-document! cdp!)
-                                                         :functionDeclaration parent-of-document
-                                                         :returnByValue true})
-                         [:result :value])]
+    (let [query {:objectId (isolated-document! cdp!) :functionDeclaration parent-of-document}
+          parent (get-in (cdp! "Runtime.callFunctionOn" query) [:result :value])]
       (when-not (some #{parent} (keep access/origin-label parent-urls))
         (throw (ex-info "The field's parent page is not on an expected origin"
                         {:reason :parent-origin-mismatch :parent-origin parent}))))))

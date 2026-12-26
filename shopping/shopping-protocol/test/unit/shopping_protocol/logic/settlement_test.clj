@@ -84,8 +84,8 @@
       (is (= {:verdict :conflicting-records :ids ["paid"]}
              (settlement/settlement-verdict order [paid (assoc paid field value)])))))
   (is (= {:verdict :conflicting-records :ids ["a" "b"]}
-         (settlement/settlement-verdict order [(assoc paid :id "a") (assoc paid :id "good" :amount "-5.00") (assoc paid :id "b")
-                                               (assoc paid :id "b" :amount "1.00")
+         (settlement/settlement-verdict order [(assoc paid :id "a") (assoc paid :id "good" :amount "-5.00")
+                                               (assoc paid :id "b") (assoc paid :id "b" :amount "1.00")
                                                (assoc paid :id "a" :title "Other Shop")]))))
 
 (deftest records-of-one-charge-written-differently-still-agree

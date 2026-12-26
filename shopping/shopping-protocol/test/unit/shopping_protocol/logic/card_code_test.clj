@@ -77,7 +77,8 @@
                                 {:site "market.example" :purpose "Pay"}))))
 
 (deftest the-card-comes-from-the-card-choice
-  (let [two-cards (update settings :credit-cards conj {:ending "1111" :proton-pass-item {:vault "V" :item "Other Card"}})]
+  (let [two-cards (update settings :credit-cards conj
+                          {:ending "1111" :proton-pass-item {:vault "V" :item "Other Card"}})]
     (testing "several cards and none named: the user picks"
       (is (match? {:status :ask-user :card-endings ["0000" "1111"]}
                   (approved-request two-cards {:site "market.example" :purpose "Pay"}))))

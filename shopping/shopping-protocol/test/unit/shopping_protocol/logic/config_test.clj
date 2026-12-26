@@ -222,7 +222,8 @@
 (deftest a-card-field-origin-may-name-the-default-port-in-any-case
   (doseq [origin ["https://fields.example" "HTTPS://Fields.Example" "https://fields.example:443"]]
     (testing origin
-      (is (= [] (problems-of (assoc complete :card-fields {"amazon.co.jp" (assoc card-field :field-origin origin)})))))))
+      (is (= [] (problems-of (assoc complete :card-fields
+                                    {"amazon.co.jp" (assoc card-field :field-origin origin)})))))))
 
 (deftest card-field-problems-never-repeat-the-configured-text
   (let [card-fields {"private-shop.example" card-field

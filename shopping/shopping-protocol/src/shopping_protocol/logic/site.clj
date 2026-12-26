@@ -1,0 +1,39 @@
+(ns shopping-protocol.logic.site
+  (:require [clojure.string :as str])
+  (:import [java.net URI URISyntaxException]))
+
+(defn- canonical-host [host]
+  (some-> host str/lower-case (str/replace #"\.+$" "")))
+
+(defn- page-address [url]
+  (try
+    (let [uri (URI. (str url))]
+      (when (seq (.getHost uri))
+        {:scheme (some-> (.getScheme uri) str/lower-case)
+         :host (canonical-host (.getHost uri))
+         :port (.getPort uri)}))
+    (catch URISyntaxException _ nil)))
+
+(defn- same-site? [host entry]
+  (or (= host entry) (str/ends-with? host (str "." entry))))
+
+(defn allowlist-entry
+  "The allowlist entry that covers host, or nil."
+  [allowlist host]
+  (->> allowlist
+       (map canonical-host)
+       (remove str/blank?)
+       (filter #(same-site? host %))
+       first))
+
+(defn purchase-verdict
+  "Decide whether a page may be used for buying: HTTPS, default port and an allowlisted site."
+  [allowlist url]
+  (let [{:keys [scheme host port] :as address} (page-address url)
+        entry (when address (allowlist-entry allowlist host))]
+    (cond
+      (nil? address) {:allowed? false :reason :malformed-url}
+      (not= "https" scheme) {:allowed? false :reason :not-https :host host}
+      (not (#{-1 443} port)) {:allowed? false :reason :unexpected-port :host host}
+      (nil? entry) {:allowed? false :reason :not-on-allowlist :host host}
+      :else {:allowed? true :host host :allowlist-entry entry})))

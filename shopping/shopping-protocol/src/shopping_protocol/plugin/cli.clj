@@ -115,10 +115,12 @@
       choice)))
 
 (defn- record-purchase!
-  "Record a placed order in the ledger."
-  [settings {:keys [at] :as options} {:keys [now!]}]
-  (let [entry (ledger/purchase-entry (assoc options :at (or at (now! (:timezone settings)))))]
-    {:recorded? true :entries (count (ledger-store/record! (:ledger-file settings) entry))}))
+  "Record a placed order in the ledger at the current time; a caller's own time is refused."
+  [settings options {:keys [now!]}]
+  (if (contains? options :at)
+    {:error :unsupported-option :option :at}
+    (let [entry (ledger/purchase-entry (assoc options :at (now! (:timezone settings))))]
+      {:recorded? true :entries (count (ledger-store/record! (:ledger-file settings) entry))})))
 
 (defn- settlement-check
   "Read the bank's charges for a placed order."

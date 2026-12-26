@@ -1,5 +1,5 @@
 (ns shopping-protocol.logic.ledger-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.ledger :as ledger]))
 
@@ -36,6 +36,14 @@
 (deftest a-purchase-in-another-currency-than-the-cap-cannot-be-checked
   (is (match? {:verdict :currency-mismatch :cap-currency "BRL" :purchase-currency "USD"}
               (ledger/monthly-cap-verdict card entries {:amount 10 :currency "USD"} "2026-12-26T12:00:00-03:00" zone))))
+
+(deftest a-purchase-amount-must-be-a-positive-number
+  (doseq [[cap-card amount] [[card 0] [card -5] [card "10"] [card nil] [(dissoc card :max-spend-month) -5]]]
+    (testing (pr-str amount)
+      (is (match? {:reason :invalid-amount :field :amount}
+                  (try (ledger/monthly-cap-verdict cap-card entries {:amount amount :currency "BRL"}
+                                                   "2026-12-26T12:00:00-03:00" zone)
+                       (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
 
 (deftest a-recorded-purchase-keeps-only-what-the-cap-needs
   (is (= {:at "2026-12-26T12:00:00-03:00" :card-ending "0000" :amount 199.90M :currency "BRL" :site "shop.example"}

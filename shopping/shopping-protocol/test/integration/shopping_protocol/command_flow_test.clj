@@ -162,6 +162,21 @@
   (is (match? {:status :not-configured}
               (answer! (install!) {:command :monthly-spend :card-ending "9999" :amount 1 :currency "BRL"}))))
 
+(deftest a-purchase-is-recorded-at-the-current-time-only
+  (let [config (install!)
+        purchase {:command :record-purchase :card-ending "0000" :amount 200 :currency "BRL" :site "shop.example"}]
+    (is (= {:error :unsupported-option :option :at}
+           (answer! config (assoc purchase :at "2026-11-01T12:00:00-03:00"))))
+    (is (not (.exists (io/file *workspace* "private/ledger.edn"))))
+    (answer! config purchase)
+    (is (match? [{:at "2026-12-26T12:00:00-03:00"}] (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
+
+(deftest a-cap-check-needs-a-positive-amount
+  (doseq [amount [0 -5 "200"]]
+    (testing (pr-str amount)
+      (is (= {:error :invalid-amount :field :amount}
+             (answer! (install!) {:command :monthly-spend :card-ending "0000" :amount amount :currency "BRL"}))))))
+
 (deftest bank-charges-are-read-against-the-order
   (let [charge {:status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}]
     (is (match? {:verdict :possible-double-charge}

@@ -41,6 +41,8 @@
 (defn monthly-cap-verdict
   "Check a purchase against the card's monthly cap and what the ledger holds this month."
   [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount currency]} now zone]
+  (when-not (and (number? amount) (pos? amount))
+    (throw (ex-info "The purchase amount is not a positive number" {:reason :invalid-amount :field :amount})))
   (cond
     (nil? max-spend-month) {:verdict :no-cap}
     (not= max-spend-currency currency) {:verdict :currency-mismatch :cap-currency max-spend-currency

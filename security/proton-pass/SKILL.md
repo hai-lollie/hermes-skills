@@ -52,7 +52,7 @@ clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :i
 
 Steps are `:identifier` (username, falling back to email), `:password` and `:one-time-code` (the login's current TOTP code). `:purpose` is required (at most 200 characters). The command:
 
-1. finds the user's newest managed browser that is still running, refusing with `:browser-not-found` when there is none (a configured `:devtools-endpoint` is used as given instead), and chooses its open tab whose origin equals `:page-origin`;
+1. finds the user's newest managed browser that is still running, refusing with `:browser-not-found` when there is none (a configured `:devtools-endpoint` is used as given instead; with `:remote-browser`, only the remote browser its file names is used, see "Filling on a remote browser"), and chooses its open tab whose origin equals `:page-origin`;
 2. refuses with `:origin-mismatch` unless both the page URL and the document's real origin (`securityOrigin`) share an exact origin with one of the item's URLs (default ports are implicit), reading both from the browser's frame tree rather than from page scripts; a sandboxed page has an opaque origin and is refused even when its URL matches;
 3. refuses with `:field-not-found` before reading any secret when the selector matches nothing;
 4. reads the secret with a specific `PROTON_PASS_AGENT_REASON`;
@@ -89,6 +89,36 @@ Before filling:
 - Fill only on a settled checkout page, with the payment form loaded and nothing redirecting or reloading. If the card frame navigates to another site while the vault is read, the code is sent into that site's renderer process, inside Hermes's isolated world, before the in-document check refuses it. Page scripts cannot read isolated-world arguments, so only a compromised renderer could use it. The sign-in fill has the same window.
 
 On `:invalid-origin`, pass absolute origins such as `https://fields.example`. On `:card-field-not-found`, wait for the payment form to load and check both origins against the live page; with more than one match, close the other checkout tabs. On `:origin-mismatch`, the card field is not an ordinary document on `:field-origin`, for example a sandboxed frame: stop and do not fill this checkout. On `:parent-origin-mismatch`, a frame or page between the card field and the top of the tab is not on a checkout origin: the checkout changed origin, or other content (an ad or a user-content frame on a sibling host) wraps the card field. Stop and reload the checkout from its real site. On `:wrong-card`, ask the user which card to use; never retry with other digits on your own. Submitting the payment stays the user's decision unless they asked you to complete it.
+
+## Filling on a remote browser
+
+Use this only when the user asked you to work in a remote browser, such as a cloud browser session, and its host is listed in the skill's `:remote-browser` `:hosts` (empty in the public configuration). The session must offer one `wss://` DevTools address for the whole browser.
+
+1. Tell the user, before the first fill in a session, that the secret will be typed on the provider's machine and that the skill cannot prove the remote browser is theirs. Only the listed host and its TLS certificate are checked.
+2. Write the session's address into a file only the user can reach, without printing it. The address is a credential: it usually carries the session's access token, so never put it in a command argument, the transcript, a log, memory or a skill.
+
+   ```bash
+   dir="${HERMES_HOME:-$HOME/.hermes}/local/proton-pass"
+   mkdir -p "$dir" && chmod 700 "$dir"
+   rm -f "$dir/remote-browser"
+   (umask 077 && set -o noclobber && <command that prints the wss:// address> > "$dir/remote-browser")
+   ```
+
+3. Open the page in that remote session, read the live DOM for the selector, then add `:remote-browser` with the file's path to `fill` or `fill-card-code`. Everything else is as in the sections above:
+
+   ```bash
+   clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :password \
+     :selector '"#password"' :page-origin '"https://account.example"' :purpose '"<why the sign-in is needed>"' \
+     :remote-browser "\"$dir/remote-browser\""
+   ```
+
+4. Delete the address file when the session ends.
+
+A command that carries `:remote-browser` never uses the local browser instead, whatever the value: an empty, `nil` or non-path value is refused with `:remote-browser-file-unreadable`. Before any connection and any vault read, it refuses an address file that is a link, not a regular file, not owned by the user or accessible to group or others, or whose directory is not the user's or is writable by group or others (`:remote-browser-file-not-private`), a missing or unreadable one (`:remote-browser-file-unreadable`), a file larger than 4096 bytes or an address that is not `wss://` (`:invalid-remote-browser`) and a host that is not listed (`:remote-browser-not-allowed`, with `:host`). A host matches exactly, in any letter case and on any port; a subdomain is another host.
+
+On `:remote-browser-not-allowed`, stop. Never add a host to the configuration on your own: show the user the host and let them decide, because a listed host is trusted with every secret filled there. On `:browser-unreachable` (the socket did not open within five seconds; `:failure` names the error class), the session has usually ended: start a new one and write its address again. On `:remote-browser-file-not-private`, delete the file and write it again as in step 2; if others could have read it, end that browser session and start a new one, because the address is a credential. On `:page-not-found`, open the sign-in or checkout page in the remote session first. On `:devtools-error`, a remote browser reports only the command's `:method` and numeric `:code`, never its own error text. `:method` names the step that failed, nothing more: with `Target.attachToTarget` the tab may simply have closed after it was listed, so check that the page is still open in the session and retry once before starting a new session; with `Target.getTargets` and no `:code`, the address did not answer as a browser-level DevTools socket. The origin refusals of the sections above apply unchanged.
+
+Remote commands cross the network, so more time passes between reading the secret and inserting it. Fill only on a settled page, and close other tabs on the same origin in that session.
 
 ## Reading items for other tools
 

@@ -1,9 +1,10 @@
 (ns proton-pass.plugin.devtools
-  (:require [clojure.data.json :as json])
+  (:require [clojure.data.json :as json]
+            [proton-pass.logic.remote-browser :as remote-browser])
   (:import [java.net URI]
            [java.net.http HttpClient HttpRequest HttpResponse$BodyHandlers WebSocket WebSocket$Listener]
            [java.time Duration]
-           [java.util.concurrent TimeUnit]))
+           [java.util.concurrent CompletableFuture TimeUnit]))
 
 (def ^:private command-timeout-ms 10000)
 
@@ -43,23 +44,28 @@
         (.request socket 1)
         nil))))
 
+(defn- failure-in-the-browsers-words
+  "Describe a failed command with the message of a browser on this machine."
+  [method error]
+  {:reason :devtools-error :method method :message (:message error)})
+
 (defn- command-sender!
-  "Build a DevTools command function over one open page socket."
-  [^WebSocket socket pending]
+  "Build a DevTools command function over one open socket, for a session when named."
+  [^WebSocket socket pending describe-failure]
   (let [next-id (atom 0)]
-    (fn [method params]
+    (fn [session-id method params]
       (let [id (swap! next-id inc)
-            reply (promise)]
+            reply (promise)
+            command (cond-> {:id id :method method :params params}
+                      session-id (assoc :sessionId session-id))]
         (swap! pending assoc id reply)
-        (.join (.sendText socket (json/write-str {:id id :method method :params params}) true))
+        (.join (.sendText socket (json/write-str command) true))
         (let [answer (deref reply command-timeout-ms ::timed-out)]
           (swap! pending dissoc id)
           (cond
             (= ::timed-out answer) (throw (ex-info "DevTools command timed out"
                                                    {:reason :devtools-timeout :method method}))
-            (:error answer) (throw (ex-info "DevTools command failed"
-                                            {:reason :devtools-error :method method
-                                             :message (get-in answer [:error :message])}))
+            (:error answer) (throw (ex-info "DevTools command failed" (describe-failure method (:error answer))))
             :else (:result answer)))))))
 
 (defn with-target!
@@ -75,7 +81,7 @@
                                     (reply-listener! pending))
                        5 TimeUnit/SECONDS)]
       (try
-        (work (command-sender! socket pending))
+        (work (partial (command-sender! socket pending failure-in-the-browsers-words) nil))
         (finally
           (.abort socket))))))
 
@@ -90,3 +96,47 @@
    (with-page! endpoint (constantly true) page-url-matches? work))
   ([endpoint trusted-page? page-url-matches? work]
    (with-target! endpoint trusted-page? (partial matching-page page-url-matches?) work)))
+
+(defn- unreachable
+  "The refusal for a socket that cannot be opened: it names the failure, never the address."
+  [^Exception failure]
+  (ex-info "The browser's DevTools socket could not be opened"
+           {:reason :browser-unreachable
+            :failure (.getName (class (or (.getCause failure) failure)))}))
+
+(defn release-opening!
+  "Cancel a socket that is still opening, and abort one that opened in the meantime."
+  [^CompletableFuture opening]
+  (when-not (.cancel opening true)
+    (when-let [^WebSocket opened (try (.getNow opening nil) (catch Exception _ nil))]
+      (.abort opened))))
+
+(defn- browser-socket!
+  "Open a browser's own DevTools socket, letting go of an attempt that fails."
+  [socket-address pending]
+  (let [opening (try
+                  (.buildAsync (.newWebSocketBuilder (HttpClient/newHttpClient))
+                               (URI. socket-address)
+                               (reply-listener! pending))
+                  (catch Exception failure
+                    (throw (unreachable failure))))]
+    (try
+      (.get opening 5 TimeUnit/SECONDS)
+      (catch Exception failure
+        (release-opening! opening)
+        (throw (unreachable failure))))))
+
+(defn with-browser-target!
+  "Pass work the commands of the target choose-target picks on a browser's own socket."
+  [socket-address choose-target work]
+  (let [pending (atom {})
+        socket (browser-socket! socket-address pending)]
+    (try
+      (let [command! (command-sender! socket pending remote-browser/command-failure)
+            target (choose-target (remote-browser/listed-targets (command! nil "Target.getTargets" {})))]
+        (when-not target
+          (throw (ex-info "No browser page matches" {:reason :page-not-found})))
+        (work (partial command! (remote-browser/attached-session
+                                 (command! nil "Target.attachToTarget" {:targetId (:id target) :flatten true})))))
+      (finally
+        (.abort socket)))))

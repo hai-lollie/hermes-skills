@@ -9,6 +9,7 @@ A Hermes skill that reads credentials from Proton Pass through `pass-cli` and an
 - Reads one field, the login's current one-time code, or only a login's website URLs
 - Inserts an identifier, password or one-time code into an open browser page through Chrome DevTools, checking the URL origin and the document's real origin on the very document that receives it
 - Inserts a saved card's security code into a checkout's card field frame, only for the card ending in the digits the caller names
+- Fills on a remote browser, such as a cloud browser session, when you list its host; this is off by default (see [Remote browsers](#remote-browsers))
 - Lists vault names or one vault's item titles and types (`discover`) inside its own session
 - Prints outcomes only, never secret values
 
@@ -64,10 +65,64 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
  :session-dir "${HERMES_HOME}/pass-cli-session"
  :pat-entry "hermes/proton-pass-pat"
  :timeout-ms 30000
- :reason-max-length 300}
+ :reason-max-length 300
+ :remote-browser {:hosts []}}
 ```
 
-`config.local.edn` is ignored by git and deep-merged over these values. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; it is used as given, without the check below. Otherwise the newest Hermes-managed Chromium that is still running is used, found through the `DevToolsActivePort` files of the throwaway profiles in `cache/browser/chromium`, the persistent ones in `browser-data` and the copy of your own browser profile in `browser-profile`, which Hermes makes when you let it use your real profile. With that copy, credentials are typed into a browser that also holds your copied logins. A browser counts only when a program of your own user listens on 127.0.0.1 at the file's port (read from `/proc/net/tcp` and `/proc/net/tcp6`) and answers within two seconds with the browser ID the file holds. A file left by a crashed browser is therefore skipped, even when another program has taken its port since; so is a browser too busy to answer in time. Only pages and frames whose DevTools address is on that same port are used, and the same check runs again once connected to the page, before any command is sent to it. Programs running as your own user are trusted.
+`config.local.edn` is ignored by git and deep-merged over these values; `config.local.example.edn` shows the remote-browser setting. Add `:devtools-endpoint "http://127.0.0.1:PORT"` to target a specific browser; it is used as given, without the check below. Otherwise the newest Hermes-managed Chromium that is still running is used, found through the `DevToolsActivePort` files of the throwaway profiles in `cache/browser/chromium`, the persistent ones in `browser-data` and the copy of your own browser profile in `browser-profile`, which Hermes makes when you let it use your real profile. With that copy, credentials are typed into a browser that also holds your copied logins. A browser counts only when a program of your own user listens on 127.0.0.1 at the file's port (read from `/proc/net/tcp` and `/proc/net/tcp6`) and answers within two seconds with the browser ID the file holds. A file left by a crashed browser is therefore skipped, even when another program has taken its port since; so is a browser too busy to answer in time. Only pages and frames whose DevTools address is on that same port are used, and the same check runs again once connected to the page, before any command is sent to it. Programs running as your own user are trusted.
+
+## Remote browsers
+
+By default every fill goes to a browser on this machine. A fill can instead go to a remote browser, such as a cloud browser session, that offers one DevTools WebSocket address for the whole browser. This way of reaching one is off until you list the browser's host in `config.local.edn`:
+
+```clojure
+{:remote-browser {:hosts ["browsers.example"]}}
+```
+
+How an address is matched against `:hosts`:
+
+| `:hosts` | Address in the file | Result |
+| --- | --- | --- |
+| `["browsers.example"]` | `wss://browsers.example/cdp?token=...` | accepted |
+| `["browsers.example"]` | `wss://Browsers.Example:8443/cdp` | accepted: letter case and port do not matter |
+| `["browsers.example"]` | `wss://eu.browsers.example/cdp` | refused: a subdomain is another host |
+| `["browsers.example"]` | `ws://browsers.example/cdp`, `https://browsers.example/cdp` | refused: only `wss://` addresses are used |
+| `[]` or absent | any | refused: no remote browser is allowed |
+
+`:hosts` governs only the address-file way described here. `:devtools-endpoint` is still used as given and is not checked against it, so an endpoint you set there to a machine other than this one stays in use: remove it from `config.local.edn` if these hosts should be the only remote browsers.
+
+Put the session's address in a file only you can reach, and name that file in the command. The address usually carries the session's access token, so it never goes into a command argument:
+
+```bash
+dir="${HERMES_HOME:-$HOME/.hermes}/local/proton-pass"
+mkdir -p "$dir" && chmod 700 "$dir"
+rm -f "$dir/remote-browser"
+(umask 077 && set -o noclobber && <command that prints the wss:// address> > "$dir/remote-browser")
+clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :password \
+  :selector '"#password"' :page-origin '"https://account.example"' :purpose '"<why the sign-in is needed>"' \
+  :remote-browser "\"$dir/remote-browser\""
+```
+
+`rm -f` and `noclobber` make the shell create a new file every time: writing over an older file would keep that file's permissions, and would follow a link left in its place. If the address was ever written somewhere others could read it, end that browser session; tightening the permissions afterwards does not take the token back.
+
+`fill-card-code` takes the same `:remote-browser` argument. A command that carries `:remote-browser` uses only that browser: it never falls back to the local one or to `:devtools-endpoint`, not even when the value is empty, `nil` or not a path, which is a refusal.
+
+What the skill checks:
+
+- The address file is a regular file (not a link) that you own and that group and others cannot access, in a directory that you own and that group and others cannot write, or the fill is refused with `:remote-browser-file-not-private`. Whoever can read the file can control that browser, and whoever can replace it chooses where secrets are typed. Only the file and the directory holding it are checked, not the directories above, and the file is opened without following a link.
+- The file holds at most 4096 bytes; a larger one is refused with `:invalid-remote-browser` without being read further.
+- The address is a `wss://` address on a listed host, checked before any connection is made and before the vault is read.
+- The page and frame checks are the same as on a local browser: the tab's URL origin, the document's real origin, the origins above a card field, and the insertion from an isolated world.
+- The address is never printed. A refusal may name its host (`:host`), never the rest of the address, where the token is.
+- A command the remote browser refuses is reported as `:devtools-error` with the command's `:method` and the numeric `:code` only. The remote browser's own error text is dropped, because a provider's proxy could repeat a token or a typed value in it. A local browser's error keeps its `:message`.
+- The remote browser must list its targets and name a session for the chosen one; an answer without them is a `:devtools-error` naming `Target.getTargets` or `Target.attachToTarget`, and no command is sent outside a session.
+
+What it cannot check:
+
+- **That the browser is yours.** A local browser is found through its own port file and your user's listening socket. A remote browser is accepted because its address is on a listed host with a valid TLS certificate, nothing more: any session on that host passes, so an address file written by someone else sends your secret to their session.
+- **What the provider does.** The secret is typed on the provider's machine, in a browser the provider runs. The provider can see it, and every answer the checks rely on comes from that browser. List only the hosts of providers you would trust with the passwords and card codes you fill there.
+
+Every command to a remote browser crosses the network, so the time between reading the secret and inserting it is longer than on a local browser. Fill only on a settled page.
 
 ## Use from another skill
 
@@ -100,7 +155,7 @@ To fill a card's security code from Clojure, pass the credentials, a `:with-targ
   :selector "#securityCode" :purpose "<why the payment is made>"})
 ```
 
-It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-browser/with-target!` and `devtools/with-target!` open any one of the browser's own DevTools targets, frames included, that a chooser picks from the listing; `browser-fill/fill-secret!` reads a secret only after checking the frame's URL origin and its document's real origin (`securityOrigin` in the frame tree), with `:parent-origins` the origin of every frame and page above it, and the field, and inserts it from an isolated world that repeats those origin checks in the same task.
+It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-browser/with-target!` and `devtools/with-target!` open any one of the browser's own DevTools targets, frames included, that a chooser picks from the listing; `remote-browser/with-target!` (`proton-pass.plugin.remote-browser`, called with the `:remote-browser` settings map and the address file) does the same on a remote browser, over that browser's own socket; `browser-fill/fill-secret!` reads a secret only after checking the frame's URL origin and its document's real origin (`securityOrigin` in the frame tree), with `:parent-origins` the origin of every frame and page above it, and the field, and inserts it from an isolated world that repeats those origin checks in the same task.
 
 Before the agent fills a card code for the user:
 
@@ -127,6 +182,11 @@ Before the agent fills a card code for the user:
 | No card field frame on `:field-origin` inside a page on a `:page-origin`, or more than one | `:card-field-not-found` with `:found` | wait for the payment form, check both origins on the live page, close other tabs on the checkout origin |
 | The card field frame's URL or its document's real origin is not `:field-origin` (for example a sandboxed frame) | `:origin-mismatch` | stop; do not fill this checkout |
 | The card field frame has no parent page, or a frame or page above it is not on a `:page-origin` value | `:parent-origin-mismatch` with `:parent-origin` | stop, reload the checkout from its real site; the code was not inserted |
+| The remote browser's host is not in `:remote-browser` `:hosts`, which is empty by default | `:remote-browser-not-allowed` with `:host` | list the host in `config.local.edn` only when you trust that provider with the secrets filled there; nothing was opened or read |
+| The address in the file is not a `wss://` address, or the file is larger than 4096 bytes | `:invalid-remote-browser` | write only the browser's own `wss://` DevTools address into the file |
+| The address file is missing, unreadable or not valid UTF-8, or `:remote-browser` is empty, `nil` or not a path | `:remote-browser-file-unreadable` | write the address file and pass its path in quotes; the local browser was not used instead |
+| The address file is a link, not a regular file, owned by another user, or accessible to group or others, or its directory is not yours or is writable by group or others | `:remote-browser-file-not-private` | delete it and create it again as shown under [Remote browsers](#remote-browsers), in a directory you own that only you can write; if others could read it, end that browser session |
+| The remote browser does not open its DevTools socket within five seconds (ended session, wrong address, network) | `:browser-unreachable` with `:failure` naming the error class | start a new session and write its address; the address itself is never shown |
 | `:card-ending` is not four digits in a string | `:invalid-card-ending` | quote the last four digits: `:card-ending '"1111"'` |
 | Saved card does not end in `:card-ending` | `:wrong-card` | ask the user which card to use |
 | Card item has no security code | `:credential-missing` | add the security code to the card item |
@@ -142,4 +202,4 @@ clojure -M:test
 clj-kondo --lint src test
 ```
 
-Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback, plus a card field frame served from another site name mapped to loopback with `--host-resolver-rules`, including one wrapped in a same-site frame of other content and one in a sandboxed frame.
+Pure request, reason and origin rules live under `logic/`; process, password-store, DevTools and CLI adapters live under `plugin/`. Unit tests are offline. Integration tests use fake pass-cli runners, real temporary scripts and captured output shapes with synthetic values. The browser suite starts throwaway headless Chromium instances with `--password-store=basic` (a locked desktop keyring otherwise stalls every network request) and checks a real sign-in form served on loopback, plus a card field frame served from another site name mapped to loopback with `--host-resolver-rules`, including one wrapped in a same-site frame of other content and one in a sandboxed frame. The remote-browser path is exercised against the same throwaway Chromium through the browser's own DevTools socket, and its address checks against loopback listeners; no test reaches a real remote browser.

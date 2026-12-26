@@ -115,12 +115,12 @@
       choice)))
 
 (defn- record-purchase!
-  "Record a placed order in the ledger at the current time; a caller's own time is refused."
+  "Record a placed order once per purchase id, at the current time only."
   [settings options {:keys [now!]}]
   (if (contains? options :at)
     {:error :unsupported-option :option :at}
-    (let [entry (ledger/purchase-entry (assoc options :at (now! (:timezone settings))))]
-      {:recorded? true :entries (count (ledger-store/record! (:ledger-file settings) entry))})))
+    (let [request (assoc options :at (now! (:timezone settings)))]
+      (ledger-store/change! (:ledger-file settings) #(ledger/record-purchase % request)))))
 
 (defn- settlement-check
   "Read the bank's charges for a placed order."

@@ -187,8 +187,8 @@
                   (answer! config {:command :monthly-spend :card-ending "0000" :amount 200 :currency "BRL"}))))
     (testing "it is recorded"
       (is (match? {:recorded? true :entries 1}
-                  (answer! config {:command :record-purchase :card-ending "0000" :amount 200 :currency "BRL"
-                                   :site "shop.example"}))))
+                  (answer! config {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :amount 200
+                                   :currency "BRL" :site "shop.example"}))))
     (testing "the next one would pass the cap"
       (is (match? {:verdict :over-cap :spent 200.00M :over-by 50.00M}
                   (answer! config {:command :monthly-spend :card-ending "0000" :amount 150 :currency "BRL"}))))))
@@ -199,13 +199,33 @@
 
 (deftest a-purchase-is-recorded-at-the-current-time-only
   (let [config (install!)
-        purchase {:command :record-purchase :card-ending "0000" :amount 200 :currency "BRL" :site "shop.example"}]
+        purchase {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :amount 200 :currency "BRL"
+                  :site "shop.example"}]
     (is (= {:error :unsupported-option :option :at}
            (answer! config (assoc purchase :at "2026-11-01T12:00:00-03:00"))))
     (is (not (.exists (io/file *workspace* "private/ledger.edn"))))
     (answer! config purchase)
-    (is (match? [{:at "2026-12-26T12:00:00-03:00"}]
+    (is (match? [{:at "2026-12-26T12:00:00-03:00" :kind :purchase :purchase-id "order-1"}]
                 (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
+
+(deftest a-purchase-needs-a-purchase-id
+  (let [config (install!)
+        purchase {:command :record-purchase :card-ending "0000" :amount 200 :currency "BRL" :site "shop.example"}]
+    (doseq [purchase-id [nil "" (apply str (repeat 129 "x"))]]
+      (is (= {:error :invalid-purchase-id :field :purchase-id}
+             (answer! config (assoc purchase :purchase-id purchase-id)))))
+    (is (not (.exists (io/file *workspace* "private/ledger.edn"))))))
+
+(deftest a-retried-purchase-is-recorded-once-and-a-reused-id-is-a-conflict
+  (let [config (install!)
+        purchase {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :amount 200 :currency "BRL"
+                  :site "shop.example"}
+        ledger (io/file *workspace* "private/ledger.edn")]
+    (is (= {:recorded? true :entries 1} (answer! config purchase)))
+    (let [recorded (slurp ledger)]
+      (is (= {:recorded? true :already-recorded? true} (answer! config purchase)))
+      (is (= {:error :purchase-id-conflict} (answer! config (assoc purchase :amount 250))))
+      (is (= recorded (slurp ledger))))))
 
 (deftest a-cap-check-needs-a-positive-amount
   (doseq [amount [0 -5 "200"]]
@@ -215,7 +235,8 @@
 
 (deftest a-purchase-finer-than-cents-is-refused-and-the-ledger-stays-readable
   (let [config (install!)
-        purchase {:command :record-purchase :card-ending "0000" :currency "BRL" :site "shop.example"}]
+        purchase {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :currency "BRL"
+                  :site "shop.example"}]
     (is (= {:error :invalid-amount :field :amount} (answer! config (assoc purchase :amount 0.001M))))
     (is (match? {:recorded? true :entries 1} (answer! config (assoc purchase :amount 10))))
     (is (match? {:verdict :within-cap :spent 10.00M}

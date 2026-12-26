@@ -53,8 +53,20 @@
               {:verdict :over-cap :spent spent :cap (money/cents max-spend-month) :over-by (money/cents (- remaining))}
               {:verdict :within-cap :spent spent :cap (money/cents max-spend-month) :remaining-after remaining}))))
 
-(defn purchase-entry
-  "The ledger line for a placed order: when, card, amount and site, nothing else."
+(def ^:private max-purchase-id 128)
+
+(def ^:private kinds #{:purchase})
+
+(def ^:private details [:card-ending :amount :currency :site])
+
+(defn- refuse-unless-purchase-id
+  "Throw unless the purchase id is non-blank text of at most 128 characters."
+  [purchase-id]
+  (when-not (and (string? purchase-id) (not (str/blank? purchase-id)) (<= (count purchase-id) max-purchase-id))
+    (throw (ex-info "The purchase id is not usable" {:reason :invalid-purchase-id :field :purchase-id}))))
+
+(defn- line-fields
+  "Check a ledger line's time, card, amount, currency and site, keeping only those."
   [{:keys [at card-ending amount currency site]}]
   (offset-time :at at)
   (when-not (and (string? card-ending) (re-matches #"\d{4}" card-ending)) (refuse-entry :card-ending))
@@ -62,3 +74,34 @@
   (when-not (and (string? currency) (re-matches #"[A-Z]{3}" currency)) (refuse-entry :currency))
   (when-not (and (string? site) (not (str/blank? site))) (refuse-entry :site))
   {:at at :card-ending card-ending :amount (money/cents amount) :currency currency :site site})
+
+(defn entry
+  "Check one stored ledger line; one without kind and purchase id is an older purchase."
+  [{:keys [kind purchase-id] :as line}]
+  (cond
+    (not (or (contains? line :kind) (contains? line :purchase-id))) (line-fields line)
+    (kinds kind) (do (refuse-unless-purchase-id purchase-id)
+                     (assoc (line-fields line) :kind kind :purchase-id purchase-id))
+    :else (refuse-entry :kind)))
+
+(defn purchase-entry
+  "The ledger line for a placed order: kind, purchase id, time, card, amount and site only."
+  [request]
+  (entry (assoc request :kind :purchase)))
+
+(defn- same-details?
+  "True when two ledger lines name the same card, amount, currency and site."
+  [line other]
+  (= (select-keys line details) (select-keys other details)))
+
+(defn record-purchase
+  "Record a placed order once: a same-detail retry writes nothing, other details conflict."
+  [entries request]
+  (let [line (purchase-entry request)
+        earlier (first (filter #(= (:purchase-id line) (:purchase-id %)) entries))]
+    (cond
+      (nil? earlier) (let [updated (conj entries line)]
+                       {:outcome {:recorded? true :entries (count updated)} :entries updated})
+      (and (= :purchase (:kind earlier)) (same-details? earlier line))
+      {:outcome {:recorded? true :already-recorded? true}}
+      :else {:outcome {:error :purchase-id-conflict}})))

@@ -64,7 +64,7 @@
       (let [entries (ledger-text! path)]
         (when-not (and (vector? entries) (every? map? entries))
           (throw (invalid-ledger)))
-        (try (mapv ledger/purchase-entry entries)
+        (try (mapv ledger/entry entries)
              (catch clojure.lang.ExceptionInfo _ (throw (invalid-ledger))))))))
 
 (defn- owner-only-file
@@ -91,21 +91,27 @@
             (do (Thread/sleep (long retry-ms)) (recur))
             (throw (ex-info "Another purchase is being recorded" {:reason :ledger-busy})))))))
 
-(defn record!
-  "Append one purchase under an exclusive lock via an owner-only temp file and atomic move."
-  ([file entry] (record! file entry {}))
-  ([file entry {:keys [wait-ms] :or {wait-ms default-wait-ms}}]
+(defn- replace-ledger!
+  "Write entries to an owner-only temp file and move it over the ledger atomically."
+  [folder ledger entries]
+  (let [temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp" (owner-only-file))]
+    (try
+      (spit (.toFile temporary) (pr-str entries))
+      (Files/move temporary (.toPath ledger)
+                  (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
+      (finally (Files/deleteIfExists temporary)))))
+
+(defn change!
+  "Apply a pure ledger change under an exclusive lock; write the entries it returns, if any."
+  ([file change] (change! file change {}))
+  ([file change {:keys [wait-ms] :or {wait-ms default-wait-ms}}]
    (let [ledger (.getAbsoluteFile (io/file file))
          folder (.getParentFile ledger)]
      (private-folder! folder)
      (locking writers-here
        (with-open [channel (lock-channel! ledger)
                    _ (exclusive-lock! channel wait-ms)]
-         (let [entries (conj (entries! ledger) entry)
-               temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp" (owner-only-file))]
-           (try
-             (spit (.toFile temporary) (pr-str entries))
-             (Files/move temporary (.toPath ledger)
-                         (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
-             (finally (Files/deleteIfExists temporary)))
-           entries))))))
+         (let [{:keys [outcome entries]} (change (entries! ledger))]
+           (when entries
+             (replace-ledger! folder ledger entries))
+           outcome))))))

@@ -30,18 +30,44 @@
 (def ^:private entry
   {:at "2026-12-26T12:00:00-03:00" :card-ending "0000" :amount 10.00M :currency "BRL" :site "shop.example"})
 
+(defn- record!
+  "Append one line to the ledger through a ledger change and return the entries written."
+  ([file line] (record! file line {}))
+  ([file line options]
+   (ledger-store/change! file (fn [entries] (let [updated (conj entries line)] {:outcome updated :entries updated}))
+                         options)))
+
+(deftest a-change-without-new-entries-writes-nothing
+  (let [file (str *workspace* "/ledger/ledger.edn")]
+    (is (= :nothing-to-write (ledger-store/change! file (constantly {:outcome :nothing-to-write}))))
+    (is (not (.exists (io/file file))))
+    (record! file entry)
+    (is (= :nothing-to-write (ledger-store/change! file (constantly {:outcome :nothing-to-write}))))
+    (is (= [entry] (ledger-store/entries! file)))))
+
+(deftest a-change-sees-the-entries-already-recorded
+  (let [file (str *workspace* "/ledger/ledger.edn")]
+    (record! file entry)
+    (is (= [entry] (ledger-store/change! file (fn [entries] {:outcome entries}))))))
+
+(deftest lines-with-a-kind-and-purchase-id-are-read-back
+  (let [file (str *workspace* "/ledger/ledger.edn")
+        line (assoc entry :kind :purchase :purchase-id "order-1")]
+    (record! file line)
+    (is (= [line] (ledger-store/entries! file)))))
+
 (deftest a-ledger-that-does-not-exist-yet-is-empty
   (is (= [] (ledger-store/entries! (str *workspace* "/missing/ledger.edn")))))
 
 (deftest recorded-purchases-are-read-back-in-order
   (let [file (str *workspace* "/ledger/ledger.edn")]
-    (ledger-store/record! file entry)
-    (ledger-store/record! file (assoc entry :amount 20.00M))
+    (record! file entry)
+    (record! file (assoc entry :amount 20.00M))
     (is (= [entry (assoc entry :amount 20.00M)] (ledger-store/entries! file)))))
 
 (deftest the-ledger-and-its-folder-are-private-to-the-user
   (let [file (str *workspace* "/ledger/ledger.edn")]
-    (ledger-store/record! file entry)
+    (record! file entry)
     (is (= ["rwx------" "rw-------"] [(permissions (str *workspace* "/ledger")) (permissions file)]))))
 
 (deftest an-existing-folder-chosen-by-the-user-keeps-its-permissions
@@ -49,23 +75,23 @@
     (Files/createDirectories (.toPath (io/file folder))
                              (into-array FileAttribute [(PosixFilePermissions/asFileAttribute
                                                          (PosixFilePermissions/fromString "rwxr-xr-x"))]))
-    (ledger-store/record! (str folder "/ledger.edn") entry)
+    (record! (str folder "/ledger.edn") entry)
     (is (= ["rwxr-xr-x" "rw-------"] [(permissions folder) (permissions (str folder "/ledger.edn"))]))))
 
 (deftest the-ledger-stays-plain-edn
   (let [file (str *workspace* "/ledger.edn")]
-    (ledger-store/record! file entry)
+    (record! file entry)
     (is (= [entry] (edn/read-string (slurp file))))))
 
 (deftest concurrent-purchases-are-all-recorded
   (let [file (str *workspace* "/ledger/ledger.edn")
-        writers (mapv #(future (ledger-store/record! file (assoc entry :amount (bigdec %)))) (range 1 21))]
+        writers (mapv #(future (record! file (assoc entry :amount (bigdec %)))) (range 1 21))]
     (run! deref writers)
     (is (= (range 1 21) (sort (map #(long (:amount %)) (ledger-store/entries! file)))))))
 
 (deftest the-ledger-lock-file-is-private-to-the-user
   (let [file (str *workspace* "/ledger/ledger.edn")]
-    (ledger-store/record! file entry)
+    (record! file entry)
     (is (= "rw-------" (permissions (str file ".lock"))))))
 
 (defn- refusal
@@ -83,7 +109,8 @@
   (let [file (str *workspace* "/ledger.edn")]
     (doseq [bad [(assoc entry :amount -10M) (assoc entry :amount "10") (assoc entry :card-ending "00")
                  (assoc entry :at "yesterday") (assoc entry :currency "brl") (assoc entry :site 42)
-                 (assoc entry :site "") (dissoc entry :site) "not a map"]]
+                 (assoc entry :site "") (dissoc entry :site) "not a map" (assoc entry :purchase-id "order-1")
+                 (assoc entry :kind :gift :purchase-id "order-1")]]
       (testing (pr-str bad)
         (spit file (pr-str [entry bad]))
         (is (= {:reason :invalid-ledger} (refusal file)))))))
@@ -99,7 +126,7 @@
   (let [file (str *workspace* "/ledger.edn")
         text (pr-str [(assoc entry :amount -10M)])]
     (spit file text)
-    (is (thrown? clojure.lang.ExceptionInfo (ledger-store/record! file entry)))
+    (is (thrown? clojure.lang.ExceptionInfo (record! file entry)))
     (is (= text (slurp file)))))
 
 (defn- path-of
@@ -113,7 +140,7 @@
     (spit target (pr-str [entry]))
     (Files/createSymbolicLink (path-of file) (path-of target) (make-array FileAttribute 0))
     (is (= {:reason :ledger-not-a-file} (refusal file)))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (ledger-store/record! file entry)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (record! file entry)))
     (is (Files/isSymbolicLink (path-of file)))
     (is (= (pr-str [entry]) (slurp target)))))
 
@@ -121,7 +148,7 @@
   (let [file (str *workspace* "/ledger.edn")]
     (Files/createSymbolicLink (path-of file) (path-of (str *workspace* "/missing.edn")) (make-array FileAttribute 0))
     (is (= {:reason :ledger-not-a-file} (refusal file)))
-    (is (thrown? clojure.lang.ExceptionInfo (ledger-store/record! file entry)))
+    (is (thrown? clojure.lang.ExceptionInfo (record! file entry)))
     (is (Files/isSymbolicLink (path-of file)))))
 
 (deftest a-ledger-that-is-a-folder-or-a-pipe-is-refused
@@ -136,11 +163,11 @@
   (let [file (str *workspace* "/ledger.edn")
         target (str *workspace* "/target")]
     (Files/createSymbolicLink (path-of (str file ".lock")) (path-of target) (make-array FileAttribute 0))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (ledger-store/record! file entry)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (record! file entry)))
     (is (not (.exists (io/file target))))
     (Files/delete (path-of (str file ".lock")))
     (.mkdir (io/file (str file ".lock")))
-    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (ledger-store/record! file entry)))
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"not a regular file" (record! file entry)))
     (is (not (.exists (io/file file))))))
 
 (deftest a-ledger-over-five-megabytes-is-refused
@@ -169,10 +196,10 @@
         started (System/nanoTime)]
     (holding-the-lock! file
                        #(is (thrown-with-msg? clojure.lang.ExceptionInfo #"being recorded"
-                                              (ledger-store/record! file entry {:wait-ms 300}))))
+                                              (record! file entry {:wait-ms 300}))))
     (is (<= 300 (quot (- (System/nanoTime) started) 1000000)))
     (is (= {:reason :ledger-busy}
-           (try (holding-the-lock! file #(ledger-store/record! file entry {:wait-ms 0}))
+           (try (holding-the-lock! file #(record! file entry {:wait-ms 0}))
                 (catch clojure.lang.ExceptionInfo refused (ex-data refused)))))
     (is (= [] (ledger-store/entries! file)))))
 
@@ -182,5 +209,5 @@
         holder (future (holding-the-lock! file #(deref released 2000 nil)))]
     (Thread/sleep 200)
     (future (Thread/sleep 300) (deliver released true))
-    (is (= [entry] (ledger-store/record! file entry {:wait-ms 5000})))
+    (is (= [entry] (record! file entry {:wait-ms 5000})))
     @holder))

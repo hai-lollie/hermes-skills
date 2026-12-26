@@ -6,6 +6,8 @@
 
 (def ^:private order {:total 199.90M :placed-at "2026-12-26T12:00:00-03:00"})
 
+(def ^:private paid {:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"})
+
 (defn- charge [status amount at]
   {:id (str status "-" amount "-" at) :status status :amount amount :at at})
 
@@ -51,14 +53,13 @@
                             ["201.90" :settled] ["197.89" :settled]]]
     (testing amount
       (is (match? {:verdict verdict}
-                  (settlement/settlement-verdict order [{:id "paid" :status "settled" :amount "199.90"
-                                                         :at "2026-12-26T15:01:00Z"}
+                  (settlement/settlement-verdict order [paid
                                                         {:id "near" :status "pending" :amount amount
                                                          :at "2026-12-27T15:01:00Z"}]))))))
 
 (deftest the-flagged-charges-are-named-for-review
   (is (= {:verdict :possible-double-charge :charge-ids ["paid"] :review-ids ["near"]}
-         (settlement/settlement-verdict order [{:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}
+         (settlement/settlement-verdict order [paid
                                                {:id "near" :status "pending" :amount "200.50"
                                                 :at "2026-12-27T15:01:00Z"}]))))
 
@@ -92,8 +93,7 @@
 
 (deftest a-refund-later-in-the-month-is-still-reported
   (is (match? {:verdict :refunded :credit-ids ["refund"]}
-              (settlement/settlement-verdict order [{:id "paid" :status "settled" :amount "199.90"
-                                                     :at "2026-12-26T15:01:00Z"}
+              (settlement/settlement-verdict order [paid
                                                     {:id "refund" :status "settled" :amount "-199.90"
                                                      :at "2027-01-20T10:00:00Z"}]))))
 
@@ -116,7 +116,7 @@
 
 (deftest a-paid-order-that-was-refunded-is-reported-as-refunded
   (is (= {:verdict :refunded :charge-ids ["paid"] :credit-ids ["refund"]}
-         (settlement/settlement-verdict order [{:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}
+         (settlement/settlement-verdict order [paid
                                                {:id "refund" :status "pending" :amount "-199.90"
                                                 :at "2026-12-27T10:00:00Z"}]))))
 

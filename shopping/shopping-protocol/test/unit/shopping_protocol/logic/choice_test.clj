@@ -44,6 +44,21 @@
     (testing shown
       (is (not (choice/same-address? home shown))))))
 
+(def ^:private block-flat {:label "Flat" :matches "Rua Flores 12, Bloco C, Apto 34, Cidade Exemplo, 01234-567"})
+
+(deftest swapped-house-and-flat-numbers-are-another-address
+  (is (not (choice/same-address? home "Rua Exemplo, 4 - Apto 123, Bairro Teste, Cidade Exemplo - SP, 01234-567")))
+  (is (not (choice/same-address? block-flat "Rua Flores 34, Bloco C, Apto 12, Cidade Exemplo, 01234-567"))))
+
+(deftest another-block-letter-is-another-address
+  (is (not (choice/same-address? block-flat "Rua Flores 12, Bloco B, Apto 34, Cidade Exemplo, 01234-567"))))
+
+(deftest an-extra-line-with-other-numbers-is-another-address
+  (is (not (choice/same-address? home (str (:matches home) "\nAvenida Outra 99, 76543-210")))))
+
+(deftest a-reformatted-block-and-flat-address-is-the-same-address
+  (is (choice/same-address? block-flat "RUA FLORES 12 - BLOCO C - APTO 34 - CIDADE EXEMPLO - CEP 01234567")))
+
 (deftest sign-in-uses-the-first-available-password-system-in-configured-order
   (is (match? {:status :chosen :password-system :hermes-vault}
               (choice/sign-in-route [:proton-pass :hermes-vault] #{:hermes-vault})))

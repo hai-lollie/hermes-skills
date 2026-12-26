@@ -21,21 +21,32 @@
       str/lower-case
       (str/replace #"(\d)[-.](\d)" "$1$2")))
 
-(defn- address-parts
-  "The numbers and words of an address."
+(defn- address-tokens
+  "The words, single letters and numbers of an address, in order."
   [text]
-  (let [plain (plain-text text)]
-    {:numbers (set (re-seq #"\d+" plain))
-     :words (set (re-seq #"[a-z]{2,}" plain))}))
+  (re-seq #"[a-z]+|\d+" (plain-text text)))
+
+(defn- digits?
+  "True when an address token is a number."
+  [token]
+  (boolean (re-matches #"\d+" token)))
+
+(defn- labelled-numbers
+  "Each house, flat or block number of up to four digits with the token just before it."
+  [tokens]
+  (filter (fn [[_ number]] (and (digits? number) (<= (count number) 4))) (map vector tokens (rest tokens))))
 
 (defn same-address?
-  "True when every number and word of the configured address appears in the shown one."
+  "True when the shown address has every configured token and label, and no other number."
   [{:keys [matches]} shown]
-  (let [wanted (address-parts matches)
-        seen (address-parts shown)]
-    (boolean (and (seq (:numbers wanted))
-                  (every? (:numbers seen) (:numbers wanted))
-                  (every? (:words seen) (:words wanted))))))
+  (let [wanted (address-tokens matches)
+        known (set wanted)
+        seen (address-tokens shown)
+        seen-known (filter known seen)]
+    (boolean (and (some digits? wanted)
+                  (every? (set seen) wanted)
+                  (every? known (filter digits? seen))
+                  (every? (set (labelled-numbers seen-known)) (labelled-numbers wanted))))))
 
 (defn address-choice
   "Pick the address: the named label, else the only configured one, else ask the user."

@@ -16,7 +16,9 @@ security codes and optional sign-in.
 - States card (1x) and Pix totals separately, with shipping, import taxes and
   unit cost, against the user's maximum in the same currency.
 - Picks the configured card and delivery address, or asks when there are
-  several, and checks the address a checkout shows number by number.
+  several, and checks the address a checkout shows field by field, reading
+  common abbreviations (`R.` for `Rua`, `Apt` for `Apartment`, `SP` for
+  `São Paulo`).
 - Allows the final click only for an explicit yes, given within the reply
   window counted from the question, to an order whose fields did not change.
   The card security code is filled only for that approved order.
@@ -91,6 +93,69 @@ and a valid certificate for its host.
 The certificate check does not look up revocation: a certificate the issuer
 revoked but that is otherwise valid still passes. Revocation checking is
 deliberately left out.
+
+## Delivery addresses
+
+Each address in `:delivery-addresses` is a map of fields, and `check-address`
+compares the checkout's address text with it field by field:
+
+```clojure
+{:label         "Home"
+ :street        "Rua Exemplo"
+ :number        "123"
+ :complement    "Apto 4"
+ :neighbourhood "Bairro Exemplo"
+ :city          "Cidade Exemplo"
+ :state         "SP"
+ :postcode      "00000-000"
+ :country       "Brasil"}
+```
+
+`:label`, `:street`, `:number` (`"s/n"` for a house without one), `:city` and
+`:postcode` are required. The street, number, complement (when you set one),
+city and postcode must all appear in the checkout's text. The neighbourhood,
+state and country may be missing there, but a different state or country
+shown there fails the check.
+
+**Use the lean form: put only what checkouts show.** A word you add that a
+checkout leaves out (a building name, a landmark) makes every check fail,
+while a word the checkout adds and your address lacks is ignored. Numbers and
+single letters are the exception: any number or single letter the checkout
+shows that your address does not have fails the check, because it can mean
+another flat or building.
+
+Abbreviations match their full words in both directions, through the
+`:address-words` sets that `config.edn` ships (Brazilian Portuguese, US
+English and Japanese address words, Brazilian and US states, a few country
+names). With the address above:
+
+| Checkout shows | Result |
+| --- | --- |
+| `R. Exemplo, 123 - Ap. 4 - Bairro Exemplo - Cidade Exemplo/SP - 00000000` | Same address |
+| `RUA EXEMPLO Nº 123 APARTAMENTO 4, CIDADE EXEMPLO, CEP 00000-000` | Same address (neighbourhood and state may be left out) |
+| `Rua Exemplo, 123 - Apto 44, Cidade Exemplo, 00000-000` | Refused: `:complement` missing |
+| `Rua Exemplo, 4 - Apto 123, Cidade Exemplo, 00000-000` | Refused: numbers swapped |
+| `Rua Exemplo, 123 - Apto 4 B, Cidade Exemplo, 00000-000` | Refused: extra letter |
+| `Rua Exemplo, 123 - Apto 4, Cidade Exemplo/RJ, 00000-000` | Refused: another state |
+| `Rua Exemplo, 123 - Apto 4, SP, 00000-000` | Refused: `:city` missing (`SP` counts only as the state) |
+
+An ambiguous abbreviation matches any of its full words (`Dr` is `Doutor`,
+`Drive` or `Doctor`), but two full words never match each other. To add your
+own, map the full word to a vector of its abbreviations in `config.local.edn`;
+it is merged into the shipped sets:
+
+```clojure
+:address-words {:words {"travessa" ["trav" "tv" "tr"]}}
+```
+
+Repeating a full word that `config.edn` already has replaces its vector, so
+copy the shipped abbreviations and add yours. State names go per country under
+`:states`, country names under `:countries`. A failed check names only the
+fields and problems (`{:field :complement :problem :missing}`), never your
+address or the page's text; [command.md](command.md) lists every problem.
+
+An address written in the older single-text form (`:matches`) is refused by
+`check-config` as `:replaced-by-fields` until you split it into these fields.
 
 ## Running commands
 

@@ -206,6 +206,26 @@
                                                          :address-words {:words {"travessa" ["trav" "tv" "tr"]}}))
                                         {:command :check-address :shown shown}))))))
 
+(def ^:private readme-address
+  {:label "Home" :street "Rua Exemplo" :number "123" :complement "Apto 4" :neighbourhood "Bairro Exemplo"
+   :city "Cidade Exemplo" :state "SP" :postcode "00000-000" :country "Brasil"})
+
+(deftest the-readme-table-of-accepted-and-refused-checkout-addresses-holds
+  (let [config (install! (assoc local-settings :delivery-addresses [readme-address]))]
+    (doseq [[shown expected]
+            [["R. Exemplo, 123 - Ap. 4 - Bairro Exemplo - Cidade Exemplo/SP - 00000000" {:same-address? true}]
+             ["RUA EXEMPLO Nº 123 APARTAMENTO 4, CIDADE EXEMPLO, CEP 00000-000" {:same-address? true}]
+             ["Rua Exemplo, 123 - Apto 44, Cidade Exemplo, 00000-000"
+              {:mismatches (m/embeds [{:field :complement :problem :missing}])}]
+             ["Rua Exemplo, 4 - Apto 123, Cidade Exemplo, 00000-000"
+              {:mismatches (m/embeds [{:field :complement :problem :missing}])}]
+             ["Rua Exemplo, 123 - Apto 4 B, Cidade Exemplo, 00000-000" {:mismatches [{:problem :extra-letter}]}]
+             ["Rua Exemplo, 123 - Apto 4, Cidade Exemplo/RJ, 00000-000"
+              {:mismatches [{:field :state :problem :different}]}]
+             ["Rua Exemplo, 123 - Apto 4, SP, 00000-000" {:mismatches [{:field :city :problem :missing}]}]]]
+      (testing shown
+        (is (match? expected (answer! config {:command :check-address :shown shown})))))))
+
 (def ^:private tokyo-flat
   {:label "Home" :street "千代田" :number "1-2-3" :complement "101号室" :city "千代田区" :state "東京都"
    :postcode "100-0001" :country "日本"})

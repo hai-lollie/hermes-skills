@@ -41,6 +41,20 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   as `[:credit-cards 1]`); `:card-fields` must be a map (`:not-a-map`) whose
   entries are maps (`:not-a-map` under `[:card-fields <position>]`). A value
   of the wrong shape is named this way, never as an `:internal-error`.
+- Every address needs `:label`, `:street`, `:number`, `:city` and `:postcode`
+  (`:required` under `[:delivery-addresses <position> <key>]`); `:complement`,
+  `:neighbourhood`, `:state` and `:country` are optional. A field that is set
+  must be text with at least one letter or digit (`:not-text`); any other key
+  is `:unknown-keys` under `[:delivery-addresses <position>]`. An address still
+  written as one text (`:matches`) is `:replaced-by-fields` under its
+  `:matches` key: split it into the fields above. Two addresses whose labels
+  differ only in case are `:duplicate-labels`.
+- `:address-words` must be a map of `:words`, `:states` (a map of word maps,
+  one per country) and `:countries` (`:not-a-map`, or `:unknown-keys` for any
+  other key). In a word map, each full word and each abbreviation must be text
+  with a letter or digit, the abbreviations in a vector; an entry that is not
+  is `:not-a-word-set` under its position, such as
+  `[:address-words :states 1 0]`.
 - Allowlist entries must be bare site names with at least two labels, at most
   253 characters, each label at most 63 (`:not-a-site-name`). Nothing else is
   checked: an entry such as `com.br` or `myshopify.com` passes and would allow
@@ -169,32 +183,62 @@ clojure -X:run :command :sign-in-route :unavailable '[:hermes-vault]'
 `:status` is `:chosen`, `:ask-user` (several configured, none named) or
 `:not-configured`. A chosen card prints only its `:ending`, cap, cap currency
 and `:bank-mcp` (server and tool names), never its vault item. Addresses are
-named by label only; the address text is never
-printed. `check-address` ignores case, accents, punctuation and line breaks,
-reads compatibility forms (`nº` is `no`, fullwidth letters are letters) and
-writes the digits of any script as ASCII digits (`١٢٣` is `123`). It joins
-postcode digit groups: when your address writes the postcode as `01234-567`,
-`01234.567` or `01234567`, the checkout may show any of those or `01234 567`.
-It prints `:same-address? true` only when all of these hold:
+named by label only; the address text is never printed.
 
-- every word, single letter (`Bloco C`) and number of the configured address
-  appears in the shown one, words and letters of any script included (Cyrillic,
-  Greek and other scripts are compared as words, never dropped);
-- the shown text has no number the configured address lacks (an extra
-  delivery line fails), and no single letter of any script it lacks
-  (`Apto 4 B` fails when
-  you configured `Apto 4`);
-- a number with a letter stuck to it is its own number: `12B` matches only a
-  configured `12B`, never `12, Bloco B`;
-- each number, of any length and the postcode included, and each single
-  building letter follows the same word as in the configured text, exactly as
-  often (`Apto 34` twice, or `Apto 12` added after `Rua Flores 12`, fails, and
-  so do swapped numbers such as a five-digit house number traded with the
-  postcode, and swapped letters such as `Bloco D, Torre C` for `Bloco C, Torre
-  D`; a postcode shown after another word than in your address fails too, so
-  write it where checkouts show it, usually last);
-- the shown text has no other numeral, such as a Roman `IV`, a circled `4` or
-  a superscript `2`.
+`check-address` prints `{:address-label "Home" :same-address? true}`, or
+`:same-address? false` with `:mismatches`, a vector of `{:field <key>
+:problem <keyword>}` maps in field order, then problems of the whole text
+without `:field`. Neither the configured address nor the shown text is ever
+printed. The problems are:
+
+| Problem | Meaning |
+| --- | --- |
+| `{:field <key> :problem :missing}` | `:street`, `:number`, `:complement` (when configured), `:city` or `:postcode` is not found as configured |
+| `{:field :state/:country :problem :different}` | the shown text names another state of the configured state's list (Brazil or the United States) or another country of the country list |
+| `{:field :number :problem :moved}` | the house number does not stand right before or after its street |
+| `{:problem :foreign-numeral}` | a numeral that is not a decimal digit: a Roman `Ⅳ`, a circled `④`, a superscript `²`, a compatibility symbol such as `㏣` |
+| `{:problem :extra-number}` | a number the configured address lacks (an extra delivery line, `Apto 44` for `Apto 4`) |
+| `{:problem :extra-letter}` | a single letter of any script the configured address lacks (`Apto 4 B`, `Б`, `β`, a lone CJK character) |
+
+How the text is read:
+
+- Case, accents, punctuation, line breaks and zero-width characters are
+  ignored; compatibility forms are read as their letters (`nº` is `no`) and
+  the digits of any script as ASCII digits (`١٢٣` and `１２３` are `123`).
+  Japanese kana keep their voicing marks (`ガ` is not `カ`).
+- Each field is looked for as a run of words in the shown text, and the words
+  of one field are never used for another. Longer fields are looked for first,
+  so a city named like its street cannot take the street's words. Words that
+  belong to no field (`CEP`, `nº`) are ignored, but numbers and single
+  letters never are (see the table), so pass only the address lines: a
+  recipient's initial (`Jane Q. Example`) fails as a single letter.
+- The postcode's digit groups are joined: when your address writes the postcode
+  as `01234-567`, `01234.567`, `01234 567` or `01234567`, the checkout may show
+  any of those. The postcode may stand anywhere in the text. Other numbers are
+  never joined: `1-2-3` is three numbers, not `123`.
+- A number with a letter stuck to it is its own number: `12B` matches only a
+  configured `12B`, never `12, Bloco B`.
+- Neighbourhood, state and country may be left out by the checkout; when
+  shown, a different state or country fails (`:different`). A different
+  neighbourhood cannot be told from other words and is not detected.
+- Abbreviations come from `:address-words` (shipped in `config.edn`, extended
+  in `config.local.edn`): each full word has a vector of abbreviations, and a
+  shown word matches a configured one when they are written alike or share a
+  full word. `R.` matches `Rua`, `Av` matches `Avenida` and `Avenue`, `Dr`
+  matches `Doutor`, `Drive` and `Doctor`, but a full word never matches another
+  full word (`Doutor` is never `Drive`). Phrases count as one word: `N. Sra.`
+  is `Nossa Senhora`, `S/N` and `sem número` are the same number. `:states`
+  words count only for `:state` and `:countries` words only for `:country`,
+  so a configured city `São Paulo` is never satisfied by a lone `SP`.
+- Japanese text is compared one character at a time, since it has no spaces:
+  every character of a configured Japanese field must be found, in order, as a
+  run. Kanji numerals before `丁目`, `番` or `号` are read as numbers (`十二` is
+  `12`), and those marks after a number, `番地` and their romaji (`chome`,
+  `banchi`, `ban`, `go`) are read as separators, so `1-2-3`, `1丁目2番3号` and
+  `1丁目2-3` are the same number. `〒` is ignored. A `:state`, `:city` or
+  `:neighbourhood` ending in `都`, `道`, `府`, `県`, `市`, `区`, `町`, `村` or their
+  romaji (`-to`, `-ku`, `-shi`, ...) also matches without that suffix, but only
+  when no other suffix follows (`府中市` never matches `府中町`).
 
 `:sign-in-route` treats `:proton-pass` as available when `pass-cli` is
 on `PATH`; pass `:unavailable` for systems the agent found unusable (for

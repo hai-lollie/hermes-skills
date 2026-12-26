@@ -27,12 +27,12 @@
         (binding [*workspace* root] (test))
         (finally (delete-tree! root))))))
 
-(defn- key-store!
-  "Generate a self-signed certificate for localhost with keytool and load it."
-  [file-name & validity-args]
+(defn- host-key-store!
+  "Generate a self-signed certificate for one DNS name with keytool and load it."
+  [host file-name validity-args]
   (let [path (str *workspace* "/" file-name)
         command (concat ["keytool" "-genkeypair" "-alias" "site" "-keyalg" "RSA" "-keysize" "2048"
-                         "-dname" "CN=localhost" "-ext" "SAN=dns:localhost" "-storetype" "PKCS12"
+                         "-dname" (str "CN=" host) "-ext" (str "SAN=dns:" host) "-storetype" "PKCS12"
                          "-keystore" path "-storepass" store-password "-keypass" store-password]
                         (or (seq validity-args) ["-validity" "3"]))
         process (.start (.redirectErrorStream (ProcessBuilder. ^java.util.List (vec command)) true))]
@@ -40,6 +40,11 @@
     (assert (zero? (.waitFor process)) "keytool failed")
     (doto (KeyStore/getInstance "PKCS12")
       (.load (io/input-stream path) (.toCharArray store-password)))))
+
+(defn- key-store!
+  "Generate a self-signed certificate for localhost with keytool and load it."
+  [file-name & validity-args]
+  (host-key-store! "localhost" file-name validity-args))
 
 (defn- server-context
   "An SSL context that serves the store's certificate."
@@ -89,6 +94,14 @@
       (fn [port]
         (is (match? {:certificate :hostname-mismatch}
                     (certificate/certificate-check! {:host "127.0.0.1" :port port
+                                                     :ssl-context (trusting-context store)})))))))
+
+(deftest a-trusted-certificate-for-another-name-is-a-mismatch
+  (let [store (host-key-store! "other.example" "other-name.p12" nil)]
+    (with-https-server! store
+      (fn [port]
+        (is (match? {:certificate :hostname-mismatch}
+                    (certificate/certificate-check! {:host "localhost" :port port
                                                      :ssl-context (trusting-context store)})))))))
 
 (deftest an-expired-certificate-is-refused

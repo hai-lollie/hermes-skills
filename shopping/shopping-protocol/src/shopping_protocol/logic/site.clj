@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.site
-  (:require [clojure.string :as str])
+  (:require [clojure.string :as str]
+            [shopping-protocol.logic.public-suffix :as public-suffix])
   (:import [java.net URI URISyntaxException]))
 
 (defn- canonical-host
@@ -24,17 +25,23 @@
   (or (= host entry) (str/ends-with? host (str "." entry))))
 
 (defn allowlist-entry
-  "The allowlist entry that covers host, or nil."
+  "The most specific allowlist entry that covers host, or nil."
   [allowlist host]
   (->> allowlist
        (map canonical-host)
        (remove str/blank?)
        (filter #(same-site? host %))
+       (sort-by count >)
        first))
 
+(defn- names-below
+  "The host and each parent domain of it down to, but not including, the allowlist entry."
+  [host entry]
+  (take-while #(not= entry %) (iterate #(second (str/split % #"\." 2)) host)))
+
 (defn purchase-verdict
-  "Whether a page may be used for buying: HTTPS, default port and an allowlisted site."
-  [allowlist url]
+  "Whether a page may be bought on: HTTPS, default port, allowlisted, no suffix in between."
+  [allowlist suffixes url]
   (let [{:keys [scheme host port] :as address} (page-address url)
         entry (when address (allowlist-entry allowlist host))]
     (cond
@@ -42,4 +49,6 @@
       (not= "https" scheme) {:allowed? false :reason :not-https :host host}
       (not (#{-1 443} port)) {:allowed? false :reason :unexpected-port :host host}
       (nil? entry) {:allowed? false :reason :not-on-allowlist :host host}
+      (some #(public-suffix/public-suffix? suffixes %) (names-below host entry))
+      {:allowed? false :reason :public-suffix-in-between :host host :allowlist-entry entry}
       :else {:allowed? true :host host :allowlist-entry entry})))

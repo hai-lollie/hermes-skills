@@ -29,3 +29,10 @@
         [_ parent] (str/split domain #"\." 2)]
     (boolean (and (not (exceptions domain))
                   (or (nil? parent) (suffixes domain) (wildcards parent))))))
+
+(defn suffixes-below?
+  "True when some rule makes a public suffix of a name below an ASCII domain."
+  [{:keys [suffixes wildcards]} domain]
+  (let [domain (str/lower-case domain)
+        below? #(str/ends-with? % (str "." domain))]
+    (boolean (or (some below? suffixes) (some #(or (= domain %) (below? %)) wildcards)))))

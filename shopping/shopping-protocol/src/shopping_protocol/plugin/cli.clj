@@ -44,15 +44,16 @@
    :fill-card-code! #(proton-pass-card-code! (:proton-pass-config settings) %)})
 
 (defn- check-config
-  "Report what is left to set in the merged config."
+  "Report what is left to set in the merged config, and warnings that do not block buying."
   [settings _ _]
-  (let [problems (config/problems settings (public-suffix-list/rule-set!))]
-    {:ready? (empty? problems) :problems problems}))
+  (let [suffixes (public-suffix-list/rule-set!)
+        problems (config/problems settings suffixes)]
+    {:ready? (empty? problems) :problems problems :warnings (config/warnings settings suffixes)}))
 
 (defn- check-site
   "Allow a buying page only on an allowlisted HTTPS site whose certificate is valid."
   [settings {:keys [url]} {:keys [certificate-check!]}]
-  (let [verdict (site/purchase-verdict (:site-allowlist settings) url)]
+  (let [verdict (site/purchase-verdict (:site-allowlist settings) (public-suffix-list/rule-set!) url)]
     (if-not (:allowed? verdict)
       verdict
       (let [checked (certificate-check! {:host (:host verdict)})]
@@ -131,8 +132,9 @@
 (defn- fill-card-code!
   "Fill the card's security code through Proton Pass, only once the final click is allowed."
   [settings options {:keys [fill-card-code!] :as effects}]
-  (let [{:keys [status request] :as outcome} (card-code/fill-request settings options
-                                                                     (approval-check! settings options effects))]
+  (let [click-verdict (approval-check! settings options effects)
+        {:keys [status request] :as outcome} (card-code/fill-request settings options click-verdict
+                                                                     (public-suffix-list/rule-set!))]
     (if (= :ready status)
       (fill-card-code! request)
       outcome)))

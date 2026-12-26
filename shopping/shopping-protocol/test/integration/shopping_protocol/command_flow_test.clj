@@ -106,6 +106,17 @@
                 (answer! config {:command :check-site :url "https://shop.example/p/1"}
                          {:certificate-check! (constantly {:certificate :expired :host "shop.example"})})))))
 
+(deftest a-page-below-a-public-suffix-under-an-allowlist-entry-is-refused-with-the-bundled-list
+  (let [config (install! (assoc local-settings :site-allowlist ["shop.example" "amazonaws.com" "amazon.com.br"]))]
+    (is (match? {:ready? true :problems [] :warnings [{:key [:site-allowlist 1] :warning :has-public-suffixes-below}]}
+                (answer! config {:command :check-config})))
+    (is (match? {:allowed? false :reason :public-suffix-in-between :certificate m/absent}
+                (answer! config {:command :check-site :url "https://evil-shop.s3.af-south-1.amazonaws.com/p/1"})))
+    (is (match? {:allowed? false :reason :public-suffix-in-between}
+                (answer! config {:command :check-site :url "https://evil.instance.compute.amazonaws.com/p/1"})))
+    (is (match? {:allowed? true :allowlist-entry "amazon.com.br"}
+                (answer! config {:command :check-site :url "https://www.amazon.com.br/dp/1"})))))
+
 (deftest prices-are-totalled-per-payment-method-against-the-maximum
   (is (match? {:verdict :over-max :currency "BRL" :card {:total 320.00M} :pix {:total 290.00M :within-max? true}}
               (answer! (install!) {:command :price-total

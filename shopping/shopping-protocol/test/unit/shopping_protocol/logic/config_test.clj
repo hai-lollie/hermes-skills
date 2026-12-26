@@ -5,7 +5,7 @@
             [shopping-protocol.logic.config :as config]
             [shopping-protocol.logic.public-suffix :as public-suffix]))
 
-(def ^:private suffixes (public-suffix/rule-set "com\nco.jp\ncom.br\nmyshopify.com\ngithub.io\n"))
+(def ^:private suffixes (public-suffix/rule-set "com\nco.jp\ncom.br\nmyshopify.com\ngithub.io\ns3.af-south-1.amazonaws.com\n"))
 
 (defn- problems-of
   "The config problems of settings, judged against a small public suffix list."
@@ -116,3 +116,17 @@
       (is (= [{:key [:card-fields "amazon.co.jp" :page-origins 1] :problem :page-origin-not-allowlisted}]
              (problems-of (assoc-in complete [:card-fields "amazon.co.jp"]
                                     (assoc card-field :page-origins ["https://amazon.co.jp" origin]))))))))
+
+(deftest an-allowlist-entry-with-public-suffixes-below-it-is-a-warning-not-a-problem
+  (let [settings (assoc complete :site-allowlist ["ebay.com" "amazonaws.com"])]
+    (is (= [] (problems-of settings)))
+    (is (= [{:key [:site-allowlist 1] :warning :has-public-suffixes-below}] (config/warnings settings suffixes)))))
+
+(deftest a-config-without-public-suffixes-below-its-entries-has-no-warnings
+  (is (= [] (config/warnings complete suffixes))))
+
+(deftest a-card-field-page-below-a-public-suffix-under-the-entry-is-refused
+  (is (= [{:key [:card-fields "amazonaws.com" :page-origins 0] :problem :page-origin-not-allowlisted}]
+         (problems-of (assoc complete :site-allowlist ["amazonaws.com"]
+                             :card-fields {"amazonaws.com" (assoc card-field :page-origins
+                                                                  ["https://evil.s3.af-south-1.amazonaws.com"])})))))

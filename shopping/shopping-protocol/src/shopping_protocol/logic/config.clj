@@ -72,12 +72,12 @@
 
 (defn- card-field-problems
   "Problems with the card-code fields: a site off the allowlist or a failing page origin."
-  [allowlist card-fields]
+  [allowlist card-fields suffixes]
   (mapcat (fn [[card-site {:keys [page-origins]}]]
             (if-not (and (string? card-site) (site/allowlist-entry allowlist card-site))
               [(problem [:card-fields card-site] :not-on-allowlist)]
               (keep-indexed (fn [index origin]
-                              (when-not (:allowed? (site/purchase-verdict allowlist origin))
+                              (when-not (:allowed? (site/purchase-verdict allowlist suffixes origin))
                                 (problem [:card-fields card-site :page-origins index] :page-origin-not-allowlisted)))
                             page-origins)))
           card-fields))
@@ -91,10 +91,18 @@
                (allowlist-problems site-allowlist suffixes)
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
-               (card-field-problems site-allowlist (:card-fields settings))
+               (card-field-problems site-allowlist (:card-fields settings) suffixes)
                (when-not (and (integer? waiting-time-user-reply) (pos? waiting-time-user-reply))
                  [(problem [:waiting-time-user-reply] :not-positive-minutes)])
                (when (or (not (string? ledger-file)) (str/blank? ledger-file))
                  [(problem [:ledger-file] :required)])
                (cond (nil? timezone) [(problem [:timezone] :required)]
                      (not (timezone? timezone)) [(problem [:timezone] :unknown-timezone)]))))
+
+(defn warnings
+  "Config facts that do not block buying but the user should know, each named by key path."
+  [{:keys [site-allowlist]} suffixes]
+  (vec (keep-indexed (fn [index entry]
+                       (when (and (string? entry) (public-suffix/suffixes-below? suffixes entry))
+                         {:key [:site-allowlist index] :warning :has-public-suffixes-below}))
+                     site-allowlist)))

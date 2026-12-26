@@ -98,12 +98,17 @@
       (throw (ex-info "The login item has no value for this sign-in step" {:reason :credential-missing :step step})))
     secret))
 
+(defn fill-secret!
+  "Read a secret only for a checked document and field, then insert it in that document."
+  [cdp! {:keys [origins selector]} read-secret!]
+  (refuse-foreign-page! cdp! origins)
+  (field-node! cdp! selector)
+  (insert-secret! cdp! origins selector (read-secret!)))
+
 (defn fill-sign-in!
   "Insert one sign-in secret into a page field whose document still has the item's origin."
   [credentials cdp! {:keys [item step selector purpose]}]
   (let [purpose (access/access-reason purpose purpose-max-length)
         urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))]
-    (refuse-foreign-page! cdp! urls)
-    (field-node! cdp! selector)
-    (insert-secret! cdp! urls selector (present-secret! credentials item step purpose))
+    (fill-secret! cdp! {:origins urls :selector selector} #(present-secret! credentials item step purpose))
     {:filled step :selector selector}))

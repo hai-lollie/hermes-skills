@@ -200,3 +200,37 @@
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:refusal {:reason :field-not-found} :reads [[:urls string?]]}
                      {:refusal refusal :reads @reads})))
+
+(def ^:private card-field-page {:url "https://fields.example/secure?form=1" :fields #{"#securityCode"}})
+
+(defn- secret-fill-attempt
+  "Fill a secret read by a recording thunk into a fake page and report outcome, reads and insertions."
+  [page selector]
+  (let [reads (atom [])
+        inserted (atom [])
+        outcome (try (browser-fill/fill-secret! (fake-page! page reads inserted)
+                                                {:origins ["https://fields.example"] :selector selector}
+                                                #(do (swap! reads conj [:field "security code"]) "123"))
+                     (catch clojure.lang.ExceptionInfo e {:refusal (ex-data e)}))]
+    {:outcome outcome :reads @reads :inserted @inserted}))
+
+(defflow a-secret-is-read-only-for-a-checked-document-and-field-flow
+  (flow/flow "the secret is read after the origin and field checks and lands in the checked field"
+             [attempt (flow/invoke #(secret-fill-attempt card-field-page "#securityCode"))]
+             (match? {:outcome true
+                      :reads [[:field "security code"]]
+                      :inserted [["#securityCode" "123"]]}
+                     attempt)))
+
+(defflow a-foreign-document-or-missing-field-never-reads-the-secret-flow
+  (flow/flow "a document on another origin, or without the field, is refused before the secret is read"
+             [attempts (flow/invoke #(hash-map :foreign (secret-fill-attempt
+                                                         (assoc card-field-page :url "https://fields.example.invalid/")
+                                                         "#securityCode")
+                                               :missing-field (secret-fill-attempt card-field-page "#missing")))]
+             (match? {:foreign {:outcome {:refusal {:reason :origin-mismatch
+                                                    :page-origin "https://fields.example.invalid"}}
+                                :reads [] :inserted []}
+                      :missing-field {:outcome {:refusal {:reason :field-not-found :selector "#missing"}}
+                                      :reads [] :inserted []}}
+                     attempts)))

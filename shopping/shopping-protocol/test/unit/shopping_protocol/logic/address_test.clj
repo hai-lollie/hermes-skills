@@ -1,0 +1,241 @@
+(ns shopping-protocol.logic.address-test
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
+            [matcher-combinators.matchers :as m]
+            [matcher-combinators.test :refer [match?]]
+            [shopping-protocol.logic.address :as address]))
+
+(def ^:private address-words
+  {:words {"rua" ["r"] "avenida" ["av"] "apartamento" ["apto" "ap" "apt"] "apartment" ["apt" "#"]
+           "doutor" ["dr"] "drive" ["dr"] "nossa senhora" ["n. sra."] "sem numero" ["s/n" "sn"] "north" ["n"]}
+   :states {:brazil {"sao paulo" ["sp"] "rio de janeiro" ["rj"]}
+            :united-states {"california" ["ca"] "new york" ["ny"]}}
+   :countries {"brazil" ["brasil"] "united states" ["usa"] "japan" ["日本"]}})
+
+(defn- check
+  "Compare shown text with an address using the test vocabulary."
+  [configured shown]
+  (address/address-check configured shown address-words))
+
+(def ^:private same {:same-address? true})
+
+(defn- refused
+  "A matcher for a refused comparison whose mismatches include the given ones."
+  [& mismatches]
+  {:same-address? false :mismatches (m/embeds (vec mismatches))})
+
+(def ^:private home
+  {:label "Home" :street "Rua Exemplo" :number "123" :complement "Apto 4" :neighbourhood "Bairro Teste"
+   :city "Cidade Exemplo" :state "SP" :postcode "01234-567"})
+
+(def ^:private flat
+  {:label "Flat" :street "Rua Flores" :number "12" :complement "Bloco C, Apto 34" :city "Cidade Exemplo"
+   :postcode "01234-567"})
+
+(deftest a-checkout-address-matches-the-configured-one-in-any-format
+  (doseq [shown ["RUA EXEMPLO 123, apto 4 - Bairro Teste - Cidade Exemplo/SP - CEP 01234567"
+                 "Rua Exemplo, nº 123, Apto 4\nBairro Teste\nCidade Exemplo SP\n01234 567"
+                 "Rua Exemplo, 123 - Apto 4, Bairro Teste, Cidade Exemplo - SP, 01234.567"]]
+    (testing shown
+      (is (= same (check home shown))))))
+
+(deftest a-different-number-postcode-flat-or-street-is-another-address-named-by-field
+  (doseq [[shown field] [["Rua Exemplo, 321 - Apto 4, Bairro Teste, Cidade Exemplo - SP, 01234-567" :number]
+                         ["Rua Exemplo, 123 - Apto 4, Bairro Teste, Cidade Exemplo - SP, 01234-999" :postcode]
+                         ["Rua Exemplo, 123 - Apto 44, Bairro Teste, Cidade Exemplo - SP, 01234-567" :complement]
+                         ["Avenida Outra, 123 - Apto 4, Bairro Longe, Cidade Exemplo - SP, 01234-567" :street]
+                         ["Rua Exemplo, 123 - Apto 4, Bairro Teste, Outra Cidade - SP, 01234-567" :city]]]
+    (testing shown
+      (is (match? (refused {:field field :problem :missing}) (check home shown))))))
+
+(deftest an-empty-checkout-text-misses-every-required-field
+  (is (= {:same-address? false :mismatches [{:field :street :problem :missing} {:field :number :problem :missing}
+                                            {:field :complement :problem :missing} {:field :city :problem :missing}
+                                            {:field :postcode :problem :missing}]}
+         (check home ""))))
+
+(deftest a-failed-comparison-names-fields-and-problems-never-the-address
+  (let [printed (pr-str (check home "Avenida Outra 99, Apto 7 B, Bairro Longe, Cidade Longe - RJ, 76543-210"))]
+    (doseq [value (vals home)]
+      (is (not (str/includes? (str/lower-case printed) (str/lower-case value))) value))))
+
+(deftest swapped-house-and-flat-numbers-are-another-address
+  (is (match? (refused {:field :complement :problem :missing})
+              (check home "Rua Exemplo, 4 - Apto 123, Bairro Teste, Cidade Exemplo - SP, 01234-567")))
+  (is (match? (refused {:field :complement :problem :missing})
+              (check flat "Rua Flores 34, Bloco C, Apto 12, Cidade Exemplo, 01234-567"))))
+
+(def ^:private five-digit-house
+  {:label "Office" :street "Example Avenue" :number "12345" :city "Town" :state "CA" :postcode "90210"})
+
+(deftest a-house-number-not-beside-its-street-is-another-address
+  (is (match? (refused {:field :number :problem :moved})
+              (check five-digit-house "Example Avenue 90210, Town CA 12345")))
+  (is (= same (check five-digit-house "EXAMPLE AVENUE 12345 - TOWN, CA 90210")))
+  (is (= same (check five-digit-house "12345 Example Avenue, Town, CA 90210"))))
+
+(deftest the-postcode-may-stand-anywhere-in-the-shown-text
+  (is (= same (check home "Rua Exemplo, 123 - Apto 4, Bairro Teste 01234-567, Cidade Exemplo - SP"))))
+
+(deftest another-block-letter-is-another-address
+  (is (match? (refused {:field :complement :problem :missing})
+              (check flat "Rua Flores 12, Bloco B, Apto 34, Cidade Exemplo, 01234-567"))))
+
+(def ^:private tower (assoc flat :complement "Bloco C, Torre D, Apto 34"))
+
+(deftest swapped-building-letters-are-another-address
+  (is (match? (refused {:field :complement :problem :missing})
+              (check tower "Rua Flores 12, Bloco D, Torre C, Apto 34, Cidade Exemplo, 01234-567")))
+  (is (= same (check tower "RUA FLORES 12 - BLOCO C - TORRE D - APTO 34 - CIDADE EXEMPLO - 01234567"))))
+
+(deftest an-extra-line-with-other-numbers-is-another-address
+  (is (= {:same-address? false :mismatches [{:problem :extra-number}]}
+         (check home (str "Rua Exemplo, 123 - Apto 4, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                          "\nAvenida Outra 99, 76543-210")))))
+
+(deftest a-reformatted-block-and-flat-address-is-the-same-address
+  (is (= same (check flat "RUA FLORES 12 - BLOCO C - APTO 34 - CIDADE EXEMPLO - CEP 01234567"))))
+
+(deftest digits-from-any-script-count-as-the-same-numbers
+  (doseq [shown ["Rua Exemplo, \uFF11\uFF12\uFF13 - Apto \uFF14, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, \u0661\u0662\u0663 - Apto \u0664, Bairro Teste, Cidade Exemplo - SP, 01234-567"]]
+    (testing shown
+      (is (= same (check home shown))))))
+
+(deftest other-digits-in-any-script-make-another-number
+  (doseq [shown ["Rua Exemplo, 123 - Apto 4\uFF14, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto 4\u0664, Bairro Teste, Cidade Exemplo - SP, 01234-567"
+                 "Rua Exemplo, 123 - Apto 4\uD835\uDFD2, Bairro Teste, Cidade Exemplo - SP, 01234-567"]]
+    (testing shown
+      (is (match? (refused {:field :complement :problem :missing}) (check home shown))))))
+
+(defn- home-with
+  "The home address as a checkout shows it, with the given text where the flat is."
+  [flat-text]
+  (str "Rua Exemplo, 123 - " flat-text ", Bairro Teste, Cidade Exemplo - SP, 01234-567"))
+
+(deftest numerals-that-are-not-decimal-digits-are-refused
+  (doseq [numeral ["\u2163" "\u2463" "\u00B2" "\u33E3" "\u32C3" "\u335C" "\u2488" "\u3220"]]
+    (testing (format "U+%04X" (int (first numeral)))
+      (is (match? (refused {:problem :foreign-numeral}) (check home (home-with (str "Apto 4 " numeral)))))
+      (is (match? (refused {:problem :foreign-numeral}) (check home (home-with (str "Apto " numeral))))))))
+
+(deftest numbers-moved-to-other-labels-in-an-extra-copy-are-another-address
+  (is (match? (refused {:field :complement :problem :missing})
+              (check flat "Rua Flores 34, Apto 12, Bloco C, Cidade Exemplo, 01234-567 (Rua Flores 12 Apto 34)")))
+  (is (= {:same-address? false :mismatches [{:problem :extra-number}]}
+         (check flat "Rua Flores 12, Bloco C, Apto 34, Apto 12, Cidade Exemplo, 01234-567"))))
+
+(deftest a-number-with-a-letter-is-not-the-number-and-a-separate-letter
+  (is (match? (refused {:field :number :problem :missing})
+              (check (assoc flat :complement "Bloco B, Apto 34")
+                     "Rua Flores 12B, Bloco, Apto 34, Cidade Exemplo, 01234-567")))
+  (is (= same (check (assoc flat :number "12B" :complement "Apto 34")
+                     "RUA FLORES 12B - APTO 34 - CIDADE EXEMPLO - 01234567"))))
+
+(deftest a-stray-letter-in-any-script-is-another-address
+  (doseq [letter ["B" "\u0411" "\u0392" "\u03B2" "\uD840\uDC00"]]
+    (testing (format "U+%04X" (.codePointAt ^String letter 0))
+      (is (= {:same-address? false :mismatches [{:problem :extra-letter}]}
+             (check home (home-with (str "Apto 4 " letter))))))))
+
+(def ^:private moscow {:label "Home" :street "улица Ленина" :number "12" :city "Москва" :postcode "101000"})
+
+(deftest words-in-any-script-must-match
+  (is (= same (check moscow "УЛИЦА ЛЕНИНА 12 - МОСКВА - 101000")))
+  (is (match? (refused {:field :street :problem :missing}) (check moscow "улица Мира 12, Москва, 101000")))
+  (is (match? (refused {:field :city :problem :missing}) (check moscow "улица Ленина 12, Казань, 101000")))
+  (is (match? (refused {:field :street :problem :missing})
+              (check {:street "Οδός Αθηνάς" :number "12" :city "Αθήνα" :postcode "10551"}
+                     "Οδός Ερμού 12, Αθήνα, 10551"))))
+
+(deftest neighbourhood-state-and-country-may-be-left-out-of-the-shown-text
+  (is (= same (check home "Rua Exemplo 123, Apto 4, Cidade Exemplo, 01234-567")))
+  (is (= same (check (assoc home :country "Brazil") "Rua Exemplo 123, Apto 4, Cidade Exemplo - SP, 01234-567")))
+  (is (match? (refused {:field :city :problem :missing})
+              (check home "Rua Exemplo 123, Apto 4, Bairro Teste, 01234-567"))))
+
+(deftest another-state-or-country-in-the-shown-text-is-another-address
+  (is (= {:same-address? false :mismatches [{:field :state :problem :different}]}
+         (check home "Rua Exemplo, 123 - Apto 4, Bairro Teste, Cidade Exemplo - RJ, 01234-567")))
+  (is (= {:same-address? false :mismatches [{:field :state :problem :different}]}
+         (check home "Rua Exemplo, 123 - Apto 4, Cidade Exemplo - SP, Rio de Janeiro, 01234-567")))
+  (is (= {:same-address? false :mismatches [{:field :country :problem :different}]}
+         (check (assoc home :country "Brasil") "Rua Exemplo, 123 - Apto 4, Cidade Exemplo, 01234-567, USA")))
+  (is (= same (check (assoc home :country "Brasil") "Rua Exemplo, 123 - Apto 4, Cidade Exemplo, 01234-567, Brazil"))))
+
+(deftest a-state-of-another-country-list-is-not-read-as-a-state
+  (is (= same (check home "Rua Exemplo, 123 - Apto 4 - Bairro Teste - Cidade Exemplo, 01234-567 CA"))))
+
+(deftest state-abbreviations-count-only-for-the-state
+  (let [capital (assoc home :city "São Paulo" :state "SP")]
+    (is (= same (check capital "Rua Exemplo 123, Apto 4, São Paulo - SP, 01234-567")))
+    (is (match? (refused {:field :city :problem :missing}) (check capital "Rua Exemplo 123, Apto 4, SP, 01234-567")))
+    (is (= same (check (assoc capital :state "São Paulo") "Rua Exemplo 123, Apto 4, São Paulo - SP, 01234-567")))
+    (is (= same (check (assoc capital :state "Sao Paulo") "Rua Exemplo 123, Apto 4, São Paulo/São Paulo 01234567")))))
+
+(deftest abbreviations-match-their-full-words-in-both-directions
+  (doseq [[configured shown] [["Rua Exemplo" "R. Exemplo"] ["R. Exemplo" "RUA EXEMPLO"] ["Avenida Exemplo" "Av Exemplo"]
+                              ["Rua Dr. Exemplo" "Rua Doutor Exemplo"] ["Rua Doutor Exemplo" "R. Dr. Exemplo"]
+                              ["Rua Nossa Senhora da Penha" "R. N. Sra. da Penha"] ["Example Drive" "Example Dr"]]]
+    (testing configured
+      (is (= same (check (assoc home :street configured) (str shown ", 123 - Apto 4, Cidade Exemplo, 01234-567")))))))
+
+(deftest an-ambiguous-abbreviation-never-turns-one-full-word-into-another
+  (is (match? (refused {:field :street :problem :missing})
+              (check (assoc home :street "Doutor Exemplo") "Drive Exemplo, 123 - Apto 4, Cidade Exemplo, 01234-567")))
+  (is (match? (refused {:field :complement :problem :missing})
+              (check (assoc home :complement "Apartment 4")
+                     "Rua Exemplo, 123 - Apartamento 4, Cidade Exemplo, 01234-567"))))
+
+(deftest a-house-without-a-number-is-written-in-any-of-its-forms
+  (doseq [number-text ["S/N" "sem número" "SN"]]
+    (testing number-text
+      (is (= same (check (assoc home :number "s/n")
+                         (str "Rua Exemplo, " number-text " - Apto 4, Cidade Exemplo, 01234-567"))))))
+  (is (match? (refused {:field :number :problem :missing})
+              (check (assoc home :number "s/n") "Rua Exemplo 12, Apto 4, Cidade Exemplo, 01234-567"))))
+
+(deftest a-field-without-letters-or-digits-never-matches
+  (is (match? (refused {:field :complement :problem :missing})
+              (check (assoc home :complement "---") "Rua Exemplo, 123, Cidade Exemplo, 01234-567"))))
+
+(deftest a-field-needs-a-letter-or-digit
+  (is (true? (address/field-text? "Rua Exemplo")))
+  (is (true? (address/field-text? "千代田")))
+  (doseq [value ["" "  " "---" "〒" nil 42]]
+    (is (false? (address/field-text? value)) (pr-str value))))
+
+(def ^:private tokyo
+  {:label "Home" :street "千代田" :number "1-2-3" :city "千代田区" :state "東京都" :postcode "100-0001" :country "日本"})
+
+(deftest a-japanese-address-matches-in-its-written-forms
+  (doseq [shown ["〒100-0001 東京都千代田区千代田1丁目2番3号" "〒100-0001 東京都千代田区千代田一丁目二番三号"
+                 "〒100-0001 東京千代田区千代田1丁目2-3" "日本 〒１００-０００１ 東京都 千代田区 千代田 1-2-3"
+                 "1000001 東京都千代田区千代田1丁目2番地3号"]]
+    (testing shown
+      (is (= same (check tokyo shown))))))
+
+(deftest kanji-numerals-from-ten-on-are-read-as-numbers
+  (is (= same (check (assoc tokyo :number "12-20-23") "〒100-0001 東京都千代田区千代田十二丁目二十番二十三号"))))
+
+(deftest a-japanese-address-with-other-numbers-or-places-is-another-address
+  (doseq [[shown field] [["〒100-0001 東京都千代田区千代田1丁目2番4号" :number]
+                         ["〒100-0001 東京都中央区千代田1丁目2番3号" :city]
+                         ["〒100-0002 東京都千代田区千代田1丁目2番3号" :postcode]]]
+    (testing shown
+      (is (match? (refused {:field field :problem :missing}) (check tokyo shown))))))
+
+(deftest japanese-characters-are-compared-one-by-one-so-a-field-is-found-or-missing
+  (is (match? (refused {:field :street :problem :missing})
+              (check (assoc tokyo :street "丸の内") "〒100-0001 東京都千代田区千代田1丁目2番3号")))
+  (is (match? (refused {:field :complement :problem :missing})
+              (check (assoc tokyo :complement "ガーデン101") "〒100-0001 東京都千代田区千代田1丁目2番3号 カーデン101"))))
+
+(deftest a-dropped-place-suffix-is-never-another-suffix
+  (is (match? (refused {:field :city :problem :missing})
+              (check (assoc tokyo :city "府中市" :street "本町") "〒100-0001 東京都府中町本町1丁目2番3号"))))
+
+(deftest a-romaji-address-may-leave-out-its-suffixes
+  (is (= same (check {:street "Chiyoda" :number "1-2-3" :city "Chiyoda-ku" :state "Tokyo-to" :postcode "100-0001"}
+                     "1-chome 2-3 Chiyoda, Chiyoda Ku, Tokyo 100-0001"))))

@@ -2,8 +2,11 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [shopping-protocol.logic.ledger :as ledger])
-  (:import [java.nio.file CopyOption Files LinkOption StandardCopyOption]
+  (:import [java.nio.channels FileChannel]
+           [java.nio.file CopyOption Files LinkOption StandardCopyOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
+
+(def ^:private writers-here (Object.))
 
 (defn- private-folder!
   "Create the ledger's folder owner-only when missing; an existing folder is left as it is."
@@ -37,19 +40,32 @@
         (try (mapv ledger/purchase-entry entries)
              (catch clojure.lang.ExceptionInfo _ (throw (invalid-ledger))))))))
 
+(defn- owner-only-file
+  "The attribute that creates a file readable and writable by its owner only."
+  []
+  (into-array FileAttribute [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
+
+(defn- lock-channel!
+  "Open the ledger's sibling .lock file for writing, creating it owner-only when missing."
+  [ledger]
+  (FileChannel/open (.toPath (io/file (str (.getPath ledger) ".lock")))
+                    #{StandardOpenOption/CREATE StandardOpenOption/WRITE}
+                    (owner-only-file)))
+
 (defn record!
-  "Append one purchase to the ledger via an owner-only temp file and an atomic move."
+  "Append one purchase under an exclusive lock via an owner-only temp file and atomic move."
   [file entry]
-  (let [ledger (io/file file)
-        folder (.getAbsoluteFile (.getParentFile (.getAbsoluteFile ledger)))
-        _ (private-folder! folder)
-        entries (conj (entries! file) entry)
-        temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp"
-                                        (into-array FileAttribute [(PosixFilePermissions/asFileAttribute
-                                                                    (PosixFilePermissions/fromString "rw-------"))]))]
-    (try
-      (spit (.toFile temporary) (pr-str entries))
-      (Files/move temporary (.toPath ledger)
-                  (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
-      (finally (Files/deleteIfExists temporary)))
-    entries))
+  (let [ledger (.getAbsoluteFile (io/file file))
+        folder (.getParentFile ledger)]
+    (private-folder! folder)
+    (locking writers-here
+      (with-open [channel (lock-channel! ledger)
+                  _ (.lock channel)]
+        (let [entries (conj (entries! ledger) entry)
+              temporary (Files/createTempFile (.toPath folder) ".ledger" ".tmp" (owner-only-file))]
+          (try
+            (spit (.toFile temporary) (pr-str entries))
+            (Files/move temporary (.toPath ledger)
+                        (into-array CopyOption [StandardCopyOption/ATOMIC_MOVE StandardCopyOption/REPLACE_EXISTING]))
+            (finally (Files/deleteIfExists temporary)))
+          entries)))))

@@ -56,6 +56,17 @@
     (ledger-store/record! file entry)
     (is (= [entry] (edn/read-string (slurp file))))))
 
+(deftest concurrent-purchases-are-all-recorded
+  (let [file (str *workspace* "/ledger/ledger.edn")
+        writers (mapv #(future (ledger-store/record! file (assoc entry :amount (bigdec %)))) (range 1 21))]
+    (run! deref writers)
+    (is (= (range 1 21) (sort (map #(long (:amount %)) (ledger-store/entries! file)))))))
+
+(deftest the-ledger-lock-file-is-private-to-the-user
+  (let [file (str *workspace* "/ledger/ledger.edn")]
+    (ledger-store/record! file entry)
+    (is (= "rw-------" (permissions (str file ".lock"))))))
+
 (defn- refusal
   "The ex-data of the refusal a ledger read throws, or nil when it reads."
   [file]

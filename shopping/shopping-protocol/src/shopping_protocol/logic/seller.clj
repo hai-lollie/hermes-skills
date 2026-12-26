@@ -17,19 +17,33 @@
   [{:keys [site-itself? official-store?]}]
   (every? #(or (nil? %) (boolean? %)) [site-itself? official-store?]))
 
+(defn- possible-sales?
+  "True for a finite, non-negative number of sales."
+  [sales]
+  (and (money/amount? sales) (not (neg? sales))))
+
+(defn- possible-stars?
+  "True for a finite star rating from 0 to 5."
+  [stars]
+  (and (money/amount? stars) (<= 0 stars 5)))
+
 (defn- possible-reputation?
-  "True for a finite, non-negative number of sales and a finite star rating from 0 to 5."
+  "True for a possible number of sales and a possible star rating, both given."
   [{:keys [sales stars]}]
-  (and (money/amount? sales) (money/amount? stars) (not (neg? sales)) (<= 0 stars 5)))
+  (and (possible-sales? sales) (possible-stars? stars)))
+
+(defn- impossible-numbers?
+  "True when a sales count or star rating that is given cannot be real."
+  [{:keys [sales stars]}]
+  (or (and (some? sales) (not (possible-sales? sales))) (and (some? stars) (not (possible-stars? stars)))))
 
 (defn- reputation-flags
   "Warnings about a seller's sales volume and rating; the site itself has none."
   [{:keys [sales stars] :as candidate} {:keys [min-sales min-stars]}]
   (cond
-    (not (boolean-flags? candidate)) [:invalid-reputation]
+    (or (not (boolean-flags? candidate)) (impossible-numbers? candidate)) [:invalid-reputation]
     (= :site-itself (tier candidate)) []
     (or (nil? sales) (nil? stars)) [:unknown-reputation]
-    (not (possible-reputation? candidate)) [:invalid-reputation]
     (< stars min-stars) [:low-rating]
     (< sales min-sales) [:low-volume]
     :else []))

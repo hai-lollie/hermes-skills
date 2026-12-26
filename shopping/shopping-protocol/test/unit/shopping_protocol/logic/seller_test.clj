@@ -93,3 +93,13 @@
               (seller/ranking [{:seller-name "Mystery"}
                                {:seller-name "Known" :sales 120 :stars 4.1}]
                               thresholds))))
+
+(deftest an-impossible-number-beside-a-missing-one-is-an-invalid-reputation
+  (doseq [bad [{:sales -1 :official-store? true} {:stars 9} {:stars "4.8"} {:sales ##NaN}]]
+    (testing (pr-str bad)
+      (is (match? [{:seller-name "Good"} {:seller-name "Mystery" :flags [:unknown-reputation]}
+                   {:seller-name "Odd" :flags [:invalid-reputation]}]
+                  (seller/ranking [(assoc bad :seller-name "Odd")
+                                   {:seller-name "Mystery" :sales 900}
+                                   {:seller-name "Good" :sales 150 :stars 4.4}]
+                                  thresholds))))))

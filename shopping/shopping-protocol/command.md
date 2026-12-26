@@ -116,7 +116,9 @@ min-stars) / (sales + prior-sales)`, so few sales pull the rating toward
 missing), `:low-rating`, and `:invalid-reputation` (stars outside 0 to 5,
 negative sales, numbers that are not finite such as NaN or infinity, values
 that are not numbers, or a store flag that is not `true`, `false` or absent),
-which always ranks last.
+which always ranks last. Impossible values are checked before missing ones,
+for the site itself too: `{:sales -1}` without `:stars` is
+`:invalid-reputation`, not `:unknown-reputation`.
 
 ## Prices (Pix and card)
 

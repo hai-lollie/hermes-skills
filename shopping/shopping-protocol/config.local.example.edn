@@ -38,7 +38,8 @@
  ; Optional: your own abbreviations, added to the ones config.edn ships. Each full word maps to
  ; the vector of your extra abbreviations: for a full word config.edn already has, they are added
  ; to its shipped ones (a shipped one cannot be removed); a new full word starts a new set. States
- ; go per country under :states, country names under :countries.
+ ; go per country under :states, country names under :countries. Each word or abbreviation is at
+ ; most 200 characters, and an abbreviation must not be another full word (avenida for rua).
  :address-words           {:words {"travessa" ["tr"]}}
  ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440,
  ; and no more than :reservation-hours times 60, so a yes never outlives its budget reservation.

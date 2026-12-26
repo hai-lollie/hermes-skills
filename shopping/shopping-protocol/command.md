@@ -57,7 +57,9 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   read; another key is `:unknown-keys`. In a word map, each full word and each
   abbreviation must be text with a letter, a digit or the `#` unit sign, the
   abbreviations in a vector; an entry that is not is `:not-a-word-set` under
-  its position, such as `[:address-words :states 1 0]`. An abbreviation that
+  its position, such as `[:address-words :states 1 0]`. A full word, phrase or
+  abbreviation longer than 200 characters is `:too-long` under its entry's
+  position (the only length limit; addresses and page text have none). An abbreviation that
   is itself another full word or phrase of the address words (shipped or
   yours, such as `avenida` given for `rua`) is `:another-full-word` under its
   entry's position: an abbreviation may only shorten its own word, never make

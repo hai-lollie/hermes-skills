@@ -238,6 +238,20 @@
   (is (= [] (problems-of (assoc complete :address-words {:states {:brazil {"alagoas" ["al"]}
                                                                   :united-states {"alabama" ["al"]}}})))))
 
+(deftest an-address-word-or-abbreviation-over-200-characters-is-too-long
+  (let [long-text (apply str (repeat 201 "a"))
+        at-limit (apply str (repeat 200 "a"))]
+    (doseq [[words problem-key] [[{:words {long-text ["r"]}} [:address-words :words 0]]
+                                 [{:words {"rua" ["r" long-text]}} [:address-words :words 0]]
+                                 [{:states {:brazil {"sao paulo" [long-text]}}} [:address-words :states 0 0]]
+                                 [{:countries {long-text ["x"]}} [:address-words :countries 0]]]]
+      (testing (pr-str problem-key)
+        (let [found (problems-of (assoc complete :address-words words))]
+          (is (= [{:key problem-key :problem :too-long}] found))
+          (is (not (str/includes? (pr-str found) long-text))))))
+    (is (= [] (problems-of (assoc complete :address-words
+                                  {:words {at-limit ["r"] "rua" [(str/replace at-limit "a" "b") "ru"]}}))))))
+
 (deftest local-address-words-are-added-to-the-shipped-ones-never-replacing-them
   (let [shipped {:words {"rua" ["r"] "avenida" ["av"]}
                  :states {:brazil {"sao paulo" ["sp"]}}

@@ -130,19 +130,22 @@
         (not (apply distinct? (map #(let [label (:label %)] (when (string? label) (str/lower-case label))) addresses)))
         (conj (problem [:delivery-addresses] :duplicate-labels)))))
 
+(def ^:private max-word-length 200)
+
 (defn- word-map-problems
   "Problems of a map from full words to abbreviation vectors, entries named by position."
   [full-words key-path word-map]
   (if (map? word-map)
     (keep-indexed (fn [index [full-word variants]]
-                    (let [own (address/phrase-words full-word)]
-                      (cond
-                        (not (and (address/word-text? full-word) (vector? variants)
-                                  (every? address/word-text? variants)))
-                        (problem (conj key-path index) :not-a-word-set)
-                        (some #(contains? full-words (address/phrase-words %)) (remove #(= own (address/phrase-words %))
-                                                                                       variants))
-                        (problem (conj key-path index) :another-full-word))))
+                    (cond
+                      (not (and (address/word-text? full-word) (vector? variants)
+                                (every? address/word-text? variants)))
+                      (problem (conj key-path index) :not-a-word-set)
+                      (some #(< max-word-length (count %)) (cons full-word variants))
+                      (problem (conj key-path index) :too-long)
+                      (let [own (address/phrase-words full-word)]
+                        (some #(contains? full-words %) (remove #{own} (map address/phrase-words variants))))
+                      (problem (conj key-path index) :another-full-word)))
                   word-map)
     [(problem key-path :not-a-map)]))
 

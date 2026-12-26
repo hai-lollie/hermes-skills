@@ -162,6 +162,46 @@
                                      :order {:total "199.90" :placed-at "2026-12-26T12:00:00-03:00"}
                                      :charges [(assoc charge :id "a") (assoc charge :id "b")]})))))
 
+(deftest the-card-code-fill-hands-proton-pass-only-the-configured-request
+  (let [requests (atom [])
+        config (install! (-> local-settings
+                             (assoc-in [:credit-cards 0 :proton-pass-item] {:vault "Example Vault" :item "Example Card"})
+                             (assoc :card-fields {"shop.example" {:page-origins ["https://www.shop.example"]
+                                                                  :field-origin "https://fields.example"
+                                                                  :selector "#securityCode"}})))
+        printed (with-out-str
+                  (cli/main! {:config config :command :fill-card-code :site "shop.example" :card-ending "0000"
+                              :purpose "Pay order 1"
+                              :effects (assoc quiet-effects :fill-card-code!
+                                              (fn [request]
+                                                (swap! requests conj request)
+                                                {:filled :card-code :card-ending "0000"}))}))]
+    (is (match? [{:vault "Example Vault" :item "Example Card" :card-ending "0000"
+                  :page-origin ["https://www.shop.example"] :field-origin "https://fields.example"
+                  :selector "#securityCode" :purpose "Pay order 1"}]
+                @requests))
+    (is (= {:filled :card-code :card-ending "0000"} (edn/read-string printed)))))
+
+(deftest a-card-code-fill-that-config-does-not-allow-never-reaches-proton-pass
+  (let [requests (atom [])]
+    (is (match? {:status :refused :reason :card-field-not-configured}
+                (answer! (install!) {:command :fill-card-code :site "shop.example" :card-ending "0000"
+                                     :purpose "Pay"
+                                     :effects (assoc quiet-effects :fill-card-code! #(swap! requests conj %))})))
+    (is (= [] @requests))))
+
+(deftest a-card-code-refusal-from-proton-pass-is-printed-as-its-reason
+  (is (match? {:error :wrong-card}
+              (answer! (install! (-> local-settings
+                                     (assoc-in [:credit-cards 0 :proton-pass-item] {:vault "V" :item "Card"})
+                                     (assoc :card-fields {"shop.example" {:page-origins ["https://shop.example"]
+                                                                          :field-origin "https://fields.example"
+                                                                          :selector "#securityCode"}})))
+                       {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay"
+                        :effects (assoc quiet-effects :fill-card-code!
+                                        (fn [_] (throw (ex-info "The saved card does not end in the expected digits"
+                                                                {:reason :wrong-card}))))}))))
+
 (deftest a-refusal-is-printed-as-a-reason-without-the-refused-value
   (let [printed (with-out-str (cli/main! {:config (install!) :effects quiet-effects :command :price-total
                                           :offer {:card-price "secret-looking-text"}}))]

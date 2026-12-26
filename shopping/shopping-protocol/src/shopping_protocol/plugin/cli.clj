@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [proton-pass.plugin.cli :as proton-pass]
             [shopping-protocol.logic.approval :as approval]
+            [shopping-protocol.logic.card-code :as card-code]
             [shopping-protocol.logic.choice :as choice]
             [shopping-protocol.logic.config :as config]
             [shopping-protocol.logic.ledger :as ledger]
@@ -24,6 +25,14 @@
   []
   (boolean (some #(.canExecute (io/file % "pass-cli"))
                  (str/split (or (System/getenv "PATH") "") #":"))))
+
+(defn- proton-pass-card-code!
+  "Run Proton Pass's fill-card-code with its own config, keeping its printout out of ours."
+  [proton-pass-config request]
+  (let [outcome (atom nil)]
+    (with-out-str
+      (reset! outcome (proton-pass/main! (assoc request :command :fill-card-code :config proton-pass-config))))
+    @outcome))
 
 (def ^:private production-effects
   {:certificate-check! certificate/certificate-check!
@@ -112,6 +121,14 @@
   [_ {:keys [order charges]} _]
   (settlement/settlement-verdict order charges))
 
+(defn- fill-card-code!
+  "Fill the chosen card's security code at the configured site through Proton Pass."
+  [settings options {:keys [fill-card-code!]}]
+  (let [{:keys [status request] :as outcome} (card-code/fill-request settings options)]
+    (if (= :ready status)
+      (fill-card-code! request)
+      outcome)))
+
 (def ^:private commands
   {:check-config check-config
    :check-site check-site
@@ -124,7 +141,8 @@
    :approval-check approval-check!
    :monthly-spend monthly-spend!
    :record-purchase record-purchase!
-   :settlement-check settlement-check})
+   :settlement-check settlement-check
+   :fill-card-code fill-card-code!})
 
 (defn run-command!
   "Run one command with the merged settings and effects, turning refusals into reasons."
@@ -142,7 +160,10 @@
   "Load config.edn plus config.local.edn, run the command and print its EDN result."
   [{:keys [config effects] :as options}]
   (let [settings (proton-pass/load-settings! (or config "config.edn"))
-        effects (merge production-effects {:now! now!} effects)
+        effects (merge production-effects
+                       {:now! now!
+                        :fill-card-code! #(proton-pass-card-code! (:proton-pass-config settings) %)}
+                       effects)
         outcome (run-command! settings options effects)]
     (prn outcome)
     outcome))

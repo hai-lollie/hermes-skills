@@ -20,13 +20,13 @@
       (finally
         (.cancel answer true)))))
 
-(defn- page-targets!
-  "List the page targets a DevTools endpoint exposes."
+(defn- listed-targets!
+  "List every target a DevTools endpoint exposes: pages, frames, workers and others."
   [client endpoint]
   (let [request (.build (.timeout (HttpRequest/newBuilder (URI. (str endpoint "/json/list")))
                                   (Duration/ofSeconds 5)))
         body (.body (.send client request (HttpResponse$BodyHandlers/ofString)))]
-    (filter #(= "page" (:type %)) (json/read-str body :key-fn keyword))))
+    (json/read-str body :key-fn keyword)))
 
 (defn- reply-listener!
   "Build a WebSocket listener that delivers each complete reply to its pending promise."
@@ -62,21 +62,31 @@
                                              :message (get-in answer [:error :message])}))
             :else (:result answer)))))))
 
+(defn with-target!
+  "Pass work the commands of the trusted listed target that choose-target picks."
+  [endpoint trusted-target? choose-target work]
+  (let [client (HttpClient/newHttpClient)
+        target (choose-target (filter trusted-target? (listed-targets! client endpoint)))]
+    (when-not target
+      (throw (ex-info "No browser page matches" {:reason :page-not-found})))
+    (let [pending (atom {})
+          socket (.get (.buildAsync (.newWebSocketBuilder client)
+                                    (URI. (:webSocketDebuggerUrl target))
+                                    (reply-listener! pending))
+                       5 TimeUnit/SECONDS)]
+      (try
+        (work (command-sender! socket pending))
+        (finally
+          (.abort socket))))))
+
+(defn matching-page
+  "Choose the first listed page whose URL matches."
+  [page-url-matches? targets]
+  (first (filter #(and (= "page" (:type %)) (page-url-matches? (:url %))) targets)))
+
 (defn with-page!
   "Open the first trusted page whose URL matches and pass its command function to work."
   ([endpoint page-url-matches? work]
    (with-page! endpoint (constantly true) page-url-matches? work))
   ([endpoint trusted-page? page-url-matches? work]
-   (let [client (HttpClient/newHttpClient)
-         target (first (filter #(and (trusted-page? %) (page-url-matches? (:url %))) (page-targets! client endpoint)))]
-     (when-not target
-       (throw (ex-info "No browser page matches" {:reason :page-not-found})))
-     (let [pending (atom {})
-           socket (.get (.buildAsync (.newWebSocketBuilder client)
-                                     (URI. (:webSocketDebuggerUrl target))
-                                     (reply-listener! pending))
-                        5 TimeUnit/SECONDS)]
-       (try
-         (work (command-sender! socket pending))
-         (finally
-           (.abort socket)))))))
+   (with-target! endpoint trusted-page? (partial matching-page page-url-matches?) work)))

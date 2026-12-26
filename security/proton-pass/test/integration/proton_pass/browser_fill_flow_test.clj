@@ -14,7 +14,10 @@
     code)
   (login-urls! [_ _item reason]
     (swap! reads conj [:urls reason])
-    urls))
+    urls)
+  (card! [_ _item reason]
+    (swap! reads conj [:card reason])
+    nil))
 
 (defn- origin-of
   "Return the browser origin of a synthetic page URL."
@@ -24,14 +27,15 @@
 
 (defn- fake-page!
   "Build a fake DevTools page with an isolated world and navigation; insertions land in `inserted`."
-  [{:keys [url fields navigate-after-secret-read navigate-after-document-handle]} reads inserted]
+  [{:keys [url security-origin fields navigate-after-secret-read navigate-after-document-handle]} reads inserted]
   (let [current-url (atom url)
         document-version (atom 0)]
     (fn [method params]
       (when (and navigate-after-secret-read (some #(#{:field :one-time-code} (first %)) @reads))
         (reset! current-url navigate-after-secret-read))
       (case method
-        "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url @current-url}}}
+        "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url @current-url
+                                                 :securityOrigin (or security-origin (origin-of @current-url))}}}
         "Page.createIsolatedWorld" {:executionContextId (+ 100 @document-version)}
         "Runtime.evaluate" (if (and (= "document" (:expression params))
                                     (= (+ 100 @document-version) (:contextId params)))
@@ -44,7 +48,7 @@
         "DOM.getDocument" {:root {:nodeId 1}}
         "DOM.querySelector" {:nodeId (if (contains? fields (:selector params)) 7 0)}
         "Runtime.callFunctionOn"
-        (let [[origins selector secret] (map :value (:arguments params))]
+        (let [[origins _parent-origins selector secret] (map :value (:arguments params))]
           (cond
             (not= (:objectId params) (str "document-" @document-version))
             (throw (ex-info "DevTools command failed" {:reason :devtools-error :method method}))
@@ -106,6 +110,20 @@
                       :reads [[:urls "Check the sign-in page origin: Proton Drive browser fallback"]]
                       :inserted []}
                      attempt)))
+
+(defflow document-with-another-real-origin-is-refused-before-reading-secrets-flow
+  (flow/flow "the browser's own record of the document origin must match too, not only the URL"
+             [attempts (flow/invoke #(hash-map :sandboxed (fill-attempt (assoc sign-in-page :security-origin "://")
+                                                                        :password "#password")
+                                               :blank-on-the-item-origin
+                                               (fill-attempt (assoc sign-in-page :url "about:blank"
+                                                                    :security-origin "https://account.proton.me")
+                                                             :password "#password")))]
+             (match? {:sandboxed {:outcome {:refusal {:reason :origin-mismatch :page-origin "://"}}
+                                  :reads [[:urls string?]] :inserted []}
+                      :blank-on-the-item-origin {:outcome {:refusal {:reason :origin-mismatch :page-origin nil}}
+                                                 :reads [[:urls string?]] :inserted []}}
+                     attempts)))
 
 (defflow missing-field-is-refused-before-reading-secrets-flow
   (flow/flow "an absent selector stops before the secret is read"
@@ -197,3 +215,37 @@
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:refusal {:reason :field-not-found} :reads [[:urls string?]]}
                      {:refusal refusal :reads @reads})))
+
+(def ^:private card-field-page {:url "https://fields.example/secure?form=1" :fields #{"#securityCode"}})
+
+(defn- secret-fill-attempt
+  "Fill a secret read by a recording thunk into a fake page and report outcome, reads and insertions."
+  [page selector]
+  (let [reads (atom [])
+        inserted (atom [])
+        outcome (try (browser-fill/fill-secret! (fake-page! page reads inserted)
+                                                {:origins ["https://fields.example"] :selector selector}
+                                                #(do (swap! reads conj [:field "security code"]) "123"))
+                     (catch clojure.lang.ExceptionInfo e {:refusal (ex-data e)}))]
+    {:outcome outcome :reads @reads :inserted @inserted}))
+
+(defflow a-secret-is-read-only-for-a-checked-document-and-field-flow
+  (flow/flow "the secret is read after the origin and field checks and lands in the checked field"
+             [attempt (flow/invoke #(secret-fill-attempt card-field-page "#securityCode"))]
+             (match? {:outcome true
+                      :reads [[:field "security code"]]
+                      :inserted [["#securityCode" "123"]]}
+                     attempt)))
+
+(defflow a-foreign-document-or-missing-field-never-reads-the-secret-flow
+  (flow/flow "a document on another origin, or without the field, is refused before the secret is read"
+             [attempts (flow/invoke #(hash-map :foreign (secret-fill-attempt
+                                                         (assoc card-field-page :url "https://fields.example.invalid/")
+                                                         "#securityCode")
+                                               :missing-field (secret-fill-attempt card-field-page "#missing")))]
+             (match? {:foreign {:outcome {:refusal {:reason :origin-mismatch
+                                                    :page-origin "https://fields.example.invalid"}}
+                                :reads [] :inserted []}
+                      :missing-field {:outcome {:refusal {:reason :field-not-found :selector "#missing"}}
+                                      :reads [] :inserted []}}
+                     attempts)))

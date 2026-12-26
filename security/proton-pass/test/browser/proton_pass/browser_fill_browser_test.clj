@@ -28,7 +28,8 @@
     (on-secret-read)
     (get {"username" "owner@example.test" "password" "synthetic-password"} field))
   (one-time-code! [_ _item _reason] "123456")
-  (login-urls! [_ _item _reason] urls))
+  (login-urls! [_ _item _reason] urls)
+  (card! [_ _item _reason] nil))
 
 (defn- form-server!
   "Serve the synthetic sign-in pages on an ephemeral loopback port."

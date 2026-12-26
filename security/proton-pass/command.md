@@ -20,6 +20,16 @@ clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :o
   :purpose '"<why the sign-in is needed>"'
 ```
 
+## Fill a card security code
+
+```bash
+clojure -X:run :command :fill-card-code :vault '"<vault>"' :item '"<card item>"' :card-ending '"<last four digits>"' \
+  :page-origin '"https://shop.example"' :field-origin '"https://fields.example"' \
+  :selector '"#securityCode"' :purpose '"<why the payment is made>"'
+```
+
+`:page-origin` takes one checkout origin or a vector of them: `:page-origin '["https://shop.example" "https://www.shop.example"]'`. Quote `:card-ending` as a string; an unquoted `1111` arrives as a number and is refused with `:invalid-card-ending`. `:field-origin` and every `:page-origin` value must be absolute URLs such as `"https://fields.example"`; anything else is refused with `:invalid-origin` before the browser or the vault is reached. The command prints only `{:filled :card-code, :card-ending "<last four digits>"}`.
+
 Personal overrides go in `config.local.edn` beside `config.edn`; it is git-ignored and deep-merged automatically. To use another directory, point `:config` at that directory's complete base `config.edn` (its sibling `config.local.edn` is merged too), never at the local file itself: `:config '"/path/to/config.edn"'`.
 
 ## Discover items without secrets
@@ -40,6 +50,8 @@ clojure -M:test integration
 clojure -M:test browser
 clj-kondo --lint src test
 clojure -M:mutate src/proton_pass/logic/access.clj --mutate-all \
+  --test-command "clojure -M:test unit integration" --test-roots test --no-coverage --max-workers 2
+clojure -M:mutate src/proton_pass/plugin/card_fill.clj --mutate-all \
   --test-command "clojure -M:test unit integration" --test-roots test --no-coverage --max-workers 2
 clojure -M:mutate src/proton_pass/plugin/devtools.clj --mutate-all \
   --test-command "clojure -M:test browser" --test-roots test --no-coverage --max-workers 2

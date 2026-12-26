@@ -47,16 +47,19 @@
   (delete-tree! profile-dir))
 
 (defn- headless-chromium!
-  "Start a throwaway headless browser showing the synthetic sign-in page."
+  "Start a throwaway headless browser showing the synthetic sign-in page or another start page."
   ([] (headless-chromium! "chromium-browser" 100))
-  ([browser-command port-attempts]
+  ([browser-command port-attempts] (headless-chromium! browser-command port-attempts sign-in-page []))
+  ([browser-command port-attempts start-page extra-flags]
    (let [profile-dir (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0)))
          browser (volatile! nil)]
      (try
-       (vreset! browser (.start (ProcessBuilder. [browser-command "--headless=new" "--no-first-run" "--disable-breakpad"
-                                                  "--disable-crash-reporter" "--password-store=basic"
-                                                  "--remote-debugging-port=0" (str "--user-data-dir=" profile-dir)
-                                                  sign-in-page])))
+       (vreset! browser (.start (ProcessBuilder. (concat [browser-command "--headless=new" "--no-first-run"
+                                                          "--disable-breakpad" "--disable-crash-reporter"
+                                                          "--password-store=basic" "--remote-debugging-port=0"
+                                                          (str "--user-data-dir=" profile-dir)]
+                                                         extra-flags
+                                                         [start-page]))))
        {:browser @browser :profile-dir profile-dir
         :endpoint (str "http://127.0.0.1:" (devtools-port! profile-dir port-attempts))}
        (catch Exception failure
@@ -110,6 +113,74 @@
               refusal (flow/invoke #(try (devtools/with-page! endpoint (constantly false) identity)
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:reason :page-not-found} refusal)))
+
+(defn- framed-chromium!
+  "Start a throwaway browser on a loopback page that embeds a frame from another site."
+  []
+  (let [server (loopback/answering-server!
+                (fn [port path]
+                  (if (= "/checkout" path)
+                    (str "<!doctype html><iframe src=\"http://fields.example:" port "/field\"></iframe>")
+                    "<!doctype html><input id=\"securityCode\">")))]
+    (try
+      (assoc (headless-chromium! "chromium-browser" 100 (str "http://shop.example:" (:port server) "/checkout")
+                                 ["--host-resolver-rules=MAP *.example 127.0.0.1"])
+             :server server
+             :frame-origin (str "http://fields.example:" (:port server)))
+      (catch Exception failure
+        ((:stop! server))
+        (throw failure)))))
+
+(defn- stop-framed-chromium!
+  "Stop the framed browser, then the server of its frame."
+  [{:keys [server] :as state}]
+  (stop-chromium! state)
+  ((:stop! server)))
+
+(defn- await-frame-target!
+  "Wait until the browser lists the embedded frame as a target of its own."
+  [endpoint]
+  (loop [attempts 100]
+    (cond
+      (some #(= "iframe" (:type %)) (json/read-str (slurp (str endpoint "/json/list")) :key-fn keyword)) true
+      (zero? attempts) (throw (ex-info "The embedded frame was not listed" {}))
+      :else (do (Thread/sleep 50) (recur (dec attempts))))))
+
+(defflow devtools-works-on-the-frame-target-chosen-from-the-listing-flow
+  {:init framed-chromium! :cleanup stop-framed-chromium!}
+  (flow/flow "a frame target chosen among every listed target receives the commands"
+             [{:keys [endpoint frame-origin]} (flow/get-state identity)
+              _ (flow/invoke #(await-frame-target! endpoint))
+              listed-types (flow/invoke #(atom nil))
+              origin (flow/invoke
+                      #(devtools/with-target! endpoint (constantly true)
+                         (fn [targets]
+                           (reset! listed-types (set (map :type targets)))
+                           (first (filter (fn [target] (= "iframe" (:type target))) targets)))
+                         (fn [cdp!]
+                           (loop [attempts 100]
+                             (let [origin (get-in (cdp! "Runtime.evaluate"
+                                                        {:expression (str "document.querySelector('#securityCode')"
+                                                                          " && location.origin")
+                                                         :returnByValue true})
+                                                  [:result :value])]
+                               (if (or origin (zero? attempts))
+                                 origin
+                                 (do (Thread/sleep 50) (recur (dec attempts)))))))))]
+             (match? {:origin frame-origin :listed-types #(every? % ["page" "iframe"])}
+                     {:origin origin :listed-types @listed-types})))
+
+(defflow devtools-shows-the-chooser-only-trusted-targets-flow
+  {:init headless-chromium! :cleanup stop-chromium!}
+  (flow/flow "targets the caller does not trust never reach the chooser, and no choice is a refusal"
+             [endpoint (flow/get-state :endpoint)
+              offered (flow/invoke #(atom :never-asked))
+              refusal (flow/invoke #(try (devtools/with-target! endpoint (constantly false)
+                                           (fn [targets] (reset! offered (vec targets)) (first targets))
+                                           (constantly :worked))
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :page-not-found} :offered []}
+                     {:refusal refusal :offered @offered})))
 
 (defflow a-real-browser-is-found-only-while-it-runs-flow
   {:init (fn [] (assoc (headless-chromium!) :workspace (workspace/workspace!)))
@@ -204,6 +275,11 @@
                                    (throw (ex-info "Synthetic refusal" {:reason :field-not-found}))))
                                (catch clojure.lang.ExceptionInfo e (ex-data e)))))]
              (match? {:reason :field-not-found} refusal)))
+
+(deftest a-frame-at-the-wanted-url-is-not-a-matching-page-test
+  (let [page {:type "page" :url "https://shop.example/"}]
+    (is (= page (devtools/matching-page #(= "https://shop.example/" %)
+                                        [{:type "iframe" :url "https://shop.example/"} page])))))
 
 (deftest browser-fixture-releases-its-profile-test
   (let [before (chromium-profiles)

@@ -75,7 +75,7 @@ See Proton's [access tokens announcement](https://proton.me/blog/pass-access-tok
 
 ## The www variant
 
-A sign-in fill types a secret only when the page's origin (scheme, host and port) equals the origin of one of the login item's website URLs. Many items are saved for `https://example.com` while the site's sign-in form is on `https://www.example.com`, or the reverse, and that fill is refused with `:origin-mismatch`. To let both hosts of a site match, switch the rule on in `config.local.edn`:
+By default, a sign-in fill types a secret only when the page's origin (scheme, host and port) equals the origin of one of the login item's website URLs. Many items are saved for `https://example.com` while the site's sign-in form is on `https://www.example.com`, or the reverse, and that fill is refused with `:origin-mismatch`. To let both hosts of a site match, switch the rule on in `config.local.edn`:
 
 ```clojure
 {:origin-rules {:www-variant true}}
@@ -83,7 +83,14 @@ A sign-in fill types a secret only when the page's origin (scheme, host and port
 
 It is off in the public configuration. `false`, an absent key or any value other than the boolean `true` keeps the exact check. The rule is read from the configuration the command loads: `fill` has no argument for it, and an `:origin-rules` argument is ignored.
 
-With it on, each `https` item URL allows one more origin: its host without the leading `www.` label when it has one, otherwise its host with `www.` in front. Scheme and port stay the same. The page URL's origin, the document's real origin and the check that runs inside the document all use that same list of origins.
+With it on, each eligible item URL allows one more origin, its www variant: its host without the leading `www.` label when it has one, otherwise its host with `www.` in front. Scheme and port stay the same. A host that already starts with `www.` only has that label removed; it never gains a second one. The page URL's origin, the document's real origin and the check that runs inside the document all use that same list of origins.
+
+An item URL is eligible when all of these hold:
+
+- its scheme is `https`;
+- its host is a name of two or more labels written in ASCII, punycode included (`xn--caf-dma.example`): not an IP address, not a single-label host such as `localhost`, and not a name spelled in Unicode (`café.example`);
+- the host has no trailing dot and the port is not 0;
+- when the host starts with `www.`, what is left without it still has two or more labels (`www.com` is not eligible).
 
 | Item URL | Page | Result with `:www-variant true` |
 | --- | --- | --- |
@@ -97,8 +104,10 @@ With it on, each `https` item URL allows one more origin: its host without the l
 | `http://example.com` | `http://www.example.com` | refused: an `http` item URL gets no variant |
 | `https://192.0.2.7`, `https://[2001:db8::1]`, `https://localhost`, `https://intranet` | any other host | refused: IP addresses and single-label hosts get no variant |
 | `https://www.com` | `https://com` | refused: removing `www.` must leave a name of at least two labels |
+| `https://xn--caf-dma.example` | `https://www.xn--caf-dma.example` | accepted: a punycode host is written in ASCII |
+| `https://café.example` | `https://www.xn--caf-dma.example` | refused: a host spelled in Unicode gets no variant |
 
-A host written with a trailing dot (`https://example.com./`) and an item URL on port 0 get no variant either. The rule compares names only: no DNS lookup, no public-suffix list, no network.
+A host written with a trailing dot (`https://example.com./`) and an item URL on port 0 get no variant either. The skill does not convert a Unicode host to punycode: it reads no origin from such an item URL, so that URL matches no page at all, with the rule on or off. Save the punycode spelling, which is the one the browser reports. The rule compares names only: no DNS lookup, no public-suffix list, no network.
 
 What the setting loosens: with it on, a secret saved for one of the two hosts can be typed on the other. The skill compares the two names and nothing else; it does not check that both hosts belong to the same owner. That holds for an ordinary site and its `www.` host, and the rule is unsafe wherever it does not hold: a `www.` host that someone else has taken over (for example through a DNS record left pointing at a service the owner no longer uses), or a `www.` name that is one customer's site under a domain shared by many customers. The rule applies to every login item at once, not to chosen items. Leave it off if you would rather add the second URL to the few items that need it, after confirming that origin as [SKILL.md](SKILL.md) describes.
 
@@ -203,7 +212,7 @@ Before the agent fills a card code for the user:
 | Token entry missing from the password store | `:secret-unavailable` | store the token with `pass insert -f hermes/proton-pass-pat` |
 | Token revoked or expired, so the renewed session stays signed out | `:session-unavailable` | create or renew the agent token, then store it with `pass insert` |
 | Read fails twice | `:credential-unavailable` | check the item title, vault and the token's access |
-| Page URL or the document's real origin differs from the item's URLs (a sandboxed page has an opaque origin) | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item. When the page is the item's site with or without `www.`, the user may switch on [the www variant](#the-www-variant) |
+| Page URL or the document's real origin differs from the item's URLs (a sandboxed page has an opaque origin) | `:origin-mismatch` | open the real sign-in page; never fill elsewhere, and never add an unverified origin to the item. When the page is the www variant of an eligible item URL, as [The www variant](#the-www-variant) defines it, the user may switch that rule on; it does not help for any other pair |
 | Selector missing | `:field-not-found` | re-read the live DOM and retry with the right selector |
 | No Hermes-managed browser of your user is running, or it was replaced while connecting | `:browser-not-found` | open the sign-in page in the managed browser, or set `:devtools-endpoint` |
 | No matching tab | `:page-not-found` | open the sign-in page in the managed browser first |

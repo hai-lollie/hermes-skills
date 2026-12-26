@@ -11,8 +11,11 @@
  ;; means exact origins only. With true:
  ;;   an item URL on https://example.com also allows https://www.example.com, and one on
  ;;   https://www.example.com also allows https://example.com (same port, https only);
- ;;   https://login.example.com, https://www2.example.com and http://www.example.com stay refused;
- ;;   IP addresses and single-label hosts such as localhost get no variant.
+ ;;   https://login.example.com, https://www2.example.com and http://www.example.com stay refused,
+ ;;   and so does https://www.www.example.com: a host that starts with "www." never gains a second one;
+ ;;   IP addresses and single-label hosts such as localhost get no variant;
+ ;;   a host must be written in ASCII, punycode included (https://xn--caf-dma.example), to get a
+ ;;   variant: a host spelled in Unicode gets none.
  ;; A secret saved for one of the two hosts can then be typed on the other, so switch it on only
  ;; if both hosts of every saved site belong to the same owner. The card code fill ignores it.
  :origin-rules {:www-variant false}}

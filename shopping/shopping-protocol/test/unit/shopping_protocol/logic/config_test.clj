@@ -97,6 +97,8 @@
 
 (deftest a-bank-mcp-is-a-map-of-a-server-and-tools-only
   (doseq [[value problem] [["example-bank" :not-a-map] [["example-bank"] :not-a-map]
+                           ['(:server "example-bank" :tools) :not-a-map]
+                           ['(:server "example-bank" :tools ["card_bills"]) :not-a-map]
                            [(assoc bank-mcp :token "private-token") :unknown-keys]]]
     (testing (pr-str problem)
       (let [problems (problems-of (with-bank-mcp value))]
@@ -272,9 +274,10 @@
                      [:delivery-addresses [{:label "Home" :matches "Example Street 1"} ["Office"]]]]]
     (testing (pr-str k)
       (is (= [{:key [k 1] :problem :not-a-map}] (problems-of (assoc complete k value))))))
-  (is (= [{:key [:card-fields 1] :problem :not-a-map}]
-         (problems-of (assoc complete :card-fields (array-map "amazon.co.jp" card-field
-                                                              "ebay.com" "https://fields.example"))))))
+  (doseq [entry ["https://fields.example" '(:page-origins) '(:page-origins ["https://ebay.com"] :selector)]]
+    (testing (pr-str entry)
+      (is (= [{:key [:card-fields 1] :problem :not-a-map}]
+             (problems-of (assoc complete :card-fields (array-map "amazon.co.jp" card-field "ebay.com" entry))))))))
 
 (deftest missing-optional-card-fields-have-no-problem
   (is (= [] (problems-of (assoc complete :card-fields nil))))

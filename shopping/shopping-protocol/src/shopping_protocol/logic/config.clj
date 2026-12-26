@@ -77,13 +77,14 @@
 
 (defn- bank-mcp-problems
   "Problems with a card's optional bank MCP: a map of a server name and its tool names only."
-  [key-path {:keys [server tools] :as bank-mcp}]
+  [key-path bank-mcp]
   (cond
     (nil? bank-mcp) []
     (not (map? bank-mcp)) [(problem key-path :not-a-map)]
     (seq (dissoc bank-mcp :server :tools)) [(problem key-path :unknown-keys)]
-    :else (vec (concat (when-not (mcp-name? server) [(problem (conj key-path :server) :not-an-mcp-name)])
-                       (tool-problems (conj key-path :tools) tools)))))
+    :else (let [{:keys [server tools]} bank-mcp]
+            (vec (concat (when-not (mcp-name? server) [(problem (conj key-path :server) :not-an-mcp-name)])
+                         (tool-problems (conj key-path :tools) tools))))))
 
 (defn- card-problems
   "Problems with one configured card: ending, monthly cap, cap currency and bank MCP."
@@ -118,22 +119,23 @@
 
 (defn- card-field-entry-problems
   "Problems with one card-field entry: a site off the allowlist, bad page or field origin."
-  [allowlist position [card-site {:keys [page-origins field-origin] :as card-field}]]
+  [allowlist position [card-site card-field]]
   (if-not (map? card-field)
     [(problem [:card-fields position] :not-a-map)]
-    (concat
-     (cond
-       (not (and (string? card-site) (site/allowlist-entry allowlist card-site)))
-       [(problem [:card-fields position] :not-on-allowlist)]
-       (not (and (sequential? page-origins) (seq page-origins)))
-       [(problem [:card-fields position :page-origins] :required)]
-       :else
-       (keep-indexed (fn [index origin]
-                       (some->> (site/page-origin-problem allowlist card-site origin)
-                                (problem [:card-fields position :page-origins index])))
-                     page-origins))
-     (when-not (site/https-origin? field-origin)
-       [(problem [:card-fields position :field-origin] :not-an-https-origin)]))))
+    (let [{:keys [page-origins field-origin]} card-field]
+      (concat
+       (cond
+         (not (and (string? card-site) (site/allowlist-entry allowlist card-site)))
+         [(problem [:card-fields position] :not-on-allowlist)]
+         (not (and (sequential? page-origins) (seq page-origins)))
+         [(problem [:card-fields position :page-origins] :required)]
+         :else
+         (keep-indexed (fn [index origin]
+                         (some->> (site/page-origin-problem allowlist card-site origin)
+                                  (problem [:card-fields position :page-origins index])))
+                       page-origins))
+       (when-not (site/https-origin? field-origin)
+         [(problem [:card-fields position :field-origin] :not-an-https-origin)])))))
 
 (defn- card-field-problems
   "Card-code field problems: a map of entries, each named by position."

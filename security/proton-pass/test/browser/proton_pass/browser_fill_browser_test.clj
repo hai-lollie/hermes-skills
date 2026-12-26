@@ -8,12 +8,14 @@
             [proton-pass.plugin.pass-cli :as pass-cli]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
-  (:import [com.sun.net.httpserver HttpHandler HttpServer]
-           [java.lang ProcessHandle]
+  (:import [com.sun.net.httpserver HttpHandler HttpServer HttpsConfigurator HttpsServer]
+           [java.lang ProcessBuilder$Redirect ProcessHandle]
            [java.net InetSocketAddress]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
-           [java.util.concurrent TimeUnit]))
+           [java.security KeyStore]
+           [java.util.concurrent TimeUnit]
+           [javax.net.ssl KeyManagerFactory SSLContext]))
 
 (def ^:private pages
   {"/login" "<!doctype html><form><input id=\"username\"><input id=\"password\" type=\"password\"></form>"
@@ -32,18 +34,23 @@
   (login-urls! [_ _item _reason] urls)
   (card! [_ _item _reason] nil))
 
+(defn- answer-with-sign-in-pages!
+  "Make a server answer each request with the synthetic sign-in page at its path."
+  [^HttpServer server]
+  (.createContext server "/" (reify HttpHandler
+                               (handle [_ exchange]
+                                 (let [page (get pages (.getPath (.getRequestURI exchange)) "")
+                                       body (.getBytes ^String page "UTF-8")]
+                                   (.add (.getResponseHeaders exchange) "Content-Type" "text/html")
+                                   (.sendResponseHeaders exchange 200 (alength body))
+                                   (with-open [output (.getResponseBody exchange)]
+                                     (.write output body)))))))
+
 (defn- form-server!
   "Serve the synthetic sign-in pages on an ephemeral loopback port."
   []
   (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
-    (.createContext server "/" (reify HttpHandler
-                                 (handle [_ exchange]
-                                   (let [page (get pages (.getPath (.getRequestURI exchange)) "")
-                                         body (.getBytes ^String page "UTF-8")]
-                                     (.add (.getResponseHeaders exchange) "Content-Type" "text/html")
-                                     (.sendResponseHeaders exchange 200 (alength body))
-                                     (with-open [output (.getResponseBody exchange)]
-                                       (.write output body))))))
+    (answer-with-sign-in-pages! server)
     (.start server)
     server))
 
@@ -213,6 +220,99 @@
               attempt (flow/invoke #(fill-attempt fixture (str (:item-origin fixture) "/disabled")
                                                   [(str (:item-origin fixture) "/login")] no-navigation))]
              (match? {:outcome {:refusal :focus-failed} :fields ["" ""]} attempt)))
+
+(def ^:private store-passphrase "throwaway")
+
+(defn- self-signed-store!
+  "Create a throwaway key store holding a self-signed certificate, inside a directory."
+  [directory]
+  (let [store-file (io/file directory "sign-in-site.p12")
+        keytool (.start (doto (ProcessBuilder. [(str (io/file (System/getProperty "java.home") "bin" "keytool"))
+                                                "-genkeypair" "-alias" "sign-in-site" "-keyalg" "EC"
+                                                "-groupname" "secp256r1" "-dname" "CN=shop.example" "-validity" "2"
+                                                "-storetype" "PKCS12" "-keystore" (str store-file)
+                                                "-storepass" store-passphrase "-keypass" store-passphrase])
+                          (.redirectErrorStream true)
+                          (.redirectOutput ProcessBuilder$Redirect/DISCARD)))]
+    (when-not (and (.waitFor keytool 60 TimeUnit/SECONDS) (zero? (.exitValue keytool)))
+      (.destroyForcibly keytool)
+      (throw (ex-info "keytool did not create the throwaway certificate" {})))
+    (with-open [stored (io/input-stream store-file)]
+      (doto (KeyStore/getInstance "PKCS12")
+        (.load stored (.toCharArray ^String store-passphrase))))))
+
+(defn- tls-form-server!
+  "Serve the synthetic sign-in pages over TLS on an ephemeral loopback port."
+  [directory]
+  (let [key-managers (doto (KeyManagerFactory/getInstance (KeyManagerFactory/getDefaultAlgorithm))
+                       (.init (self-signed-store! directory) (.toCharArray ^String store-passphrase)))
+        tls (doto (SSLContext/getInstance "TLS")
+              (.init (.getKeyManagers key-managers) nil nil))
+        server (doto (HttpsServer/create (InetSocketAddress. "127.0.0.1" 0) 0)
+                 (.setHttpsConfigurator (HttpsConfigurator. tls)))]
+    (answer-with-sign-in-pages! server)
+    (.start server)
+    server))
+
+(defn- tls-sign-in-browser!
+  "Serve the sign-in pages over TLS and start a headless browser that maps *.example names to them."
+  []
+  (let [acquired (atom {:servers []})]
+    (try
+      (swap! acquired assoc :profile-dir
+             (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0))))
+      (swap! acquired update :servers conj (tls-form-server! (:profile-dir @acquired)))
+      (swap! acquired assoc :browser
+             (.start (ProcessBuilder. ["chromium-browser" "--headless=new" "--no-first-run" "--disable-breakpad"
+                                       "--disable-crash-reporter" "--password-store=basic"
+                                       "--ignore-certificate-errors" "--host-resolver-rules=MAP *.example 127.0.0.1"
+                                       "--remote-debugging-port=0" (str "--user-data-dir=" (:profile-dir @acquired))
+                                       "about:blank"])))
+      (let [{:keys [servers profile-dir]} @acquired]
+        (assoc @acquired
+               :port (.getPort (.getAddress ^HttpServer (first servers)))
+               :with-page! (partial devtools/with-page! (str "http://127.0.0.1:" (devtools-port! profile-dir)))))
+      (catch Exception failure
+        (stop-sign-in-browser! @acquired)
+        (throw failure)))))
+
+(defn- www-variant-fill-attempt
+  "Open the TLS sign-in page on one host and fill the password of an item saved for another host."
+  [{:keys [with-page! port]} origin-rules item-host page-host]
+  (with-page! #(not (str/starts-with? % "chrome"))
+    (fn [cdp!]
+      (open-page! cdp! (str "https://" page-host ":" port "/login"))
+      (let [credentials (->ItemCredentials [(str "https://" item-host ":" port "/")] (constantly nil))
+            outcome (try (browser-fill/fill-sign-in! credentials cdp!
+                                                     {:item {:vault "Agent Vault" :item "Example Login"}
+                                                      :step :password :selector "#password"
+                                                      :purpose "Browser suite" :origin-rules origin-rules})
+                         (catch clojure.lang.ExceptionInfo e {:refusal (:reason (ex-data e))}))]
+        {:outcome outcome :fields (field-values cdp!)}))))
+
+(defflow real-browser-with-the-www-variant-on-receives-the-secret-on-the-items-site-with-or-without-www-flow
+  {:init tls-sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "an https page on the item's host with www. added or removed receives the password"
+             [fixture (flow/get-state identity)
+              www-added (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
+                                                                "shop.example" "www.shop.example"))
+              www-removed (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
+                                                                  "www.shop.example" "shop.example"))]
+             (match? {:www-added {:outcome {:filled :password} :fields ["" "synthetic-password"]}
+                      :www-removed {:outcome {:filled :password} :fields ["" "synthetic-password"]}}
+                     {:www-added www-added :www-removed www-removed})))
+
+(defflow real-browser-www-page-or-other-subdomain-receives-nothing-unless-the-variant-allows-it-flow
+  {:init tls-sign-in-browser! :cleanup stop-sign-in-browser!}
+  (flow/flow "the www host with the rule off, and another subdomain with the rule on, keep empty fields"
+             [fixture (flow/get-state identity)
+              variant-off (flow/invoke #(www-variant-fill-attempt fixture {:www-variant false}
+                                                                  "shop.example" "www.shop.example"))
+              other-subdomain (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
+                                                                      "shop.example" "login.shop.example"))]
+             (match? {:variant-off {:outcome {:refusal :origin-mismatch} :fields ["" ""]}
+                      :other-subdomain {:outcome {:refusal :origin-mismatch} :fields ["" ""]}}
+                     {:variant-off variant-off :other-subdomain other-subdomain})))
 
 (defflow failed-browser-start-releases-servers-and-profile-flow
   (flow/flow "a browser that cannot start leaves no profile on disk"

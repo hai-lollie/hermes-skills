@@ -287,23 +287,17 @@
 (defflow with-the-www-variant-on-the-documents-real-origin-must-be-an-allowed-origin-too-flow
   (flow/flow "a www page URL is not enough: the browser's own record of the document origin is checked as well"
              [attempts (flow/invoke
-                        #(hash-map :another-subdomain (www-variant-attempt {:origin-rules {:www-variant true}
-                                                                            :page-url "https://www.example.com/login"
-                                                                            :security-origin "https://login.example.com"})
-                                   :sandboxed (www-variant-attempt {:origin-rules {:www-variant true}
-                                                                    :page-url "https://www.example.com/login"
-                                                                    :security-origin "://"})
-                                   :plain-http (www-variant-attempt {:origin-rules {:www-variant true}
-                                                                     :page-url "https://www.example.com/login"
-                                                                     :security-origin "http://www.example.com"})))]
-             (match? {:another-subdomain {:outcome {:refusal {:reason :origin-mismatch
-                                                              :page-origin "https://login.example.com"}}
-                                          :reads [:urls] :inserted []}
-                      :sandboxed {:outcome {:refusal {:reason :origin-mismatch :page-origin "://"}}
-                                  :reads [:urls] :inserted []}
-                      :plain-http {:outcome {:refusal {:reason :origin-mismatch
-                                                       :page-origin "http://www.example.com"}}
-                                   :reads [:urls] :inserted []}}
+                        #(into {} (for [security-origin ["https://login.example.com" "://" "http://www.example.com"]]
+                                    [security-origin
+                                     (www-variant-attempt {:origin-rules {:www-variant true}
+                                                           :page-url "https://www.example.com/login"
+                                                           :security-origin security-origin})])))
+              :let [refused (fn [security-origin]
+                              {:outcome {:refusal {:reason :origin-mismatch :page-origin security-origin}}
+                               :reads [:urls] :inserted []})]]
+             (match? {"https://login.example.com" (refused "https://login.example.com")
+                      "://" (refused "://")
+                      "http://www.example.com" (refused "http://www.example.com")}
                      attempts)))
 
 (def ^:private card-field-page {:url "https://fields.example/secure?form=1" :fields #{"#securityCode"}})

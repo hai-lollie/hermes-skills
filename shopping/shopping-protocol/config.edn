@@ -1,0 +1,17 @@
+{:password-systems        [:proton-pass :hermes-vault]
+ :site-allowlist          []
+ :credit-cards            []
+ :delivery-addresses      []
+ :waiting-time-user-reply 30
+ :reservation-hours       24
+ :timezone                nil
+ :ledger-file             "${HERMES_HOME}/local/shopping-protocol/ledger.edn"
+ :proton-pass-config      "../../security/proton-pass/config.edn"
+ :skill-steer             "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
+ :buyer                   {:invoice-name nil}
+ :privacy                 {:tracker-blocking?             false
+                           :type-postcode-in-calculators? true}
+ :seller                  {:min-sales   100
+                           :min-stars   4.0
+                           :prior-sales 1000}
+ :card-fields             {}}

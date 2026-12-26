@@ -1,4 +1,5 @@
-(ns shopping-protocol.logic.seller)
+(ns shopping-protocol.logic.seller
+  (:require [shopping-protocol.logic.money :as money]))
 
 (def ^:private tier-order {:site-itself 0 :official-store 1 :marketplace-seller 2})
 
@@ -7,19 +8,25 @@
 (defn- tier
   "Who sells: the site itself, an official store or another marketplace seller."
   [{:keys [site-itself? official-store?]}]
-  (cond site-itself? :site-itself
-        official-store? :official-store
+  (cond (true? site-itself?) :site-itself
+        (true? official-store?) :official-store
         :else :marketplace-seller))
 
+(defn- boolean-flags?
+  "True when the store flags are absent or booleans."
+  [{:keys [site-itself? official-store?]}]
+  (every? #(or (nil? %) (boolean? %)) [site-itself? official-store?]))
+
 (defn- possible-reputation?
-  "True for a non-negative number of sales and a star rating from 0 to 5."
+  "True for a finite, non-negative number of sales and a finite star rating from 0 to 5."
   [{:keys [sales stars]}]
-  (and (number? sales) (number? stars) (not (neg? sales)) (<= 0 stars 5)))
+  (and (money/amount? sales) (money/amount? stars) (not (neg? sales)) (<= 0 stars 5)))
 
 (defn- reputation-flags
   "Warnings about a seller's sales volume and rating; the site itself has none."
   [{:keys [sales stars] :as candidate} {:keys [min-sales min-stars]}]
   (cond
+    (not (boolean-flags? candidate)) [:invalid-reputation]
     (= :site-itself (tier candidate)) []
     (or (nil? sales) (nil? stars)) [:unknown-reputation]
     (not (possible-reputation? candidate)) [:invalid-reputation]
@@ -41,7 +48,7 @@
    (tier-order (tier candidate))
    (reduce max 0 (map flag-severity flags))
    (- (weighted-stars candidate thresholds))
-   (- (if (number? sales) sales 0))])
+   (- (if (possible-reputation? candidate) sales 0))])
 
 (defn ranking
   "Order sellers by trust: site, official stores, then volume-backed ratings, with flags."

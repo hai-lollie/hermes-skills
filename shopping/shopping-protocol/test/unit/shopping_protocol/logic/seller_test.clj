@@ -56,6 +56,32 @@
                                    {:seller-name "Good" :sales 150 :stars 4.4}]
                                   thresholds))))))
 
+(deftest non-finite-numbers-and-non-boolean-store-flags-are-an-invalid-reputation
+  (doseq [bad [{:sales ##Inf :stars 4.8} {:sales ##NaN :stars 4.8} {:sales 900 :stars ##-Inf}
+               {:sales 900 :stars 4.8 :official-store? "yes"} {:sales 900 :stars 4.8 :site-itself? 1}
+               {:sales 900 :stars 4.8 :site-itself? "false"} {:site-itself? :yes}]]
+    (testing (pr-str bad)
+      (is (match? [{:seller-name "Good"} {:seller-name "Poor" :flags [:low-rating]}
+                   {:seller-name "Odd" :flags [:invalid-reputation]}]
+                  (seller/ranking [(assoc bad :seller-name "Odd")
+                                   {:seller-name "Poor" :sales 90000 :stars 3.2}
+                                   {:seller-name "Good" :sales 150 :stars 4.4}]
+                                  thresholds))))))
+
+(deftest sellers-with-impossible-numbers-keep-a-stable-order-at-the-end
+  (is (match? [{:seller-name "Good"} {:seller-name "Odd 1"} {:seller-name "Odd 2"} {:seller-name "Odd 3"}]
+              (seller/ranking [{:seller-name "Odd 1" :sales ##NaN :stars 4.0}
+                               {:seller-name "Odd 2" :sales ##Inf :stars 4.9}
+                               {:seller-name "Good" :sales 150 :stars 4.4}
+                               {:seller-name "Odd 3" :sales 10 :stars 9}]
+                              thresholds))))
+
+(deftest explicit-false-store-flags-are-a-marketplace-seller
+  (is (match? [{:seller-name "Official"} {:seller-name "Plain" :flags []}]
+              (seller/ranking [{:seller-name "Plain" :sales 900 :stars 4.8 :site-itself? false :official-store? false}
+                               {:seller-name "Official" :sales 150 :stars 4.4 :official-store? true}]
+                              thresholds))))
+
 (deftest reputation-at-the-edges-of-the-scale-is-valid
   (is (match? [{:seller-name "Top" :flags []} {:seller-name "Zero" :flags [:low-rating]}]
               (seller/ranking [{:seller-name "Zero" :sales 0 :stars 0}

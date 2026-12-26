@@ -21,7 +21,7 @@
    :waiting-time-user-reply 30
    :ledger-file "/home/user/.hermes/shopping-protocol/ledger.edn"
    :timezone nil
-   :seller {:min-sales 100 :min-stars 4.0}})
+   :seller {:min-sales 100 :min-stars 4.0 :prior-sales 1000}})
 
 (def ^:private complete
   (assoc public-defaults
@@ -97,6 +97,20 @@
   (is (match? (m/in-any-order [{:key [:ledger-file] :problem :required}
                                {:key [:timezone] :problem :unknown-timezone}])
               (problems-of (assoc complete :ledger-file "" :timezone "Mars/Olympus")))))
+
+(deftest seller-thresholds-are-counts-and-a-star-rating
+  (doseq [[field value problem] [[:min-sales -1 :not-a-count] [:min-sales 2.5 :not-a-count]
+                                 [:min-sales nil :not-a-count]
+                                 [:prior-sales 0 :not-a-positive-count] [:prior-sales "1000" :not-a-positive-count]
+                                 [:min-stars 5.5 :not-a-star-rating] [:min-stars -0.1 :not-a-star-rating]
+                                 [:min-stars ##NaN :not-a-star-rating] [:min-stars "4" :not-a-star-rating]]]
+    (testing (pr-str field value)
+      (is (= [{:key [:seller field] :problem problem}]
+             (problems-of (assoc-in complete [:seller field] value)))))))
+
+(deftest seller-thresholds-at-their-limits-are-fine
+  (is (= [] (problems-of (assoc complete :seller {:min-sales 0 :prior-sales 1 :min-stars 0}))))
+  (is (= [] (problems-of (assoc complete :seller {:min-sales 0 :prior-sales 1 :min-stars 5})))))
 
 (def ^:private card-field
   {:page-origins ["https://www.amazon.co.jp" "https://amazon.co.jp"] :field-origin "https://fields.example"

@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.config
   (:require [clojure.string :as str]
+            [shopping-protocol.logic.money :as money]
             [shopping-protocol.logic.public-suffix :as public-suffix]
             [shopping-protocol.logic.site :as site])
   (:import [java.time ZoneId]))
@@ -82,6 +83,14 @@
                             page-origins)))
           card-fields))
 
+(defn- seller-problems
+  "Problems with the seller thresholds: whole-number sales counts and a 0 to 5 star rating."
+  [{:keys [min-sales prior-sales min-stars]}]
+  (cond-> []
+    (not (and (integer? min-sales) (<= 0 min-sales))) (conj (problem [:seller :min-sales] :not-a-count))
+    (not (and (integer? prior-sales) (<= 1 prior-sales))) (conj (problem [:seller :prior-sales] :not-a-positive-count))
+    (not (and (money/amount? min-stars) (<= 0 min-stars 5))) (conj (problem [:seller :min-stars] :not-a-star-rating))))
+
 (defn problems
   "What the user still has to set or fix in the merged config, each named by key path."
   [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply ledger-file timezone]
@@ -92,6 +101,7 @@
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
                (card-field-problems site-allowlist (:card-fields settings) suffixes)
+               (seller-problems (:seller settings))
                (when-not (and (integer? waiting-time-user-reply) (pos? waiting-time-user-reply))
                  [(problem [:waiting-time-user-reply] :not-positive-minutes)])
                (when (or (not (string? ledger-file)) (str/blank? ledger-file))

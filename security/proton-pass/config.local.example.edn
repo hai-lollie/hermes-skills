@@ -4,4 +4,21 @@
  ;;   and refuses wss://eu.browsers.example/cdp (a subdomain is another host).
  ;; Only wss:// addresses are used. A listed host is trusted with every secret filled there,
  ;; so list only the providers you would trust with those passwords and card codes.
- :remote-browser {:hosts ["browsers.example"]}}
+ :remote-browser {:hosts ["browsers.example"]}
+
+ ;; Set :www-variant to true to let the sign-in fill (identifier, password, one-time code) also
+ ;; accept the login item's site with one leading "www." label added or removed. false or absent
+ ;; means exact origins only. Write the boolean itself: any other value, such as "true" or 1,
+ ;; makes the sign-in fill refuse with :invalid-setting instead of guessing. With true:
+ ;;   an item URL on https://example.com also allows https://www.example.com, and one on
+ ;;   https://www.example.com also allows https://example.com (same port, https only);
+ ;;   https://login.example.com, https://www2.example.com and http://www.example.com stay refused,
+ ;;   and so does https://www.www.example.com: a host that starts with "www." never gains a second one;
+ ;;   IP addresses and single-label hosts such as localhost get no variant;
+ ;;   a host must be written in ASCII, punycode included (https://xn--caf-dma.example), to get a
+ ;;   variant: a host spelled in Unicode gets none;
+ ;;   a host longer than 253 characters, or whose variant would be, gets none;
+ ;;   a port other than the default or 1 to 65535 gets none.
+ ;; A secret saved for one of the two hosts can then be typed on the other, so switch it on only
+ ;; if both hosts of every saved site belong to the same owner. The card code fill ignores it.
+ :origin-rules {:www-variant false}}

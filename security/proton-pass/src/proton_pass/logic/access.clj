@@ -69,13 +69,58 @@
       (catch java.net.URISyntaxException _ nil))))
 
 (defn origin-allowed?
-  "Tell whether a page URL shares an exact origin with one of the item's URLs."
-  [item-urls page-url]
+  "Tell whether a page URL shares an exact origin with one of the allowed URLs."
+  [allowed-urls page-url]
   (let [page-origin (origin page-url)]
-    (boolean (and page-origin (some #{page-origin} (keep origin item-urls))))))
+    (boolean (and page-origin (some #{page-origin} (keep origin allowed-urls))))))
+
+(defn- origin-text
+  "Render an origin as scheme, host and port, leaving a default port out."
+  [[scheme host port]]
+  (str scheme "://" host (when (pos? port) (str ":" port))))
 
 (defn origin-label
-  "Render a URL's origin as scheme, host and explicit port, or nil when it has none."
+  "Render a URL's origin with a default port left out, or nil when the URL has no origin."
   [url]
-  (when-let [[scheme host port] (origin url)]
-    (str scheme "://" host (when (pos? port) (str ":" port)))))
+  (some-> (origin url) origin-text))
+
+(def ^:private site-name
+  "A lower-case host of two or more DNS labels that ends in a name, so never an IP address."
+  #"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*")
+
+(def ^:private longest-dns-name
+  "The most characters a DNS host name can have."
+  253)
+
+(defn- www-variant
+  "Return an https origin with its leading www. label removed, or added when it has none."
+  [[scheme host port]]
+  (let [port-a-browser-can-be-on? (or (= -1 port) (<= 1 port 65535))]
+    (when (and (= "https" scheme) port-a-browser-can-be-on? (<= (count host) longest-dns-name))
+      (let [[_ www site] (re-matches #"(www\.)?(.*)" host)
+            variant-host (if www site (str "www." site))]
+        (when (and (re-matches site-name site) (<= (count variant-host) longest-dns-name))
+          [scheme variant-host port])))))
+
+(defn- well-formed-origin-rules?
+  "Tell whether origin rules are a map whose :www-variant, when present, is a boolean."
+  [rules]
+  (and (map? rules) (or (not (contains? rules :www-variant)) (boolean? (:www-variant rules)))))
+
+(defn origin-rules
+  "Return the origin rules a settings or request map carries, refusing a malformed value."
+  [holder]
+  (when (contains? holder :origin-rules)
+    (let [rules (:origin-rules holder)]
+      (when-not (well-formed-origin-rules? rules)
+        (throw (ex-info (str "The :origin-rules setting is invalid: "
+                             "set its :www-variant to true or false in config.local.edn")
+                        {:reason :invalid-setting :setting :origin-rules})))
+      rules)))
+
+(defn sign-in-origins
+  "List a login item's URLs plus, when the origin rules say so, their www variants."
+  [origin-rules item-urls]
+  (if (true? (:www-variant origin-rules))
+    (into (vec item-urls) (comp (keep origin) (keep www-variant) (map origin-text)) item-urls)
+    item-urls))

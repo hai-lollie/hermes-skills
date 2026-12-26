@@ -57,7 +57,7 @@
        "  return {status: this.execCommand('insertText', false, secret) ? 'filled' : 'insert-failed'}; }"))
 
 (defn- refuse-foreign-page!
-  "Refuse unless the page URL and the document's real origin both match an item URL."
+  "Refuse unless the page URL and the document's real origin are both on an allowed origin."
   [cdp! urls]
   (let [{:keys [url securityOrigin]} (main-frame! cdp!)]
     (when-not (access/origin-allowed? urls url)
@@ -129,9 +129,11 @@
   (insert-secret! cdp! origins parent-origins selector (read-secret!)))
 
 (defn fill-sign-in!
-  "Insert one sign-in secret into a page field whose document still has the item's origin."
-  [credentials cdp! {:keys [item step selector purpose]}]
-  (let [purpose (access/access-reason purpose purpose-max-length)
-        urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))]
-    (fill-secret! cdp! {:origins urls :selector selector} #(present-secret! credentials item step purpose))
+  "Insert one sign-in secret into a field whose document is on an origin the item allows."
+  [credentials cdp! {:keys [item step selector purpose] :as request}]
+  (let [origin-rules (access/origin-rules request)
+        purpose (access/access-reason purpose purpose-max-length)
+        urls (pass-cli/login-urls! credentials item (str "Check the sign-in page origin: " purpose))
+        origins (access/sign-in-origins origin-rules urls)]
+    (fill-secret! cdp! {:origins origins :selector selector} #(present-secret! credentials item step purpose))
     {:filled step :selector selector}))

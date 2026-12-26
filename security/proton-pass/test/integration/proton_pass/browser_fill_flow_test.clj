@@ -1,5 +1,6 @@
 (ns proton-pass.browser-fill-flow-test
-  (:require [proton-pass.plugin.browser-fill :as browser-fill]
+  (:require [matcher-combinators.matchers :as m]
+            [proton-pass.plugin.browser-fill :as browser-fill]
             [proton-pass.plugin.pass-cli :as pass-cli]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]]))
@@ -215,6 +216,115 @@
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:refusal {:reason :field-not-found} :reads [[:urls string?]]}
                      {:refusal refusal :reads @reads})))
+
+(defn- www-variant-attempt
+  "Fill an item saved for a site under origin rules; report what was read, typed, checked."
+  [{:keys [origin-rules item-urls page-url security-origin]
+    :or {item-urls ["https://example.com/login" "https://shop.example/"]}
+    :as attempt}]
+  (let [reads (atom [])
+        inserted (atom [])
+        devtools-calls (atom [])
+        origins-checked-in-document (atom nil)
+        page (fake-page! {:url page-url :security-origin security-origin :fields #{"#password"}} reads inserted)
+        outcome (try (browser-fill/fill-sign-in!
+                      (->FakeCredentials {"password" "synthetic-password"} item-urls nil reads)
+                      (fn [method params]
+                        (swap! devtools-calls conj method)
+                        (when (= "Runtime.callFunctionOn" method)
+                          (reset! origins-checked-in-document (:value (first (:arguments params)))))
+                        (page method params))
+                      (cond-> {:item login-item :step :password :selector "#password" :purpose "Sign in to the shop"}
+                        (contains? attempt :origin-rules) (assoc :origin-rules origin-rules)))
+                     (catch clojure.lang.ExceptionInfo e {:refusal (ex-data e)}))]
+    {:outcome outcome :reads (mapv first @reads) :inserted @inserted :devtools-calls @devtools-calls
+     :origins-checked-in-document @origins-checked-in-document}))
+
+(defflow a-www-page-reads-no-secret-of-an-item-saved-without-www-while-the-variant-is-off-flow
+  (flow/flow "with the origin rule absent or off, the www host of the item's site is a foreign origin"
+             [attempts (flow/invoke
+                        #(hash-map :absent (www-variant-attempt {:page-url "https://www.example.com/login"})
+                                   :off (www-variant-attempt {:origin-rules {:www-variant false}
+                                                              :page-url "https://www.example.com/login"})))
+              :let [refused {:outcome {:refusal {:reason :origin-mismatch :page-origin "https://www.example.com"}}
+                             :reads [:urls] :inserted []}]]
+             (match? {:absent refused :off refused} attempts)))
+
+(defflow the-document-check-is-handed-only-the-items-own-origins-while-the-variant-is-off-flow
+  (flow/flow "with the origin rule off, a fill on the item's own origin lists no www variant to the document"
+             [attempt (flow/invoke #(www-variant-attempt {:origin-rules {:www-variant false}
+                                                          :page-url "https://shop.example/login"}))]
+             (match? {:outcome {:filled :password}
+                      :origins-checked-in-document ["https://example.com" "https://shop.example"]}
+                     attempt)))
+
+(defflow with-the-www-variant-on-the-secret-is-typed-on-the-items-site-with-or-without-www-flow
+  (flow/flow "the page URL, the document's real origin and the in-document check all accept the www variant"
+             [attempts (flow/invoke
+                        #(hash-map :www-added (www-variant-attempt {:origin-rules {:www-variant true}
+                                                                    :page-url "https://www.shop.example/login"})
+                                   :www-removed (www-variant-attempt {:origin-rules {:www-variant true}
+                                                                      :item-urls ["https://www.example.com/"]
+                                                                      :page-url "https://example.com/login"})))
+              :let [filled {:outcome {:filled :password :selector "#password"}
+                            :reads [:urls :field]
+                            :inserted [["#password" "synthetic-password"]]}]]
+             (match? {:www-added (assoc filled :origins-checked-in-document
+                                        ["https://example.com" "https://shop.example"
+                                         "https://www.example.com" "https://www.shop.example"])
+                      :www-removed (assoc filled :origins-checked-in-document
+                                          ["https://www.example.com" "https://example.com"])}
+                     attempts)))
+
+(defflow with-the-www-variant-on-another-subdomain-scheme-or-port-still-reads-no-secret-flow
+  (flow/flow "only one leading www. label is allowed; any other host, plain http or another port is refused"
+             [attempts (flow/invoke
+                        #(into {} (for [page-url ["https://login.example.com/login" "https://www2.example.com/login"
+                                                  "https://www.www.example.com/login" "http://www.example.com/login"
+                                                  "https://www.example.com:8443/login"]]
+                                    [page-url (www-variant-attempt {:origin-rules {:www-variant true}
+                                                                    :page-url page-url})])))
+              :let [refused {:outcome {:refusal {:reason :origin-mismatch}} :reads [:urls] :inserted []}]]
+             (match? {:attempts (zipmap (keys attempts) (repeat refused)) :pages-tried 5}
+                     {:attempts attempts :pages-tried (count attempts)})))
+
+(defflow with-the-www-variant-on-the-documents-real-origin-must-be-an-allowed-origin-too-flow
+  (flow/flow "a www page URL is not enough: the browser's own record of the document origin is checked as well"
+             [attempts (flow/invoke
+                        #(into {} (for [security-origin ["https://login.example.com" "://" "http://www.example.com"]]
+                                    [security-origin
+                                     (www-variant-attempt {:origin-rules {:www-variant true}
+                                                           :page-url "https://www.example.com/login"
+                                                           :security-origin security-origin})])))
+              :let [refused (fn [security-origin]
+                              {:outcome {:refusal {:reason :origin-mismatch :page-origin security-origin}}
+                               :reads [:urls] :inserted []})]]
+             (match? {"https://login.example.com" (refused "https://login.example.com")
+                      "://" (refused "://")
+                      "http://www.example.com" (refused "http://www.example.com")}
+                     attempts)))
+
+(defflow malformed-origin-rules-refuse-the-sign-in-fill-before-the-item-or-the-page-is-touched-flow
+  (flow/flow "origin rules that are not a map, or a www variant that is not a boolean, read nothing and send nothing"
+             [attempts (flow/invoke
+                        #(mapv (fn [malformed]
+                                 (www-variant-attempt {:origin-rules malformed :page-url "https://example.com/login"}))
+                               [nil "on" [:www-variant true] {:www-variant "true"} {:www-variant 1}
+                                {:www-variant :yes} {:www-variant nil}]))
+              :let [refused {:outcome {:refusal (m/equals {:reason :invalid-setting :setting :origin-rules})}
+                             :reads [] :inserted [] :devtools-calls []}]]
+             (match? (vec (repeat 7 refused)) attempts)))
+
+(defflow origin-rules-without-a-www-variant-keep-the-exact-origin-check-flow
+  (flow/flow "an empty rule map is valid: the item's own origin is filled and its www host is refused"
+             [attempts (flow/invoke
+                        #(hash-map :own-origin (www-variant-attempt {:origin-rules {}
+                                                                     :page-url "https://example.com/login"})
+                                   :www-host (www-variant-attempt {:origin-rules {}
+                                                                   :page-url "https://www.example.com/login"})))]
+             (match? {:own-origin {:outcome {:filled :password} :reads [:urls :field]}
+                      :www-host {:outcome {:refusal {:reason :origin-mismatch}} :reads [:urls] :inserted []}}
+                     attempts)))
 
 (def ^:private card-field-page {:url "https://fields.example/secure?form=1" :fields #{"#securityCode"}})
 

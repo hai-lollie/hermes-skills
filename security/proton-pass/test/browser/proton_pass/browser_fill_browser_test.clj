@@ -8,12 +8,14 @@
             [proton-pass.plugin.pass-cli :as pass-cli]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
-  (:import [com.sun.net.httpserver HttpHandler HttpServer]
-           [java.lang ProcessHandle]
+  (:import [com.sun.net.httpserver HttpHandler HttpServer HttpsConfigurator HttpsServer]
+           [java.lang ProcessBuilder$Redirect ProcessHandle]
            [java.net InetSocketAddress]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
-           [java.util.concurrent TimeUnit]))
+           [java.security KeyStore]
+           [java.util.concurrent ExecutorService Executors ThreadFactory TimeUnit]
+           [javax.net.ssl KeyManagerFactory SSLContext]))
 
 (def ^:private pages
   {"/login" "<!doctype html><form><input id=\"username\"><input id=\"password\" type=\"password\"></form>"
@@ -32,18 +34,23 @@
   (login-urls! [_ _item _reason] urls)
   (card! [_ _item _reason] nil))
 
+(defn- answer-with-sign-in-pages!
+  "Make a server answer each request with the synthetic sign-in page at its path."
+  [^HttpServer server]
+  (.createContext server "/" (reify HttpHandler
+                               (handle [_ exchange]
+                                 (let [page (get pages (.getPath (.getRequestURI exchange)) "")
+                                       body (.getBytes ^String page "UTF-8")]
+                                   (.add (.getResponseHeaders exchange) "Content-Type" "text/html")
+                                   (.sendResponseHeaders exchange 200 (alength body))
+                                   (with-open [output (.getResponseBody exchange)]
+                                     (.write output body)))))))
+
 (defn- form-server!
   "Serve the synthetic sign-in pages on an ephemeral loopback port."
   []
   (let [server (HttpServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
-    (.createContext server "/" (reify HttpHandler
-                                 (handle [_ exchange]
-                                   (let [page (get pages (.getPath (.getRequestURI exchange)) "")
-                                         body (.getBytes ^String page "UTF-8")]
-                                     (.add (.getResponseHeaders exchange) "Content-Type" "text/html")
-                                     (.sendResponseHeaders exchange 200 (alength body))
-                                     (with-open [output (.getResponseBody exchange)]
-                                       (.write output body))))))
+    (answer-with-sign-in-pages! server)
     (.start server)
     server))
 
@@ -214,6 +221,201 @@
                                                   [(str (:item-origin fixture) "/login")] no-navigation))]
              (match? {:outcome {:refusal :focus-failed} :fields ["" ""]} attempt)))
 
+(def ^:private store-passphrase "throwaway")
+
+(defn- end-process!
+  "Destroy a process forcibly, wait for it to end and keep the thread's interrupted status."
+  [^Process process]
+  (.destroyForcibly process)
+  (let [interrupted? (atom (Thread/interrupted))]
+    (while (= ::interrupted (try (.waitFor process 10 TimeUnit/SECONDS)
+                                 (catch InterruptedException _ ::interrupted)))
+      (reset! interrupted? true))
+    (when @interrupted?
+      (.interrupt (Thread/currentThread)))))
+
+(defn- self-signed-store!
+  "Create a throwaway key store holding a self-signed certificate, inside a directory."
+  [directory]
+  (let [store-file (io/file directory "sign-in-site.p12")
+        keytool (.start (doto (ProcessBuilder. [(str (io/file (System/getProperty "java.home") "bin" "keytool"))
+                                                "-genkeypair" "-alias" "sign-in-site" "-keyalg" "EC"
+                                                "-groupname" "secp256r1" "-dname" "CN=shop.example" "-validity" "2"
+                                                "-storetype" "PKCS12" "-keystore" (str store-file)
+                                                "-storepass" store-passphrase "-keypass" store-passphrase])
+                          (.redirectErrorStream true)
+                          (.redirectOutput ProcessBuilder$Redirect/DISCARD)))]
+    (try
+      (when-not (and (.waitFor keytool 60 TimeUnit/SECONDS) (zero? (.exitValue keytool)))
+        (throw (ex-info "keytool did not create the throwaway certificate" {})))
+      (with-open [stored (io/input-stream store-file)]
+        (doto (KeyStore/getInstance "PKCS12")
+          (.load stored (.toCharArray ^String store-passphrase))))
+      (catch InterruptedException interruption
+        (.interrupt (Thread/currentThread))
+        (throw interruption))
+      (finally
+        (end-process! keytool)))))
+
+(defn- stop-bound-server!
+  "Stop a bound server, running it first: the JDK frees the port only of a server that ran."
+  [^HttpServer server]
+  (try (.start server)
+       (catch IllegalStateException _already-running nil))
+  (.stop server 0))
+
+(defn- connection-threads!
+  "Start daemon threads on demand, one for each connection a browser holds open."
+  []
+  (Executors/newCachedThreadPool
+   (reify ThreadFactory
+     (newThread [_ task]
+       (doto (Thread. ^Runnable task "tls-sign-in-site-connection")
+         (.setDaemon true))))))
+
+(defn- end-connection-threads!
+  "Shut down the threads a TLS server answers on and wait for them to end."
+  [^HttpServer server]
+  (when-let [^ExecutorService threads (.getExecutor server)]
+    (.shutdownNow threads)
+    (.awaitTermination threads 5 TimeUnit/SECONDS)))
+
+(defn- tls-form-server!
+  "Serve the synthetic sign-in pages over TLS on a loopback port, on threads of its own."
+  ([directory] (tls-form-server! directory answer-with-sign-in-pages!))
+  ([directory answer!]
+   (let [key-managers (doto (KeyManagerFactory/getInstance (KeyManagerFactory/getDefaultAlgorithm))
+                        (.init (self-signed-store! directory) (.toCharArray ^String store-passphrase)))
+         tls (doto (SSLContext/getInstance "TLS")
+               (.init (.getKeyManagers key-managers) nil nil))
+         server (HttpsServer/create (InetSocketAddress. "127.0.0.1" 0) 0)]
+     (try
+       (.setHttpsConfigurator server (HttpsConfigurator. tls))
+       (.setExecutor server (connection-threads!))
+       (answer! server)
+       (.start server)
+       server
+       (catch Throwable failure
+         (try (stop-bound-server! server)
+              (finally (end-connection-threads! server)))
+         (throw failure))))))
+
+(defn- stop-tls-sign-in-browser!
+  "Stop the TLS fixture's browser and servers, delete its profile and end its threads."
+  [{:keys [servers] :as fixture}]
+  (try
+    (stop-sign-in-browser! fixture)
+    (finally
+      (run! end-connection-threads! servers))))
+
+(defn- tls-sign-in-browser!
+  "Serve the sign-in pages over TLS to a headless browser that maps *.example names to them."
+  []
+  (let [acquired (atom {:servers []})]
+    (try
+      (swap! acquired assoc :profile-dir
+             (str (Files/createTempDirectory "proton-pass-chromium" (make-array FileAttribute 0))))
+      (swap! acquired update :servers conj (tls-form-server! (:profile-dir @acquired)))
+      (swap! acquired assoc :browser
+             (.start (ProcessBuilder. ["chromium-browser" "--headless=new" "--no-first-run" "--disable-breakpad"
+                                       "--disable-crash-reporter" "--password-store=basic"
+                                       "--ignore-certificate-errors" "--host-resolver-rules=MAP *.example 127.0.0.1"
+                                       "--remote-debugging-port=0" (str "--user-data-dir=" (:profile-dir @acquired))
+                                       "about:blank"])))
+      (let [{:keys [servers profile-dir]} @acquired]
+        (assoc @acquired
+               :port (.getPort (.getAddress ^HttpServer (first servers)))
+               :with-page! (partial devtools/with-page! (str "http://127.0.0.1:" (devtools-port! profile-dir)))))
+      (catch Exception failure
+        (stop-tls-sign-in-browser! @acquired)
+        (throw failure)))))
+
+(defrecord ReadRecordingCredentials [credentials reads]
+  pass-cli/Credentials
+  (field! [_ item-field reason]
+    (swap! reads conj :field)
+    (pass-cli/field! credentials item-field reason))
+  (one-time-code! [_ item reason]
+    (swap! reads conj :one-time-code)
+    (pass-cli/one-time-code! credentials item reason))
+  (login-urls! [_ item reason]
+    (swap! reads conj :urls)
+    (pass-cli/login-urls! credentials item reason))
+  (card! [_ item reason]
+    (swap! reads conj :card)
+    (pass-cli/card! credentials item reason)))
+
+(defn- www-variant-fill-attempt
+  "Open the TLS page on one host, fill an item saved for another and report the reads."
+  [{:keys [with-page! port]} origin-rules item-host page-host]
+  (with-page! #(not (str/starts-with? % "chrome"))
+    (fn [cdp!]
+      (open-page! cdp! (str "https://" page-host ":" port "/login"))
+      (let [reads (atom [])
+            item-credentials (->ItemCredentials [(str "https://" item-host ":" port "/")] (constantly nil))
+            outcome (try (browser-fill/fill-sign-in! (->ReadRecordingCredentials item-credentials reads) cdp!
+                                                     {:item {:vault "Agent Vault" :item "Example Login"}
+                                                      :step :password :selector "#password"
+                                                      :purpose "Browser suite" :origin-rules origin-rules})
+                         (catch clojure.lang.ExceptionInfo e {:refusal (:reason (ex-data e))}))]
+        {:outcome outcome :fields (field-values cdp!) :reads @reads}))))
+
+(defflow real-browser-with-the-www-variant-on-receives-the-secret-on-the-items-site-with-or-without-www-flow
+  {:init tls-sign-in-browser! :cleanup stop-tls-sign-in-browser!}
+  (flow/flow "an https page on the item's host with www. added or removed receives the password"
+             [fixture (flow/get-state identity)
+              www-added (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
+                                                                "shop.example" "www.shop.example"))
+              www-removed (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
+                                                                  "www.shop.example" "shop.example"))
+              :let [filled {:outcome {:filled :password} :fields ["" "synthetic-password"] :reads [:urls :field]}]]
+             (match? {:www-added filled :www-removed filled}
+                     {:www-added www-added :www-removed www-removed})))
+
+(defflow real-browser-www-page-or-other-subdomain-receives-nothing-unless-the-variant-allows-it-flow
+  {:init tls-sign-in-browser! :cleanup stop-tls-sign-in-browser!}
+  (flow/flow (str "the www host with the rule off, and another subdomain with the rule on, keep empty fields:"
+                  " only the item's URL list is read, no secret field or code")
+             [fixture (flow/get-state identity)
+              variant-off (flow/invoke #(www-variant-fill-attempt fixture {:www-variant false}
+                                                                  "shop.example" "www.shop.example"))
+              other-subdomain (flow/invoke #(www-variant-fill-attempt fixture {:www-variant true}
+                                                                      "shop.example" "login.shop.example"))
+              :let [refused {:outcome {:refusal :origin-mismatch} :fields ["" ""] :reads [:urls]}]]
+             (match? {:variant-off refused :other-subdomain refused}
+                     {:variant-off variant-off :other-subdomain other-subdomain})))
+
+(defn- fill-outcome-on-host
+  "Fill an item saved for shop.example on one host and name what was filled or why not."
+  [fixture page-host]
+  (try (let [{:keys [outcome]} (www-variant-fill-attempt fixture {:www-variant true} "shop.example" page-host)]
+         (or (:filled outcome) (:refusal outcome)))
+       (catch clojure.lang.ExceptionInfo failure
+         (select-keys (ex-data failure) [:reason :method]))))
+
+(defflow one-tls-fixture-serves-four-host-names-in-a-row-flow
+  {:init tls-sign-in-browser! :cleanup stop-tls-sign-in-browser!}
+  (flow/flow "one fixture answers a navigation to each of four host names and then to the first again"
+             [fixture (flow/get-state identity)
+              outcomes (flow/invoke #(mapv (partial fill-outcome-on-host fixture)
+                                           ["shop.example" "www.shop.example" "login.shop.example"
+                                            "m.shop.example" "shop.example"]))]
+             (match? [:password :password :origin-mismatch :origin-mismatch :password] outcomes)))
+
+(defflow stopping-the-tls-fixture-ends-its-connection-threads-flow
+  {:init tls-sign-in-browser! :cleanup stop-tls-sign-in-browser!}
+  (flow/flow "after pages kept connections open, stopping the fixture leaves none of its threads running"
+             [fixture (flow/get-state identity)
+              outcomes (flow/invoke #(mapv (partial fill-outcome-on-host fixture)
+                                           ["shop.example" "www.shop.example"]))
+              :let [^ExecutorService threads (.getExecutor ^HttpServer (first (:servers fixture)))]
+              running-before-the-stop? (flow/invoke #(not (.isTerminated threads)))
+              _ (flow/invoke #(stop-tls-sign-in-browser! fixture))]
+             (match? {:outcomes [:password :password] :running-before-the-stop? true :ended-by-the-stop? true}
+                     {:outcomes outcomes
+                      :running-before-the-stop? running-before-the-stop?
+                      :ended-by-the-stop? (.isTerminated threads)})))
+
 (defflow failed-browser-start-releases-servers-and-profile-flow
   (flow/flow "a browser that cannot start leaves no profile on disk"
              [profiles (flow/return #(set (filter (fn [entry] (str/starts-with? entry "proton-pass-chromium"))
@@ -245,3 +447,59 @@
              (match? {:refusal java.net.BindException :first-port-open? false}
                      {:refusal refusal
                       :first-port-open? (port-open? (.getPort (.getAddress ^HttpServer (first @started))))})))
+
+(defn- throwaway-directory!
+  "Create a private directory for one flow, in the shape stop-sign-in-browser! releases."
+  []
+  {:profile-dir (str (Files/createTempDirectory "proton-pass-keystore" (make-array FileAttribute 0)))})
+
+(defn- live-children
+  "List the live child processes of this JVM."
+  []
+  (set (filter #(.isAlive ^ProcessHandle %) (iterator-seq (.iterator (.children (ProcessHandle/current)))))))
+
+(defn- interrupted-store-creation!
+  "Create the key store on an already interrupted thread and report how things were left."
+  [directory]
+  (let [children-before (live-children)
+        report (promise)
+        worker (Thread. (fn []
+                          (.interrupt (Thread/currentThread))
+                          (let [failure (try (self-signed-store! directory)
+                                             nil
+                                             (catch Throwable thrown (class thrown)))]
+                            (deliver report
+                                     {:failure failure
+                                      :thread-still-interrupted? (.isInterrupted (Thread/currentThread))
+                                      :keytool-children-left-alive
+                                      (count (set/difference (live-children) children-before))}))))]
+    (.start worker)
+    (deref report 30000 :no-report)))
+
+(defflow interrupted-certificate-creation-leaves-no-keytool-running-flow
+  {:init throwaway-directory! :cleanup stop-sign-in-browser!}
+  (flow/flow "an interrupted key store creation ends keytool, waits for it and keeps the thread interrupted"
+             [directory (flow/get-state :profile-dir)
+              report (flow/invoke #(interrupted-store-creation! directory))]
+             (match? {:failure InterruptedException :thread-still-interrupted? true :keytool-children-left-alive 0}
+                     report)))
+
+(defflow tls-server-that-fails-after-binding-its-port-is-stopped-flow
+  {:init throwaway-directory! :cleanup stop-sign-in-browser!}
+  (flow/flow "a failure while the bound TLS server is being set up leaves no listening port or thread pool behind"
+             [directory (flow/get-state :profile-dir)
+              half-built (flow/invoke #(atom nil))
+              refusal (flow/invoke
+                       #(try (tls-form-server! directory
+                                               (fn [^HttpServer server]
+                                                 (reset! half-built {:port (.getPort (.getAddress server))
+                                                                     :threads (.getExecutor server)})
+                                                 (throw (IllegalStateException. "The pages could not be registered"))))
+                             (catch IllegalStateException e (class e))))
+              :let [{:keys [port ^ExecutorService threads]} @half-built]]
+             (match? {:refusal IllegalStateException :port-was-bound? true :port-still-open? false
+                      :connection-threads-ended? true}
+                     {:refusal refusal
+                      :port-was-bound? (pos-int? port)
+                      :port-still-open? (port-open? port)
+                      :connection-threads-ended? (.isTerminated threads)})))

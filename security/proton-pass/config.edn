@@ -3,4 +3,5 @@
  :pat-entry "hermes/proton-pass-pat"
  :timeout-ms 30000
  :reason-max-length 300
- :remote-browser {:hosts []}}
+ :remote-browser {:hosts []}
+ :origin-rules {:www-variant false}}

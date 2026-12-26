@@ -400,7 +400,11 @@ For `:refunded`, `:refund-pending`, `:settled`, `:ambiguous`,
 `:authorized-not-posted` and `:denied`, `:charge-ids` lists payments only: a
 refund found without its payment prints `{:verdict :refunded :charge-ids []
 :credit-ids ["<credit id>"]}`. Live refunds of the total, settled or not, are
-listed under `:credit-ids` whatever the verdict. An amount of a kept charge
+listed under `:credit-ids` whatever the verdict. The order's `:total` must be
+a positive amount within the amount limits, checked before any charge is
+read: anything else (zero, negative, unreadable) is refused as `{:error
+:invalid-amount :field :total}`. Charges may still be negative (credits). An
+amount of a kept charge
 that is not a finite decimal within the amount limits, or a text amount longer
 than 64 characters, is refused as `{:error :invalid-charge :field :amount}`,
 and an order `:placed-at` that is not an ISO time with offset as `{:error

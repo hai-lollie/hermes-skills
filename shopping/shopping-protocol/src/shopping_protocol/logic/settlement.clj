@@ -247,9 +247,16 @@
     (cond-> verdict
       reason (assoc :verdict :ambiguous :reason reason))))
 
+(defn- refuse-unless-positive-total
+  "Throw unless the order's total is a positive amount; charges may still be credits."
+  [{:keys [total]}]
+  (when-not (pos? (try (amount total) (catch clojure.lang.ExceptionInfo _ 0)))
+    (throw (ex-info "The order total is not a positive amount" {:reason :invalid-amount :field :total}))))
+
 (defn settlement-verdict
   "The bank's verdict on an order, or the ids of charges with unreadable times or conflicts."
   [order listed-charges]
+  (refuse-unless-positive-total order)
   (let [groups (filterv #(some (partial relevant? order) %) (charge-groups listed-charges))
         untimed (remove readable-time? (apply concat groups))]
     (if (seq untimed)

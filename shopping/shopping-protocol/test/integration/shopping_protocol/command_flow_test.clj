@@ -401,6 +401,11 @@
                                      :order {:total "199.90" :placed-at "2026-12-26T12:00:00-03:00"}
                                      :charges [(assoc charge :id "a") (assoc charge :id "b")]})))))
 
+(deftest an-order-total-that-is-not-a-positive-amount-is-refused-by-name
+  (is (= {:error :invalid-amount :field :total}
+         (answer! (install!) {:command :settlement-check
+                              :order {:total "-199.90" :placed-at "2026-12-26T12:00:00-03:00"} :charges []}))))
+
 (deftest the-card-code-fill-hands-proton-pass-only-the-configured-request
   (let [requests (atom [])
         fill! (fn [request]

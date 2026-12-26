@@ -218,6 +218,14 @@
                   (try (settlement/settlement-verdict order [(charge "settled" amount "2026-12-26T15:01:00Z")])
                        (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
 
+(deftest an-order-total-that-is-not-a-positive-amount-is-refused
+  (doseq [total [nil "R$ 199,90" 0 "0.00" "-199.90" -5M ##NaN "1E-99999999" (apply str (repeat 70 "9"))]]
+    (testing (pr-str total)
+      (doseq [charges [[] [paid] [refund]]]
+        (is (= {:reason :invalid-amount :field :total}
+               (try (settlement/settlement-verdict (assoc order :total total) charges)
+                    (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))))))
+
 (deftest a-refund-of-the-order-total-is-never-a-payment
   (is (= {:verdict :refunded :charge-ids [] :credit-ids ["refund"]}
          (settlement/settlement-verdict order [(assoc refund :at "2026-12-26T15:01:00Z")]))))

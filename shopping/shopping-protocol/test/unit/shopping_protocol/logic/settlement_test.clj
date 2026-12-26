@@ -265,7 +265,7 @@
 (deftest without-a-currency-a-payment-or-refund-is-only-ambiguous
   (doseq [[case-name currency-order charges]
           [["order without currency" (dissoc order :currency) [paid]]
-           ["order with blank currency" (assoc order :currency " ") [(assoc paid :currency " ")]]
+           ["order without currency, payment with a blank one" (dissoc order :currency) [(assoc paid :currency " ")]]
            ["payment without currency" order [(dissoc paid :currency)]]
            ["order without currency, payment in USD" (dissoc order :currency) [(assoc paid :currency "USD")]]]]
     (testing case-name
@@ -275,19 +275,28 @@
          (settlement/settlement-verdict order [paid (dissoc refund :currency)]))))
 
 (deftest a-charge-with-a-blank-or-unusable-currency-stays-a-candidate-and-is-only-ambiguous
-  (doseq [currency [" " "" "reais" "BR" 42]]
+  (doseq [currency [" " "" "reais" "BR" 42 "\u00DFl" "\u017Frl"]]
     (testing (pr-str currency)
       (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
              (settlement/settlement-verdict order [(assoc paid :currency currency)])))
       (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids [] :credit-ids ["refund"]}
-             (settlement/settlement-verdict order [(assoc refund :currency currency)])))
-      (is (= {:verdict :ambiguous :reason :missing-currency :charge-ids ["paid"]}
-             (settlement/settlement-verdict (assoc order :currency currency) [paid]))))))
+             (settlement/settlement-verdict order [(assoc refund :currency currency)]))))))
 
-(deftest currencies-are-read-without-surrounding-spaces
+(deftest bank-charge-currencies-are-read-without-surrounding-spaces-and-in-any-case
+  (doseq [currency [" brl " "\u00A0BRL\u00A0" "\u2003Brl"]]
+    (is (= {:verdict :settled :charge-ids ["paid"]}
+           (settlement/settlement-verdict order [(assoc paid :currency currency)]))
+        (pr-str currency)))
+  (is (= {:verdict :not-found-yet} (settlement/settlement-verdict order [(assoc paid :currency " usd")]))))
+
+(deftest an-order-currency-is-read-trimmed-and-in-capitals-and-refused-only-when-not-three-letters
   (is (= {:verdict :settled :charge-ids ["paid"]}
          (settlement/settlement-verdict (assoc order :currency " brl ") [(assoc paid :currency "BRL ")])))
-  (is (= {:verdict :not-found-yet} (settlement/settlement-verdict order [(assoc paid :currency " usd")]))))
+  (doseq [currency ["BR" " " "" "reais" 42]]
+    (testing (pr-str currency)
+      (is (= {:reason :invalid-currency :field :currency}
+             (try (settlement/settlement-verdict (assoc order :currency currency) [paid])
+                  (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
 
 (deftest without-a-merchant-a-payment-or-refund-is-only-ambiguous
   (doseq [anonymous [(dissoc order :merchant) (assoc order :merchant "  ") (assoc order :merchant 42)]]
@@ -314,7 +323,7 @@
     (is (match? {:verdict :refund-pending} (settlement/settlement-verdict bare [(assoc refund :status "pending")])))
     (is (match? {:verdict :denied} (settlement/settlement-verdict bare [(assoc paid :status "denied")])))))
 
-(deftest currencies-and-statuses-are-compared-in-any-case
+(deftest charge-currencies-and-statuses-are-compared-in-any-case
   (is (match? {:verdict :settled :charge-ids ["paid"]}
               (settlement/settlement-verdict (assoc order :currency "BRL")
                                              [(assoc paid :currency "brl" :status " SETTLED ")])))
@@ -341,6 +350,16 @@
                (settlement/settlement-verdict store-order [paid {:id "extra" :status "pending" :amount "35.00"
                                                                  :at "2026-12-28T10:00:00Z" :title title}])))))))
 
+(deftest invisible-zero-width-characters-never-change-a-title
+  (doseq [mark ["\u200B" "\u200C" "\u200D" "\u2060" "\uFEFF"]]
+    (testing (format "U+%04X" (int (first mark)))
+      (is (= {:verdict :settled :charge-ids ["paid"]}
+             (settlement/settlement-verdict (assoc order :merchant (str "Example" mark " Store"))
+                                            [(assoc paid :title (str "EXAMPLE" mark " STORE"))
+                                             (assoc paid :title (str mark "EXAMPLE STORE" mark))])))
+      (is (= {:verdict :not-found-yet}
+             (settlement/settlement-verdict order [(assoc paid :title (str "EXAMPLE" mark "STORE"))]))))))
+
 (defn- part
   "A live charge of one instalment of the order, with the given id, amount and statement title."
   [id amount title]
@@ -351,6 +370,16 @@
          (settlement/settlement-verdict order [(part "1" "66.63" "Example Store 1/3")
                                                (part "2" "66.63" "EXAMPLE  STORE 2/3")
                                                (part "3" "66.64" "Example Store parcela 3")]))))
+
+(deftest instalments-written-as-n-de-m-or-in-brackets-or-parc-are-one-series
+  (doseq [titles [["Example Store 1 de 3" "EXAMPLE STORE 2 DE 3" "Example Store 3 de 3"]
+                  ["Example Store (1/3)" "EXAMPLE STORE ( 2 / 3 )" "Example Store (3/3)"]
+                  ["EXAMPLE STORE PARC 01/03" "Example Store parc. 2/3" "EXAMPLE STORE PARC 3 DE 3"]
+                  ["Example Store 1/3" "EXAMPLE STORE (2/3)" "Example Store 3 de 3"]]]
+    (testing (first titles)
+      (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["1" "2" "3"]}
+             (settlement/settlement-verdict (dissoc order :merchant)
+                                            (mapv part ["1" "2" "3"] ["66.63" "66.63" "66.64"] titles)))))))
 
 (deftest some-charges-of-one-merchant-that-add-up-to-the-total-need-review
   (is (= {:verdict :possible-double-charge :charge-ids [] :review-ids ["a" "c"]}

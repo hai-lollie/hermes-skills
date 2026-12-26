@@ -74,9 +74,10 @@
 
 (defn monthly-cap-verdict
   "Check a purchase against the card's cap, this month's purchases and live reservations."
-  [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount currency]} now zone hours]
+  [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount] :as purchase} now zone hours]
   (refuse-unless-cents amount)
-  (let [spent (month-spent entries ending currency now zone)
+  (let [currency (money/checked-currency :currency (:currency purchase))
+        spent (month-spent entries ending currency now zone)
         held (reserved entries ending currency now hours)]
     (assoc (cond
              (nil? max-spend-month) {:verdict :no-cap}
@@ -109,7 +110,7 @@
   (offset-time :at at)
   (when-not (and (string? card-ending) (re-matches #"\d{4}" card-ending)) (refuse-entry :card-ending))
   (refuse-unless-cents amount)
-  (when-not (and (string? currency) (re-matches #"[A-Z]{3}" currency)) (refuse-entry :currency))
+  (when-not (money/currency-code? currency) (refuse-entry :currency))
   (when-not (and (string? site) (not (str/blank? site))) (refuse-entry :site))
   {:at at :card-ending card-ending :amount (money/cents amount) :currency currency :site site})
 
@@ -131,10 +132,15 @@
       (throw (ex-info "Two ledger lines share a purchase id" {:reason :duplicate-purchase-id})))
     checked))
 
+(defn- requested-line
+  "A new ledger line of a kind from a request, its currency trimmed and in capitals."
+  [request kind]
+  (entry (assoc request :kind kind :currency (money/checked-currency :currency (:currency request)))))
+
 (defn purchase-entry
   "The ledger line for a placed order: kind, purchase id, time, card, amount and site only."
   [request]
-  (entry (assoc request :kind :purchase)))
+  (requested-line request :purchase))
 
 (defn- same-details?
   "True when two ledger lines name the same card, amount, currency and site."
@@ -176,7 +182,7 @@
 (defn reserve
   "Hold an order's amount while it fits the cap; a retry renews its hold to now."
   [card entries request zone hours]
-  (let [{:keys [purchase-id at] :as line} (entry (assoc request :kind :reservation :card-ending (:ending card)))
+  (let [{:keys [purchase-id at] :as line} (requested-line (assoc request :card-ending (:ending card)) :reservation)
         earlier (line-for entries purchase-id)
         live? (live-reservation? at hours earlier)
         verdict (monthly-cap-verdict card (without entries purchase-id) line at zone hours)]

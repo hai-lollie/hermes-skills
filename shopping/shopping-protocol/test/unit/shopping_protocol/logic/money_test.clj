@@ -17,3 +17,23 @@
   (let [started (System/nanoTime)]
     (is (false? (money/amount? 1E-99999999M)))
     (is (> 2000 (quot (- (System/nanoTime) started) 1000000)))))
+
+(deftest a-float-is-read-by-its-plain-value-whatever-notation-it-prints-in
+  (doseq [[value plain] [[1.0E7 "10000000"] [100000000.0 "100000000"] [1.0E29 "100000000000000000000000000000"]
+                         [199.9 "199.9"] [0.000001 "0.000001"] [0.0 "0"]]]
+    (testing (pr-str value)
+      (is (true? (money/amount? value)))
+      (is (= plain (str (money/decimal value))))))
+  (doseq [value [1.0E30 0.30000000000000004 1.0E-7]]
+    (testing (pr-str value)
+      (is (false? (money/amount? value))))))
+
+(deftest a-currency-is-trimmed-of-any-unicode-space-and-must-be-three-ascii-letters-before-capitals
+  (doseq [[value code] [["\u00A0BRL\u00A0" "BRL"] ["\u2003brl\u3000" "BRL"] ["\tUsd\n" "USD"] ["\u202FJPY" "JPY"]]]
+    (testing (pr-str value)
+      (is (= code (money/checked-currency :currency value)))))
+  (doseq [value ["\u00DFl" "\u017Frl" "BR\u0141" "\uFF22RL" "B RL" "BRL\u00A0X"]]
+    (testing (pr-str value)
+      (is (= {:reason :invalid-currency :field :currency}
+             (try (money/checked-currency :currency value)
+                  (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))

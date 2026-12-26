@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.config
   (:require [clojure.string :as str]
+            [shopping-protocol.logic.address :as address]
             [shopping-protocol.logic.money :as money]
             [shopping-protocol.logic.site :as site])
   (:import [java.time ZoneId]))
@@ -94,7 +95,7 @@
       (not (and (string? ending) (re-matches #"\d{4}" ending))) (conj (problem (at :ending) :not-four-digits))
       (and (some? max-spend-month) (not (and (money/amount? max-spend-month) (pos? max-spend-month))))
       (conj (problem (at :max-spend-month) :not-a-positive-amount))
-      (and (some? max-spend-month) (not (and (string? max-spend-currency) (re-matches #"[A-Z]{3}" max-spend-currency))))
+      (and (some? max-spend-month) (not (money/currency-code? max-spend-currency)))
       (conj (problem (at :max-spend-currency) :not-a-currency-code))
       (contains? card :bank-use-mcp) (conj (problem (at :bank-use-mcp) :replaced-by-bank-mcp))
       :always (into (bank-mcp-problems (at :bank-mcp) bank-mcp)))))
@@ -106,16 +107,100 @@
       (cond-> (vec (mapcat card-problems (range) cards))
         (not (apply distinct? (map :ending cards))) (conj (problem [:credit-cards] :duplicate-endings)))))
 
+(def ^:private address-keys (cons :label address/fields))
+
+(def ^:private required-address-keys #{:label :street :number :city :postcode})
+
+(defn- address-problems
+  "Problems with one address: required, unreadable or unknown fields, a leftover :matches."
+  [index entry]
+  (let [at #(vector :delivery-addresses index %)]
+    (cond-> (vec (keep (fn [k]
+                         (cond (not (contains? entry k)) (when (required-address-keys k) (problem (at k) :required))
+                               (not (address/field-text? (get entry k))) (problem (at k) :not-text)))
+                       address-keys))
+      (contains? entry :matches) (conj (problem (at :matches) :replaced-by-fields))
+      (seq (apply dissoc entry :matches address-keys)) (conj (problem [:delivery-addresses index] :unknown-keys)))))
+
 (defn- addresses-problems
-  "Problems with the delivery addresses: their shape, missing text or repeated labels."
+  "Problems with the delivery addresses: their shape, each one's fields, repeated labels."
   [addresses]
   (or (seq (map-list-problems :delivery-addresses addresses))
-      (cond-> (vec (keep-indexed (fn [index {:keys [matches]}]
-                                   (when (or (not (string? matches)) (str/blank? matches))
-                                     (problem [:delivery-addresses index :matches] :required)))
-                                 addresses))
-        (not (apply distinct? (map #(some-> % :label str/lower-case) addresses)))
+      (cond-> (vec (mapcat address-problems (range) addresses))
+        (not (apply distinct? (map #(let [label (:label %)] (when (string? label) (str/lower-case label))) addresses)))
         (conj (problem [:delivery-addresses] :duplicate-labels)))))
+
+(def ^:private max-word-length 200)
+
+(defn- word-map-problems
+  "Problems of a map from full words to abbreviation vectors, entries named by position."
+  [full-words key-path word-map]
+  (if (map? word-map)
+    (keep-indexed (fn [index [full-word variants]]
+                    (cond
+                      (not (and (address/word-text? full-word) (vector? variants)
+                                (every? address/word-text? variants)))
+                      (problem (conj key-path index) :not-a-word-set)
+                      (some #(< max-word-length (count %)) (cons full-word variants))
+                      (problem (conj key-path index) :too-long)
+                      (let [own (address/phrase-words full-word)]
+                        (some #(contains? full-words %) (remove #{own} (map address/phrase-words variants))))
+                      (problem (conj key-path index) :another-full-word)))
+                  word-map)
+    [(problem key-path :not-a-map)]))
+
+(defn- states-problems
+  "Problems of the state names: a map of one word map per country."
+  [full-words key-path states]
+  (if (map? states)
+    (apply concat (map-indexed #(word-map-problems full-words (conj key-path %1) (val %2)) states))
+    [(problem key-path :not-a-map)]))
+
+(defn- full-words
+  "Every full word or phrase of the address words, as the words the address reader compares."
+  [{:keys [words states countries]}]
+  (let [word-maps (filter map? (concat [words countries] (when (map? states) (vals states))))]
+    (set (map address/phrase-words (filter string? (mapcat keys word-maps))))))
+
+(defn- address-words-problems
+  "Problems with set address words: word maps for all fields, per country for states."
+  [settings]
+  (let [address-words (:address-words settings)
+        part-problems (fn [k problems-of-part]
+                        (when (contains? address-words k)
+                          (problems-of-part (full-words address-words) [:address-words k] (get address-words k))))]
+    (cond
+      (not (contains? settings :address-words)) []
+      (not (map? address-words)) [(problem [:address-words] :not-a-map)]
+      (seq (dissoc address-words :words :states :countries)) [(problem [:address-words] :unknown-keys)]
+      :else (concat (part-problems :words word-map-problems)
+                    (part-problems :states states-problems)
+                    (part-problems :countries word-map-problems)))))
+
+(defn- united-words
+  "A word map whose words keep every shipped abbreviation and gain the user's."
+  [shipped merged]
+  (if (and (map? shipped) (map? merged))
+    (merge-with (fn [shipped-variants variants]
+                  (if (and (vector? shipped-variants) (vector? variants))
+                    (vec (distinct (concat shipped-variants variants)))
+                    variants))
+                shipped merged)
+    merged))
+
+(defn with-shipped-address-words
+  "The settings with the user's abbreviations added to the shipped ones, never replacing."
+  [settings shipped]
+  (let [address-words (:address-words settings)]
+    (if (map? address-words)
+      (let [{:keys [words states countries]} address-words]
+        (assoc settings :address-words
+               (cond-> address-words
+                 words (assoc :words (united-words (:words shipped) words))
+                 (map? states) (assoc :states (reduce-kv #(assoc %1 %2 (united-words (get-in shipped [:states %2]) %3))
+                                                         {} states))
+                 countries (assoc :countries (united-words (:countries shipped) countries)))))
+      settings)))
 
 (defn- card-field-entry-problems
   "Problems with one card-field entry: a site off the allowlist, bad page or field origin."
@@ -173,6 +258,7 @@
                (allowlist-problems site-allowlist)
                (cards-problems credit-cards)
                (addresses-problems delivery-addresses)
+               (address-words-problems settings)
                (card-field-problems site-allowlist (:card-fields settings))
                (seller-problems (:seller settings))
                (timing-problems waiting-time-user-reply reservation-hours)

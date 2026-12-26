@@ -2,10 +2,12 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [shopping-protocol.logic.ledger :as ledger])
-  (:import [java.nio.channels FileChannel OverlappingFileLockException]
+  (:import [java.io IOException]
+           [java.nio.channels FileChannel OverlappingFileLockException]
            [java.nio.charset StandardCharsets]
-           [java.nio.file CopyOption Files LinkOption OpenOption StandardCopyOption StandardOpenOption]
-           [java.nio.file.attribute FileAttribute PosixFilePermissions]
+           [java.nio.file AccessDeniedException CopyOption Files LinkOption NoSuchFileException OpenOption
+            StandardCopyOption StandardOpenOption]
+           [java.nio.file.attribute BasicFileAttributes FileAttribute PosixFilePermissions]
            [java.util.concurrent TimeUnit]
            [java.util.concurrent.locks ReentrantLock]))
 
@@ -38,12 +40,17 @@
   []
   (ex-info "The ledger path is not a regular file" {:reason :ledger-not-a-file}))
 
+(defn- access-denied
+  "The refusal for a ledger, lock or folder the user's file permissions do not let us use."
+  []
+  (ex-info "The ledger, its lock or its folder may not be opened" {:reason :ledger-access-denied}))
+
 (defn- path-kind!
-  "Whether a path is missing, a regular file or anything else, without following links."
+  "Whether a path is missing, a regular file or else, not following links; else denied."
   [path]
-  (cond (not (Files/exists path no-follow)) :missing
-        (Files/isRegularFile path no-follow) :file
-        :else :other))
+  (try (if (.isRegularFile (Files/readAttributes path BasicFileAttributes no-follow)) :file :other)
+       (catch NoSuchFileException _ :missing)
+       (catch IOException _ (throw (access-denied)))))
 
 (defn- ledger-text!
   "Read the ledger as EDN up to its size limit; anything unreadable is an invalid ledger."
@@ -54,6 +61,7 @@
         (when (< max-ledger-bytes (alength content))
           (throw (invalid-ledger)))
         (edn/read-string (String. content StandardCharsets/UTF_8))))
+    (catch AccessDeniedException _ (throw (access-denied)))
     (catch Throwable _ (throw (invalid-ledger)))))
 
 (defn entries!
@@ -123,14 +131,16 @@
    (let [ledger (.getAbsoluteFile (io/file file))
          folder (.getParentFile ledger)
          deadline (+ (System/nanoTime) (* wait-ms 1000000))]
-     (private-folder! folder)
-     (when-not (.tryLock writers-here (long wait-ms) TimeUnit/MILLISECONDS)
-       (throw (busy)))
      (try
-       (with-open [channel (lock-channel! ledger)
-                   _ (exclusive-lock! channel deadline)]
-         (let [{:keys [outcome entries]} (change (entries! ledger))]
-           (when entries
-             (replace-ledger! folder ledger entries))
-           outcome))
-       (finally (.unlock writers-here))))))
+       (private-folder! folder)
+       (when-not (.tryLock writers-here (long wait-ms) TimeUnit/MILLISECONDS)
+         (throw (busy)))
+       (try
+         (with-open [channel (lock-channel! ledger)
+                     _ (exclusive-lock! channel deadline)]
+           (let [{:keys [outcome entries]} (change (entries! ledger))]
+             (when entries
+               (replace-ledger! folder ledger entries))
+             outcome))
+         (finally (.unlock writers-here)))
+       (catch AccessDeniedException _ (throw (access-denied)))))))

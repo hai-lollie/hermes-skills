@@ -37,7 +37,8 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    | `:password-systems` | Ordered list of `:proton-pass` and `:hermes-vault`; the first available one is used |
    | `:site-allowlist` | Bare site names allowed for buying (`"ebay.com"`). Each entry matches by suffix: it allows that site and every subdomain below it, however deep (`www.ebay.com`), never look-alikes (`ebay.com.evil.invalid`, `evil-ebay.com`). So each entry must name one site the user trusts, never a shared ending (`com.br`, `co.jp`) or a platform domain where many unrelated sellers live (`myshopify.com`, `github.io`, `amazonaws.com`), which would allow every site under it. Nothing detects such an entry; the user reviews the list. Every other site is refused |
    | `:credit-cards` | `{:ending "0000" :max-spend-month 1000 :max-spend-currency "USD" :bank-mcp {:server "example-bank" :tools ["card_transactions" "card_bills"]} :proton-pass-item {:vault .. :item ..}}`, one or more; cap and currency are optional together. `:bank-mcp` is optional: the MCP server that reads this card's bank charges and the only tools on it the agent may call; a card without it gets no bank check |
-   | `:delivery-addresses` | `{:label "Home" :matches "<street, number, district, city, postcode, country in any format>"}`, one or more |
+   | `:delivery-addresses` | One or more maps of fields: `{:label "Home" :street "Rua Exemplo" :number "123" :complement "Apto 4" :neighbourhood "Bairro Exemplo" :city "Cidade Exemplo" :state "SP" :postcode "00000-000" :country "Brasil"}`. `:label`, `:street`, `:number` (`"s/n"` without one), `:city` and `:postcode` are required; the rest are optional. Put only what checkouts show. An address still written as one `:matches` text is refused by `check-config` until it is split into fields |
+   | `:address-words` | Abbreviation sets used by `check-address`, shipped in `config.edn` (Brazilian Portuguese, US English and Japanese words, Brazilian and US states, a few country names). Add the user's own in `config.local.edn` (see the README) |
    | `:waiting-time-user-reply` | Minutes an approval stays valid, counted from the question: a whole number from 1 to 1440 (default 30), and no more than `:reservation-hours` times 60, so a yes never outlives the order's budget reservation |
    | `:reservation-hours` | Hours a budget reservation from `reserve-budget` keeps counting against the monthly cap: a whole number from 1 to 168 (default 24) |
    | `:timezone` | Zone for the monthly cap, such as `"America/Sao_Paulo"` (no default: required) |
@@ -253,13 +254,20 @@ then official stores, then sellers `rank-sellers` puts first.
 3. Compare the options in chat before asking for approval, so the approval
    prompt is not the first place the user sees the alternatives or part numbers.
 4. Take the chosen item to the order review page, because discounts, taxes and
-   delivery dates are only final there. Check the shown address with
-   `check-address`: it fails when any number (house, flat, block or postcode)
-   or single building letter follows a different word than in the configured
-   address or appears more often, when a word of any script differs, or
-   when the page shows any number, numeral or single letter the configured
-   address does not have (an extra delivery line, `12B` for `12, Bloco B`),
-   whatever script its digits are written in.
+   delivery dates are only final there. The delivery address is either one
+   the user already registered on the site, or, when a new one is needed, one
+   you ask the user for field by field (street, number, complement,
+   neighbourhood, city, state, postcode, country, as in the config) and type
+   into the site's form with exactly those values. Then check the shown address with
+   `check-address`, passing the page's address text as it is. It is a rough
+   check against an obviously different address: it fails when the street,
+   house number, complement, city or postcode is not on the page (the street
+   and city as whole phrases; abbreviations such as `R.` for `Rua` count), or
+   when another state or country is shown. It does not prove the page shows only that
+   address, so also read the address yourself and ask the user when unsure.
+   On `:same-address? false`, tell the user which fields failed
+   (`:mismatches`) and do not go on until the page shows the configured
+   address; never change the configured address to make the check pass.
 5. **Reserve the budget.** Right before asking for approval, once the cap
    check passed, choose a purchase id for the order (the shop's order number
    when it already has one, else an id you make up, such as the site and the

@@ -64,6 +64,20 @@
   (is (match? {:verdict :currency-mismatch :currency "BRL" :max-currency "USD" :card {:total 255.50M}}
               (price/budget-verdict (price/order-totals offer) {:max-total 300 :max-currency "USD"}))))
 
+(deftest a-currency-is-read-trimmed-and-in-capitals-and-refused-only-when-not-three-letters
+  (doseq [currency [" BRL" "BRL " "brl" " Brl "]]
+    (testing (pr-str currency)
+      (is (match? {:verdict :within-max :currency "BRL"}
+                  (price/budget-verdict (price/order-totals (assoc offer :currency currency))
+                                        {:max-total 300 :max-currency currency})))))
+  (doseq [currency ["BR" "BRLL" "" " " "R$" :BRL]]
+    (testing (pr-str currency)
+      (is (= {:reason :invalid-currency :field :currency}
+             (refusal #(price/budget-verdict (price/order-totals (assoc offer :currency currency))
+                                             {:max-total 300 :max-currency "BRL"}))))
+      (is (= {:reason :invalid-currency :field :max-currency}
+             (refusal #(price/budget-verdict (price/order-totals offer) {:max-total 300 :max-currency currency})))))))
+
 (deftest prices-that-are-not-positive-amounts-are-refused
   (doseq [[field bad] [[:card-price {:card-price nil}] [:card-price {:card-price -1}] [:card-price {:card-price 0}]
                        [:card-price {:card-price "12"}] [:quantity {:card-price 10 :quantity 0}]
@@ -100,6 +114,12 @@
                :pix {:total 300.00M :within-max? false}}
               (price/budget-verdict (price/order-totals {:card-price 300.004M :pix-price 300.001M :currency "BRL"})
                                     {:max-total 300 :max-currency "BRL"}))))
+
+(deftest a-float-maximum-or-price-in-exponent-notation-is-read-by-its-plain-value
+  (let [verdict (price/budget-verdict (price/order-totals {:card-price 1.0E8 :shipping 1.0E7 :currency "BRL"})
+                                      {:max-total 1.1E8 :max-currency "BRL"})]
+    (is (match? {:verdict :within-max :card {:total 110000000.00M}} verdict))
+    (is (= "110000000" (str (:maximum verdict))))))
 
 (deftest a-shown-verdict-carries-only-rounded-totals
   (is (match? {:card (m/equals {:total 255.50M :unit-cost 12.78M :within-max? true})

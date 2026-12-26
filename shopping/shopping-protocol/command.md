@@ -41,6 +41,30 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   as `[:credit-cards 1]`); `:card-fields` must be a map (`:not-a-map`) whose
   entries are maps (`:not-a-map` under `[:card-fields <position>]`). A value
   of the wrong shape is named this way, never as an `:internal-error`.
+- Every address needs `:label`, `:street`, `:number`, `:city` and `:postcode`
+  (`:required` under `[:delivery-addresses <position> <key>]`); `:complement`,
+  `:neighbourhood`, `:state` and `:country` are optional. A field that is set
+  must be text with at least one letter or digit (`:not-text`; a field of
+  only signs, such as `#`, is `:not-text` too); any other key
+  is `:unknown-keys` under `[:delivery-addresses <position>]`. An address still
+  written as one text (`:matches`) is `:replaced-by-fields` under its
+  `:matches` key: split it into the fields above. Two addresses whose labels
+  differ only in case are `:duplicate-labels`.
+- `:address-words` must be a map of `:words`, `:states` (a map of word maps,
+  one per country) and `:countries`, each of which may be left out. Anything
+  else, `nil`, a list or a vector included, is `:not-a-map` under its key (such as
+  `[:address-words]` or `[:address-words :states 0]`), checked before it is
+  read; another key is `:unknown-keys`. In a word map, each full word and each
+  abbreviation must be text with a letter, a digit or the `#` unit sign, the
+  abbreviations in a vector; an entry that is not is `:not-a-word-set` under
+  its position, such as `[:address-words :states 1 0]`. A full word, phrase or
+  abbreviation longer than 200 characters is `:too-long` under its entry's
+  position (the only length limit; addresses and page text have none). An abbreviation that
+  is itself another full word or phrase of the address words (shipped or
+  yours, such as `avenida` given for `rua`) is `:another-full-word` under its
+  entry's position: an abbreviation may only shorten its own word, never make
+  two different names the same. A name that no word set lists as a full word
+  cannot be detected this way, so add only real abbreviations.
 - Allowlist entries must be bare site names with at least two labels, at most
   253 characters, each label at most 63 (`:not-a-site-name`). Nothing else is
   checked: an entry such as `com.br` or `myshopify.com` passes and would allow
@@ -83,7 +107,23 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
 Amounts everywhere (prices, maximums, caps, ledger and bank amounts) must be
 finite decimals with at most 6 decimal places and at most 30 digits, and no
 exponent above `E+6` (write `10000000`, not `1E+7`). Anything else is refused
-at once, so a number such as `1E-99999999M` cannot stall a command.
+at once, so a number such as `1E-99999999M` cannot stall a command. A number
+with a decimal point and no `M` (a float, such as `199.9` or `1.0E7`) is read
+by its plain value, whatever notation it prints in: `1.0E7` and `10000000.0`
+are both `10000000`, and the same limits apply to that plain value (`1.0E30`
+has 31 digits and is refused; `0.30000000000000004` has too many decimals).
+
+Currencies you pass to a command (`price-total`'s offer `:currency` and
+`:max-currency`, the `:currency` of `monthly-spend`, `reserve-budget` and
+`record-purchase`, and the settlement order's `:currency`) are read without
+surrounding spaces of any kind (non-breaking spaces included) and in capitals
+(`" brl "` is `BRL`, and the ledger stores `BRL`). It must be exactly three
+ASCII letters before it is put in capitals, so `"ßl"` or `"ſrl"` never turn
+into a code. One that is not (`"BR"`, `"R$"`, a blank) is
+refused as `{:error :invalid-currency :field <key>}` rather than compared.
+Card caps in the config (`:max-spend-currency`) must already be written as
+three capital letters. Bank charge currencies are read the same lenient way
+(see Bank settlement), but an unusable one there only makes a match ambiguous.
 
 ## Site check (before any sign-in or purchase step)
 
@@ -156,32 +196,87 @@ clojure -X:run :command :sign-in-route :unavailable '[:hermes-vault]'
 `:status` is `:chosen`, `:ask-user` (several configured, none named) or
 `:not-configured`. A chosen card prints only its `:ending`, cap, cap currency
 and `:bank-mcp` (server and tool names), never its vault item. Addresses are
-named by label only; the address text is never
-printed. `check-address` ignores case, accents, punctuation and line breaks,
-reads compatibility forms (`nº` is `no`, fullwidth letters are letters) and
-writes the digits of any script as ASCII digits (`١٢٣` is `123`). It joins
-postcode digit groups: when your address writes the postcode as `01234-567`,
-`01234.567` or `01234567`, the checkout may show any of those or `01234 567`.
-It prints `:same-address? true` only when all of these hold:
+named by label only; the address text is never printed.
 
-- every word, single letter (`Bloco C`) and number of the configured address
-  appears in the shown one, words and letters of any script included (Cyrillic,
-  Greek and other scripts are compared as words, never dropped);
-- the shown text has no number the configured address lacks (an extra
-  delivery line fails), and no single letter of any script it lacks
-  (`Apto 4 B` fails when
-  you configured `Apto 4`);
-- a number with a letter stuck to it is its own number: `12B` matches only a
-  configured `12B`, never `12, Bloco B`;
-- each number, of any length and the postcode included, and each single
-  building letter follows the same word as in the configured text, exactly as
-  often (`Apto 34` twice, or `Apto 12` added after `Rua Flores 12`, fails, and
-  so do swapped numbers such as a five-digit house number traded with the
-  postcode, and swapped letters such as `Bloco D, Torre C` for `Bloco C, Torre
-  D`; a postcode shown after another word than in your address fails too, so
-  write it where checkouts show it, usually last);
-- the shown text has no other numeral, such as a Roman `IV`, a circled `4` or
-  a superscript `2`.
+`check-address` is a rough check against an obviously different address:
+another street, house number, flat, city or postcode, such as a relative's
+address saved in the same account. It is not proof against a text crafted to
+pass, so the agent still reads the address on the review page itself and asks
+the user when unsure. It prints `{:address-label "Home" :same-address? true}`,
+or `:same-address? false` with `:mismatches`, a vector of `{:field <key>
+:problem <keyword>}` maps in field order. Neither the configured address nor
+the shown text is ever printed. The problems are:
+
+| Problem | Meaning |
+| --- | --- |
+| `{:field <key> :problem :missing}` | a word or number of `:street`, `:number`, `:complement` (when configured), `:city` or `:postcode` is nowhere in the shown text |
+| `{:field :state/:country :problem :different}` | the shown text names another state of the configured state's list (Brazil or the United States) or another country of the country list, outside the words of the other configured fields |
+
+How the text is read:
+
+- Case, accents, punctuation, line breaks and zero-width characters are
+  ignored; compatibility forms are read as their plain letters and digits
+  (`nº` is `no`, `④` and `⁴` are `4`, `Ⅳ` is `iv`), and the digits of any
+  script as ASCII digits (`١٢٣` and `１２３` are `123`). Japanese kana keep
+  their voicing marks (`ガ` is not `カ`).
+- Fields may stand in any order and anywhere in the shown text, but each is
+  matched as a whole phrase: the street, the city and the neighbourhood must
+  each appear as one run of their words, side by side and in order
+  (abbreviations count), so `Rua Outra ... Cidade Exemplo` does not satisfy a
+  street `Rua Exemplo` by borrowing `Exemplo` from the city. The complement is
+  split at commas, and its unit words (`Apto`, `Bloco`, `Edifício`, `Suite`
+  and the like), numbers and single letters may each stand anywhere; its other
+  words (a building's name) must appear together. Each part of the number and
+  the postcode may stand anywhere. Anything else on the page (`CEP`, `nº`, a
+  recipient's name, a second address line, `U.S.A.`) is ignored, and fields
+  may share words. So `Apto nº 4, Bloco C` matches a configured `Bloco C,
+  Apto 4`, and so do swapped house and flat numbers: this is what makes the
+  check rough.
+- The postcode's digit groups are joined: when your address writes the postcode
+  as `01234-567`, `01234.567`, `01234 567` or `01234567`, the checkout may show
+  any of those. Other numbers are never joined: `1-2-3` is three numbers,
+  `1`, `2` and `3`, each of which must appear.
+- A number with a letter stuck to it is its own number: `12B` matches only a
+  configured `12B`, never `12, Bloco B`.
+- Neighbourhood, state and country may be left out by the checkout; when
+  shown, a different state or country fails (`:different`), unless that name
+  is part of another configured field (a street called `Rua Rio de Janeiro`,
+  `Al.` for a configured `Alameda`). A different neighbourhood is not
+  detected. Any country of the `:countries` list that does not mean your
+  configured country is different, even when your country is not in the list.
+  States are read from the list of your configured country (the `:states`
+  key named after it, `:brazil` for `Brasil`, `:united-states` for `USA`):
+  its names and codes, plus the full names (never the codes) of the other
+  lists, so `Alabama` is another state for `AL` in Brasil while `DE` or `OR`
+  in a Brazilian address mean nothing. Without a known country, the lists
+  that contain your configured state are used: a state code in two lists
+  (`AL` is Alagoas and Alabama) then accepts either state, and a state in no
+  list detects nothing. Set `:country` to get the sharper check.
+- Abbreviations come from `:address-words` (shipped in `config.edn`, extended
+  in `config.local.edn`, where your abbreviations for a full word are added to
+  the shipped ones and never replace them): each full word has a vector of
+  abbreviations, and a
+  shown word matches a configured one when they are written alike or share a
+  full word. `R.` matches `Rua`, `Av` matches `Avenida` and `Avenue`, `Dr`
+  matches `Doutor`, `Drive` and `Doctor`, but a full word never matches another
+  full word (`Doutor` is never `Drive`). Phrases count as one word: `N. Sra.`
+  is `Nossa Senhora`, `S/N` and `sem número` are the same number. `:states`
+  words count only for `:state` and `:countries` words only for `:country`,
+  so a configured city `São Paulo` is never satisfied by a lone `SP`.
+- Japanese text has no spaces, so a run of Japanese characters in a configured
+  field must appear inside a run of Japanese characters on the page
+  (`千代田区` is found in `東京都千代田区千代田`). Whole kanji numerals from 1
+  to 9999 right before `丁目`, `番` or `号`
+  (`号室` included) are read as numbers (`十二` is `12`, `百一` is `101`,
+  `二千三百四十五` is `2345`, and `零` holds an empty place after `千` or `百`:
+  `二千零一` is `2001`); a numeral is read whole or not at all, so one
+  that is not well formed (`一一`) or is part of a larger one (`一万一`) stays
+  text and is not that number. Those marks after a number (`号室` stays, as the
+  room's label), `番地` and their romaji (`chome`,
+  `banchi`, `ban`, `go`) are read as separators, so `1-2-3`, `1丁目2番3号` and
+  `1丁目2-3` are the same number. `〒` is ignored. A city keeps its suffix
+  (`千代田区` is not found as `千代田`, which is often also the street name),
+  so write the city the way checkouts show it.
 
 `:sign-in-route` treats `:proton-pass` as available when `pass-cli` is
 on `PATH`; pass `:unavailable` for systems the agent found unusable (for
@@ -308,7 +403,14 @@ in the same process and for the file lock together, so a change queued behind
 another never waits twice. The ledger and its lock must be regular files: a
 link, folder, pipe or
 device at either path is refused with `:ledger-not-a-file`, and the link is
-never replaced. Every entry is checked when the ledger is read (positive amount
+never replaced. When the user's file permissions do not let the command open
+the ledger, its `.lock` file or its folder (for example a lock file left with
+mode `000`, or a folder that cannot be searched or read), every command that
+reads the ledger (`monthly-spend`, `reserve-budget`, `record-purchase`,
+`release-budget`) prints `{:error :ledger-access-denied}` and changes nothing;
+only a ledger that genuinely does not exist yet counts as empty. Fix the
+permissions (`chmod 600` on the files, `700` on the folder).
+Every entry is checked when the ledger is read (positive amount
 in whole cents, four-digit ending, ISO time, three-letter currency, site, and
 kind and purchase id together or neither); one bad entry, two entries sharing
 a purchase id, unreadable EDN or a file over 5 MiB refuses the whole ledger
@@ -371,9 +473,11 @@ nothing.
 
 The payment is a charge of exactly the order total from an hour before the
 order to seven days after it. Negative amounts are credits and never count as
-payment. Currencies are read without surrounding spaces and in any letter case
-(` brl` is `BRL`); one that is blank, missing or not a three-letter code
-counts as unknown. A charge in another valid currency than the order is not
+payment. Charge currencies are read without surrounding spaces and in any
+letter case (` brl` is `BRL`); one that is blank, missing or not a
+three-letter code counts as unknown. The order's `:currency` is yours: it is
+optional, read the same way, and refused when it is still not three letters
+(see the amount limits above). A charge in another valid currency than the order is not
 the order's; a charge or order with an unknown currency stays a candidate, and
 a payment or refund that relies on it is only `:ambiguous`. When the order
 names a `:merchant`, the payment and the refund must also come from it: the
@@ -386,7 +490,10 @@ spaces. The known statuses are `settled`, `unsettled`, `pending` and
 `authorized` (live) and `denied`, `canceled`, `cancelled` and `reversed`
 (failed); any other, such as `posted`, is unknown and never guessed. Titles
 and the order's `:merchant` are compared without accents, letter case,
-repeated spaces or a trailing instalment mark (`*2`, ` 2/3`, ` parcela 2`).
+zero-width characters (U+200B, U+200C, U+200D, U+2060, U+FEFF), repeated
+spaces or a trailing instalment mark (`*2`, ` 2/3`, ` (2/3)`, ` 2 de 3`,
+` parcela 2`, ` parc 02/03`, ` parc. 2 de 3`), so every instalment of one
+purchase is read as one series.
 `:verdict` is:
 
 - `:invalid-charge` or `:conflicting-records` as above, before anything else;

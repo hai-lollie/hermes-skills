@@ -39,7 +39,7 @@
 (defn- amount
   "A signed charge amount given as a number or a short decimal string; negative is a credit."
   [value]
-  (let [parsed (try (when-not (and (string? value) (< max-amount-text (count value))) (bigdec value))
+  (let [parsed (try (when-not (and (string? value) (< max-amount-text (count value))) (money/decimal value))
                     (catch Exception _ nil))]
     (if (money/amount? parsed) parsed (refuse :amount value))))
 
@@ -49,10 +49,9 @@
   (when (string? value) (str/lower-case (str/trim value))))
 
 (defn- currency-code
-  "A currency as a trimmed upper-case three-letter code, or nil when it is not one."
+  "A charge or order currency as three capital letters, or nil when it is not one."
   [value]
-  (when (string? value)
-    (re-matches #"[A-Z]{3}" (str/upper-case (str/trim value)))))
+  (money/currency-of value))
 
 (defn- same-currency?
   "True unless the order and the charge name two different valid currency codes."
@@ -68,14 +67,18 @@
         at (moment :at (:at charge))]
     (not (or (.isBefore at (.minus placed window-before)) (.isAfter at (.plus placed span))))))
 
+(def ^:private instalment-mark
+  #"(?x) \s* (?: \*\s*\d+ | \s\(\s*\d+\s*/\s*\d+\s*\)
+                | \s(?:parc(?:ela|\.)?\s*)?\d+\s*(?:/|de)\s*\d+ | \sparc(?:ela|\.)?\s*\d+ ) \s*$")
+
 (defn- merchant-text
-  "A merchant name or title in lower case without accents, extra spaces or instalment marks."
+  "A title in lower case without accents, zero-width marks, extra spaces or instalments."
   [text]
   (-> (Normalizer/normalize ^String text Normalizer$Form/NFKD)
-      (str/replace #"\p{M}" "")
+      (str/replace #"[\p{M}\u200B\u200C\u200D\u2060\uFEFF]" "")
       str/lower-case
       (str/replace #"\s+" " ")
-      (str/replace #"\s*(?:\*\s*\d+|\s\d+\s*/\s*\d+|\sparcela\s\d+(?:\s*(?:/|de)\s*\d+)?)\s*$" "")
+      (str/replace instalment-mark "")
       str/trim))
 
 (defn- merchant-name
@@ -271,6 +274,7 @@
   "The bank's verdict on an order, or the ids of charges with unreadable times or conflicts."
   [order listed-charges]
   (refuse-unless-positive-total order)
+  (some->> (:currency order) (money/checked-currency :currency))
   (let [groups (filterv #(some (partial relevant? order) %) (charge-groups listed-charges))
         untimed (remove readable-time? (apply concat groups))]
     (if (seq untimed)

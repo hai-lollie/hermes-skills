@@ -1,0 +1,7 @@
+{;; Hosts of the remote browsers, such as cloud browser sessions, that fills may type secrets into.
+ ;; Empty or absent means none. A host matches exactly, in any letter case and on any port:
+ ;;   "browsers.example" accepts wss://browsers.example/cdp and wss://Browsers.Example:8443/cdp,
+ ;;   and refuses wss://eu.browsers.example/cdp (a subdomain is another host).
+ ;; Only wss:// addresses are used. A listed host is trusted with every secret filled there,
+ ;; so list only the providers you would trust with those passwords and card codes.
+ :remote-browser {:hosts ["browsers.example"]}}

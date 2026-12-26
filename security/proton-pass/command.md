@@ -30,6 +30,26 @@ clojure -X:run :command :fill-card-code :vault '"<vault>"' :item '"<card item>"'
 
 `:page-origin` takes one checkout origin or a vector of them: `:page-origin '["https://shop.example" "https://www.shop.example"]'`. Quote `:card-ending` as a string; an unquoted `1111` arrives as a number and is refused with `:invalid-card-ending`. `:field-origin` and every `:page-origin` value must be absolute URLs such as `"https://fields.example"`; anything else is refused with `:invalid-origin` before the browser or the vault is reached. The command prints only `{:filled :card-code, :card-ending "<last four digits>"}`.
 
+## Fill on a remote browser
+
+Add `:remote-browser` with the path of a private file holding the browser's `wss://` DevTools address to `fill` or `fill-card-code`. The host must be listed under `:remote-browser` `:hosts` in `config.local.edn`.
+
+```bash
+dir="${HERMES_HOME:-$HOME/.hermes}/local/proton-pass"
+mkdir -p "$dir" && chmod 700 "$dir"
+(umask 077 && <command that prints the wss:// address> > "$dir/remote-browser")
+clojure -X:run :command :fill :vault '"<vault>"' :item '"<login item>"' :step :password \
+  :selector '"#password"' :page-origin '"https://account.example"' :purpose '"<why the sign-in is needed>"' \
+  :remote-browser "\"$dir/remote-browser\""
+clojure -X:run :command :fill-card-code :vault '"<vault>"' :item '"<card item>"' :card-ending '"<last four digits>"' \
+  :page-origin '"https://shop.example"' :field-origin '"https://fields.example"' \
+  :selector '"#securityCode"' :purpose '"<why the payment is made>"' \
+  :remote-browser "\"$dir/remote-browser\""
+rm -f "$dir/remote-browser"
+```
+
+Never pass the address itself as an argument. The path is an EDN string, so it needs the inner quotes.
+
 Personal overrides go in `config.local.edn` beside `config.edn`; it is git-ignored and deep-merged automatically. To use another directory, point `:config` at that directory's complete base `config.edn` (its sibling `config.local.edn` is merged too), never at the local file itself: `:config '"/path/to/config.edn"'`.
 
 ## Discover items without secrets
@@ -55,6 +75,10 @@ clojure -M:mutate src/proton_pass/plugin/card_fill.clj --mutate-all \
   --test-command "clojure -M:test unit integration" --test-roots test --no-coverage --max-workers 2
 clojure -M:mutate src/proton_pass/plugin/devtools.clj --mutate-all \
   --test-command "clojure -M:test browser" --test-roots test --no-coverage --max-workers 2
+clojure -M:mutate src/proton_pass/logic/remote_browser.clj --mutate-all \
+  --test-command "clojure -M:test unit integration" --test-roots test --no-coverage --max-workers 2
+clojure -M:mutate src/proton_pass/plugin/remote_browser.clj --mutate-all \
+  --test-command "clojure -M:test unit integration" --test-roots test --no-coverage --max-workers 2
 ```
 
 The pinned `clj-mutate` defaults to `:spec` and `:cov` aliases this project does not define, so always pass the test command and `--no-coverage`. Keep `--max-workers 2`: more parallel workers slow every run until mutants report timeouts.

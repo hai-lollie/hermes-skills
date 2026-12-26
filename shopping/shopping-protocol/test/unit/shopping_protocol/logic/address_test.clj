@@ -226,6 +226,25 @@
 (deftest kanji-numerals-from-ten-on-are-read-as-numbers
   (is (= same (check (assoc tokyo :number "12-20-23") "〒100-0001 東京都千代田区千代田十二丁目二十番二十三号"))))
 
+(deftest kanji-numerals-up-to-thousands-are-read-whole-before-chome-ban-and-go
+  (doseq [[number shown] [["1-101-3" "〒100-0001 東京都千代田区千代田一丁目百一番三号"]
+                          ["1-110-3" "〒100-0001 東京都千代田区千代田一丁目百十番三号"]
+                          ["1-2345-3" "〒100-0001 東京都千代田区千代田一丁目二千三百四十五番三号"]
+                          ["1-1000-3" "〒100-0001 東京都千代田区千代田一丁目千番地三号"]
+                          ["1-9999-3" "〒100-0001 東京都千代田区千代田一丁目九千九百九十九番三号"]]]
+    (testing shown
+      (is (= same (check (assoc tokyo :number number) shown)))))
+  (is (= same (check (assoc tokyo :complement "101号室") "〒100-0001 東京都千代田区千代田一丁目二番三号 百一号室")))
+  (is (= same (check (assoc tokyo :complement "百一号室") "〒100-0001 東京都千代田区千代田一丁目二番三号 101号室"))))
+
+(deftest a-kanji-numeral-is-never-read-from-its-last-characters-only
+  (doseq [[number shown] [["1-1-3" "〒100-0001 東京都千代田区千代田一丁目百一番三号"]
+                          ["1-10-3" "〒100-0001 東京都千代田区千代田一丁目百十番三号"]
+                          ["1-11-3" "〒100-0001 東京都千代田区千代田一丁目一一番三号"]
+                          ["1-1-3" "〒100-0001 東京都千代田区千代田一丁目一万一番三号"]]]
+    (testing shown
+      (is (match? (refused {:field :number :problem :missing}) (check (assoc tokyo :number number) shown))))))
+
 (deftest a-japanese-address-with-other-numbers-or-places-is-another-address
   (doseq [[shown field] [["〒100-0001 東京都千代田区千代田1丁目2番4号" :number]
                          ["〒100-0001 東京都中央区千代田1丁目2番3号" :city]

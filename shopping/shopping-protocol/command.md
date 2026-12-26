@@ -235,8 +235,12 @@ How the text is read:
   so a configured city `São Paulo` is never satisfied by a lone `SP`.
 - Japanese text is compared one character at a time, since it has no spaces:
   every character of a configured Japanese field must be found, in order, as a
-  run. Kanji numerals before `丁目`, `番` or `号` are read as numbers (`十二` is
-  `12`), and those marks after a number, `番地` and their romaji (`chome`,
+  run. Whole kanji numerals from 1 to 9999 right before `丁目`, `番` or `号`
+  (`号室` included) are read as numbers (`十二` is `12`, `百一` is `101`,
+  `二千三百四十五` is `2345`); a numeral is read whole or not at all, so one
+  that is not well formed (`一一`) or is part of a larger one (`一万一`) stays
+  text and fails the check. Those marks after a number (`号室` stays, as the
+  room's label), `番地` and their romaji (`chome`,
   `banchi`, `ban`, `go`) are read as separators, so `1-2-3`, `1丁目2番3号` and
   `1丁目2-3` are the same number. `〒` is ignored. A `:state`, `:city` or
   `:neighbourhood` ending in `都`, `道`, `府`, `県`, `市`, `区`, `町`, `村` or their

@@ -267,12 +267,17 @@ then official stores, then sellers `rank-sellers` puts first.
    and the site. It holds the amount against the cap under the ledger lock, so
    two orders asked at once cannot pass the cap together. Ask only on
    `:verdict :reserved`; stop on `:over-cap` or `:currency-mismatch`. Keep the
-   purchase id for the steps below. Running it again for the same order is
-   safe: while the reservation is live it prints `:already-reserved? true`;
-   once it went stale it is checked again and renewed now (`:renewed? true`)
-   when it still fits. A live reservation that the card's cap no longer admits
+   purchase id for the steps below. Every reserved result prints the hold's
+   `:expires-at`. Running it again for the same order is safe and renews the
+   hold: when the amount still fits, a live reservation prints
+   `:already-reserved? true` and a stale one `:renewed? true`, and either way
+   the hold counts again from this run until the new `:expires-at`. So when you
+   ask the user again (after a changed order, an edit or an expired yes), run
+   `reserve-budget` again right before asking, so the new reply window is
+   covered. A live reservation that the card's cap no longer admits
    (the user lowered the cap or changed its currency) prints `:over-cap` or
-   `:currency-mismatch` with `:reservation-kept? true`: stop, tell the user,
+   `:currency-mismatch` with `:reservation-kept? true` and its unchanged
+   `:expires-at`: stop, tell the user,
    and run `release-budget` when the order will not go ahead.
 6. Ask for approval of that exact order: item (with part number, or edition and
    format), quantity, seller, item price, shipping, total, arrival date,

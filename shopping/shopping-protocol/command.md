@@ -246,25 +246,27 @@ longer count). It only reads, so run it as a first look, before
 
 `reserve-budget` makes the same check under the ledger lock and, when the
 amount fits the cap (or the card has no cap), appends a reservation and prints
-`{:verdict :reserved :purchase-id ..}` with the same amounts. Otherwise it
+`{:verdict :reserved :purchase-id .. :expires-at ..}` with the same amounts;
+`:expires-at` is when the hold stops counting (the reservation time plus
+`:reservation-hours`, as ISO text). Otherwise it
 prints the `:over-cap` or `:currency-mismatch` verdict and writes nothing, so
 two reservations made at once can never pass the cap together. The card comes
 from the same choice as `choose-card`. Running it again with the same purchase
-id, card, amount, currency and site depends on the earlier reservation:
+id, card, amount, currency and site always checks the cap again under the
+lock, the earlier reservation not counting, and:
 
-- while it is live (no older than `:reservation-hours`), it prints
-  `{:verdict :reserved :purchase-id .. :already-reserved? true}` and writes
-  nothing, as long as the card's cap in config still admits the amount
-  together with this month's purchases and the other live reservations. When
-  the cap or its currency changed so that it no longer does, it prints the
-  `:over-cap` or `:currency-mismatch` verdict with `:reservation-kept? true`:
-  the reservation stays in the ledger and still counts, so release it when the
-  order will not go ahead;
-- once it is stale, it makes a fresh check under the lock, the stale
-  reservation not counting: when the amount fits, it replaces the stale
-  reservation with a new one made now and prints `:verdict :reserved` with
-  `:renewed? true`; otherwise it prints the `:over-cap` or
-  `:currency-mismatch` verdict and leaves the stale reservation as it was.
+- when the amount fits, replaces the earlier reservation with one made now and
+  prints `:verdict :reserved` with the new `:expires-at`, plus
+  `:already-reserved? true` when the earlier one was still live (no older than
+  `:reservation-hours`) or `:renewed? true` when it was stale. A retry
+  therefore always restarts the hold, so a fresh approval window asked right
+  after it is covered;
+- when it no longer fits (the cap or its currency changed), prints the
+  `:over-cap` or `:currency-mismatch` verdict with the earlier reservation's
+  `:expires-at` and writes nothing. A live earlier reservation is reported
+  with `:reservation-kept? true`: it stays in the ledger and still counts, so
+  release it when the order will not go ahead; a stale one stays as it was and
+  does not count.
 
 The same purchase id with other details prints `{:error
 :purchase-id-conflict}`, live or stale.

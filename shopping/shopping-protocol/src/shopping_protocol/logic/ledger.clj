@@ -2,7 +2,7 @@
   (:require [clojure.string :as str]
             [shopping-protocol.logic.money :as money])
   (:import [java.time OffsetDateTime YearMonth ZoneId]
-           [java.time.format DateTimeParseException]))
+           [java.time.format DateTimeFormatter DateTimeParseException]))
 
 (defn- refuse-entry
   "Throw for a purchase field the ledger cannot keep."
@@ -168,25 +168,30 @@
       (reservation? earlier) (appended (without entries purchase-id) line {:recorded? true})
       :else {:outcome {:recorded? true :already-recorded? true}})))
 
+(defn- expires-at
+  "When a reservation made at a time stops counting, as ISO text with that time's offset."
+  [at hours]
+  (.format (.plusHours (offset-time :at at) hours) DateTimeFormatter/ISO_OFFSET_DATE_TIME))
+
 (defn reserve
-  "Hold an order's amount on the card while it fits the cap; a live identical hold is kept."
+  "Hold an order's amount while it fits the cap; a retry renews its hold to now."
   [card entries request zone hours]
   (let [{:keys [purchase-id at] :as line} (entry (assoc request :kind :reservation :card-ending (:ending card)))
         earlier (line-for entries purchase-id)
-        others (without entries purchase-id)
-        verdict (monthly-cap-verdict card others line at zone hours)
-        fits? (#{:within-cap :no-cap} (:verdict verdict))]
+        live? (live-reservation? at hours earlier)
+        verdict (monthly-cap-verdict card (without entries purchase-id) line at zone hours)]
     (cond
       (not (or (nil? earlier) (and (reservation? earlier) (same-details? earlier line))))
       {:outcome {:error :purchase-id-conflict}}
-      (live-reservation? at hours earlier)
-      {:outcome (if fits?
-                  {:verdict :reserved :purchase-id purchase-id :already-reserved? true}
-                  (assoc verdict :reservation-kept? true))}
-      fits?
-      {:outcome (cond-> (assoc verdict :verdict :reserved :purchase-id purchase-id) earlier (assoc :renewed? true))
-       :entries (conj others line)}
-      :else {:outcome verdict})))
+      (#{:within-cap :no-cap} (:verdict verdict))
+      {:outcome (cond-> (assoc verdict :verdict :reserved :purchase-id purchase-id :expires-at (expires-at at hours))
+                  live? (assoc :already-reserved? true)
+                  (and earlier (not live?)) (assoc :renewed? true))
+       :entries (conj (without entries purchase-id) line)}
+      :else
+      {:outcome (cond-> verdict
+                  earlier (assoc :expires-at (expires-at (:at earlier) hours))
+                  live? (assoc :reservation-kept? true))})))
 
 (defn release
   "Drop an unused reservation; a recorded purchase or an unknown purchase id stays as it is."

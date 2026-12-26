@@ -174,7 +174,8 @@
 
 (deftest a-reservation-that-fits-the-cap-is-added-to-the-ledger
   (is (match? {:outcome {:verdict :reserved :purchase-id "order-2" :spent 500.00M :reserved 0.00M
-                         :remaining-after 100.00M :renewed? m/absent :already-reserved? m/absent}
+                         :remaining-after 100.00M :expires-at "2026-12-27T12:00:00-03:00"
+                         :renewed? m/absent :already-reserved? m/absent}
                :entries (conj entries (reservation-line "order-2" 400.00M now))}
               (ledger/reserve card entries order-2 zone hours))))
 
@@ -196,24 +197,28 @@
                :entries [(reservation-line "order-2" 9999.00M now)]}
               (ledger/reserve (dissoc card :max-spend-month) [] (assoc order-2 :amount 9999) zone hours))))
 
-(deftest a-repeated-reservation-is-already-reserved-and-a-reused-id-is-a-conflict
+(deftest a-repeated-live-reservation-is-renewed-now-and-a-reused-id-is-a-conflict
   (let [held [(reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00")]]
-    (is (= {:outcome {:verdict :reserved :purchase-id "order-2" :already-reserved? true}}
+    (is (= {:outcome {:verdict :reserved :purchase-id "order-2" :already-reserved? true :spent 0.00M :reserved 0.00M
+                      :cap 1000.00M :remaining-after 600.00M :stale-reservations []
+                      :expires-at "2026-12-27T12:00:00-03:00"}
+            :entries [(reservation-line "order-2" 400.00M now)]}
            (ledger/reserve card held order-2 zone hours)))
     (is (= {:outcome {:error :purchase-id-conflict}}
            (ledger/reserve card held (assoc order-2 :amount 300) zone hours)))
     (is (= {:outcome {:error :purchase-id-conflict}}
            (ledger/reserve card [(ledger/purchase-entry order-2)] order-2 zone hours)))))
 
-(deftest a-repeated-live-reservation-is-acknowledged-without-counting-itself-twice
-  (is (= {:outcome {:verdict :reserved :purchase-id "order-2" :already-reserved? true}}
-         (ledger/reserve card (conj entries (reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00"))
-                         order-2 zone hours))))
+(deftest a-repeated-live-reservation-is-renewed-without-counting-itself-twice
+  (is (match? {:outcome {:verdict :reserved :purchase-id "order-2" :already-reserved? true :remaining-after 100.00M}
+               :entries (conj entries (reservation-line "order-2" 400.00M now))}
+              (ledger/reserve card (conj entries (reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00"))
+                              order-2 zone hours))))
 
 (deftest a-repeated-live-reservation-the-cap-no-longer-admits-is-kept-and-reported
   (let [held (conj entries (reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00"))]
     (is (= {:outcome {:verdict :over-cap :reservation-kept? true :spent 500.00M :reserved 0.00M :cap 800.00M
-                      :over-by 100.00M :stale-reservations []}}
+                      :over-by 100.00M :stale-reservations [] :expires-at "2026-12-27T11:00:00-03:00"}}
            (ledger/reserve (assoc card :max-spend-month 800) held order-2 zone hours)))
     (is (match? {:outcome {:verdict :currency-mismatch :reservation-kept? true} :entries m/absent}
                 (ledger/reserve (assoc card :max-spend-currency "USD") held order-2 zone hours)))))
@@ -222,13 +227,14 @@
 
 (deftest a-repeated-reservation-whose-hold-went-stale-is-renewed-now-when-it-still-fits
   (is (= {:outcome {:verdict :reserved :purchase-id "order-2" :renewed? true :spent 500.00M :reserved 0.00M
-                    :cap 1000.00M :remaining-after 100.00M :stale-reservations []}
+                    :cap 1000.00M :remaining-after 100.00M :stale-reservations []
+                    :expires-at "2026-12-27T12:00:00-03:00"}
           :entries (conj entries (reservation-line "order-2" 400.00M now))}
          (ledger/reserve card (into [(reservation-line "order-2" 400.00M stale-at)] entries) order-2 zone hours))))
 
 (deftest a-repeated-reservation-whose-stale-hold-no-longer-fits-writes-nothing
   (is (= {:outcome {:verdict :over-cap :spent 500.00M :reserved 0.00M :cap 1000.00M :over-by 0.01M
-                    :stale-reservations []}}
+                    :stale-reservations [] :expires-at "2026-12-26T11:59:59-03:00"}}
          (ledger/reserve card (conj entries (reservation-line "order-2" 500.01M stale-at))
                          (assoc order-2 :amount 500.01M) zone hours))))
 

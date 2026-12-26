@@ -350,6 +350,19 @@
     (is (match? [{:purchase-id "order-1" :at "2026-12-26T13:00:01-03:00"}]
                 (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))))
 
+(deftest a-retried-live-reservation-is-renewed-so-a-fresh-approval-window-stays-covered
+  (let [config (install! (assoc local-settings :reservation-hours 1))
+        retried {:now! (constantly "2026-12-26T12:40:00-03:00")}]
+    (is (match? {:verdict :reserved :expires-at "2026-12-26T13:00:00-03:00"}
+                (answer! config (reservation "order-1" 200))))
+    (is (match? {:verdict :reserved :already-reserved? true :expires-at "2026-12-26T13:40:00-03:00"}
+                (answer! config (reservation "order-1" 200) retried)))
+    (is (match? [{:purchase-id "order-1" :at "2026-12-26T12:40:00-03:00"}]
+                (edn/read-string (slurp (str *workspace* "/private/ledger.edn")))))
+    (is (match? {:verdict :over-cap :reserved 200.00M :stale-reservations []}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 150 :currency "BRL"}
+                         {:now! (constantly "2026-12-26T13:30:00-03:00")})))))
+
 (deftest a-reservation-needs-a-card-choice
   (is (match? {:status :ask-user}
               (answer! (install!) (dissoc (reservation "order-1" 10) :card-ending)))))

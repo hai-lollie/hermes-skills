@@ -12,12 +12,12 @@
            [java.nio.file.attribute FileAttribute]
            [java.util.concurrent TimeUnit]))
 
-(defrecord SavedCard [card]
+(defrecord SavedCard [card reads]
   pass-cli/Credentials
   (field! [_ _item-field _reason] nil)
   (one-time-code! [_ _item _reason] nil)
   (login-urls! [_ _item _reason] nil)
-  (card! [_ _item _reason] card))
+  (card! [_ _item _reason] (swap! reads inc) card))
 
 (defn- checkout-page
   "Answer the checkout page, which embeds the card field from another site, and the field itself."
@@ -104,26 +104,30 @@
       :else (do (Thread/sleep 50) (recur (dec attempts))))))
 
 (defn- card-fill-attempt!
-  "Fill the code for a checkout request and read both security code fields back."
-  [{:keys [endpoint shop-origin field-origin] :as browser} overrides]
-  (await-card-field! browser)
-  {:outcome (try (card-fill/fill-card-code!
-                  (->SavedCard {:ending "1111" :security-code "123"})
-                  {:with-target! #(devtools/with-target! endpoint (constantly true) %1 %2)}
-                  (merge {:vault "Agent Vault" :item "Example Card" :card-ending "1111"
-                          :page-origins [shop-origin] :field-origin field-origin
-                          :selector "#securityCode" :purpose "Browser suite"}
-                         overrides))
-                 (catch clojure.lang.ExceptionInfo e {:refusal (:reason (ex-data e))}))
-   :card-field (field-value! endpoint "iframe" field-origin)
-   :checkout-field (field-value! endpoint "page" shop-origin)})
+  "Fill the code for a checkout request and read both fields and the number of card reads back."
+  ([browser overrides] (card-fill-attempt! browser overrides {}))
+  ([{:keys [endpoint shop-origin field-origin] :as browser} overrides effects]
+   (await-card-field! browser)
+   (let [reads (atom 0)]
+     {:outcome (try (card-fill/fill-card-code!
+                     (->SavedCard {:ending "1111" :security-code "123"} reads)
+                     (merge {:with-target! #(devtools/with-target! endpoint (constantly true) %1 %2)} effects)
+                     (merge {:vault "Agent Vault" :item "Example Card" :card-ending "1111"
+                             :page-origins [shop-origin] :field-origin field-origin
+                             :selector "#securityCode" :purpose "Browser suite"}
+                            overrides))
+                    (catch clojure.lang.ExceptionInfo e {:refusal (:reason (ex-data e))}))
+      :card-reads @reads
+      :card-field (field-value! endpoint "iframe" field-origin)
+      :checkout-field (field-value! endpoint "page" shop-origin)})))
 
 (defflow real-card-field-in-a-cross-site-frame-receives-the-code-flow
   {:init checkout-browser! :cleanup stop-checkout-browser!}
   (flow/flow "the code lands in the card field's own frame and nowhere on the checkout page"
              [browser (flow/get-state identity)
               attempt (flow/invoke #(card-fill-attempt! browser {}))]
-             (match? {:outcome {:filled :card-code :card-ending "1111"} :card-field "123" :checkout-field ""}
+             (match? {:outcome {:filled :card-code :card-ending "1111"}
+                      :card-reads 1 :card-field "123" :checkout-field ""}
                      attempt)))
 
 (defflow real-card-field-of-an-unexpected-origin-receives-nothing-flow
@@ -132,3 +136,15 @@
              [browser (flow/get-state identity)
               attempt (flow/invoke #(card-fill-attempt! browser {:field-origin "http://fields.example.invalid"}))]
              (match? {:outcome {:refusal :card-field-not-found} :card-field "" :checkout-field ""} attempt)))
+
+(defflow card-field-whose-parent-page-changed-origin-receives-nothing-flow
+  {:init checkout-browser! :cleanup stop-checkout-browser!}
+  (flow/flow "the code is refused when the field's parent page is no longer on an expected origin"
+             [{:keys [endpoint field-origin] :as browser} (flow/get-state identity)
+              attempt (flow/invoke #(card-fill-attempt!
+                                     browser
+                                     {:page-origins ["http://elsewhere.example"]}
+                                     {:with-target! (fn [_choose-target work]
+                                                      (on-target! endpoint "iframe" field-origin work))}))]
+             (match? {:outcome {:refusal :parent-origin-mismatch}
+                      :card-reads 0 :card-field "" :checkout-field ""} attempt)))

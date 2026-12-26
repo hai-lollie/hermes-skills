@@ -47,7 +47,7 @@
         "DOM.getDocument" {:root {:nodeId 1}}
         "DOM.querySelector" {:nodeId (if (contains? fields (:selector params)) 7 0)}
         "Runtime.callFunctionOn"
-        (let [[origins selector secret] (map :value (:arguments params))]
+        (let [[origins _parent-origins selector secret] (map :value (:arguments params))]
           (cond
             (not= (:objectId params) (str "document-" @document-version))
             (throw (ex-info "DevTools command failed" {:reason :devtools-error :method method}))

@@ -1,6 +1,7 @@
 (ns proton-pass.cli-flow-test
   (:require [clojure.data.json :as json]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [proton-pass.loopback :as loopback]
             [proton-pass.plugin.cli :as cli]
             [proton-pass.workspace :as workspace]
@@ -82,9 +83,15 @@
    {:id "FRAME-1" :type "iframe" :url "https://fields.example/secure" :parentId "PAGE-1"}
    {:id "FRAME-2" :type "iframe" :url "https://fields.example/secure" :parentId "PAGE-2"}])
 
+(defn- parent-origin
+  "The origin of the listed page that embeds a frame."
+  [{:keys [parentId]}]
+  (some (fn [{:keys [id url]}] (when (= parentId id) (str/replace url #"^(https://[^/]+).*$" "$1")))
+        checkout-targets))
+
 (defn- fake-card-frame
-  "Build a fake DevTools card field frame on the field origin that records insertions."
-  [inserted]
+  "Build a fake DevTools card field frame inside a page on parent-origin that records insertions."
+  [inserted parent-origin]
   (fn [method params]
     (case method
       "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url "https://fields.example/secure"}}}
@@ -92,9 +99,11 @@
       "Runtime.evaluate" {:result {:objectId "document-0"}}
       "DOM.getDocument" {:root {:nodeId 1}}
       "DOM.querySelector" {:nodeId 7}
-      "Runtime.callFunctionOn" (let [[_origins selector secret] (map :value (:arguments params))]
-                                 (swap! inserted conj [selector secret])
-                                 {:result {:value {:status "filled"}}}))))
+      "Runtime.callFunctionOn" (if (empty? (:arguments params))
+                                 {:result {:value parent-origin}}
+                                 (let [[_origins _parents selector secret] (map :value (:arguments params))]
+                                   (swap! inserted conj [selector secret])
+                                   {:result {:value {:status "filled"}}})))))
 
 (defn- card-code-run!
   "Run fill-card-code through main! over the fake checkout; report what was printed, chosen and read."
@@ -109,8 +118,9 @@
                               :selector "#securityCode" :purpose "Pay for the order"
                               :effects {:run-command! (card-answer calls)
                                         :with-target! (fn [choose-target work]
-                                                        (reset! chosen (:id (choose-target checkout-targets)))
-                                                        (work (fake-card-frame inserted)))}}))]
+                                                        (let [frame (choose-target checkout-targets)]
+                                                          (reset! chosen (:id frame))
+                                                          (work (fake-card-frame inserted (parent-origin frame)))))}}))]
     {:printed printed :chosen @chosen :inserted @inserted
      :reasons (keep #(get-in % [:environment "PROTON_PASS_AGENT_REASON"]) @calls)}))
 

@@ -35,10 +35,13 @@
     (str (.getScheme uri) "://" (.getHost uri))))
 
 (defn- fake-frame
-  "Build a fake DevTools frame target holding a card field; insertions land in `inserted`."
-  [{:keys [url]} {:keys [navigate-after-read]} reads inserted]
+  "Build a fake DevTools card field frame inside a parent page; insertions land in `inserted`."
+  [{:keys [url]} {:keys [navigate-after-read parent-origin parent-after-read]
+                  :or {parent-origin "https://shop.example"}} reads inserted]
   (fn [method params]
-    (let [current-url (if (and navigate-after-read (seq @reads)) navigate-after-read url)]
+    (let [read? (seq @reads)
+          current-url (if (and navigate-after-read read?) navigate-after-read url)
+          current-parent (if (and parent-after-read read?) parent-after-read parent-origin)]
       (case method
         "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url current-url}}}
         "Page.createIsolatedWorld" {:executionContextId 100}
@@ -46,11 +49,15 @@
         "DOM.getDocument" {:root {:nodeId 1}}
         "DOM.querySelector" {:nodeId (if (= "#securityCode" (:selector params)) 7 0)}
         "Runtime.callFunctionOn"
-        (let [[origins selector secret] (map :value (:arguments params))]
-          (if (some #{(origin-of current-url)} origins)
-            (do (swap! inserted conj [selector secret])
-                {:result {:value {:status "filled"}}})
-            {:result {:value {:status "origin-mismatch" :origin (origin-of current-url)}}}))))))
+        (let [[origins parent-origins selector secret] (map :value (:arguments params))]
+          (cond
+            (empty? (:arguments params)) {:result {:value current-parent}}
+            (not (some #{(origin-of current-url)} origins))
+            {:result {:value {:status "origin-mismatch" :origin (origin-of current-url)}}}
+            (and (some? parent-origins) (not (some #{current-parent} parent-origins)))
+            {:result {:value {:status "parent-origin-mismatch" :origin current-parent}}}
+            :else (do (swap! inserted conj [selector secret])
+                      {:result {:value {:status "filled"}}})))))))
 
 (defn- card-fill-attempt
   "Fill the card code over a fake listing and report outcome, reads, insertions and the chosen target."
@@ -104,6 +111,22 @@
   (flow/flow "the field's document is checked again in the same task that inserts the code"
              [attempt (flow/invoke #(card-fill-attempt {:navigate-after-read "https://fields.example.invalid/"}))]
              (match? {:outcome {:refusal {:reason :origin-mismatch :page-origin "https://fields.example.invalid"}}
+                      :inserted []
+                      :code-leaked? false}
+                     attempt)))
+
+(defflow a-frame-whose-parent-page-is-elsewhere-reads-nothing-flow
+  (flow/flow "a card field embedded by a page on another origin is refused before the card is read"
+             [attempt (flow/invoke #(card-fill-attempt {:parent-origin "https://elsewhere.example"}))]
+             (match? {:outcome {:refusal {:reason :parent-origin-mismatch :parent-origin "https://elsewhere.example"}}
+                      :reads []
+                      :inserted []}
+                     attempt)))
+
+(defflow a-parent-page-that-moves-away-while-the-card-is-read-receives-nothing-flow
+  (flow/flow "the parent page's origin is checked again in the same task that inserts the code"
+             [attempt (flow/invoke #(card-fill-attempt {:parent-after-read "https://elsewhere.example"}))]
+             (match? {:outcome {:refusal {:reason :parent-origin-mismatch :parent-origin "https://elsewhere.example"}}
                       :inserted []
                       :code-leaked? false}
                      attempt)))

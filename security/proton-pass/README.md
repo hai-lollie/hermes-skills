@@ -119,6 +119,7 @@ It returns `{:filled :card-code :card-ending "<last four digits>"}`. `managed-br
 | Field cannot take focus (for example disabled) | `:focus-failed` | wait for the page to enable the field, then retry |
 | Page replaced while filling | `:devtools-error` | reload the sign-in page and retry the step |
 | No card field frame on `:field-origin` inside a page on a `:page-origin`, or more than one | `:card-field-not-found` with `:found` | wait for the payment form, check both origins on the live page, close other checkout tabs |
+| The card field's parent page left the `:page-origin` values before the fill | `:parent-origin-mismatch` | stop, reload the checkout from its real site; nothing was read from the vault |
 | `:card-ending` is not four digits in a string | `:invalid-card-ending` | quote the last four digits: `:card-ending '"1111"'` |
 | Saved card does not end in `:card-ending` | `:wrong-card` | ask the user which card to use |
 | Card item has no security code | `:credential-missing` | add the security code to the card item |

@@ -29,6 +29,6 @@
     (with-target!
       #(card/card-code-frame % {:page-origins page-origins :field-origin field-origin})
       (fn [cdp!]
-        (browser-fill/fill-secret! cdp! {:origins [field-origin] :selector selector}
+        (browser-fill/fill-secret! cdp! {:origins [field-origin] :parent-origins page-origins :selector selector}
                                    #(security-code! credentials request purpose))))
     {:filled :card-code :card-ending card-ending}))

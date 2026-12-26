@@ -45,10 +45,13 @@
                     username))))
 
 (def ^:private insert-into-document
-  "Isolated-world function on one document object: check its origin, then insert into the field."
-  (str "function (origins, selector, secret) {"
+  "Isolated-world function on one document object: check its origins, then insert into the field."
+  (str "function (origins, parentOrigins, selector, secret) {"
        "  if (!origins.includes(this.location.origin)) {"
        "    return {status: 'origin-mismatch', origin: this.location.origin}; }"
+       "  if (parentOrigins != null) {"
+       "    const parent = this.location.ancestorOrigins.length ? this.location.ancestorOrigins[0] : null;"
+       "    if (!parentOrigins.includes(parent)) { return {status: 'parent-origin-mismatch', origin: parent}; } }"
        "  const field = this.querySelector(selector);"
        "  if (!field) { return {status: 'field-not-found'}; }"
        "  field.focus();"
@@ -71,13 +74,14 @@
     (get-in (cdp! "Runtime.evaluate" {:expression "document" :contextId context-id}) [:result :objectId])))
 
 (defn- insert-secret!
-  "Check origin, then insert the secret in one isolated-world task on the current document."
-  [cdp! urls selector secret]
+  "Check origins, then insert the secret in one isolated-world task on the current document."
+  [cdp! urls parent-urls selector secret]
   (let [document-id (isolated-document! cdp!)
         {:keys [status origin]} (get-in (cdp! "Runtime.callFunctionOn"
                                               {:objectId document-id
                                                :functionDeclaration insert-into-document
                                                :arguments [{:value (vec (keep access/origin-label urls))}
+                                                           {:value (some->> parent-urls (keep access/origin-label) vec)}
                                                            {:value selector}
                                                            {:value secret}]
                                                :returnByValue true})
@@ -86,9 +90,27 @@
       "filled" true
       "origin-mismatch" (throw (ex-info "The page origin does not match the login item"
                                         {:reason :origin-mismatch :page-origin origin}))
+      "parent-origin-mismatch" (throw (ex-info "The field's parent page is not on an expected origin"
+                                               {:reason :parent-origin-mismatch :parent-origin origin}))
       "field-not-found" (throw (ex-info "Sign-in field not found" {:reason :field-not-found :selector selector}))
       "focus-failed" (throw (ex-info "The sign-in field did not take focus" {:reason :focus-failed :selector selector}))
       (throw (ex-info "The page refused the inserted text" {:reason :insert-failed :selector selector})))))
+
+(def ^:private parent-of-document
+  "Isolated-world function on one document object: the origin of the page that embeds it."
+  "function () { return this.location.ancestorOrigins.length ? this.location.ancestorOrigins[0] : null; }")
+
+(defn- refuse-foreign-parent!
+  "With parent origins given, refuse a document embedded by a page on another origin."
+  [cdp! parent-urls]
+  (when (some? parent-urls)
+    (let [parent (get-in (cdp! "Runtime.callFunctionOn" {:objectId (isolated-document! cdp!)
+                                                         :functionDeclaration parent-of-document
+                                                         :returnByValue true})
+                         [:result :value])]
+      (when-not (some #{parent} (keep access/origin-label parent-urls))
+        (throw (ex-info "The field's parent page is not on an expected origin"
+                        {:reason :parent-origin-mismatch :parent-origin parent}))))))
 
 (defn- present-secret!
   "Read the step's secret, refusing when the login item has no value for it."
@@ -99,11 +121,12 @@
     secret))
 
 (defn fill-secret!
-  "Read a secret only for a checked document and field, then insert it in that document."
-  [cdp! {:keys [origins selector]} read-secret!]
+  "Read a secret only for a checked document, parent and field, then insert it there."
+  [cdp! {:keys [origins parent-origins selector]} read-secret!]
   (refuse-foreign-page! cdp! origins)
+  (refuse-foreign-parent! cdp! parent-origins)
   (field-node! cdp! selector)
-  (insert-secret! cdp! origins selector (read-secret!)))
+  (insert-secret! cdp! origins parent-origins selector (read-secret!)))
 
 (defn fill-sign-in!
   "Insert one sign-in secret into a page field whose document still has the item's origin."

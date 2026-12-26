@@ -1,13 +1,15 @@
 (ns proton-pass.plugin.pass-cli
   (:require [clojure.data.json :as json]
             [clojure.string :as str]
-            [proton-pass.logic.access :as access]))
+            [proton-pass.logic.access :as access]
+            [proton-pass.logic.card :as card]))
 
 (defprotocol Credentials
   "Read credential fields from a password manager without printing them."
   (field! [credentials item-field reason] "Read one field of one item for a stated reason.")
   (one-time-code! [credentials item reason] "Generate the login's current one-time code.")
-  (login-urls! [credentials item reason] "Read only the website URLs of a login item."))
+  (login-urls! [credentials item reason] "Read only the website URLs of a login item.")
+  (card! [credentials item reason] "Read only a card item's last four digits and security code."))
 
 (defn- session-environment
   "Return the environment that isolates this agent's pass-cli session."
@@ -79,7 +81,9 @@
   (one-time-code! [this item reason]
     (access/one-time-code (json/read-str (:out (audited-read! this (access/one-time-code-request item) reason)))))
   (login-urls! [this item reason]
-    (access/login-urls (json/read-str (:out (audited-read! this (access/item-request item) reason))))))
+    (access/login-urls (json/read-str (:out (audited-read! this (access/item-request item) reason)))))
+  (card! [this item reason]
+    (card/saved-card (json/read-str (:out (audited-read! this (access/item-request item) reason))))))
 
 (defn pass-cli
   "Build pass-cli credentials from settings and injected command effects."

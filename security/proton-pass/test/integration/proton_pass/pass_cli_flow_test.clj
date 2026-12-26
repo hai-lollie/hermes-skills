@@ -228,3 +228,24 @@
                      {:urls urls
                       :arguments (:arguments (last @calls))
                       :secret-returned? (boolean (re-find #"synthetic-password|otpauth" (pr-str urls)))})))
+
+(defflow card-is-read-through-the-audited-item-view-flow
+  (flow/flow "a card item is read with the audit reason and reduced to its ending and security code"
+             [calls (flow/invoke #(atom []))
+              credentials (flow/return
+                           (pass-cli/pass-cli settings
+                                              {:run-command! (active-runner!
+                                                              calls
+                                                              (constantly {:exit 0
+                                                                           :out (fixture "card-view.json")
+                                                                           :err ""}))}))
+              card (flow/invoke #(pass-cli/card! credentials {:vault "Agent Vault" :item "Example Card"}
+                                                 "Fill the card security code: checkout"))]
+             (match? {:card {:ending "1111" :security-code "123"}
+                      :request {:arguments ["item" "view" "--vault-name" "Agent Vault" "--item-title" "Example Card"
+                                            "--output" "json"]
+                                :environment {"PROTON_PASS_AGENT_REASON" "Fill the card security code: checkout"}}
+                      :number-returned? false}
+                     {:card card
+                      :request (last @calls)
+                      :number-returned? (boolean (re-find #"4111" (pr-str card)))})))

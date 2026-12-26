@@ -14,7 +14,10 @@
     code)
   (login-urls! [_ _item reason]
     (swap! reads conj [:urls reason])
-    urls))
+    urls)
+  (card! [_ _item reason]
+    (swap! reads conj [:card reason])
+    nil))
 
 (defn- origin-of
   "Return the browser origin of a synthetic page URL."

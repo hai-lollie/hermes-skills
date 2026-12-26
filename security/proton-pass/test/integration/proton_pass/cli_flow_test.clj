@@ -84,12 +84,14 @@
                  {:exit 0 :out (json/write-str item-view) :err ""}
                  {:exit 0 :out "synthetic-password\n" :err ""})))))
 
+(def ^:private www-page-url "https://www.example.com/login")
+
 (defn- fake-www-page
   "Build a fake DevTools sign-in page on www.example.com whose document checks the origins it is handed."
   [inserted]
   (fn [method params]
     (case method
-      "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url "https://www.example.com/login"
+      "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url www-page-url
                                                :securityOrigin "https://www.example.com"}}}
       "Page.createIsolatedWorld" {:executionContextId 100}
       "Runtime.evaluate" {:result {:objectId "document-0"}}
@@ -103,7 +105,7 @@
                                                      :origin "https://www.example.com"}}})))))
 
 (defn- www-page-fill-run!
-  "Run fill through main! for an item saved on example.com and a page on www.example.com; report what happened."
+  "Run fill through main! for an item saved on example.com while the only open page is on www.example.com."
   [request]
   (let [calls (atom [])
         inserted (atom [])
@@ -111,7 +113,10 @@
                                         :selector "#password" :page-origin "https://www.example.com"
                                         :purpose "Sign in to the shop"
                                         :effects {:run-command! (example-login-answer calls)
-                                                  :with-page! (fn [_page-url-matches? work]
+                                                  :with-page! (fn [page-url-matches? work]
+                                                                (when-not (page-url-matches? www-page-url)
+                                                                  (throw (ex-info "No browser page matches"
+                                                                                  {:reason :page-not-found})))
                                                                 (work (fake-www-page inserted)))}}
                                        request))
                      (catch clojure.lang.ExceptionInfo e {:refusal (ex-data e)}))]
@@ -142,6 +147,16 @@
                     #(hash-map :nested (www-page-fill-run! {:settings settings :origin-rules {:www-variant true}})
                                :flat (www-page-fill-run! {:settings settings :www-variant true})))]
              (match? {:nested www-page-refused :flat www-page-refused} runs)))
+
+(defflow fill-with-the-www-variant-on-selects-only-a-page-on-the-requested-origin-flow
+  (flow/flow "with the rule on, naming another site or the item's saved host selects no page and fills nothing"
+             [runs (flow/invoke
+                    #(into {} (for [page-origin ["https://shop.example" "https://example.com"]]
+                                [page-origin
+                                 (www-page-fill-run! {:settings (assoc settings :origin-rules {:www-variant true})
+                                                      :page-origin page-origin})])))
+              :let [no-page-selected {:outcome {:refusal {:reason :page-not-found}} :inserted [] :reasons []}]]
+             (match? {"https://shop.example" no-page-selected "https://example.com" no-page-selected} runs)))
 
 (defn- installed-configuration!
   "Copy the public configuration into a workspace, beside a local file when local settings are given."

@@ -31,7 +31,7 @@
 
 (deftest a-checkout-address-matches-the-configured-one-in-any-format
   (doseq [shown ["RUA EXEMPLO 123, apto 4 - Bairro Teste - Cidade Exemplo/SP - CEP 01234567"
-                 "Rua Exemplo, nº 123, Apto 4\nBairro Teste\n01234-567 Cidade Exemplo SP"]]
+                 "Rua Exemplo, nº 123, Apto 4\nBairro Teste\nCidade Exemplo SP\n01234 567"]]
     (testing shown
       (is (choice/same-address? home shown)))))
 
@@ -49,6 +49,15 @@
 (deftest swapped-house-and-flat-numbers-are-another-address
   (is (not (choice/same-address? home "Rua Exemplo, 4 - Apto 123, Bairro Teste, Cidade Exemplo - SP, 01234-567")))
   (is (not (choice/same-address? block-flat "Rua Flores 34, Bloco C, Apto 12, Cidade Exemplo, 01234-567"))))
+
+(def ^:private five-digit-house {:label "Office" :matches "Example Avenue 12345, Town CA 90210"})
+
+(deftest a-long-house-number-swapped-with-the-postcode-is-another-address
+  (is (not (choice/same-address? five-digit-house "Example Avenue 90210, Town CA 12345")))
+  (is (choice/same-address? five-digit-house "EXAMPLE AVENUE 12345 - TOWN, CA 90210")))
+
+(deftest a-postcode-after-another-word-than-configured-is-another-address
+  (is (not (choice/same-address? home "Rua Exemplo, 123 - Apto 4, Bairro Teste 01234-567, Cidade Exemplo - SP"))))
 
 (deftest another-block-letter-is-another-address
   (is (not (choice/same-address? block-flat "Rua Flores 12, Bloco B, Apto 34, Cidade Exemplo, 01234-567"))))

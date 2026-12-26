@@ -159,9 +159,12 @@ It prints `:same-address? true` only when all of these hold:
   you configured `Apto 4`);
 - a number with a letter stuck to it is its own number: `12B` matches only a
   configured `12B`, never `12, Bloco B`;
-- each house, flat or block number of up to four digits follows the same word
+- each number, of any length and the postcode included, follows the same word
   as in the configured text, exactly as often (`Apto 34` twice, or `Apto 12`
-  added after `Rua Flores 12`, fails, and so do swapped numbers);
+  added after `Rua Flores 12`, fails, and so do swapped numbers such as a
+  five-digit house number traded with the postcode; a postcode shown after
+  another word than in your address fails too, so write it where checkouts
+  show it, usually last);
 - the shown text has no other numeral, such as a Roman `IV`, a circled `4` or
   a superscript `2`.
 

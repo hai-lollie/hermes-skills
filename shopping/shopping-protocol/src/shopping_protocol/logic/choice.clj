@@ -53,9 +53,9 @@
   (and (not (numeral? token)) (= 1 (.codePointCount ^String token 0 (count token)))))
 
 (defn- labelled-numbers
-  "How often each house, flat or block number of up to four digits follows each token."
+  "How often each number, of any length and postcodes included, follows each token."
   [tokens]
-  (frequencies (filter (fn [[_ number]] (re-matches #"\d{1,4}[a-z]*" number)) (map vector tokens (rest tokens)))))
+  (frequencies (filter (fn [[_ number]] (numeral? number)) (map vector tokens (rest tokens)))))
 
 (defn- joined-postcodes
   "Join two neighbouring digit groups that together make a configured postcode."

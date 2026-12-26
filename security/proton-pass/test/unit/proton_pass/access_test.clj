@@ -1,5 +1,6 @@
 (ns proton-pass.access-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [proton-pass.logic.access :as access]))
 
 (deftest access-reason-must-explain-the-access-test
@@ -137,3 +138,47 @@
         "the list is otherwise unchanged")
     (doseq [page-url ["https://www.xn--caf-dma.example.com/" "https://xn--caf-dma.example.com/" unicode-url]]
       (is (false? (allowed-with-the-www-variant? unicode-url page-url)) page-url))))
+
+(defn- host-of-length
+  "Build a host name of exactly the given length from short labels, after a prefix and under .example."
+  [prefix length]
+  (let [suffix ".example"
+        labels (apply str (take (- length (count prefix) (count suffix)) (cycle "abcdefghi.")))]
+    (str prefix (str/replace labels #"\.$" "x") suffix)))
+
+(deftest a-host-or-variant-longer-than-the-longest-dns-name-gets-no-www-variant-test
+  (doseq [[prefix length variant?] [["www." 253 true]
+                                    ["www." 254 false]
+                                    ["" 249 true]
+                                    ["" 250 false]
+                                    ["" 253 false]
+                                    ["" 254 false]
+                                    ["www." 1000 false]]]
+    (let [host (host-of-length prefix length)
+          item-url (str "https://" host "/login")
+          variant (str "https://" (if (= "www." prefix) (subs host 4) (str "www." host)))]
+      (is (= length (count host)) (pr-str [prefix length]))
+      (is (= (cond-> [item-url] variant? (conj variant))
+             (access/sign-in-origins {:www-variant true} [item-url]))
+          (pr-str [prefix length])))))
+
+(deftest a-host-of-a-hundred-thousand-characters-leaves-the-item-urls-unchanged-test
+  (doseq [[label-run last-label] [["a." "com"] ["www." "com"] ["1." "com"]]]
+    (let [host (str (apply str (repeat (quot 100000 (count label-run)) label-run)) last-label)
+          item-urls ["https://example.com/" (str "https://" host "/")]]
+      (is (= (conj item-urls "https://www.example.com")
+             (try (access/sign-in-origins {:www-variant true} item-urls)
+                  (catch StackOverflowError thrown (class thrown))))
+          (str "labels of " (pr-str label-run))))))
+
+(deftest only-a-port-a-browser-can-be-on-keeps-its-www-variant-test
+  (doseq [[item-url variant] [["https://example.com:1/" "https://www.example.com:1"]
+                              ["https://example.com:65535/" "https://www.example.com:65535"]
+                              ["https://www.example.com:65535/" "https://example.com:65535"]
+                              ["https://example.com:65536/" nil]
+                              ["https://www.example.com:65536/" nil]
+                              ["https://example.com:99999/" nil]
+                              ["https://example.com:0/" nil]]]
+    (is (= (cond-> [item-url] variant (conj variant))
+           (access/sign-in-origins {:www-variant true} [item-url]))
+        item-url)))

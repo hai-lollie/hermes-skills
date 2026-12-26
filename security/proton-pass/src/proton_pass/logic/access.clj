@@ -88,13 +88,19 @@
   "A lower-case host of two or more DNS labels that ends in a name, so never an IP address."
   #"(?:[a-z0-9-]+\.)+[a-z][a-z0-9-]*")
 
+(def ^:private longest-dns-name
+  "The most characters a DNS host name can have."
+  253)
+
 (defn- www-variant
   "Return an https origin with its leading www. label removed, or added when it has none."
   [[scheme host port]]
-  (let [[_ www site] (re-matches #"(www\.)?(.*)" host)
-        label-keeps-port? (not (zero? port))]
-    (when (and (= "https" scheme) label-keeps-port? (re-matches site-name site))
-      [scheme (if www site (str "www." site)) port])))
+  (let [port-a-browser-can-be-on? (or (= -1 port) (<= 1 port 65535))]
+    (when (and (= "https" scheme) port-a-browser-can-be-on? (<= (count host) longest-dns-name))
+      (let [[_ www site] (re-matches #"(www\.)?(.*)" host)
+            variant-host (if www site (str "www." site))]
+        (when (and (re-matches site-name site) (<= (count variant-host) longest-dns-name))
+          [scheme variant-host port])))))
 
 (defn sign-in-origins
   "List a login item's URLs plus, when the origin rules say so, their www variants."

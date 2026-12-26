@@ -129,16 +129,6 @@ When clearing tracker cookies, match cookie names (`_fbp`, `_ga`, `_gcl_*`...)
 and ad-only hosts, never whole domains such as linkedin.com: that logs out
 saved sessions.
 
-## Keyboard keycap fit
-
-For non-standard layouts (Alice, 65%, split spacebars), read the board maker's
-keycap size chart and confirm each odd key size (spacebar pair, shifts, extra
-1u keys) in the listing's own specification, not a comparison column that may
-describe a sibling product. Board makers' own sets often list compatibility,
-and Shopify stores expose stock at `/collections/<handle>/products.json`.
-Amazon.com with the destination country selected shows
-`$X Shipping & Import Charges to <country>` on the product page.
-
 ## Shopee Brazil
 
 Use `site:shopee.com.br` searches for exact titles, brand aliases, ply, and

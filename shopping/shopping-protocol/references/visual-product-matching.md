@@ -11,8 +11,14 @@ It supplies candidate names, not proof of an exact match.
    aesthetic or a dominant object.
 2. Run `vision_analyze` on the crop for logos, layout, shape and distinguishing
    features. Keep observations separate from guesses.
-3. For an additional model candidate, open `https://www.bing.com/visualsearch`
-   with `browser_exec`, then upload the local crop through its file input:
+3. For an additional model candidate, prefer a model that reads images:
+   - First check whether the current model can read images (for example, run
+     `vision_analyze` on the crop and see whether it describes it). If it can,
+     use it to compare the crop with candidate product photos.
+   - If it cannot, check whether the user has another configured model or
+     vendor with image input, and use that one for the comparison.
+   - Only as a last resort, open `https://www.bing.com/visualsearch` with
+     `browser_exec` and upload the local crop through its file input:
 
    ```python
    root = cdp('DOM.getDocument', depth=1)
@@ -29,7 +35,9 @@ It supplies candidate names, not proof of an exact match.
    ```
 
    Wait for navigation, then read the result title, visual matches and product
-   links with `page_info()` and `js("document.body.innerText")`.
+   links with `page_info()` and `js("document.body.innerText")`. Reverse-image
+   results, from Bing or any other engine, are leads only, never proof of a
+   match.
 4. Search the candidate model plus the observed colour, layout and feature
    terms. Compare manufacturer and retailer images before naming it to the user.
 5. Search each object independently. A crop containing several items can make

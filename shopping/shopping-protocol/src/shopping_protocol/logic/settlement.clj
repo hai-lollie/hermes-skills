@@ -208,6 +208,18 @@
     (not-every? (comp currency-code :currency) (cons order candidates)) :missing-currency
     (nil? (merchant-name order)) :missing-merchant))
 
+(defn- readable-time?
+  "True when a charge's :at is an ISO time with offset."
+  [{:keys [at]}]
+  (try (moment :at at) true
+       (catch clojure.lang.ExceptionInfo _ false)))
+
+(defn- relevant?
+  "True unless the charge is in another known currency or dated outside the review window."
+  [order charge]
+  (and (same-currency? order charge)
+       (or (not (readable-time? charge)) (near-order? order review-window-after charge))))
+
 (defn- charges-verdict
   "The verdict on an order from the current record of each charge."
   [order charges]
@@ -236,10 +248,13 @@
       reason (assoc :verdict :ambiguous :reason reason))))
 
 (defn settlement-verdict
-  "The bank's verdict on an order, or the charge ids whose records conflict."
+  "The bank's verdict on an order, or the ids of charges with unreadable times or conflicts."
   [order listed-charges]
-  (let [groups (charge-groups listed-charges)
-        conflicting (mapv (comp :id first) (remove current-record groups))]
-    (if (seq conflicting)
-      {:verdict :conflicting-records :ids conflicting}
-      (charges-verdict order (mapv current-record groups)))))
+  (let [groups (filterv #(some (partial relevant? order) %) (charge-groups listed-charges))
+        untimed (remove readable-time? (apply concat groups))]
+    (if (seq untimed)
+      {:verdict :invalid-charge :ids (vec (distinct (map :id untimed)))}
+      (let [conflicting (mapv (comp :id first) (remove current-record groups))]
+        (if (seq conflicting)
+          {:verdict :conflicting-records :ids conflicting}
+          (charges-verdict order (mapv current-record groups)))))))

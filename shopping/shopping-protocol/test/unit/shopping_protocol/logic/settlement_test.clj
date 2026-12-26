@@ -86,6 +86,18 @@
          (settlement/settlement-verdict order [paid (assoc paid :amount 199.9M :currency " brl" :title "Example  store"
                                                            :status "authorized")]))))
 
+(deftest records-in-another-known-currency-are-set-aside-before-their-times-are-read
+  (let [foreign (assoc paid :id "foreign" :currency "USD")]
+    (is (= {:verdict :settled :charge-ids ["paid"]}
+           (settlement/settlement-verdict order [paid (assoc foreign :at "yesterday") (dissoc foreign :at)])))))
+
+(deftest a-relevant-charge-without-a-readable-time-is-named-and-nothing-is-guessed
+  (is (= {:verdict :invalid-charge :ids ["paid" "late"]}
+         (settlement/settlement-verdict order [(assoc paid :at "2026-12-26 15:01") paid
+                                               (dissoc (assoc paid :id "late" :currency " ") :at)
+                                               (assoc paid :id "far" :at "2027-03-01T00:00:00Z")
+                                               (assoc paid :id "far" :at "2027-03-02T00:00:00Z" :amount "1.00")]))))
+
 (deftest an-unknown-status-beside-another-status-of-the-same-charge-is-conflicting
   (is (= {:verdict :conflicting-records :ids ["paid"]}
          (settlement/settlement-verdict order [paid (assoc paid :status "posted")])))

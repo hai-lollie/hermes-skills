@@ -348,6 +348,18 @@
   (is (match? {:status :ask-user}
               (answer! (install!) (dissoc (reservation "order-1" 10) :card-ending)))))
 
+(deftest budget-and-purchases-are-recorded-only-for-allowlisted-sites
+  (let [config (install!)]
+    (doseq [command [:reserve-budget :record-purchase]
+            site ["other.example" "shop.example.evil.invalid" "" nil 42]]
+      (testing (pr-str command site)
+        (is (= {:error :not-on-allowlist :field :site}
+               (answer! config (assoc (reservation "order-1" 10) :command command :site site))))))
+    (is (not (.exists (io/file *workspace* "private"))))
+    (is (match? {:verdict :reserved} (answer! config (assoc (reservation "order-1" 10) :site "www.shop.example"))))
+    (is (match? {:recorded? true}
+                (answer! config (assoc (reservation "order-2" 10) :command :record-purchase :site "SHOP.EXAMPLE"))))))
+
 (deftest a-cap-check-needs-a-positive-amount
   (doseq [amount [0 -5 "200"]]
     (testing (pr-str amount)

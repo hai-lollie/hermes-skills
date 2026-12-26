@@ -426,7 +426,12 @@ price adjustment), keep watching until it has posted:
 
 ## Never
 
-- Never buy from a site outside `:site-allowlist`, or on a page `check-site` refused.
+- Never buy from a site outside `:site-allowlist`, or on a page `check-site`
+  refused. The commands enforce it: `approval-check` (and `fill-card-code`,
+  which repeats it) refuses a `:page-url` that fails the site check, belongs
+  to another allowlisted site than the approved order or has a bad
+  certificate, and `reserve-budget` and `record-purchase` refuse a `:site`
+  off the allowlist.
 - Never click the final order button without `approval-check` returning `:click? true`.
 - Never fill a card security code for an order the user has not approved.
 - Never install a store MCP or any other tool on the user's behalf.

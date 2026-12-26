@@ -292,7 +292,9 @@ ids (neither kind nor purchase id) may repeat.
 `monthly-spend`, `reserve-budget` and `record-purchase` refuse an `:amount`
 that is not a positive amount in whole cents (`0.001` or `199.905` is refused,
 `199.900` is fine) before the ledger changes: `{:error :invalid-amount :field
-:amount}`.
+:amount}`. `reserve-budget` and `record-purchase` also refuse a `:site` that
+does not fall under a `:site-allowlist` entry, before the ledger is touched:
+`{:error :not-on-allowlist :field :site}`.
 
 ## Bank settlement
 

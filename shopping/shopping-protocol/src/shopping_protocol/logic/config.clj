@@ -103,21 +103,24 @@
       (conj (problem [:delivery-addresses] :duplicate-labels)))))
 
 (defn- card-field-problems
-  "Card-code field problems by position: a site off the allowlist, no or a bad page origin."
+  "Card-code field problems by position: a site off the allowlist, bad page or field origin."
   [allowlist card-fields]
   (apply concat
          (map-indexed
-          (fn [position [card-site {:keys [page-origins]}]]
-            (cond
-              (not (and (string? card-site) (site/allowlist-entry allowlist card-site)))
-              [(problem [:card-fields position] :not-on-allowlist)]
-              (not (and (sequential? page-origins) (seq page-origins)))
-              [(problem [:card-fields position :page-origins] :required)]
-              :else
-              (keep-indexed (fn [index origin]
-                              (some->> (site/page-origin-problem allowlist card-site origin)
-                                       (problem [:card-fields position :page-origins index])))
-                            page-origins)))
+          (fn [position [card-site {:keys [page-origins field-origin]}]]
+            (concat
+             (cond
+               (not (and (string? card-site) (site/allowlist-entry allowlist card-site)))
+               [(problem [:card-fields position] :not-on-allowlist)]
+               (not (and (sequential? page-origins) (seq page-origins)))
+               [(problem [:card-fields position :page-origins] :required)]
+               :else
+               (keep-indexed (fn [index origin]
+                               (some->> (site/page-origin-problem allowlist card-site origin)
+                                        (problem [:card-fields position :page-origins index])))
+                             page-origins))
+             (when-not (site/https-origin? field-origin)
+               [(problem [:card-fields position :field-origin] :not-an-https-origin)])))
           card-fields)))
 
 (defn- seller-problems

@@ -61,3 +61,13 @@
     (cond
       (not allowed?) :site-not-allowed
       (not (and (string? approved-site) (= entry (allowlist-entry allowlist approved-site)))) :site-not-approved)))
+
+(defn https-origin?
+  "True for an https origin: a host on the default port, no user, path, query or fragment."
+  [origin]
+  (try
+    (let [uri (URI. origin)]
+      (boolean (and (= "https" (some-> (.getScheme uri) str/lower-case)) (seq (.getHost uri))
+                    (#{-1 443} (.getPort uri)) (nil? (.getRawUserInfo uri)) (empty? (.getRawPath uri))
+                    (nil? (.getRawQuery uri)) (nil? (.getRawFragment uri)))))
+    (catch Exception _ false)))

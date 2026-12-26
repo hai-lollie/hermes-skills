@@ -46,7 +46,7 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    | `:privacy` | `:tracker-blocking?` and `:type-postcode-in-calculators?` |
    | `:skill-steer` | Private Markdown file with the user's own rules that steer this skill (default `${HERMES_HOME}/local/shopping-protocol/skill-steer.md`); read it before buying when it exists |
    | `:seller` | Ranking thresholds `{:min-sales 100 :min-stars 4.0 :prior-sales 1000}` (the defaults): whole-number sales counts (`:prior-sales` at least 1) and stars from 0 to 5 |
-   | `:card-fields` | Per allowlisted site: `{:page-origins [..] :field-origin ".." :selector ".."}` for the card security-code field; at least one page origin, and every page origin must pass the site check and belong to that same site (the same allowlist entry as the key, never another allowlisted site); the `:field-origin` is the payment provider's frame and may be elsewhere. Empty by default; the example config has Mercado Livre's |
+   | `:card-fields` | Per allowlisted site: `{:page-origins [..] :field-origin ".." :selector ".."}` for the card security-code field; at least one page origin, and every page origin must pass the site check and belong to that same site (the same allowlist entry as the key, never another allowlisted site); the `:field-origin` is the payment provider's frame and may be elsewhere, but must be an HTTPS origin such as `https://fields.example` (no path). Empty by default; the example config has Mercado Livre's |
    | `:proton-pass-config` | Path to Proton Pass's `config.edn` (default: the repository layout) |
 
 2. Run `check-config`. It names every key still missing or malformed. Every

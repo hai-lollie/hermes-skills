@@ -206,8 +206,25 @@
         (is (= [{:key [:card-fields 1 :page-origins] :problem :required}]
                (problems-of (assoc complete :card-fields card-fields))))))))
 
+(deftest a-card-field-origin-is-an-absolute-https-origin-named-by-position
+  (doseq [origin [nil "" 42 "not a url" "fields.example" "https:fields.example" "http://fields.example"
+                  "https://fields.example/" "https://fields.example/frame" "https://fields.example?frame=1"
+                  "https://fields.example#frame" "https://fields.example:8443" "https://user@fields.example"]]
+    (testing (pr-str origin)
+      (let [card-fields (array-map "ebay.com" (assoc card-field :page-origins ["https://ebay.com"])
+                                   "amazon.co.jp" (assoc card-field :field-origin origin))
+            problems (problems-of (assoc complete :card-fields card-fields))]
+        (is (= [{:key [:card-fields 1 :field-origin] :problem :not-an-https-origin}] problems))
+        (is (not (re-find #"example" (pr-str problems))))))))
+
+(deftest a-card-field-origin-may-name-the-default-port-in-any-case
+  (doseq [origin ["https://fields.example" "HTTPS://Fields.Example" "https://fields.example:443"]]
+    (testing origin
+      (is (= [] (problems-of (assoc complete :card-fields {"amazon.co.jp" (assoc card-field :field-origin origin)})))))))
+
 (deftest card-field-problems-never-repeat-the-configured-text
-  (let [card-fields {"private-shop.example" card-field "amazon.co.jp" {:page-origins ["https://private.invalid"]}}
+  (let [card-fields {"private-shop.example" card-field
+                     "amazon.co.jp" (assoc card-field :page-origins ["https://private.invalid"])}
         problems (problems-of (assoc complete :card-fields card-fields))]
     (is (= 2 (count problems)))
     (is (not (re-find #"private" (pr-str problems))))))

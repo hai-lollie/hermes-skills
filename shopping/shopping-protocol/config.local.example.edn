@@ -1,0 +1,18 @@
+{:password-systems [:proton-pass :hermes-vault]
+ :site-allowlist ["ebay.com" "amazon.co.jp"]
+ :credit-cards [{:ending "0000"
+                 :max-spend-month 1000
+                 :max-spend-currency "USD"
+                 :bank-use-mcp false
+                 :proton-pass-item {:vault "Example Vault" :item "Example Card"}}
+                {:ending "1111"
+                 :bank-use-mcp true}]
+ :delivery-addresses [{:label "Home"
+                       :matches "Example Street 1, Apt 2, Example District, Example City - EX, 00000-000, Exampleland"}]
+ :waiting-time-user-reply 30
+ :timezone "America/Sao_Paulo"
+ :local-notes "${HERMES_HOME}/shopping-protocol/notes.md"
+ :hardware-inventory "/home/user/notes/computers.md"
+ :buyer {:invoice-name "Example Buyer"}
+ :privacy {:tracker-blocking? true
+           :type-postcode-in-calculators? false}}

@@ -60,6 +60,11 @@
   (is (match? {:click? false :reason :not-approved}
               (approval/final-click-verdict {:status :waiting} order order))))
 
+(deftest an-approval-that-did-not-show-every-order-field-is-incomplete
+  (is (match? {:click? false :reason :incomplete-order :missing [:shipping :invoice-name]}
+              (approval/final-click-verdict {:status :approved} (dissoc order :shipping :invoice-name)
+                                            (dissoc order :shipping :invoice-name)))))
+
 (deftest unreadable-times-are-refused
   (is (thrown-with-msg? clojure.lang.ExceptionInfo #"time"
                         (approval/approval-status (assoc asked :asked-at "yesterday") "2026-12-26T10:00:00Z"))))

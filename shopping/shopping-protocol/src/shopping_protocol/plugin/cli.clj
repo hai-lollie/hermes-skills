@@ -1,0 +1,147 @@
+(ns shopping-protocol.plugin.cli
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [proton-pass.plugin.cli :as proton-pass]
+            [shopping-protocol.logic.approval :as approval]
+            [shopping-protocol.logic.choice :as choice]
+            [shopping-protocol.logic.config :as config]
+            [shopping-protocol.logic.ledger :as ledger]
+            [shopping-protocol.logic.price :as price]
+            [shopping-protocol.logic.seller :as seller]
+            [shopping-protocol.logic.settlement :as settlement]
+            [shopping-protocol.logic.site :as site]
+            [shopping-protocol.plugin.certificate :as certificate]
+            [shopping-protocol.plugin.ledger-store :as ledger-store])
+  (:import [java.time OffsetDateTime ZoneId]))
+
+(defn- now!
+  "The current time with the configured zone's offset, as ISO text."
+  [zone]
+  (str (OffsetDateTime/now (ZoneId/of zone))))
+
+(defn- pass-cli-installed?!
+  "True when a pass-cli executable is on PATH."
+  []
+  (boolean (some #(.canExecute (io/file % "pass-cli"))
+                 (str/split (or (System/getenv "PATH") "") #":"))))
+
+(def ^:private production-effects
+  {:certificate-check! certificate/certificate-check!
+   :pass-cli-installed?! pass-cli-installed?!})
+
+(defn- check-config
+  "Report what is left to set in the merged config."
+  [settings _ _]
+  (let [problems (config/problems settings)]
+    {:ready? (empty? problems) :problems problems}))
+
+(defn- check-site
+  "Allow a buying page only on an allowlisted HTTPS site whose certificate is valid."
+  [settings {:keys [url]} {:keys [certificate-check!]}]
+  (let [verdict (site/purchase-verdict (:site-allowlist settings) url)]
+    (if-not (:allowed? verdict)
+      verdict
+      (let [checked (certificate-check! {:host (:host verdict)})]
+        (cond-> (assoc verdict :certificate checked)
+          (not= :valid (:certificate checked)) (assoc :allowed? false :reason :bad-certificate))))))
+
+(defn- rank-sellers
+  "Rank the sellers found for an item with the configured reputation thresholds."
+  [settings {:keys [sellers]} _]
+  {:sellers (seller/ranking sellers (:seller settings))})
+
+(defn- price-total
+  "Total an offer per payment method and compare it with the user's maximum."
+  [_ {:keys [offer max-total]} _]
+  (price/budget-verdict (price/order-totals offer) max-total))
+
+(defn- choose-card
+  "Pick the card to pay with from config."
+  [settings {:keys [card-ending]} _]
+  (update (choice/card-choice (:credit-cards settings) card-ending) :card select-keys
+          [:ending :max-spend-month :max-spend-currency :bank-use-mcp]))
+
+(defn- choose-address
+  "Pick the delivery address from config, naming it by label only."
+  [settings {:keys [label]} _]
+  (let [{:keys [address] :as choice} (choice/address-choice (:delivery-addresses settings) label)]
+    (cond-> (dissoc choice :address)
+      address (assoc :address-label (:label address)))))
+
+(defn- check-address
+  "Compare the address a checkout shows with the chosen configured one."
+  [settings {:keys [label shown]} _]
+  (let [{:keys [status address] :as choice} (choice/address-choice (:delivery-addresses settings) label)]
+    (if (= :chosen status)
+      {:address-label (:label address) :same-address? (choice/same-address? address shown)}
+      (dissoc choice :address))))
+
+(defn- sign-in-route!
+  "Choose the first available password system in the configured order."
+  [settings {:keys [unavailable]} {:keys [pass-cli-installed?!]}]
+  (let [available (cond-> #{:hermes-vault}
+                    (pass-cli-installed?!) (conj :proton-pass))]
+    (choice/sign-in-route (:password-systems settings) (apply disj available unavailable))))
+
+(defn- approval-check!
+  "Decide whether the final order click may happen now."
+  [settings {:keys [approval approved-order current-order]} {:keys [now!]}]
+  (let [status (approval/approval-status (assoc approval :waiting-minutes (:waiting-time-user-reply settings))
+                                         (now! (:timezone settings)))]
+    (assoc (approval/final-click-verdict status approved-order current-order) :approval status)))
+
+(defn- monthly-spend!
+  "Check a purchase against the card's monthly cap using the ledger."
+  [settings {:keys [card-ending amount currency]} {:keys [now!]}]
+  (let [{:keys [status card] :as choice} (choice/card-choice (:credit-cards settings) card-ending)]
+    (if (= :chosen status)
+      (ledger/monthly-cap-verdict card (ledger-store/entries! (:ledger-file settings))
+                                  {:amount amount :currency currency}
+                                  (now! (:timezone settings)) (:timezone settings))
+      choice)))
+
+(defn- record-purchase!
+  "Record a placed order in the ledger."
+  [settings {:keys [at] :as options} {:keys [now!]}]
+  (let [entry (ledger/purchase-entry (assoc options :at (or at (now! (:timezone settings)))))]
+    {:recorded? true :entries (count (ledger-store/record! (:ledger-file settings) entry))}))
+
+(defn- settlement-check
+  "Read the bank's charges for a placed order."
+  [_ {:keys [order charges]} _]
+  (settlement/settlement-verdict order charges))
+
+(def ^:private commands
+  {:check-config check-config
+   :check-site check-site
+   :rank-sellers rank-sellers
+   :price-total price-total
+   :choose-card choose-card
+   :choose-address choose-address
+   :check-address check-address
+   :sign-in-route sign-in-route!
+   :approval-check approval-check!
+   :monthly-spend monthly-spend!
+   :record-purchase record-purchase!
+   :settlement-check settlement-check})
+
+(defn run-command!
+  "Run one command with the merged settings and effects, turning refusals into reasons."
+  [settings {:keys [command] :as options} effects]
+  (if-let [command-fn (commands command)]
+    (try
+      (command-fn settings options effects)
+      (catch clojure.lang.ExceptionInfo refusal
+        (let [{:keys [reason field]} (ex-data refusal)]
+          (cond-> {:error (or reason :refused)}
+            field (assoc :field field)))))
+    {:error :unknown-command :known (vec (sort (keys commands)))}))
+
+(defn main!
+  "Load config.edn plus config.local.edn, run the command and print its EDN result."
+  [{:keys [config effects] :as options}]
+  (let [settings (proton-pass/load-settings! (or config "config.edn"))
+        effects (merge production-effects {:now! now!} effects)
+        outcome (run-command! settings options effects)]
+    (prn outcome)
+    outcome))

@@ -1,0 +1,168 @@
+(ns shopping-protocol.command-flow-test
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is testing use-fixtures]]
+            [matcher-combinators.matchers :as m]
+            [matcher-combinators.test :refer [match?]]
+            [shopping-protocol.plugin.cli :as cli])
+  (:import [java.nio.file Files]
+           [java.nio.file.attribute FileAttribute]))
+
+(def ^:dynamic *workspace* nil)
+
+(defn- delete-tree!
+  "Delete a directory and everything below it."
+  [root]
+  (doseq [file (reverse (file-seq (io/file root)))]
+    (io/delete-file file true)))
+
+(use-fixtures :each
+  (fn [test]
+    (let [root (str (Files/createTempDirectory "shopping-protocol-cli" (make-array FileAttribute 0)))]
+      (try
+        (binding [*workspace* root] (test))
+        (finally (delete-tree! root))))))
+
+(def ^:private local-settings
+  {:site-allowlist ["shop.example"]
+   :credit-cards [{:ending "0000" :max-spend-month 300 :max-spend-currency "BRL" :bank-use-mcp false}
+                  {:ending "1111" :bank-use-mcp true}]
+   :delivery-addresses [{:label "Home" :matches "Example Street 12, Sample District, 00000-000"}]
+   :timezone "America/Sao_Paulo"})
+
+(defn- install!
+  "Write the public config and, when given, a local override into the workspace; return the config path."
+  ([] (install! local-settings))
+  ([local]
+   (spit (str *workspace* "/config.edn")
+         (pr-str (assoc (edn/read-string (slurp "config.edn")) :ledger-file (str *workspace* "/private/ledger.edn"))))
+   (when local (spit (str *workspace* "/config.local.edn") (pr-str local)))
+   (str *workspace* "/config.edn")))
+
+(def ^:private quiet-effects
+  {:certificate-check! (fn [{:keys [host]}] {:certificate :valid :host host :days-left 60})
+   :now! (constantly "2026-12-26T12:00:00-03:00")
+   :pass-cli-installed?! (constantly true)})
+
+(defn- answer!
+  "Run one command through main! and return what it printed, read back as EDN."
+  [config options]
+  (edn/read-string (with-out-str (cli/main! (merge {:config config :effects quiet-effects} options)))))
+
+(deftest a-fresh-install-names-every-key-to-set
+  (is (match? {:ready? false
+               :problems (m/in-any-order [{:key [:site-allowlist]} {:key [:credit-cards]}
+                                          {:key [:delivery-addresses]}])}
+              (answer! (install! nil) {:command :check-config}))))
+
+(deftest a-configured-install-is-ready
+  (is (match? {:ready? true :problems []} (answer! (install!) {:command :check-config}))))
+
+(deftest buying-needs-an-allowlisted-https-site-with-a-valid-certificate
+  (let [config (install!)]
+    (is (match? {:allowed? true :certificate {:certificate :valid}}
+                (answer! config {:command :check-site :url "https://www.shop.example/p/1"})))
+    (is (match? {:allowed? false :reason :not-on-allowlist :certificate m/absent}
+                (answer! config {:command :check-site :url "https://other.example/p/1"})))
+    (is (match? {:allowed? false :reason :bad-certificate :certificate {:certificate :expired}}
+                (answer! config {:command :check-site :url "https://shop.example/p/1"
+                                 :effects (assoc quiet-effects :certificate-check!
+                                                 (constantly {:certificate :expired :host "shop.example"}))})))))
+
+(deftest prices-are-totalled-per-payment-method-against-the-maximum
+  (is (match? {:verdict :over-max :card {:total 320.00M} :pix {:total 290.00M :within-max? true}}
+              (answer! (install!) {:command :price-total :offer {:card-price 300 :pix-price 270 :shipping 20}
+                                   :max-total 300}))))
+
+(deftest without-a-maximum-prices-go-to-the-user-first
+  (is (match? {:verdict :confirm-prices-with-user}
+              (answer! (install!) {:command :price-total :offer {:card-price 300}}))))
+
+(deftest sellers-are-ranked-with-the-configured-thresholds
+  (is (match? {:sellers [{:seller-name "Busy"} {:seller-name "Tiny" :flags [:low-volume]}]}
+              (answer! (install!) {:command :rank-sellers :sellers [{:seller-name "Tiny" :sales 3 :stars 5.0}
+                                                                    {:seller-name "Busy" :sales 9000 :stars 4.7}]}))))
+
+(deftest the-card-and-address-come-from-config
+  (let [config (install!)]
+    (is (match? {:status :ask-user :card-endings ["0000" "1111"]} (answer! config {:command :choose-card})))
+    (is (match? {:status :chosen :card {:ending "1111"}} (answer! config {:command :choose-card :card-ending "1111"})))
+    (is (match? {:status :chosen :address-label "Home"} (answer! config {:command :choose-address})))))
+
+(deftest choosing-an-address-never-prints-the-address-itself
+  (is (not (str/includes? (with-out-str (cli/main! {:config (install!) :effects quiet-effects
+                                                    :command :choose-address}))
+                          "Example Street"))))
+
+(deftest the-checkout-address-is-compared-with-the-chosen-one
+  (let [config (install!)]
+    (is (match? {:same-address? true}
+                (answer! config {:command :check-address :label "Home"
+                                 :shown "EXAMPLE STREET 12 - Sample District - 00000000"})))
+    (is (match? {:same-address? false}
+                (answer! config {:command :check-address :label "Home" :shown "Example Street 13, Sample District"})))))
+
+(deftest sign-in-follows-the-configured-password-system-order
+  (let [config (install!)]
+    (is (match? {:status :chosen :password-system :proton-pass} (answer! config {:command :sign-in-route})))
+    (is (match? {:status :chosen :password-system :hermes-vault}
+                (answer! config {:command :sign-in-route
+                                 :effects (assoc quiet-effects :pass-cli-installed?! (constantly false))})))
+    (is (match? {:status :ask-user}
+                (answer! config {:command :sign-in-route :unavailable [:hermes-vault]
+                                 :effects (assoc quiet-effects :pass-cli-installed?! (constantly false))})))))
+
+(deftest the-final-click-needs-a-fresh-yes-to-the-same-order
+  (let [config (install!)
+        order {:item "Kettle EK-100" :quantity 1 :seller "Example Store" :item-price 199.90M :shipping 0M
+               :total 199.90M :arrival-date "2026-12-30" :address "Home" :card-ending "0000"
+               :invoice-name "Example Buyer" :installments 1}
+        approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}
+        late-approval (assoc approval :asked-at "2026-12-26T11:00:00-03:00" :answered-at "2026-12-26T11:20:00-03:00")
+        check {:command :approval-check :approval approval :approved-order order :current-order order}]
+    (is (match? {:approval {:status :approved} :click? true}
+                (answer! config check)))
+    (is (match? {:click? false :reason :ask-again :changed [:total]}
+                (answer! config (assoc check :current-order (assoc order :total 210M)))))
+    (is (match? {:approval {:status :expired} :click? false}
+                (answer! config (assoc check :approval late-approval))))))
+
+(deftest the-reply-window-comes-from-config
+  (is (match? {:approval {:status :waiting :minutes-left 5}}
+              (answer! (install! (assoc local-settings :waiting-time-user-reply 15))
+                       {:command :approval-check :approval {:asked-at "2026-12-26T11:50:00-03:00"}
+                        :approved-order {} :current-order {}}))))
+
+(deftest recorded-purchases-count-towards-the-monthly-cap
+  (let [config (install!)]
+    (testing "a first purchase fits"
+      (is (match? {:verdict :within-cap :spent 0.00M}
+                  (answer! config {:command :monthly-spend :card-ending "0000" :amount 200 :currency "BRL"}))))
+    (testing "it is recorded"
+      (is (match? {:recorded? true :entries 1}
+                  (answer! config {:command :record-purchase :card-ending "0000" :amount 200 :currency "BRL"
+                                   :site "shop.example"}))))
+    (testing "the next one would pass the cap"
+      (is (match? {:verdict :over-cap :spent 200.00M :over-by 50.00M}
+                  (answer! config {:command :monthly-spend :card-ending "0000" :amount 150 :currency "BRL"}))))))
+
+(deftest a-card-that-is-not-configured-has-no-cap-check
+  (is (match? {:status :not-configured}
+              (answer! (install!) {:command :monthly-spend :card-ending "9999" :amount 1 :currency "BRL"}))))
+
+(deftest bank-charges-are-read-against-the-order
+  (let [charge {:status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}]
+    (is (match? {:verdict :possible-double-charge}
+                (answer! (install!) {:command :settlement-check
+                                     :order {:total "199.90" :placed-at "2026-12-26T12:00:00-03:00"}
+                                     :charges [(assoc charge :id "a") (assoc charge :id "b")]})))))
+
+(deftest a-refusal-is-printed-as-a-reason-without-the-refused-value
+  (let [printed (with-out-str (cli/main! {:config (install!) :effects quiet-effects :command :price-total
+                                          :offer {:card-price "secret-looking-text"}}))]
+    (is (match? {:error :invalid-price :field :card-price} (edn/read-string printed)))
+    (is (not (str/includes? printed "secret-looking-text")))))
+
+(deftest an-unknown-command-is-refused
+  (is (match? {:error :unknown-command} (answer! (install!) {:command :buy-everything}))))

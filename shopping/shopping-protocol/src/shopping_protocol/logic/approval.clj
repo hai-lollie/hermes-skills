@@ -50,10 +50,12 @@
   (filterv #(not (and (contains? current %) (same-value? (get approved %) (get current %)))) order-fields))
 
 (defn final-click-verdict
-  "Allow the final order click only for an approved order whose fields are all unchanged."
+  "Allow the final click only for an approved, complete order whose fields are unchanged."
   [{:keys [status]} approved current]
-  (let [changed (order-changes approved current)]
+  (let [missing (filterv #(nil? (get approved %)) order-fields)
+        changed (order-changes approved current)]
     (cond
       (not= :approved status) {:click? false :reason :not-approved :status status}
+      (seq missing) {:click? false :reason :incomplete-order :missing missing}
       (seq changed) {:click? false :reason :ask-again :changed changed}
       :else {:click? true})))

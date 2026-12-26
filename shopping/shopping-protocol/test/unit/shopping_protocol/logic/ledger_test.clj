@@ -20,7 +20,8 @@
 
 (deftest a-purchase-that-fits-the-monthly-cap-may-go-ahead
   (is (match? {:verdict :within-cap :spent 500M :remaining-after 0M}
-              (ledger/monthly-cap-verdict card entries {:amount 500 :currency "BRL"} "2026-12-26T12:00:00-03:00" zone))))
+              (ledger/monthly-cap-verdict card entries {:amount 500 :currency "BRL"}
+                                          "2026-12-26T12:00:00-03:00" zone))))
 
 (deftest a-purchase-over-the-monthly-cap-stops
   (is (match? {:verdict :over-cap :over-by 0.01M}

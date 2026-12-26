@@ -76,12 +76,14 @@
     (catch SocketTimeoutException _ false)
     (catch IOException _ true)))
 
-(defn- port-probe?
-  "Tell whether a connection sends nothing or only asks for the root page, as port scanners do."
-  [first-bytes]
-  (or (str/blank? first-bytes) (str/starts-with? first-bytes "GET / ")))
+(def ^:private probe-prefix "GET / ")
 
-(def ^:private probe-prefix-length (count "GET / "))
+(def ^:private probe-prefix-length (count probe-prefix))
+
+(defn- port-probe?
+  "Tell whether a connection sends too little to be a request, or asks for the root page, as port scanners do."
+  [first-bytes]
+  (or (< (count first-bytes) probe-prefix-length) (str/starts-with? first-bytes probe-prefix)))
 
 (defn- first-bytes!
   "Read enough of what a connection sends first to tell a probe; less when it stops within two seconds."

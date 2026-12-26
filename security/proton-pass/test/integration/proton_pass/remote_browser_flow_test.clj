@@ -84,6 +84,10 @@
                             :directory (reach! listed workspace)
                             :missing (reach! listed (str workspace "/absent"))
                             :not-a-path (reach! listed 42)
+                            :cut-inside-a-character
+                            (reach! listed (workspace/file! workspace "cut" "rw-------"
+                                                            (byte-array (concat (.getBytes address "UTF-8")
+                                                                                [(unchecked-byte 0xC3)]))))
                             :impossible-path (reach! listed (str workspace "/nul\u0000byte"))
                             :plain-socket (reach! listed (workspace/file! workspace "plain" "rw-------"
                                                                           (str/replace address "wss:" "ws:")))}))
@@ -102,6 +106,7 @@
                                  :directory (refused {:reason :remote-browser-file-not-private})
                                  :missing (refused {:reason :remote-browser-file-unreadable})
                                  :not-a-path (refused {:reason :remote-browser-file-unreadable})
+                                 :cut-inside-a-character (refused {:reason :remote-browser-file-unreadable})
                                  :impossible-path (refused {:reason :remote-browser-file-unreadable})
                                  :plain-socket (refused {:reason :invalid-remote-browser})}
                       :dials 0}

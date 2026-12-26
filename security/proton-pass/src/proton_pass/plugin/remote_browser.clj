@@ -5,7 +5,7 @@
             [proton-pass.plugin.managed-browser :as managed-browser])
   (:import [java.io IOException]
            [java.nio ByteBuffer]
-           [java.nio.charset StandardCharsets]
+           [java.nio.charset CodingErrorAction StandardCharsets]
            [java.nio.file Files InvalidPathException LinkOption OpenOption Path StandardOpenOption]))
 
 (defn- unreadable
@@ -28,7 +28,7 @@
     {:uid (get attributes "uid") :mode (get attributes "mode")}))
 
 (defn- limited-text!
-  "Read a file without following a link, refusing one that holds more than an address may."
+  "Read a small UTF-8 file without following a link, refusing a larger or malformed one."
   [^Path path]
   (with-open [channel (Files/newByteChannel path (into-array OpenOption [StandardOpenOption/READ
                                                                          LinkOption/NOFOLLOW_LINKS]))]
@@ -37,7 +37,10 @@
       (when (remote-browser/oversized? (.position buffer))
         (throw (ex-info "The remote browser's address file is too large to hold one address"
                         {:reason :invalid-remote-browser})))
-      (String. (.array buffer) 0 (.position buffer) StandardCharsets/UTF_8))))
+      (str (.decode (doto (.newDecoder StandardCharsets/UTF_8)
+                      (.onMalformedInput CodingErrorAction/REPORT)
+                      (.onUnmappableCharacter CodingErrorAction/REPORT))
+                    (.flip buffer))))))
 
 (defn- address-text!
   "Read an address file that is private to this user, refusing any other file."

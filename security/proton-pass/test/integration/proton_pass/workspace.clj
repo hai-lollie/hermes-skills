@@ -8,10 +8,12 @@
   (str (Files/createTempDirectory "proton-pass-flow" (make-array FileAttribute 0))))
 
 (defn file!
-  "Write text into a workspace file with the given permissions and return its path."
-  [workspace file-name permissions text]
+  "Write text or bytes into a workspace file with the given permissions and return its path."
+  [workspace file-name permissions content]
   (let [path (Path/of workspace (into-array String [file-name]))]
-    (Files/writeString path text (make-array OpenOption 0))
+    (if (bytes? content)
+      (Files/write path ^bytes content (make-array OpenOption 0))
+      (Files/writeString path content (make-array OpenOption 0)))
     (Files/setPosixFilePermissions path (PosixFilePermissions/fromString permissions))
     (str path)))
 

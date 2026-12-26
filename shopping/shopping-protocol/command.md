@@ -45,7 +45,7 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
   under another allowlist entry than the entry's own site is
   `:page-origin-not-this-site` (under the key `mercadolivre.com.br`,
   `https://www.mercadolivre.com.br` is fine and `https://www.amazon.com.br` is
-  refused even when `amazon.co.jp` is allowlisted). The `:field-origin` (the
+  refused even when `amazon.com.br` is allowlisted). The `:field-origin` (the
   payment provider's frame) is not checked against the site, but it must be an
   absolute HTTPS origin: scheme `https`, a host, the default port, and no
   user, path (not even `/`), query or fragment (`:not-an-https-origin` under

@@ -36,14 +36,16 @@
 
 (defn- fake-frame
   "Build a fake DevTools card field frame under ancestor pages; insertions land in `inserted`."
-  [{:keys [url]} {:keys [navigate-after-read ancestors ancestors-after-read]
+  [{:keys [url]} {:keys [navigate-after-read opaque? opaque-after-read? ancestors ancestors-after-read]
                   :or {ancestors ["https://shop.example"]}} reads inserted]
   (fn [method params]
     (let [read? (seq @reads)
           current-url (if (and navigate-after-read read?) navigate-after-read url)
+          opaque-now? (or opaque? (and opaque-after-read? read?))
           current-ancestors (if (and ancestors-after-read read?) ancestors-after-read ancestors)]
       (case method
-        "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url current-url}}}
+        "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url current-url
+                                                 :securityOrigin (if opaque-now? "://" (origin-of current-url))}}}
         "Page.createIsolatedWorld" {:executionContextId 100}
         "Runtime.evaluate" {:result {:objectId "document-0"}}
         "DOM.getDocument" {:root {:nodeId 1}}
@@ -59,6 +61,7 @@
                                                     {:type "object" :objectId "ancestor-list"})}
             (not (some #{(origin-of current-url)} origins))
             {:result {:value {:status "origin-mismatch" :origin (origin-of current-url)}}}
+            opaque-now? {:result {:value {:status "origin-mismatch" :origin "null"}}}
             (and (some? parent-origins) (some? foreign))
             {:result {:value {:status "parent-origin-mismatch" :origin (:origin foreign)}}}
             :else (do (swap! inserted conj [selector secret])
@@ -117,6 +120,22 @@
   (flow/flow "the field's document is checked again in the same task that inserts the code"
              [attempt (flow/invoke #(card-fill-attempt {:navigate-after-read "https://fields.example.invalid/"}))]
              (match? {:outcome {:refusal {:reason :origin-mismatch :page-origin "https://fields.example.invalid"}}
+                      :inserted []
+                      :code-leaked? false}
+                     attempt)))
+
+(defflow a-sandboxed-frame-on-the-field-url-reads-nothing-flow
+  (flow/flow "a frame whose document has an opaque origin is refused before the card is read, whatever its URL"
+             [attempt (flow/invoke #(card-fill-attempt {:opaque? true}))]
+             (match? {:outcome {:refusal {:reason :origin-mismatch :page-origin "://"}}
+                      :reads []
+                      :inserted []}
+                     attempt)))
+
+(defflow a-frame-whose-document-turns-opaque-while-the-card-is-read-receives-nothing-flow
+  (flow/flow "the document's real origin is checked again in the same task that inserts the code"
+             [attempt (flow/invoke #(card-fill-attempt {:opaque-after-read? true}))]
+             (match? {:outcome {:refusal {:reason :origin-mismatch :page-origin "null"}}
                       :inserted []
                       :code-leaked? false}
                      attempt)))

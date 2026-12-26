@@ -36,6 +36,15 @@
     "/inner" (str "<!doctype html><iframe src=\"http://fields.example:" port "/field\"></iframe>")
     (checkout-page port path)))
 
+(defn- sandboxed-checkout-page
+  "Answer a checkout whose card field frame is sandboxed, so its document has an opaque origin."
+  [port path]
+  (if (= "/checkout" path)
+    (str "<!doctype html><body style=\"margin:0\"><iframe style=\"border:0;width:400px;height:200px\""
+         " sandbox=\"allow-scripts allow-forms\" src=\"http://fields.example:" port "/field\"></iframe>"
+         "<input id=\"securityCode\">")
+    (checkout-page port path)))
+
 (defn- stop-checkout-browser!
   "Stop the browser with its helpers and the checkout server, then delete the temporary profile."
   [{:keys [^Process browser server profile-dir]}]
@@ -185,4 +194,41 @@
                                      (fn [cdp!] (work (answering-ancestors cdp! [shop-origin])))))]
               attempt (flow/invoke #(card-fill-attempt! browser {} {:with-target! with-target!}))]
              (match? {:outcome {:refusal :parent-origin-mismatch}
+                      :card-reads 1 :card-field "" :checkout-field ""} attempt)))
+
+(defn- click-into-card-field!
+  "Click into the card field frame at the top left of the checkout page, as a user would."
+  [{:keys [endpoint shop-origin] :as browser}]
+  (await-card-field! browser)
+  (on-target! endpoint "page" shop-origin
+              (fn [cdp!]
+                (doseq [event ["mousePressed" "mouseReleased"]]
+                  (cdp! "Input.dispatchMouseEvent" {:type event :x 50 :y 15 :button "left" :clickCount 1})))))
+
+(defflow sandboxed-card-field-is-refused-before-the-card-is-read-flow
+  {:init #(checkout-browser! sandboxed-checkout-page) :cleanup stop-checkout-browser!}
+  (flow/flow "a sandboxed frame has an opaque origin whatever its URL says, even after a click into it"
+             [browser (flow/get-state identity)
+              _ (flow/invoke #(click-into-card-field! browser))
+              attempt (flow/invoke #(card-fill-attempt! browser {}))]
+             (match? {:outcome {:refusal :origin-mismatch}
+                      :card-reads 0 :card-field "" :checkout-field ""} attempt)))
+
+(defn- answering-frame-origin
+  "Wrap a DevTools target so its frame tree vouches for the given document origin."
+  [cdp! origin]
+  (fn [method params]
+    (cond-> (cdp! method params)
+      (= "Page.getFrameTree" method) (assoc-in [:frameTree :frame :securityOrigin] origin))))
+
+(defflow in-document-check-refuses-a-sandboxed-card-field-flow
+  {:init #(checkout-browser! sandboxed-checkout-page) :cleanup stop-checkout-browser!}
+  (flow/flow "with the frame tree vouching for the field origin, the insertion still checks the real origin"
+             [{:keys [endpoint field-origin] :as browser} (flow/get-state identity)
+              :let [with-target! (fn [choose-target work]
+                                   (devtools/with-target! endpoint (constantly true) choose-target
+                                     (fn [cdp!] (work (answering-frame-origin cdp! field-origin)))))]
+              _ (flow/invoke #(click-into-card-field! browser))
+              attempt (flow/invoke #(card-fill-attempt! browser {} {:with-target! with-target!}))]
+             (match? {:outcome {:refusal :origin-mismatch}
                       :card-reads 1 :card-field "" :checkout-field ""} attempt)))

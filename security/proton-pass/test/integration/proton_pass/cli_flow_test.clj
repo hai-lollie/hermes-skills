@@ -38,7 +38,8 @@
   (fn [method params]
     (swap! typed conj method)
     (case method
-      "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url "https://account.proton.me/login"}}}
+      "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url "https://account.proton.me/login"
+                                               :securityOrigin "https://account.proton.me"}}}
       "Page.createIsolatedWorld" {:executionContextId 100}
       "Runtime.evaluate" (if (= 100 (:contextId params))
                            {:result {:objectId "document-0"}}
@@ -94,7 +95,8 @@
   [inserted parent-origin]
   (fn [method params]
     (case method
-      "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url "https://fields.example/secure"}}}
+      "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url "https://fields.example/secure"
+                                               :securityOrigin "https://fields.example"}}}
       "Page.createIsolatedWorld" {:executionContextId 100}
       "Runtime.evaluate" {:result {:objectId "document-0"}}
       "DOM.getDocument" {:root {:nodeId 1}}

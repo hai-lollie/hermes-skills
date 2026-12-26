@@ -27,14 +27,15 @@
 
 (defn- fake-page!
   "Build a fake DevTools page with an isolated world and navigation; insertions land in `inserted`."
-  [{:keys [url fields navigate-after-secret-read navigate-after-document-handle]} reads inserted]
+  [{:keys [url security-origin fields navigate-after-secret-read navigate-after-document-handle]} reads inserted]
   (let [current-url (atom url)
         document-version (atom 0)]
     (fn [method params]
       (when (and navigate-after-secret-read (some #(#{:field :one-time-code} (first %)) @reads))
         (reset! current-url navigate-after-secret-read))
       (case method
-        "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url @current-url}}}
+        "Page.getFrameTree" {:frameTree {:frame {:id "main-frame" :url @current-url
+                                                 :securityOrigin (or security-origin (origin-of @current-url))}}}
         "Page.createIsolatedWorld" {:executionContextId (+ 100 @document-version)}
         "Runtime.evaluate" (if (and (= "document" (:expression params))
                                     (= (+ 100 @document-version) (:contextId params)))
@@ -109,6 +110,20 @@
                       :reads [[:urls "Check the sign-in page origin: Proton Drive browser fallback"]]
                       :inserted []}
                      attempt)))
+
+(defflow document-with-another-real-origin-is-refused-before-reading-secrets-flow
+  (flow/flow "the browser's own record of the document origin must match too, not only the URL"
+             [attempts (flow/invoke #(hash-map :sandboxed (fill-attempt (assoc sign-in-page :security-origin "://")
+                                                                        :password "#password")
+                                               :blank-on-the-item-origin
+                                               (fill-attempt (assoc sign-in-page :url "about:blank"
+                                                                    :security-origin "https://account.proton.me")
+                                                             :password "#password")))]
+             (match? {:sandboxed {:outcome {:refusal {:reason :origin-mismatch :page-origin "://"}}
+                                  :reads [[:urls string?]] :inserted []}
+                      :blank-on-the-item-origin {:outcome {:refusal {:reason :origin-mismatch :page-origin nil}}
+                                                 :reads [[:urls string?]] :inserted []}}
+                     attempts)))
 
 (defflow missing-field-is-refused-before-reading-secrets-flow
   (flow/flow "an absent selector stops before the secret is read"

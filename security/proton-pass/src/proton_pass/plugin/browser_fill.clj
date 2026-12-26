@@ -15,14 +15,9 @@
 (def ^:private isolated-world-name "proton-pass-fill")
 
 (defn- main-frame!
-  "Read the main frame's id and URL from the browser, not from page scripts."
+  "Read the main frame's id, URL and real origin from the browser, not from page scripts."
   [cdp!]
   (get-in (cdp! "Page.getFrameTree" {}) [:frameTree :frame]))
-
-(defn- page-url!
-  "Read the current page URL as the browser reports it."
-  [cdp!]
-  (:url (main-frame! cdp!)))
 
 (defn- field-node!
   "Find the node id of the first element matching a CSS selector, refusing absent fields."
@@ -49,6 +44,8 @@
   (str "function (origins, parentOrigins, selector, secret) {"
        "  if (!origins.includes(this.location.origin)) {"
        "    return {status: 'origin-mismatch', origin: this.location.origin}; }"
+       "  if (!origins.includes(this.defaultView.origin)) {"
+       "    return {status: 'origin-mismatch', origin: this.defaultView.origin}; }"
        "  if (parentOrigins != null) {"
        "    const ancestors = Array.from(this.location.ancestorOrigins);"
        "    const foreign = ancestors.length ? ancestors.find(a => !parentOrigins.includes(a)) : null;"
@@ -60,12 +57,15 @@
        "  return {status: this.execCommand('insertText', false, secret) ? 'filled' : 'insert-failed'}; }"))
 
 (defn- refuse-foreign-page!
-  "Refuse unless the current page shares an exact origin with one of the item's URLs."
+  "Refuse unless the page URL and the document's real origin both match an item URL."
   [cdp! urls]
-  (let [page-url (page-url! cdp!)]
-    (when-not (access/origin-allowed? urls page-url)
+  (let [{:keys [url securityOrigin]} (main-frame! cdp!)]
+    (when-not (access/origin-allowed? urls url)
       (throw (ex-info "The page origin does not match the login item"
-                      {:reason :origin-mismatch :page-origin (access/origin-label page-url)})))))
+                      {:reason :origin-mismatch :page-origin (access/origin-label url)})))
+    (when-not (access/origin-allowed? urls securityOrigin)
+      (throw (ex-info "The page origin does not match the login item"
+                      {:reason :origin-mismatch :page-origin securityOrigin})))))
 
 (defn- isolated-document!
   "Get the current document through a fresh isolated world that page scripts cannot alter."

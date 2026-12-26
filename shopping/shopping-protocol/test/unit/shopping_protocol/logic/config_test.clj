@@ -122,18 +122,31 @@
 (deftest a-card-field-entry-on-the-allowlist-with-allowlisted-pages-is-fine
   (is (= [] (problems-of (assoc complete :card-fields {"amazon.co.jp" card-field "www.ebay.com" card-field})))))
 
-(deftest a-card-field-entry-for-a-site-off-the-allowlist-is-refused
+(deftest a-card-field-entry-for-a-site-off-the-allowlist-is-refused-by-position
   (doseq [card-site ["other.example" :amazon.co.jp]]
     (testing (pr-str card-site)
-      (is (= [{:key [:card-fields card-site] :problem :not-on-allowlist}]
+      (is (= [{:key [:card-fields 0] :problem :not-on-allowlist}]
              (problems-of (assoc complete :card-fields {card-site card-field})))))))
 
 (deftest card-field-pages-must-pass-the-site-check
   (doseq [origin ["http://www.amazon.co.jp" "https://www.amazon.co.jp:8443" "https://evil.invalid" "not a url"]]
     (testing origin
-      (is (= [{:key [:card-fields "amazon.co.jp" :page-origins 1] :problem :page-origin-not-allowlisted}]
+      (is (= [{:key [:card-fields 0 :page-origins 1] :problem :page-origin-not-allowlisted}]
              (problems-of (assoc-in complete [:card-fields "amazon.co.jp"]
                                     (assoc card-field :page-origins ["https://amazon.co.jp" origin]))))))))
+
+(deftest a-card-field-entry-needs-page-origins
+  (doseq [origins [[] nil "https://www.amazon.co.jp"]]
+    (testing (pr-str origins)
+      (let [card-fields (array-map "ebay.com" card-field "amazon.co.jp" (assoc card-field :page-origins origins))]
+        (is (= [{:key [:card-fields 1 :page-origins] :problem :required}]
+               (problems-of (assoc complete :card-fields card-fields))))))))
+
+(deftest card-field-problems-never-repeat-the-configured-text
+  (let [card-fields {"private-shop.example" card-field "amazon.co.jp" {:page-origins ["https://private.invalid"]}}
+        problems (problems-of (assoc complete :card-fields card-fields))]
+    (is (= 2 (count problems)))
+    (is (not (re-find #"private" (pr-str problems))))))
 
 (deftest an-allowlist-entry-with-public-suffixes-below-it-is-a-warning-not-a-problem
   (let [settings (assoc complete :site-allowlist ["ebay.com" "amazonaws.com"])]
@@ -144,7 +157,7 @@
   (is (= [] (config/warnings complete suffixes))))
 
 (deftest a-card-field-page-below-a-public-suffix-under-the-entry-is-refused
-  (is (= [{:key [:card-fields "amazonaws.com" :page-origins 0] :problem :page-origin-not-allowlisted}]
+  (is (= [{:key [:card-fields 0 :page-origins 0] :problem :page-origin-not-allowlisted}]
          (problems-of (assoc complete :site-allowlist ["amazonaws.com"]
                              :card-fields {"amazonaws.com" (assoc card-field :page-origins
                                                                   ["https://evil.s3.af-south-1.amazonaws.com"])})))))

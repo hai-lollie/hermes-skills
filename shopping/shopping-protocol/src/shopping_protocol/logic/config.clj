@@ -78,16 +78,22 @@
       (conj (problem [:delivery-addresses] :duplicate-labels)))))
 
 (defn- card-field-problems
-  "Problems with the card-code fields: a site off the allowlist or a failing page origin."
+  "Card-code field problems by position: a site off the allowlist, no or a bad page origin."
   [allowlist card-fields suffixes]
-  (mapcat (fn [[card-site {:keys [page-origins]}]]
-            (if-not (and (string? card-site) (site/allowlist-entry allowlist card-site))
-              [(problem [:card-fields card-site] :not-on-allowlist)]
+  (apply concat
+         (map-indexed
+          (fn [position [card-site {:keys [page-origins]}]]
+            (cond
+              (not (and (string? card-site) (site/allowlist-entry allowlist card-site)))
+              [(problem [:card-fields position] :not-on-allowlist)]
+              (not (and (sequential? page-origins) (seq page-origins)))
+              [(problem [:card-fields position :page-origins] :required)]
+              :else
               (keep-indexed (fn [index origin]
                               (when-not (:allowed? (site/purchase-verdict allowlist suffixes origin))
-                                (problem [:card-fields card-site :page-origins index] :page-origin-not-allowlisted)))
+                                (problem [:card-fields position :page-origins index] :page-origin-not-allowlisted)))
                             page-origins)))
-          card-fields))
+          card-fields)))
 
 (defn- seller-problems
   "Problems with the seller thresholds: whole-number sales counts and a 0 to 5 star rating."

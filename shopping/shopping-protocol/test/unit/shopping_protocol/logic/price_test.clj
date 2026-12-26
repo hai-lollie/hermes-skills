@@ -4,7 +4,8 @@
             [shopping-protocol.logic.price :as price]))
 
 (def ^:private offer
-  {:card-price 120.00M :pix-price 108.00M :quantity 2 :shipping 15.50M :import-taxes 0M :units-per-pack 10})
+  {:card-price 120.00M :pix-price 108.00M :quantity 2 :shipping 15.50M :import-taxes 0M :units-per-pack 10
+   :currency "BRL"})
 
 (deftest card-and-pix-totals-are-stated-separately
   (is (match? {:card {:total 255.50M :unit-cost 12.78M}
@@ -26,19 +27,35 @@
 
 (deftest a-total-within-the-maximum-may-go-ahead
   (is (match? {:verdict :within-max :card {:within-max? true} :pix {:within-max? true}}
-              (price/budget-verdict (price/order-totals offer) 300))))
+              (price/budget-verdict (price/order-totals offer) {:max-total 300 :max-currency "BRL"}))))
 
 (deftest the-maximum-counts-the-card-total-because-the-card-pays
   (is (match? {:verdict :over-max :over-by 5.50M :card {:within-max? false} :pix {:within-max? true}}
-              (price/budget-verdict (price/order-totals offer) 250))))
+              (price/budget-verdict (price/order-totals offer) {:max-total 250 :max-currency "BRL"}))))
 
 (deftest a-total-exactly-at-the-maximum-is-within-it
   (is (match? {:verdict :within-max}
-              (price/budget-verdict (price/order-totals offer) 255.50M))))
+              (price/budget-verdict (price/order-totals offer) {:max-total 255.50M :max-currency "BRL"}))))
 
 (deftest without-a-maximum-the-user-confirms-the-prices-before-anything-past-the-cart
   (is (match? {:verdict :confirm-prices-with-user}
-              (price/budget-verdict (price/order-totals offer) nil))))
+              (price/budget-verdict (price/order-totals offer) {}))))
+
+(deftest the-totals-name-the-offer-currency
+  (is (match? {:currency "BRL"} (price/order-totals offer))))
+
+(deftest a-maximum-needs-its-currency
+  (is (match? {:verdict :missing-currency :card {:total 255.50M}}
+              (price/budget-verdict (price/order-totals offer) {:max-total 300}))))
+
+(deftest an-offer-without-a-currency-cannot-be-held-against-a-maximum
+  (is (match? {:verdict :missing-currency :card {:total 255.50M}}
+              (price/budget-verdict (price/order-totals (dissoc offer :currency))
+                                    {:max-total 300 :max-currency "BRL"}))))
+
+(deftest a-maximum-in-another-currency-is-not-compared
+  (is (match? {:verdict :currency-mismatch :currency "BRL" :max-currency "USD" :card {:total 255.50M}}
+              (price/budget-verdict (price/order-totals offer) {:max-total 300 :max-currency "USD"}))))
 
 (deftest prices-that-are-not-positive-amounts-are-refused
   (doseq [bad [{:card-price nil} {:card-price -1} {:card-price 0} {:card-price "12"}

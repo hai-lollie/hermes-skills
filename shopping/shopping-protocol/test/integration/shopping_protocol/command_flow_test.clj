@@ -79,9 +79,10 @@
                          {:certificate-check! (constantly {:certificate :expired :host "shop.example"})})))))
 
 (deftest prices-are-totalled-per-payment-method-against-the-maximum
-  (is (match? {:verdict :over-max :card {:total 320.00M} :pix {:total 290.00M :within-max? true}}
-              (answer! (install!) {:command :price-total :offer {:card-price 300 :pix-price 270 :shipping 20}
-                                   :max-total 300}))))
+  (is (match? {:verdict :over-max :currency "BRL" :card {:total 320.00M} :pix {:total 290.00M :within-max? true}}
+              (answer! (install!) {:command :price-total
+                                   :offer {:card-price 300 :pix-price 270 :shipping 20 :currency "BRL"}
+                                   :max-total 300 :max-currency "BRL"}))))
 
 (deftest without-a-maximum-prices-go-to-the-user-first
   (is (match? {:verdict :confirm-prices-with-user}

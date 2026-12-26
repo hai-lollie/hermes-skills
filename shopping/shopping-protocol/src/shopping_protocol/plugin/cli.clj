@@ -65,8 +65,8 @@
 
 (defn- price-total
   "Total an offer per payment method and compare it with the user's maximum."
-  [_ {:keys [offer max-total]} _]
-  (price/budget-verdict (price/order-totals offer) max-total))
+  [_ {:keys [offer max-total max-currency]} _]
+  (price/budget-verdict (price/order-totals offer) {:max-total max-total :max-currency max-currency}))
 
 (defn- choose-card
   "Pick the card to pay with from config, showing only its public fields."

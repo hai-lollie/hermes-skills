@@ -5,6 +5,7 @@
             [clojure.walk :as walk]
             [proton-pass.logic.access :as access]
             [proton-pass.plugin.browser-fill :as browser-fill]
+            [proton-pass.plugin.card-fill :as card-fill]
             [proton-pass.plugin.devtools :as devtools]
             [proton-pass.plugin.managed-browser :as managed-browser]
             [proton-pass.plugin.pass-cli :as pass-cli]
@@ -40,7 +41,11 @@
    :with-page! (fn [page-url-matches? work]
                  (if devtools-endpoint
                    (devtools/with-page! devtools-endpoint page-url-matches? work)
-                   (managed-browser/with-page! (hermes-home!) page-url-matches? work)))})
+                   (managed-browser/with-page! (hermes-home!) page-url-matches? work)))
+   :with-target! (fn [choose-target work]
+                   (if devtools-endpoint
+                     (devtools/with-target! devtools-endpoint (constantly true) choose-target work)
+                     (managed-browser/with-target! (hermes-home!) choose-target work)))})
 
 (defn- fill!
   "Fill one sign-in step on the open page whose origin matches the request."
@@ -51,6 +56,14 @@
      (browser-fill/fill-sign-in! credentials cdp! {:item {:vault vault :item item} :step step
                                                    :selector selector :purpose purpose}))))
 
+(defn- fill-card-code!
+  "Fill a saved card's security code into the checkout's card field from command arguments."
+  [credentials effects {:keys [vault item card-ending page-origin field-origin selector purpose]}]
+  (card-fill/fill-card-code! credentials effects
+                             {:vault vault :item item :card-ending card-ending
+                              :page-origins (if (string? page-origin) [page-origin] (vec page-origin))
+                              :field-origin field-origin :selector selector :purpose purpose}))
+
 (defn main!
   "Run a Proton Pass status, discovery or password-blind fill command and print the outcome."
   [{:keys [command settings effects config] :as request}]
@@ -60,7 +73,9 @@
         outcome (case command
                   :status {:session (pass-cli/ensure-session! credentials)}
                   :fill (fill! credentials effects request)
+                  :fill-card-code (fill-card-code! credentials effects request)
                   :discover (pass-cli/discover! credentials (:vault request))
-                  (throw (ex-info "Unknown command. Use status, discover or fill." {:command command})))]
+                  (throw (ex-info "Unknown command. Use status, discover, fill or fill-card-code."
+                                  {:command command})))]
     (println (pr-str outcome))
     outcome))

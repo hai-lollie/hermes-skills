@@ -1,5 +1,7 @@
 (ns proton-pass.cli-flow-test
-  (:require [clojure.java.io :as io]
+  (:require [clojure.data.json :as json]
+            [clojure.java.io :as io]
+            [proton-pass.loopback :as loopback]
             [proton-pass.plugin.cli :as cli]
             [proton-pass.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
@@ -64,6 +66,98 @@
                       :chosen [true false]
                       :last-command "Runtime.callFunctionOn"}
                      {:outcome outcome :chosen @chosen :last-command (last @typed)})))
+
+(defn- card-answer
+  "Answer like an active pass-cli session holding the synthetic card item, recording each request."
+  [calls]
+  (fn [{[command] :arguments :as request}]
+    (swap! calls conj request)
+    (case command
+      "info" {:exit 0 :out (fixture "info.json") :err ""}
+      "item" {:exit 0 :out (fixture "card-view.json") :err ""})))
+
+(def ^:private checkout-targets
+  [{:id "PAGE-1" :type "page" :url "https://shop.example/checkout"}
+   {:id "PAGE-2" :type "page" :url "https://other.example/checkout"}
+   {:id "FRAME-1" :type "iframe" :url "https://fields.example/secure" :parentId "PAGE-1"}
+   {:id "FRAME-2" :type "iframe" :url "https://fields.example/secure" :parentId "PAGE-2"}])
+
+(defn- fake-card-frame
+  "Build a fake DevTools card field frame on the field origin that records insertions."
+  [inserted]
+  (fn [method params]
+    (case method
+      "Page.getFrameTree" {:frameTree {:frame {:id "card-frame" :url "https://fields.example/secure"}}}
+      "Page.createIsolatedWorld" {:executionContextId 100}
+      "Runtime.evaluate" {:result {:objectId "document-0"}}
+      "DOM.getDocument" {:root {:nodeId 1}}
+      "DOM.querySelector" {:nodeId 7}
+      "Runtime.callFunctionOn" (let [[_origins selector secret] (map :value (:arguments params))]
+                                 (swap! inserted conj [selector secret])
+                                 {:result {:value {:status "filled"}}}))))
+
+(defn- card-code-run!
+  "Run fill-card-code through main! over the fake checkout; report what was printed, chosen and read."
+  [page-origin]
+  (let [calls (atom [])
+        chosen (atom nil)
+        inserted (atom [])
+        printed (with-out-str
+                  (cli/main! {:command :fill-card-code :settings settings
+                              :vault "Agent Vault" :item "Example Card" :card-ending "1111"
+                              :page-origin page-origin :field-origin "https://fields.example"
+                              :selector "#securityCode" :purpose "Pay for the order"
+                              :effects {:run-command! (card-answer calls)
+                                        :with-target! (fn [choose-target work]
+                                                        (reset! chosen (:id (choose-target checkout-targets)))
+                                                        (work (fake-card-frame inserted)))}}))]
+    {:printed printed :chosen @chosen :inserted @inserted
+     :reasons (keep #(get-in % [:environment "PROTON_PASS_AGENT_REASON"]) @calls)}))
+
+(defflow fill-card-code-fills-the-checkout-card-field-and-prints-only-the-ending-flow
+  (flow/flow "given a card item, when the code is filled from the command line, then only the ending is printed"
+             [run (flow/invoke #(card-code-run! "https://shop.example"))]
+             (match? {:printed "{:filled :card-code, :card-ending \"1111\"}\n"
+                      :chosen "FRAME-1"
+                      :inserted [["#securityCode" "123"]]
+                      :reasons ["Fill the card security code: Pay for the order"]
+                      :code-printed? false}
+                     (assoc run :code-printed? (boolean (re-find #"123|4111" (:printed run)))))))
+
+(defflow fill-card-code-takes-one-or-several-checkout-origins-flow
+  (flow/flow "a list of checkout origins is honoured as a whole, so a frame on any listed origin counts"
+             [runs (flow/invoke #(hash-map :other-only (card-code-run! ["https://other.example"])
+                                           :both (try (card-code-run! ["https://shop.example" "https://other.example"])
+                                                      (catch clojure.lang.ExceptionInfo e (ex-data e)))))]
+             (match? {:other-only {:chosen "FRAME-2"}
+                      :both {:reason :card-field-not-found :found 2}}
+                     runs)))
+
+(defn- configured-browser!
+  "Serve a DevTools listing whose only card field frame sits in a page of an unexpected origin."
+  []
+  (let [requested (atom [])
+        server (loopback/answering-server!
+                (fn [_port path]
+                  (swap! requested conj path)
+                  (json/write-str [{:id "PAGE-1" :type "page" :url "https://shop.example.invalid/"}
+                                   {:id "FRAME-1" :type "iframe" :url "https://fields.example/"
+                                    :parentId "PAGE-1"}])))]
+    {:server server :requested requested :endpoint (str "http://127.0.0.1:" (:port server))}))
+
+(defflow fill-card-code-looks-in-the-configured-devtools-endpoint-flow
+  {:init configured-browser! :cleanup #((:stop! (:server %)))}
+  (flow/flow "with a configured endpoint, the card field is looked for in that browser before any vault read"
+             [{:keys [endpoint requested]} (flow/get-state identity)
+              refusal (flow/invoke #(try (cli/main! {:command :fill-card-code
+                                                     :settings (assoc settings :devtools-endpoint endpoint)
+                                                     :vault "Agent Vault" :item "Example Card" :card-ending "1111"
+                                                     :page-origin "https://shop.example"
+                                                     :field-origin "https://fields.example"
+                                                     :selector "#securityCode" :purpose "Pay for the order"})
+                                         (catch clojure.lang.ExceptionInfo e (ex-data e))))]
+             (match? {:refusal {:reason :card-field-not-found :found 0} :listed? true}
+                     {:refusal refusal :listed? (boolean (some #{"/json/list"} @requested))})))
 
 (defflow local-config-deep-merges-and-expands-hermes-home-flow
   {:init (fn []

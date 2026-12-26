@@ -17,6 +17,11 @@
         (float? value) (and (Double/isFinite value) (bounded-decimal? (bigdec value)))
         :else (and (integer? value) (bounded-decimal? (bigdec value)))))
 
+(defn whole-cents?
+  "True for a positive amount with at most two decimal places once trailing zeros go."
+  [value]
+  (and (amount? value) (pos? value) (<= (.scale (.stripTrailingZeros (bigdec value))) 2)))
+
 (defn cents
   "Round an amount to cents, half up."
   [amount]

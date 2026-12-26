@@ -61,3 +61,22 @@
                {:card-ending "0000" :amount ##Inf :currency "BRL" :at "2026-12-26T12:00:00Z" :site "s.example"}
                {:card-ending "0000" :amount 1/3 :currency "BRL" :at "2026-12-26T12:00:00Z" :site "s.example"}]]
     (is (thrown? clojure.lang.ExceptionInfo (ledger/purchase-entry bad)) (pr-str bad))))
+
+(deftest an-amount-that-is-not-whole-cents-is-refused-before-recording
+  (doseq [amount [0.001M 0.004 199.905M 0.0000001M 1E-99999999M]]
+    (testing (pr-str amount)
+      (is (match? {:reason :invalid-amount :field :amount}
+                  (try (ledger/purchase-entry {:at "2026-12-26T12:00:00-03:00" :card-ending "0000" :amount amount
+                                               :currency "BRL" :site "shop.example"})
+                       (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
+
+(deftest trailing-zeros-do-not-make-an-amount-finer-than-cents
+  (is (match? {:amount 199.90M}
+              (ledger/purchase-entry {:at "2026-12-26T12:00:00-03:00" :card-ending "0000" :amount 199.900000M
+                                      :currency "BRL" :site "shop.example"}))))
+
+(deftest a-cap-check-refuses-an-amount-that-is-not-whole-cents
+  (is (match? {:reason :invalid-amount :field :amount}
+              (try (ledger/monthly-cap-verdict card entries {:amount 0.001M :currency "BRL"}
+                                               "2026-12-26T12:00:00-03:00" zone)
+                   (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))

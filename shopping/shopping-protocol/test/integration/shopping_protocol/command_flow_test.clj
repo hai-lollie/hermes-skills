@@ -218,6 +218,14 @@
       (is (= {:error :invalid-amount :field :amount}
              (answer! (install!) {:command :monthly-spend :card-ending "0000" :amount amount :currency "BRL"}))))))
 
+(deftest a-purchase-finer-than-cents-is-refused-and-the-ledger-stays-readable
+  (let [config (install!)
+        purchase {:command :record-purchase :card-ending "0000" :currency "BRL" :site "shop.example"}]
+    (is (= {:error :invalid-amount :field :amount} (answer! config (assoc purchase :amount 0.001M))))
+    (is (match? {:recorded? true :entries 1} (answer! config (assoc purchase :amount 10))))
+    (is (match? {:verdict :within-cap :spent 10.00M}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 1 :currency "BRL"})))))
+
 (deftest bank-charges-are-read-against-the-order
   (let [charge {:status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}]
     (is (match? {:verdict :possible-double-charge}

@@ -16,6 +16,13 @@
     (OffsetDateTime/parse (str text))
     (catch DateTimeParseException _ (refuse-entry field))))
 
+(defn- refuse-unless-cents
+  "Throw unless the amount is positive and exact to the cent."
+  [amount]
+  (when-not (money/whole-cents? amount)
+    (throw (ex-info "The purchase amount is not a positive amount in whole cents"
+                    {:reason :invalid-amount :field :amount}))))
+
 (defn- local-month
   "The year and month of a time, seen in the given zone."
   [text zone]
@@ -35,8 +42,7 @@
 (defn monthly-cap-verdict
   "Check a purchase against the card's monthly cap and what the ledger holds this month."
   [{:keys [ending max-spend-month max-spend-currency]} entries {:keys [amount currency]} now zone]
-  (when-not (and (money/amount? amount) (pos? amount))
-    (throw (ex-info "The purchase amount is not a positive number" {:reason :invalid-amount :field :amount})))
+  (refuse-unless-cents amount)
   (cond
     (nil? max-spend-month) {:verdict :no-cap}
     (not= max-spend-currency currency) {:verdict :currency-mismatch :cap-currency max-spend-currency
@@ -52,7 +58,7 @@
   [{:keys [at card-ending amount currency site]}]
   (offset-time :at at)
   (when-not (and (string? card-ending) (re-matches #"\d{4}" card-ending)) (refuse-entry :card-ending))
-  (when-not (and (money/amount? amount) (pos? amount)) (refuse-entry :amount))
+  (refuse-unless-cents amount)
   (when-not (and (string? currency) (re-matches #"[A-Z]{3}" currency)) (refuse-entry :currency))
   (when-not (and (string? site) (not (str/blank? site))) (refuse-entry :site))
   {:at at :card-ending card-ending :amount (money/cents amount) :currency currency :site site})

@@ -16,7 +16,7 @@
    :credit-cards []
    :delivery-addresses []
    :waiting-time-user-reply 30
-   :ledger-file "/home/user/.hermes/shopping-protocol/ledger.edn"
+   :ledger-file "/home/user/.hermes/local/shopping-protocol/ledger.edn"
    :timezone nil
    :seller {:min-sales 100 :min-stars 4.0 :prior-sales 1000}})
 

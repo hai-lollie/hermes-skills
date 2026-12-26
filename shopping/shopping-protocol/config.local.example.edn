@@ -17,7 +17,7 @@
  ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440.
  :waiting-time-user-reply 30
  :timezone "America/Sao_Paulo"
- :local-notes "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
+ :skill-steer "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
  :buyer {:invoice-name "Example Buyer"}
  :privacy {:tracker-blocking? true
            :type-postcode-in-calculators? false}

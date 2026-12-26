@@ -4,9 +4,9 @@
  :delivery-addresses []
  :waiting-time-user-reply 30
  :timezone nil
- :ledger-file "${HERMES_HOME}/shopping-protocol/ledger.edn"
+ :ledger-file "${HERMES_HOME}/local/shopping-protocol/ledger.edn"
  :proton-pass-config "../../security/proton-pass/config.edn"
- :local-notes "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
+ :skill-steer "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
  :buyer {:invoice-name nil}
  :privacy {:tracker-blocking? false
            :type-postcode-in-calculators? true}

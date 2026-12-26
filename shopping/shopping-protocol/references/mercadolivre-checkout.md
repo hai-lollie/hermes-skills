@@ -24,7 +24,7 @@ date and cost, payment method, billing data and total.
   applies to this purchase, but the saved list kept the old name as default, so
   check it on every order. Type the first and last name from config
   `:buyer :invoice-name`, split where the user's tax record splits it. Follow
-  any invoice-name rule in the user's `:local-notes` file.
+  any invoice-name rule in the user's `:skill-steer` file.
 - A warranty offer (`/protections/hub/attach`) can open before the review page.
   Click `Agora não`.
 - Set delivery and billing first, because changing them can reset the card.

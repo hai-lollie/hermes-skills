@@ -15,4 +15,4 @@
 - Kindle pages can expose only `Buy now with 1-Click`, which is a final purchase action, not a checkout-review step. Do not click it during legwork. Prefer an eligible print edition when the protocol requires a review page.
 - When a higher-rated edition exceeds the cap or cannot reach a review page, describe the substitute as the best eligible print candidate, not the best-reviewed book overall, so the ranking tradeoff stays explicit.
 - For print books, verify `Shipper / Seller`, quantity 1, new condition, and free or paid delivery in the buy box. Do not accept used copies or add-ons unless the user explicitly asked.
-- Check the checkout total against the user's maximum in its currency using a current approximate exchange rate, including shipping and tax shown at checkout.
+- Check the checkout total, including shipping and tax shown at checkout, against the user's maximum with `price-total`, which compares only amounts in the same currency. A maximum in another currency than the offer stops with `:currency-mismatch`: never convert it with an exchange rate yourself; ask the user for a maximum in the offer's currency.

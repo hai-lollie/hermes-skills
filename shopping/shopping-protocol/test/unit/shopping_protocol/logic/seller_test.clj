@@ -1,10 +1,10 @@
 (ns shopping-protocol.logic.seller-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.seller :as seller]))
 
-(def ^:private thresholds {:min-sales 100 :min-stars 4.0})
+(def ^:private thresholds {:min-sales 100 :min-stars 4.0 :prior-sales 1000})
 
 (deftest many-sales-beat-a-perfect-rating-from-a-handful-of-sales
   (is (match? (m/equals [{:seller-name "Busy Shop" :flags []}
@@ -26,11 +26,40 @@
                                {:seller-name "Small Good" :sales 150 :stars 4.4}]
                               thresholds))))
 
-(deftest among-trusted-sellers-the-better-rating-wins-and-volume-breaks-ties
-  (is (match? [{:seller-name "B"} {:seller-name "C"} {:seller-name "A"}]
+(deftest among-trusted-sellers-the-rating-is-weighed-by-sales-volume
+  (is (match? [{:seller-name "C"} {:seller-name "B"} {:seller-name "A"}]
               (seller/ranking [{:seller-name "A" :sales 300 :stars 4.5}
                                {:seller-name "B" :sales 200 :stars 4.8}
                                {:seller-name "C" :sales 900 :stars 4.5}]
+                              thresholds))))
+
+(deftest a-long-record-beats-a-perfect-score-from-few-sales
+  (is (match? [{:seller-name "Big" :flags []} {:seller-name "New100" :flags []}]
+              (seller/ranking [{:seller-name "New100" :sales 100 :stars 5.0}
+                               {:seller-name "Big" :sales 25000 :stars 4.9}]
+                              thresholds))))
+
+(deftest equal-weighted-ratings-are-ordered-by-sales
+  (is (match? [{:seller-name "More"} {:seller-name "Fewer"}]
+              (seller/ranking [{:seller-name "Fewer" :sales 500 :stars 4.0}
+                               {:seller-name "More" :sales 800 :stars 4.0}]
+                              thresholds))))
+
+(deftest an-impossible-reputation-is-flagged-and-ranked-last
+  (doseq [bad [{:sales 500 :stars 49.0} {:sales 500 :stars -1} {:sales 500 :stars 5.01} {:sales -3 :stars 4.8}
+               {:sales "900" :stars 4.8} {:sales 900 :stars "4.8"} {:sales 900 :stars Double/NaN}]]
+    (testing (pr-str bad)
+      (is (match? [{:seller-name "Good"} {:seller-name "Poor" :flags [:low-rating]}
+                   {:seller-name "Odd" :flags [:invalid-reputation]}]
+                  (seller/ranking [(assoc bad :seller-name "Odd" :official-store? true)
+                                   {:seller-name "Poor" :sales 90000 :stars 3.2}
+                                   {:seller-name "Good" :sales 150 :stars 4.4}]
+                                  thresholds))))))
+
+(deftest reputation-at-the-edges-of-the-scale-is-valid
+  (is (match? [{:seller-name "Top" :flags []} {:seller-name "Zero" :flags [:low-rating]}]
+              (seller/ranking [{:seller-name "Zero" :sales 0 :stars 0}
+                               {:seller-name "Top" :sales 100 :stars 5}]
                               thresholds))))
 
 (deftest a-seller-without-reputation-data-is-flagged-unknown

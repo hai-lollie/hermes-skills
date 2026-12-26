@@ -107,6 +107,12 @@
               (answer! (install!) {:command :rank-sellers :sellers [{:seller-name "Tiny" :sales 3 :stars 5.0}
                                                                     {:seller-name "Busy" :sales 9000 :stars 4.7}]}))))
 
+(deftest sellers-are-weighed-with-the-default-prior-sales
+  (is (match? {:sellers [{:seller-name "Big"} {:seller-name "New100"} {:seller-name "Odd" :flags [:invalid-reputation]}]}
+              (answer! (install!) {:command :rank-sellers :sellers [{:seller-name "Odd" :sales 500 :stars 49.0}
+                                                                    {:seller-name "New100" :sales 100 :stars 5.0}
+                                                                    {:seller-name "Big" :sales 25000 :stars 4.9}]}))))
+
 (deftest the-card-and-address-come-from-config
   (let [config (install!)]
     (is (match? {:status :ask-user :card-endings ["0000" "1111"]} (answer! config {:command :choose-card})))

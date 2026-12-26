@@ -88,7 +88,8 @@
 
 (deftest a-stored-line-with-an-unknown-kind-or-a-half-of-the-pair-is-refused
   (doseq [line [(assoc legacy-line :kind :purchase) (assoc legacy-line :purchase-id "order-1")
-                (assoc legacy-line :kind :gift :purchase-id "order-1") (assoc legacy-line :kind "purchase" :purchase-id "o")
+                (assoc legacy-line :kind :gift :purchase-id "order-1")
+                (assoc legacy-line :kind "purchase" :purchase-id "o")
                 (assoc legacy-line :kind nil) (assoc legacy-line :kind :purchase :purchase-id "")
                 (assoc legacy-line :kind :purchase :purchase-id "order-1" :amount -1)]]
     (is (thrown? clojure.lang.ExceptionInfo (ledger/entry line)) (pr-str line))))

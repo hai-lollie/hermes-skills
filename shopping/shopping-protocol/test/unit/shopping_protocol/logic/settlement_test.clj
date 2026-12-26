@@ -106,8 +106,11 @@
               (settlement/settlement-verdict order [(charge "mystery" "199.90" "2026-12-26T15:01:00Z")]))))
 
 (deftest an-unreadable-amount-is-refused
-  (is (thrown? clojure.lang.ExceptionInfo
-               (settlement/settlement-verdict order [(charge "settled" "R$ 199,90" "2026-12-26T15:01:00Z")]))))
+  (doseq [amount ["R$ 199,90" ##NaN ##Inf 1/3 "NaN" nil]]
+    (testing (pr-str amount)
+      (is (match? {:reason :invalid-charge :field :amount}
+                  (try (settlement/settlement-verdict order [(charge "settled" amount "2026-12-26T15:01:00Z")])
+                       (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))))))
 
 (deftest a-refund-of-the-order-total-is-never-a-payment
   (is (= {:verdict :refunded :charge-ids [] :credit-ids ["refund"]}

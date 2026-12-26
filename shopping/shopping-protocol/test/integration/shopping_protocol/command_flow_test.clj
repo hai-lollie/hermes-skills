@@ -116,6 +116,11 @@
   (is (match? {:verdict :confirm-prices-with-user}
               (answer! (install!) {:command :price-total :offer {:card-price 300}}))))
 
+(deftest a-maximum-that-is-not-a-number-is-refused
+  (is (= {:error :invalid-price :field :max-total}
+         (answer! (install!) {:command :price-total :offer {:card-price 300 :currency "BRL"}
+                              :max-total "300" :max-currency "BRL"}))))
+
 (deftest sellers-are-ranked-with-the-configured-thresholds
   (is (match? {:sellers [{:seller-name "Busy"} {:seller-name "Tiny" :flags [:low-volume]}]}
               (answer! (install!) {:command :rank-sellers :sellers [{:seller-name "Tiny" :sales 3 :stars 5.0}

@@ -1,11 +1,6 @@
-(ns shopping-protocol.logic.price)
-
-(def ^:private cents 2)
-
-(defn- money
-  "Round an amount to cents."
-  [amount]
-  (.setScale (bigdec amount) cents java.math.RoundingMode/HALF_UP))
+(ns shopping-protocol.logic.price
+  (:require [shopping-protocol.logic.money :as money])
+  (:import [java.math RoundingMode]))
 
 (defn- refuse-price
   "Throw for a price field that is not a usable amount."
@@ -13,15 +8,15 @@
   (throw (ex-info (str "Not a usable price field: " (name field)) {:reason :invalid-price :field field :value value})))
 
 (defn- positive-amount
-  "A price that must be a positive number."
+  "A price that must be a positive, finite decimal amount."
   [field value]
-  (if (and (number? value) (pos? value)) (bigdec value) (refuse-price field value)))
+  (if (and (money/amount? value) (pos? value)) (bigdec value) (refuse-price field value)))
 
 (defn- extra-amount
-  "A shipping or tax amount: absent means zero, negative is refused."
+  "A shipping or tax amount: absent means zero, negative or non-finite is refused."
   [field value]
   (cond (nil? value) 0M
-        (and (number? value) (not (neg? value))) (bigdec value)
+        (and (money/amount? value) (not (neg? value))) (bigdec value)
         :else (refuse-price field value)))
 
 (defn- item-count
@@ -32,11 +27,13 @@
         :else (refuse-price field value)))
 
 (defn- method-total
-  "Total and unit cost for one payment method's unit price."
+  "Total and unit cost for one payment method's unit price, keeping the exact total."
   [unit-price quantity extras units]
-  (let [total (money (+ (* unit-price quantity) extras))]
+  (let [exact (+ (* unit-price quantity) extras)
+        total (money/cents exact)]
     {:total total
-     :unit-cost (.divide total (bigdec (* quantity units)) cents java.math.RoundingMode/HALF_UP)}))
+     :unit-cost (.divide total (bigdec (* quantity units)) 2 RoundingMode/HALF_UP)
+     ::exact-total exact}))
 
 (defn order-totals
   "Card (1x) and Pix totals of an offer, with shipping, import taxes and unit cost."
@@ -51,22 +48,30 @@
     {:currency currency
      :card card
      :pix pix
-     :pix-saving (some->> pix :total (- (:total card)) money)}))
+     :pix-saving (some->> pix :total (- (:total card)) money/cents)}))
+
+(defn- shown
+  "A payment method's totals as shown to the user, without the exact total."
+  [method]
+  (some-> method (dissoc ::exact-total)))
 
 (defn- method-within
-  "Mark whether one payment method's total fits the maximum."
+  "Mark whether one payment method's exact total fits the maximum."
   [maximum method]
-  (some-> method (assoc :within-max? (<= (:total method) maximum))))
+  (some-> method (assoc :within-max? (<= (::exact-total method) maximum)) shown))
 
 (defn budget-verdict
-  "Compare the totals with the user's maximum in its currency; the card total decides."
+  "Compare the exact totals with the user's maximum in its currency; the card total decides."
   [{:keys [card pix currency] :as totals} {:keys [max-total max-currency]}]
-  (cond
-    (nil? max-total) (assoc totals :verdict :confirm-prices-with-user)
-    (or (nil? currency) (nil? max-currency)) (assoc totals :verdict :missing-currency)
-    (not= currency max-currency) (assoc totals :verdict :currency-mismatch :max-currency max-currency)
-    :else (let [maximum (money max-total)
-                card (method-within maximum card)]
-            (cond-> (assoc totals :card card :pix (method-within maximum pix) :maximum maximum)
-              (:within-max? card) (assoc :verdict :within-max)
-              (not (:within-max? card)) (assoc :verdict :over-max :over-by (money (- (:total card) maximum)))))))
+  (let [shown-totals (-> totals (update :card shown) (update :pix shown))]
+    (cond
+      (nil? max-total) (assoc shown-totals :verdict :confirm-prices-with-user)
+      (not (money/amount? max-total)) (refuse-price :max-total max-total)
+      (or (nil? currency) (nil? max-currency)) (assoc shown-totals :verdict :missing-currency)
+      (not= currency max-currency) (assoc shown-totals :verdict :currency-mismatch :max-currency max-currency)
+      :else (let [maximum (bigdec max-total)
+                  excess (- (::exact-total card) maximum)]
+              (cond-> (assoc shown-totals :card (method-within maximum card) :pix (method-within maximum pix)
+                             :maximum maximum)
+                (not (pos? excess)) (assoc :verdict :within-max)
+                (pos? excess) (assoc :verdict :over-max :over-by (.setScale excess 2 RoundingMode/UP)))))))

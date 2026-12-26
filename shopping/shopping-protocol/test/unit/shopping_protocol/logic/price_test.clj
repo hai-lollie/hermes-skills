@@ -1,7 +1,14 @@
 (ns shopping-protocol.logic.price-test
   (:require [clojure.test :refer [deftest is testing]]
+            [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.price :as price]))
+
+(defn- refusal
+  "The ex-data of the refusal a call throws, without the refused value; nil when it does not throw."
+  [call]
+  (try (call) nil
+       (catch clojure.lang.ExceptionInfo refused (dissoc (ex-data refused) :value))))
 
 (def ^:private offer
   {:card-price 120.00M :pix-price 108.00M :quantity 2 :shipping 15.50M :import-taxes 0M :units-per-pack 10
@@ -58,8 +65,36 @@
               (price/budget-verdict (price/order-totals offer) {:max-total 300 :max-currency "USD"}))))
 
 (deftest prices-that-are-not-positive-amounts-are-refused
-  (doseq [bad [{:card-price nil} {:card-price -1} {:card-price 0} {:card-price "12"}
-               {:card-price 10 :quantity 0} {:card-price 10 :quantity 1.5} {:card-price 10 :shipping -2}]]
+  (doseq [[field bad] [[:card-price {:card-price nil}] [:card-price {:card-price -1}] [:card-price {:card-price 0}]
+                       [:card-price {:card-price "12"}] [:quantity {:card-price 10 :quantity 0}]
+                       [:quantity {:card-price 10 :quantity 1.5}] [:shipping {:card-price 10 :shipping -2}]]]
     (testing (pr-str bad)
-      (is (thrown-with-msg? clojure.lang.ExceptionInfo #"price"
-                            (price/order-totals bad))))))
+      (is (= {:reason :invalid-price :field field} (refusal #(price/order-totals bad)))))))
+
+(deftest prices-that-are-not-finite-decimal-amounts-are-refused
+  (doseq [[field bad] [[:card-price {:card-price ##NaN}] [:card-price {:card-price ##Inf}]
+                       [:card-price {:card-price 1/3}] [:pix-price {:card-price 10 :pix-price ##Inf}]
+                       [:shipping {:card-price 10 :shipping ##Inf}] [:import-taxes {:card-price 10 :import-taxes 1/2}]
+                       [:import-taxes {:card-price 10 :import-taxes ##NaN}]]]
+    (testing (pr-str bad)
+      (is (= {:reason :invalid-price :field field} (refusal #(price/order-totals bad)))))))
+
+(deftest a-maximum-that-is-not-a-finite-amount-is-refused
+  (doseq [maximum ["300" ##NaN ##Inf 1/3]]
+    (testing (pr-str maximum)
+      (is (= {:reason :invalid-price :field :max-total}
+             (refusal #(price/budget-verdict (price/order-totals offer) {:max-total maximum :max-currency "BRL"})))))))
+
+(deftest the-maximum-is-held-against-the-exact-total-not-the-rounded-one
+  (is (match? {:verdict :over-max :over-by 0.01M :card {:total 300.00M :within-max? false}
+               :pix {:total 300.00M :within-max? false}}
+              (price/budget-verdict (price/order-totals {:card-price 300.004M :pix-price 300.001M :currency "BRL"})
+                                    {:max-total 300 :max-currency "BRL"}))))
+
+(deftest a-shown-verdict-carries-only-rounded-totals
+  (is (match? {:card (m/equals {:total 255.50M :unit-cost 12.78M :within-max? true})
+               :pix (m/equals {:total 231.50M :unit-cost 11.58M :within-max? true})}
+              (price/budget-verdict (price/order-totals offer) {:max-total 300 :max-currency "BRL"})))
+  (is (match? {:card (m/equals {:total 255.50M :unit-cost 12.78M})
+               :pix (m/equals {:total 231.50M :unit-cost 11.58M})}
+              (price/budget-verdict (price/order-totals offer) {}))))

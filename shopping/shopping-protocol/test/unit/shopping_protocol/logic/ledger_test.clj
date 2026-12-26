@@ -38,7 +38,8 @@
               (ledger/monthly-cap-verdict card entries {:amount 10 :currency "USD"} "2026-12-26T12:00:00-03:00" zone))))
 
 (deftest a-purchase-amount-must-be-a-positive-number
-  (doseq [[cap-card amount] [[card 0] [card -5] [card "10"] [card nil] [(dissoc card :max-spend-month) -5]]]
+  (doseq [[cap-card amount] [[card 0] [card -5] [card "10"] [card nil] [(dissoc card :max-spend-month) -5]
+                             [card ##Inf] [card ##NaN] [card 1/3]]]
     (testing (pr-str amount)
       (is (match? {:reason :invalid-amount :field :amount}
                   (try (ledger/monthly-cap-verdict cap-card entries {:amount amount :currency "BRL"}
@@ -56,5 +57,7 @@
                {:card-ending "0000" :amount 1 :currency "brl" :at "2026-12-26T12:00:00Z" :site "s.example"}
                {:card-ending "0000" :amount 1 :currency "BRL" :at "today" :site "s.example"}
                {:card-ending "0000" :amount 1 :currency "BRL" :at "2026-12-26T12:00:00Z" :site ""}
-               {:card-ending "0000" :amount 1 :currency "BRL" :at "2026-12-26T12:00:00Z" :site 42}]]
+               {:card-ending "0000" :amount 1 :currency "BRL" :at "2026-12-26T12:00:00Z" :site 42}
+               {:card-ending "0000" :amount ##Inf :currency "BRL" :at "2026-12-26T12:00:00Z" :site "s.example"}
+               {:card-ending "0000" :amount 1/3 :currency "BRL" :at "2026-12-26T12:00:00Z" :site "s.example"}]]
     (is (thrown? clojure.lang.ExceptionInfo (ledger/purchase-entry bad)) (pr-str bad))))

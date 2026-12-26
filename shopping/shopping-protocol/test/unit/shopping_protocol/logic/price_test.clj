@@ -85,6 +85,16 @@
       (is (= {:reason :invalid-price :field :max-total}
              (refusal #(price/budget-verdict (price/order-totals offer) {:max-total maximum :max-currency "BRL"})))))))
 
+(deftest prices-with-huge-exponents-or-too-many-digits-are-refused-at-once
+  (let [started (System/nanoTime)]
+    (doseq [[field bad] [[:card-price {:card-price 1E-99999999M}] [:shipping {:card-price 10 :shipping 1E-99999999M}]
+                         [:pix-price {:card-price 10 :pix-price 0.0000001M}]]]
+      (testing (pr-str bad)
+        (is (= {:reason :invalid-price :field field} (refusal #(price/order-totals bad))))))
+    (is (= {:reason :invalid-price :field :max-total}
+           (refusal #(price/budget-verdict (price/order-totals offer) {:max-total 1E-99999999M :max-currency "BRL"}))))
+    (is (> 2000 (quot (- (System/nanoTime) started) 1000000)))))
+
 (deftest the-maximum-is-held-against-the-exact-total-not-the-rounded-one
   (is (match? {:verdict :over-max :over-by 0.01M :card {:total 300.00M :within-max? false}
                :pix {:total 300.00M :within-max? false}}

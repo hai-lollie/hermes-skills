@@ -121,3 +121,19 @@
     (is (= [item-url] (access/sign-in-origins {:www-variant true} [item-url])) item-url)
     (is (false? (allowed-with-the-www-variant? item-url "https://www.example.com/")) item-url)
     (is (false? (allowed-with-the-www-variant? item-url "https://example.com/")) item-url)))
+
+(deftest a-host-written-in-punycode-gets-its-www-variant-test
+  (doseq [[item-url variant] [["https://xn--caf-dma.example.com/login" "https://www.xn--caf-dma.example.com"]
+                              ["https://www.xn--caf-dma.example/" "https://xn--caf-dma.example"]
+                              ["https://shop.xn--caf-dma:8443/" "https://www.shop.xn--caf-dma:8443"]]]
+    (is (= [item-url variant] (access/sign-in-origins {:www-variant true} [item-url])) item-url)))
+
+(deftest a-host-spelled-in-unicode-gets-no-www-variant-test
+  (let [unicode-url "https://caf\u00e9.example.com/login"]
+    (is (= [unicode-url] (access/sign-in-origins {:www-variant true} [unicode-url]))
+        "the Unicode spelling gains nothing")
+    (is (= ["https://example.com/" unicode-url "https://www.example.com"]
+           (access/sign-in-origins {:www-variant true} ["https://example.com/" unicode-url]))
+        "the list is otherwise unchanged")
+    (doseq [page-url ["https://www.xn--caf-dma.example.com/" "https://xn--caf-dma.example.com/" unicode-url]]
+      (is (false? (allowed-with-the-www-variant? unicode-url page-url)) page-url))))

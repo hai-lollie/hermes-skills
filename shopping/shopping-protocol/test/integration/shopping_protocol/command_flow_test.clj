@@ -89,6 +89,12 @@
   (is (match? {:error :config-not-ready :problems [{:key [:site-allowlist] :problem :required}]}
               (answer! (install! (dissoc local-settings :site-allowlist)) {:command :choose-card}))))
 
+(deftest a-local-config-of-the-wrong-shape-is-named-by-key-never-an-internal-error
+  (is (= {:ready? false :problems [{:key [:card-fields] :problem :not-a-map}]}
+         (answer! (install! (assoc local-settings :card-fields "shop.example")) {:command :check-config})))
+  (is (= {:error :config-not-ready :problems [{:key [:password-systems] :problem :not-a-vector}]}
+         (answer! (install! (assoc local-settings :password-systems :proton-pass)) {:command :choose-card}))))
+
 (deftest buying-needs-an-allowlisted-https-site-with-a-valid-certificate
   (let [config (install!)]
     (is (match? {:allowed? true :certificate {:certificate :valid}}

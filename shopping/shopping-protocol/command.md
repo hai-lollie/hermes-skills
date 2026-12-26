@@ -33,6 +33,12 @@ entries and `:card-fields` entries are named by position (`[:card-fields 0]`
 is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
 `:delivery-addresses` and `:timezone`.
 
+- `:password-systems`, `:site-allowlist`, `:credit-cards` and
+  `:delivery-addresses` must be vectors (`:not-a-vector` under the key);
+  every card and address must be a map (`:not-a-map` under its position, such
+  as `[:credit-cards 1]`); `:card-fields` must be a map (`:not-a-map`) whose
+  entries are maps (`:not-a-map` under `[:card-fields <position>]`). A value
+  of the wrong shape is named this way, never as an `:internal-error`.
 - Allowlist entries must be bare site names with at least two labels, at most
   253 characters, each label at most 63 (`:not-a-site-name`). Nothing else is
   checked: an entry such as `com.br` or `myshopify.com` passes and would allow

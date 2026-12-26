@@ -251,3 +251,31 @@
 (deftest a-malformed-allowlist-entry-does-not-break-the-card-field-check
   (is (= [{:key [:site-allowlist 0] :problem :not-a-site-name}]
          (problems-of (assoc complete :site-allowlist [42 "amazon.co.jp"] :card-fields {"amazon.co.jp" card-field})))))
+
+(deftest a-collection-of-the-wrong-shape-is-named-by-its-key
+  (doseq [[k value problem] [[:password-systems :proton-pass :not-a-vector]
+                             [:password-systems "proton-pass" :not-a-vector]
+                             [:password-systems '(:proton-pass) :not-a-vector]
+                             [:site-allowlist "ebay.com" :not-a-vector]
+                             [:site-allowlist {"ebay.com" true} :not-a-vector]
+                             [:credit-cards {:ending "0000"} :not-a-vector]
+                             [:credit-cards "0000" :not-a-vector]
+                             [:delivery-addresses {:label "Home" :matches "Example Street 1"} :not-a-vector]
+                             [:delivery-addresses :home :not-a-vector]
+                             [:card-fields [["amazon.co.jp" card-field]] :not-a-map]
+                             [:card-fields "amazon.co.jp" :not-a-map]]]
+    (testing (pr-str k value)
+      (is (= [{:key [k] :problem problem}] (problems-of (assoc complete k value)))))))
+
+(deftest list-entries-that-are-not-maps-are-named-by-position
+  (doseq [[k value] [[:credit-cards [{:ending "0000"} "1111"]]
+                     [:delivery-addresses [{:label "Home" :matches "Example Street 1"} ["Office"]]]]]
+    (testing (pr-str k)
+      (is (= [{:key [k 1] :problem :not-a-map}] (problems-of (assoc complete k value))))))
+  (is (= [{:key [:card-fields 1] :problem :not-a-map}]
+         (problems-of (assoc complete :card-fields (array-map "amazon.co.jp" card-field
+                                                              "ebay.com" "https://fields.example"))))))
+
+(deftest missing-optional-card-fields-have-no-problem
+  (is (= [] (problems-of (assoc complete :card-fields nil))))
+  (is (= [] (problems-of (dissoc complete :card-fields)))))

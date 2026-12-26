@@ -19,12 +19,28 @@
   (try (ZoneId/of (str zone)) true
        (catch Exception _ false)))
 
+(defn- list-problem
+  "The problem with a list key that is missing, empty or not a vector, else nil."
+  [k value]
+  (cond (or (nil? value) (and (vector? value) (empty? value))) (problem [k] :required)
+        (not (vector? value)) (problem [k] :not-a-vector)))
+
+(defn- non-map-problems
+  "Problems for list entries that are not maps, named by position."
+  [k entries]
+  (vec (keep-indexed (fn [index entry] (when-not (map? entry) (problem [k index] :not-a-map))) entries)))
+
+(defn- map-list-problems
+  "Shape problems of a list of maps: missing, not a vector, or entries that are not maps."
+  [k entries]
+  (if-let [shape (list-problem k entries)] [shape] (non-map-problems k entries)))
+
 (defn- password-problems
   "Problems with the ordered list of password systems."
   [systems]
-  (cond (empty? systems) [(problem [:password-systems] :required)]
-        (not-every? password-systems systems) [(problem [:password-systems] :unknown-password-system)]
-        :else []))
+  (if-let [shape (list-problem :password-systems systems)]
+    [shape]
+    (if (not-every? password-systems systems) [(problem [:password-systems] :unknown-password-system)] [])))
 
 (defn- site-name?
   "True for a bare site name of at most 253 characters whose labels have at most 63."
@@ -33,10 +49,10 @@
                 (every? #(<= (count %) 63) (str/split entry #"\.")))))
 
 (defn- allowlist-problems
-  "Problems with the site allowlist: empty, or entries that are not bare site names."
+  "Problems with the site allowlist: missing, not a vector, or entries that are not sites."
   [allowlist]
-  (if (empty? allowlist)
-    [(problem [:site-allowlist] :required)]
+  (if-let [shape (list-problem :site-allowlist allowlist)]
+    [shape]
     (keep-indexed (fn [index entry]
                     (when-not (site-name? entry)
                       (problem [:site-allowlist index] :not-a-site-name)))
@@ -83,45 +99,49 @@
       :always (into (bank-mcp-problems (at :bank-mcp) bank-mcp)))))
 
 (defn- cards-problems
-  "Problems with the configured cards, including two cards sharing an ending."
+  "Problems with the configured cards: their shape, each card, and repeated endings."
   [cards]
-  (if (empty? cards)
-    [(problem [:credit-cards] :required)]
-    (cond-> (vec (mapcat card-problems (range) cards))
-      (not (apply distinct? (map :ending cards))) (conj (problem [:credit-cards] :duplicate-endings)))))
+  (or (seq (map-list-problems :credit-cards cards))
+      (cond-> (vec (mapcat card-problems (range) cards))
+        (not (apply distinct? (map :ending cards))) (conj (problem [:credit-cards] :duplicate-endings)))))
 
 (defn- addresses-problems
-  "Problems with the delivery addresses: missing text or repeated labels."
+  "Problems with the delivery addresses: their shape, missing text or repeated labels."
   [addresses]
-  (if (empty? addresses)
-    [(problem [:delivery-addresses] :required)]
-    (cond-> (vec (keep-indexed (fn [index {:keys [matches]}]
-                                 (when (or (not (string? matches)) (str/blank? matches))
-                                   (problem [:delivery-addresses index :matches] :required)))
-                               addresses))
-      (not (apply distinct? (map #(some-> % :label str/lower-case) addresses)))
-      (conj (problem [:delivery-addresses] :duplicate-labels)))))
+  (or (seq (map-list-problems :delivery-addresses addresses))
+      (cond-> (vec (keep-indexed (fn [index {:keys [matches]}]
+                                   (when (or (not (string? matches)) (str/blank? matches))
+                                     (problem [:delivery-addresses index :matches] :required)))
+                                 addresses))
+        (not (apply distinct? (map #(some-> % :label str/lower-case) addresses)))
+        (conj (problem [:delivery-addresses] :duplicate-labels)))))
+
+(defn- card-field-entry-problems
+  "Problems with one card-field entry: a site off the allowlist, bad page or field origin."
+  [allowlist position [card-site {:keys [page-origins field-origin] :as card-field}]]
+  (if-not (map? card-field)
+    [(problem [:card-fields position] :not-a-map)]
+    (concat
+     (cond
+       (not (and (string? card-site) (site/allowlist-entry allowlist card-site)))
+       [(problem [:card-fields position] :not-on-allowlist)]
+       (not (and (sequential? page-origins) (seq page-origins)))
+       [(problem [:card-fields position :page-origins] :required)]
+       :else
+       (keep-indexed (fn [index origin]
+                       (some->> (site/page-origin-problem allowlist card-site origin)
+                                (problem [:card-fields position :page-origins index])))
+                     page-origins))
+     (when-not (site/https-origin? field-origin)
+       [(problem [:card-fields position :field-origin] :not-an-https-origin)]))))
 
 (defn- card-field-problems
-  "Card-code field problems by position: a site off the allowlist, bad page or field origin."
+  "Card-code field problems: a map of entries, each named by position."
   [allowlist card-fields]
-  (apply concat
-         (map-indexed
-          (fn [position [card-site {:keys [page-origins field-origin]}]]
-            (concat
-             (cond
-               (not (and (string? card-site) (site/allowlist-entry allowlist card-site)))
-               [(problem [:card-fields position] :not-on-allowlist)]
-               (not (and (sequential? page-origins) (seq page-origins)))
-               [(problem [:card-fields position :page-origins] :required)]
-               :else
-               (keep-indexed (fn [index origin]
-                               (some->> (site/page-origin-problem allowlist card-site origin)
-                                        (problem [:card-fields position :page-origins index])))
-                             page-origins))
-             (when-not (site/https-origin? field-origin)
-               [(problem [:card-fields position :field-origin] :not-an-https-origin)])))
-          card-fields)))
+  (cond
+    (nil? card-fields) []
+    (not (map? card-fields)) [(problem [:card-fields] :not-a-map)]
+    :else (apply concat (map-indexed #(card-field-entry-problems allowlist %1 %2) card-fields))))
 
 (defn- seller-problems
   "Problems with the seller thresholds: whole-number sales counts and a 0 to 5 star rating."

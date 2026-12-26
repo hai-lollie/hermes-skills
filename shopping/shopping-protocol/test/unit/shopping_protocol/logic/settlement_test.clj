@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.settlement-test
   (:require [clojure.test :refer [deftest is]]
+            [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.settlement :as settlement]))
 
@@ -43,3 +44,33 @@
 (deftest an-unreadable-amount-is-refused
   (is (thrown? clojure.lang.ExceptionInfo
                (settlement/settlement-verdict order [(charge "settled" "R$ 199,90" "2026-12-26T15:01:00Z")]))))
+
+(deftest a-refund-of-the-order-total-is-never-a-payment
+  (is (= {:verdict :refunded :charge-ids [] :credit-ids ["refund"]}
+         (settlement/settlement-verdict order [{:id "refund" :status "settled" :amount "-199.90"
+                                                :at "2026-12-26T15:01:00Z"}]))))
+
+(deftest a-paid-order-that-was-refunded-is-reported-as-refunded
+  (is (= {:verdict :refunded :charge-ids ["paid"] :credit-ids ["refund"]}
+         (settlement/settlement-verdict order [{:id "paid" :status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}
+                                               {:id "refund" :status "pending" :amount "-199.90"
+                                                :at "2026-12-27T10:00:00Z"}]))))
+
+(deftest a-smaller-credit-is-not-a-refund-of-the-order
+  (is (match? {:verdict :settled :credit-ids m/absent}
+              (settlement/settlement-verdict order [(charge "settled" "199.90" "2026-12-26T15:01:00Z")
+                                                    (charge "settled" "-50.00" "2026-12-26T15:05:00Z")]))))
+
+(deftest a-charge-in-another-currency-is-not-the-order
+  (let [brl-order (assoc order :currency "BRL")]
+    (is (match? {:verdict :not-found-yet}
+                (settlement/settlement-verdict brl-order [(assoc (charge "settled" "199.90" "2026-12-26T15:01:00Z")
+                                                                 :currency "USD")])))
+    (is (match? {:verdict :settled}
+                (settlement/settlement-verdict brl-order [(assoc (charge "settled" "199.90" "2026-12-26T15:01:00Z")
+                                                                 :currency "BRL")])))
+    (is (match? {:verdict :settled}
+                (settlement/settlement-verdict brl-order [(charge "settled" "199.90" "2026-12-26T15:01:00Z")])))
+    (is (match? {:verdict :settled}
+                (settlement/settlement-verdict order [(assoc (charge "settled" "199.90" "2026-12-26T15:01:00Z")
+                                                             :currency "USD")])))))

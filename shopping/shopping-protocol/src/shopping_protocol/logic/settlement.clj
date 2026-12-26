@@ -22,31 +22,48 @@
        (catch DateTimeParseException _ (refuse field text))))
 
 (defn- amount
-  "The size of a charge amount given as a number or a decimal string."
+  "A signed charge amount given as a number or a decimal string; negative is a credit."
   [value]
-  (try (abs (bigdec value))
+  (try (bigdec value)
        (catch Exception _ (refuse :amount value))))
 
-(defn- order-charge?
-  "True when a charge has the order's total and falls near the time the order was placed."
-  [{:keys [total placed-at]} charge]
+(defn- same-currency?
+  "True unless both the order and the charge name a currency and the two differ."
+  [order charge]
+  (or (nil? (:currency order)) (nil? (:currency charge)) (= (:currency order) (:currency charge))))
+
+(defn- near-order?
+  "True when a charge falls from an hour before the order to the window after it."
+  [{:keys [placed-at]} charge]
   (let [placed (moment :placed-at placed-at)
         at (moment :at (:at charge))]
-    (and (== (amount total) (amount (:amount charge)))
-         (not (.isBefore at (.minus placed window-before)))
-         (not (.isAfter at (.plus placed window-after))))))
+    (not (or (.isBefore at (.minus placed window-before)) (.isAfter at (.plus placed window-after))))))
+
+(defn- order-charge?
+  "True when a charge has the order's total and currency and falls near the order time."
+  [order charge]
+  (and (== (amount (:total order)) (amount (:amount charge))) (same-currency? order charge) (near-order? order charge)))
+
+(defn- order-refund?
+  "True when a live credit gives back the order's total near the order time."
+  [order charge]
+  (and (live-statuses (:status charge)) (== (- (amount (:total order))) (amount (:amount charge)))
+       (same-currency? order charge) (near-order? order charge)))
 
 (defn settlement-verdict
-  "Read the bank's charges for an order: settled, authorized, denied, missing or doubled."
+  "What the bank's charges say about an order: paid, pending, refunded, denied or doubled."
   [order charges]
   (let [matching (filterv #(order-charge? order %) charges)
+        credits (filterv #(order-refund? order %) charges)
         unknown (remove (into live-statuses failed-statuses) (map :status matching))
         live (filterv #(live-statuses (:status %)) matching)
         ids (fn [charges] (mapv :id charges))]
-    (cond
-      (seq unknown) {:verdict :unknown-status :statuses (vec (distinct unknown)) :charge-ids (ids matching)}
-      (< 1 (count live)) {:verdict :possible-double-charge :charge-ids (ids live)}
-      (= "settled" (:status (first live))) {:verdict :settled :charge-ids (ids live)}
-      (seq live) {:verdict :authorized-not-posted :charge-ids (ids live)}
-      (seq matching) {:verdict :denied :charge-ids (ids matching)}
-      :else {:verdict :not-found-yet})))
+    (cond-> (cond
+              (seq unknown) {:verdict :unknown-status :statuses (vec (distinct unknown)) :charge-ids (ids matching)}
+              (< 1 (count live)) {:verdict :possible-double-charge :charge-ids (ids live)}
+              (seq credits) {:verdict :refunded :charge-ids (ids live)}
+              (= "settled" (:status (first live))) {:verdict :settled :charge-ids (ids live)}
+              (seq live) {:verdict :authorized-not-posted :charge-ids (ids live)}
+              (seq matching) {:verdict :denied :charge-ids (ids matching)}
+              :else {:verdict :not-found-yet})
+      (seq credits) (assoc :credit-ids (ids credits)))))

@@ -7,7 +7,8 @@
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.plugin.cli :as cli])
   (:import [java.nio.file Files]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute]
+           [java.time OffsetDateTime]))
 
 (def ^:dynamic *workspace* nil)
 
@@ -53,9 +54,10 @@
                                            :selector "#securityCode"}})))
 
 (defn- answer!
-  "Run one command through main! and return what it printed, read back as EDN."
-  [config options]
-  (edn/read-string (with-out-str (cli/main! (merge {:config config :effects quiet-effects} options)))))
+  "Run one command through cli/answer! with quiet effects and return what it printed, read back as EDN."
+  ([config options] (answer! config options {}))
+  ([config options effects]
+   (edn/read-string (with-out-str (cli/answer! config options (merge quiet-effects effects))))))
 
 (deftest a-fresh-install-names-every-key-to-set
   (is (match? {:ready? false
@@ -73,9 +75,8 @@
     (is (match? {:allowed? false :reason :not-on-allowlist :certificate m/absent}
                 (answer! config {:command :check-site :url "https://other.example/p/1"})))
     (is (match? {:allowed? false :reason :bad-certificate :certificate {:certificate :expired}}
-                (answer! config {:command :check-site :url "https://shop.example/p/1"
-                                 :effects (assoc quiet-effects :certificate-check!
-                                                 (constantly {:certificate :expired :host "shop.example"}))})))))
+                (answer! config {:command :check-site :url "https://shop.example/p/1"}
+                         {:certificate-check! (constantly {:certificate :expired :host "shop.example"})})))))
 
 (deftest prices-are-totalled-per-payment-method-against-the-maximum
   (is (match? {:verdict :over-max :card {:total 320.00M} :pix {:total 290.00M :within-max? true}}
@@ -102,8 +103,7 @@
               (answer! (install!) {:command :choose-card}))))
 
 (deftest choosing-an-address-never-prints-the-address-itself
-  (is (not (str/includes? (with-out-str (cli/main! {:config (install!) :effects quiet-effects
-                                                    :command :choose-address}))
+  (is (not (str/includes? (with-out-str (cli/answer! (install!) {:command :choose-address} quiet-effects))
                           "Example Street"))))
 
 (deftest the-checkout-address-is-compared-with-the-chosen-one
@@ -115,14 +115,13 @@
                 (answer! config {:command :check-address :label "Home" :shown "Example Street 13, Sample District"})))))
 
 (deftest sign-in-follows-the-configured-password-system-order
-  (let [config (install!)]
+  (let [config (install!)
+        no-pass-cli {:pass-cli-installed?! (constantly false)}]
     (is (match? {:status :chosen :password-system :proton-pass} (answer! config {:command :sign-in-route})))
     (is (match? {:status :chosen :password-system :hermes-vault}
-                (answer! config {:command :sign-in-route
-                                 :effects (assoc quiet-effects :pass-cli-installed?! (constantly false))})))
+                (answer! config {:command :sign-in-route} no-pass-cli)))
     (is (match? {:status :ask-user}
-                (answer! config {:command :sign-in-route :unavailable [:hermes-vault]
-                                 :effects (assoc quiet-effects :pass-cli-installed?! (constantly false))})))))
+                (answer! config {:command :sign-in-route :unavailable [:hermes-vault]} no-pass-cli)))))
 
 (deftest the-final-click-needs-a-fresh-yes-to-the-same-order
   (let [config (install!)
@@ -171,13 +170,13 @@
 
 (deftest the-card-code-fill-hands-proton-pass-only-the-configured-request
   (let [requests (atom [])
+        fill! (fn [request]
+                (swap! requests conj request)
+                {:filled :card-code :card-ending "0000"})
         printed (with-out-str
-                  (cli/main! {:config (install! card-code-settings) :command :fill-card-code :site "shop.example"
-                              :card-ending "0000" :purpose "Pay order 1"
-                              :effects (assoc quiet-effects :fill-card-code!
-                                              (fn [request]
-                                                (swap! requests conj request)
-                                                {:filled :card-code :card-ending "0000"}))}))]
+                  (cli/answer! (install! card-code-settings)
+                               {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay order 1"}
+                               (assoc quiet-effects :fill-card-code! fill!)))]
     (is (match? [{:vault "Example Vault" :item "Example Card" :card-ending "0000"
                   :page-origin ["https://www.shop.example"] :field-origin "https://fields.example"
                   :selector "#securityCode" :purpose "Pay order 1"}]
@@ -187,24 +186,40 @@
 (deftest a-card-code-fill-that-config-does-not-allow-never-reaches-proton-pass
   (let [requests (atom [])]
     (is (match? {:status :refused :reason :card-field-not-configured}
-                (answer! (install!) {:command :fill-card-code :site "shop.example" :card-ending "0000"
-                                     :purpose "Pay"
-                                     :effects (assoc quiet-effects :fill-card-code! #(swap! requests conj %))})))
+                (answer! (install!) {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay"}
+                         {:fill-card-code! #(swap! requests conj %)})))
     (is (= [] @requests))))
 
 (deftest a-card-code-refusal-from-proton-pass-is-printed-as-its-reason
   (is (match? {:error :wrong-card}
               (answer! (install! card-code-settings)
-                       {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay"
-                        :effects (assoc quiet-effects :fill-card-code!
-                                        (fn [_] (throw (ex-info "The saved card does not end in the expected digits"
-                                                                {:reason :wrong-card}))))}))))
+                       {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay"}
+                       {:fill-card-code! (fn [_] (throw (ex-info "The saved card does not end in the expected digits"
+                                                                 {:reason :wrong-card})))}))))
 
 (deftest a-refusal-is-printed-as-a-reason-without-the-refused-value
-  (let [printed (with-out-str (cli/main! {:config (install!) :effects quiet-effects :command :price-total
-                                          :offer {:card-price "secret-looking-text"}}))]
+  (let [printed (with-out-str (cli/answer! (install!) {:command :price-total :offer {:card-price "secret-looking-text"}}
+                                           quiet-effects))]
     (is (match? {:error :invalid-price :field :card-price} (edn/read-string printed)))
     (is (not (str/includes? printed "secret-looking-text")))))
 
 (deftest an-unknown-command-is-refused
   (is (match? {:error :unknown-command} (answer! (install!) {:command :buy-everything}))))
+
+(deftest the-command-line-refuses-injected-effects-and-config
+  (doseq [[option value] [[:effects quiet-effects] [:config "/elsewhere/config.edn"]]]
+    (testing option
+      (is (= {:error :unsupported-option :option option}
+             (edn/read-string (with-out-str (cli/main! {:command :check-config option value}))))))))
+
+(deftest the-command-line-reads-the-skill-config-beside-it
+  (is (= (with-out-str (cli/answer! "config.edn" {:command :check-config} {}))
+         (with-out-str (cli/main! {:command :check-config})))))
+
+(deftest without-overrides-the-real-clock-is-used
+  (let [asked-at (str (.minusMinutes (OffsetDateTime/now) 1))]
+    (is (match? {:approval {:status :waiting :minutes-left 29}}
+                (edn/read-string (with-out-str (cli/answer! (install!) {:command :approval-check
+                                                                        :approval {:asked-at asked-at}
+                                                                        :approved-order {} :current-order {}}
+                                                            {})))))))

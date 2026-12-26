@@ -3,8 +3,9 @@
 Exact shell invocations. Run from the skill directory. Every command prints one
 EDN map. A refusal prints `{:error <reason> :field <key>}` and never the refused
 value. Personal values live in `config.local.edn` beside `config.edn`
-(git-ignored, deep-merged). To use another directory, point `:config` at that
-directory's complete `config.edn`: `:config '"/path/to/config.edn"'`.
+(git-ignored, deep-merged). The command line always reads these two files and
+uses the real clock, certificate check and Proton Pass; it refuses `:config`
+and `:effects` with `{:error :unsupported-option :option <key>}`.
 
 `clojure -X` reads arguments as EDN, so strings need EDN quotes inside shell
 quotes (`:url '"https://shop.example/p/1"'`).

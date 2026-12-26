@@ -34,9 +34,13 @@
       (reset! outcome (proton-pass/main! (assoc request :command :fill-card-code :config proton-pass-config))))
     @outcome))
 
-(def ^:private production-effects
+(defn- production-effects
+  "The real clock, certificate check, pass-cli lookup and Proton Pass fill."
+  [settings]
   {:certificate-check! certificate/certificate-check!
-   :pass-cli-installed?! pass-cli-installed?!})
+   :pass-cli-installed?! pass-cli-installed?!
+   :now! now!
+   :fill-card-code! #(proton-pass-card-code! (:proton-pass-config settings) %)})
 
 (defn- check-config
   "Report what is left to set in the merged config."
@@ -156,14 +160,17 @@
             field (assoc :field field)))))
     {:error :unknown-command :known (vec (sort (keys commands)))}))
 
-(defn main!
-  "Load config.edn plus config.local.edn, run the command and print its EDN result."
-  [{:keys [config effects] :as options}]
-  (let [settings (proton-pass/load-settings! (or config "config.edn"))
-        effects (merge production-effects
-                       {:now! now!
-                        :fill-card-code! #(proton-pass-card-code! (:proton-pass-config settings) %)}
-                       effects)
-        outcome (run-command! settings options effects)]
+(defn answer!
+  "Run a command with a config path and effects laid over production; print the result."
+  [config-path options effects]
+  (let [settings (proton-pass/load-settings! config-path)
+        outcome (run-command! settings options (merge (production-effects settings) effects))]
     (prn outcome)
     outcome))
+
+(defn main!
+  "Command line: run the command with ./config.edn, its local file and production effects."
+  [options]
+  (if-let [option (first (filter #(contains? options %) [:effects :config]))]
+    (doto {:error :unsupported-option :option option} prn)
+    (answer! "config.edn" options {})))

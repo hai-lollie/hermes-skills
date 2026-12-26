@@ -136,10 +136,23 @@
        vals
        (mapcat #(if (< max-split-group (count %)) % (apply concat (splits (amount total) %))))))
 
+(defn- latest-records
+  "Each charge id's latest record, the later listed on a tie, and every id-less charge."
+  [charges]
+  (let [indexed (map-indexed vector charges)
+        latest (->> indexed
+                    (filter (comp some? :id second))
+                    (group-by (comp :id second))
+                    vals
+                    (map #(first (last (sort-by (fn [[_ charge]] (moment :at (:at charge))) %))))
+                    set)]
+    (vec (keep (fn [[index charge]] (when (or (nil? (:id charge)) (latest index)) charge)) indexed))))
+
 (defn settlement-verdict
   "What the bank's charges say about an order: paid, pending, refunded, denied or doubled."
-  [order charges]
-  (let [matching (filterv #(order-charge? order %) charges)
+  [order listed-charges]
+  (let [charges (latest-records listed-charges)
+        matching (filterv #(order-charge? order %) charges)
         credits (filterv #(order-refund? order %) charges)
         duplicates (filterv #(duplicate? order %) charges)
         others (filterv #(other-payment? order %) charges)

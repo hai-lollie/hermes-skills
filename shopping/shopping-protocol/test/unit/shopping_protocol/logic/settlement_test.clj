@@ -16,6 +16,25 @@
               (settlement/settlement-verdict order [(charge "settled" "199.90" "2026-12-26T15:01:00Z")
                                                     (charge "settled" "50.00" "2026-12-26T15:05:00Z")]))))
 
+(deftest one-charge-listed-twice-counts-once
+  (is (= {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order [paid paid]))))
+
+(deftest the-latest-record-of-a-charge-gives-its-status
+  (let [pending (assoc paid :status "pending")
+        posted (assoc paid :at "2026-12-27T10:00:00Z")]
+    (is (match? {:verdict :settled :charge-ids ["paid"]} (settlement/settlement-verdict order [posted pending])))
+    (is (match? {:verdict :authorized-not-posted}
+                (settlement/settlement-verdict order [(assoc posted :status "pending") paid])))))
+
+(deftest records-of-a-charge-at-the-same-time-keep-the-one-listed-last
+  (is (match? {:verdict :settled} (settlement/settlement-verdict order [(assoc paid :status "pending") paid])))
+  (is (match? {:verdict :authorized-not-posted}
+              (settlement/settlement-verdict order [paid (assoc paid :status "pending")]))))
+
+(deftest charges-without-an-id-are-never-merged
+  (is (match? {:verdict :possible-double-charge}
+              (settlement/settlement-verdict order [(dissoc paid :id) (dissoc paid :id)]))))
+
 (deftest an-unsettled-charge-is-authorized-but-not-posted
   (is (match? {:verdict :authorized-not-posted}
               (settlement/settlement-verdict order [(charge "unsettled" "199.9" "2026-12-26T15:01:00Z")]))))

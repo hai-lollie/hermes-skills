@@ -52,10 +52,15 @@
   [token]
   (and (not (numeral? token)) (= 1 (.codePointCount ^String token 0 (count token)))))
 
-(defn- labelled-numbers
-  "How often each number, of any length and postcodes included, follows each token."
+(defn- mark?
+  "True for an address number or single letter, the tokens that must keep their labels."
+  [token]
+  (or (numeral? token) (single-letter? token)))
+
+(defn- labelled-marks
+  "How often each number of any length, or single building letter, follows each token."
   [tokens]
-  (frequencies (filter (fn [[_ number]] (numeral? number)) (map vector tokens (rest tokens)))))
+  (frequencies (filter (comp mark? second) (map vector tokens (rest tokens)))))
 
 (defn- joined-postcodes
   "Join two neighbouring digit groups that together make a configured postcode."
@@ -74,8 +79,8 @@
     (boolean (and (not-any? foreign-numeral? (code-points shown))
                   (some numeral? wanted)
                   (every? (set seen) wanted)
-                  (every? known (filter #(or (numeral? %) (single-letter? %)) seen))
-                  (= (labelled-numbers wanted) (labelled-numbers (filter known seen)))))))
+                  (every? known (filter mark? seen))
+                  (= (labelled-marks wanted) (labelled-marks (filter known seen)))))))
 
 (defn address-choice
   "Pick the address: the named label, else the only configured one, else ask the user."

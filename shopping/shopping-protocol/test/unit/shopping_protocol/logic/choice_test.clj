@@ -62,6 +62,12 @@
 (deftest another-block-letter-is-another-address
   (is (not (choice/same-address? block-flat "Rua Flores 12, Bloco B, Apto 34, Cidade Exemplo, 01234-567"))))
 
+(def ^:private block-tower {:label "Flat" :matches "Rua Flores 12, Bloco C, Torre D, Apto 34, Cidade Exemplo, 01234-567"})
+
+(deftest swapped-building-letters-are-another-address
+  (is (not (choice/same-address? block-tower "Rua Flores 12, Bloco D, Torre C, Apto 34, Cidade Exemplo, 01234-567")))
+  (is (choice/same-address? block-tower "RUA FLORES 12 - BLOCO C - TORRE D - APTO 34 - CIDADE EXEMPLO - 01234567")))
+
 (deftest an-extra-line-with-other-numbers-is-another-address
   (is (not (choice/same-address? home (str (:matches home) "\nAvenida Outra 99, 76543-210")))))
 

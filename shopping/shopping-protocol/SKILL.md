@@ -254,8 +254,9 @@ then official stores, then sellers `rank-sellers` puts first.
    prompt is not the first place the user sees the alternatives or part numbers.
 4. Take the chosen item to the order review page, because discounts, taxes and
    delivery dates are only final there. Check the shown address with
-   `check-address`: it fails when a house, flat or block number follows a
-   different word than in the configured address or appears more often, or
+   `check-address`: it fails when any number (house, flat, block or postcode)
+   or single building letter follows a different word than in the configured
+   address or appears more often, when a word of any script differs, or
    when the page shows any number, numeral or single letter the configured
    address does not have (an extra delivery line, `12B` for `12, Bloco B`),
    whatever script its digits are written in.

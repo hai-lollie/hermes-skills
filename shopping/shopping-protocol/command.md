@@ -114,6 +114,28 @@ clojure -X:run :command :settlement-check \
 `:verdict` is `:settled`, `:authorized-not-posted`, `:denied`,
 `:possible-double-charge`, `:unknown-status` or `:not-found-yet`.
 
+## Card security code at checkout
+
+```bash
+clojure -X:run :command :fill-card-code :site '"mercadolivre.com.br"' :card-ending '"0000"' \
+  :purpose '"Pay the approved order"'
+```
+
+Builds the request from config and runs Proton Pass's `fill-card-code` with the
+config at `:proton-pass-config` (default `../../security/proton-pass/config.edn`,
+the repository layout). The site must be a `:card-fields` entry
+(`{:page-origins [..] :field-origin ".." :selector ".."}`) and on
+`:site-allowlist`; the card comes from the same choice as `choose-card` and
+needs `:proton-pass-item {:vault ".." :item ".."}`. Refusals before Proton Pass
+is reached: `:missing-purpose`, `:card-field-not-configured`,
+`:not-on-allowlist`, `:card-item-not-configured`, or the card choice's
+`:ask-user` / `:not-configured`. Proton Pass's own refusals print as
+`{:error <reason>}` (for example `:wrong-card`, `:card-field-not-found`,
+`:origin-mismatch`, `:parent-origin-mismatch`). A fill prints only
+`{:filled :card-code :card-ending "<last four digits>"}`; the code is never
+printed. Run it only after `approval-check` allowed the order, on the settled
+review page, with other tabs on the checkout origin closed.
+
 ## Development
 
 ```bash

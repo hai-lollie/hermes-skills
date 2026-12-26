@@ -43,6 +43,8 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    | `:buyer :invoice-name` | Name to put on invoices when a checkout asks |
    | `:privacy` | `:tracker-blocking?` and `:type-postcode-in-calculators?` |
    | `:local-notes` | Optional private Markdown file with the user's own shopping rules; read it before buying |
+   | `:card-fields` | Per allowlisted site: `{:page-origins [..] :field-origin ".." :selector ".."}` for the card security-code field (Mercado Livre ships as a default) |
+   | `:proton-pass-config` | Path to Proton Pass's `config.edn` (default: the repository layout) |
 
 2. Run `check-config`. It names every key still missing or malformed. Do not
    buy until it reports `:ready? true`.

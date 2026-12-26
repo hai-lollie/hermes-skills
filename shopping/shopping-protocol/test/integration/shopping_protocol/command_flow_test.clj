@@ -230,6 +230,20 @@
         (is (match? (m/equals (merge {:address-label "Home" :same-address? (not (:mismatches expected))} expected))
                     (answer! config {:command :check-address :shown shown})))))))
 
+(deftest the-shipped-state-and-country-lists-follow-the-configured-country
+  (let [check #(:mismatches (answer! (install! (assoc local-settings :delivery-addresses [%1])) {:command :check-address
+                                                                                                 :shown %2}))
+        brazil (assoc readme-address :country "Brasil")]
+    (is (= [{:field :country :problem :different}]
+           (check (assoc brazil :country "Exampleland")
+                  "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 00000-000 Japan")))
+    (is (= [{:field :state :problem :different}]
+           (check (assoc brazil :state "AL") "Rua Exemplo 123 Apto 4 Cidade Exemplo Alabama 00000-000 Brasil")))
+    (is (nil? (check (assoc brazil :state "AL") "Rua Exemplo 123 Apto 4 Cidade Exemplo Alagoas 00000-000 Brasil")))
+    (is (nil? (check brazil "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 00000-000 DE IN OR ME")))
+    (is (nil? (check (dissoc (assoc brazil :state "Exampleshire") :country)
+                     "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 00000-000")))))
+
 (deftest a-local-abbreviation-for-a-shipped-word-keeps-the-shipped-ones
   (let [config (install! (assoc local-settings :delivery-addresses [readme-address]
                                 :address-words {:words {"rua" ["ru"]}}))]

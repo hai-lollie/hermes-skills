@@ -174,13 +174,23 @@
                  (range (inc (- (count field-tokens) (count run)))))))
 
 (defn- other-place?
-  "True when shown words name another place of the configured one's list, outside fields."
-  [name-lists configured shown-tokens part-of-a-field?]
-  (let [index (apply merge-with set/union (filter #(contains? % configured) (map phrase-index name-lists)))
-        own (get index configured)]
+  "True when shown words name a listed place other than the configured one, outside fields."
+  [index configured shown-tokens part-of-a-field?]
+  (let [own (get index configured #{})]
     (boolean (some (fn [{:keys [meanings] :as phrase}]
                      (and (seq meanings) (empty? (set/intersection meanings own)) (not (part-of-a-field? phrase))))
                    (phrases shown-tokens index)))))
+
+(defn- state-index
+  "States of the country's list, else of lists naming the state, plus others' full names."
+  [{:keys [states countries]} state country]
+  (let [country-index (phrase-index countries)
+        own-country (get country-index country #{})
+        of-country (filter #(seq (set/intersection own-country (get country-index (address-tokens (name (key %))) #{})))
+                           states)
+        chosen (if (seq of-country) (map val of-country) (filter #(contains? (phrase-index %) state) (vals states)))
+        full-names (when (seq chosen) (map #(zipmap (keys %) (repeat [])) (vals states)))]
+    (apply merge-with set/union {} (map phrase-index (concat chosen full-names)))))
 
 (defn- part-of-a-field
   "A test for shown place names that are words of a configured street, city or other field."
@@ -191,9 +201,17 @@
       (or (boolean (some #(run-of? % texts) field-tokens))
           (boolean (some field-meanings (get words-index texts)))))))
 
+(defn- place-problem
+  "Whether the shown text names another state or country than the configured one, else nil."
+  [address-words configured field shown-tokens part-of-a-field?]
+  (let [index (if (= :state field)
+                (state-index address-words (configured :state) (configured :country))
+                (phrase-index (:countries address-words)))]
+    (when (other-place? index (configured field) shown-tokens part-of-a-field?) :different)))
+
 (defn- field-problems
   "The problems of each field: a required one missing, or another state or country."
-  [{:keys [states countries] :as address-words} configured shown-tokens]
+  [address-words configured shown-tokens]
   (let [words-index (field-index address-words :street)
         shown (memoize #(shown-words shown-tokens %))
         part-of-a-field? (part-of-a-field words-index configured)]
@@ -202,12 +220,9 @@
                 index (field-index address-words field)
                 problem (cond
                           (nil? tokens) nil
-                          (and (not (may-be-absent field)) (not (field-found? (shown index) index field tokens)))
-                          :missing
-                          (and (= :state field) (other-place? (vals states) tokens shown-tokens part-of-a-field?))
-                          :different
-                          (and (= :country field) (other-place? [countries] tokens shown-tokens part-of-a-field?))
-                          :different)]
+                          (not (may-be-absent field)) (when-not (field-found? (shown index) index field tokens) :missing)
+                          (#{:state :country} field) (place-problem address-words configured field shown-tokens
+                                                                    part-of-a-field?))]
           :when problem]
       {:field field :problem problem})))
 

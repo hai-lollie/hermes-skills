@@ -9,7 +9,8 @@
   {:words {"rua" ["r"] "avenida" ["av"] "alameda" ["al"] "apartamento" ["apto" "ap" "apt"] "apartment" ["apt" "#"]
            "doutor" ["dr"] "drive" ["dr"] "nossa senhora" ["n. sra."] "sem numero" ["s/n" "sn"] "north" ["n"]}
    :states {:brazil {"sao paulo" ["sp"] "rio de janeiro" ["rj"] "alagoas" ["al"]}
-            :united-states {"california" ["ca"] "new york" ["ny"]}}
+            :united-states {"california" ["ca"] "new york" ["ny"] "alabama" ["al"] "texas" ["tx"]
+                            "delaware" ["de"]}}
    :countries {"brazil" ["brasil"] "united states" ["usa"] "japan" ["日本"]}})
 
 (defn- check
@@ -180,6 +181,32 @@
 
 (deftest a-state-of-another-country-list-is-not-read-as-a-state
   (is (= same (check home "Rua Exemplo, 123 - Apto 4 - Bairro Teste - Cidade Exemplo, 01234-567 CA"))))
+
+(def ^:private differs
+  {:same-address? false :mismatches [{:field :state :problem :different}]})
+
+(deftest a-known-country-is-different-from-a-configured-one-outside-the-list
+  (is (= {:same-address? false :mismatches [{:field :country :problem :different}]}
+         (check (assoc home :country "Exampleland") "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 01234-567 Japan")))
+  (is (= same (check (assoc home :country "Exampleland") "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 01234-567"))))
+
+(deftest states-are-read-from-the-configured-country-list-only
+  (let [brazil (assoc home :country "Brasil")]
+    (is (= differs (check (assoc brazil :state "AL") "Rua Exemplo 123 Apto 4 Cidade Exemplo Alabama 01234-567")))
+    (is (= same (check (assoc brazil :state "AL") "Rua Exemplo 123 Apto 4 Cidade Exemplo Alagoas 01234-567")))
+    (is (= same (check brazil "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 01234-567 DE TX")))
+    (is (= differs (check (assoc brazil :state "Exampleshire") "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 01234-567"))))
+  (let [usa (assoc five-digit-house :country "USA")]
+    (is (= differs (check usa "12345 Example Avenue, Town TX 90210")))
+    (is (= same (check usa "12345 Example Avenue, Town CA 90210 SP RJ")))))
+
+(deftest without-a-known-country-the-lists-holding-the-state-decide
+  (is (= differs (check home "Rua Exemplo 123 Apto 4 Cidade Exemplo RJ 01234-567")))
+  (is (= same (check home "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 01234-567 DE")))
+  (is (= same (check (assoc home :state "AL") "Rua Exemplo 123 Apto 4 Cidade Exemplo Alabama 01234-567")))
+  (is (= same (check (assoc home :state "Exampleshire") "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 01234-567")))
+  (is (= same (check (assoc home :state "Exampleshire" :country "Exampleland")
+                     "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 01234-567"))))
 
 (deftest state-abbreviations-count-only-for-the-state
   (let [capital (assoc home :city "São Paulo" :state "SP")]

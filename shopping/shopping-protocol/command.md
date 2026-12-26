@@ -235,7 +235,16 @@ How the text is read:
   shown, a different state or country fails (`:different`), unless that name
   is part of another configured field (a street called `Rua Rio de Janeiro`,
   `Al.` for a configured `Alameda`). A different neighbourhood is not
-  detected.
+  detected. Any country of the `:countries` list that does not mean your
+  configured country is different, even when your country is not in the list.
+  States are read from the list of your configured country (the `:states`
+  key named after it, `:brazil` for `Brasil`, `:united-states` for `USA`):
+  its names and codes, plus the full names (never the codes) of the other
+  lists, so `Alabama` is another state for `AL` in Brasil while `DE` or `OR`
+  in a Brazilian address mean nothing. Without a known country, the lists
+  that contain your configured state are used: a state code in two lists
+  (`AL` is Alagoas and Alabama) then accepts either state, and a state in no
+  list detects nothing. Set `:country` to get the sharper check.
 - Abbreviations come from `:address-words` (shipped in `config.edn`, extended
   in `config.local.edn`, where your abbreviations for a full word are added to
   the shipped ones and never replace them): each full word has a vector of

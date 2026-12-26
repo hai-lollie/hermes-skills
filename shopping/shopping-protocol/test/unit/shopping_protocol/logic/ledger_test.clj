@@ -205,6 +205,19 @@
     (is (= {:outcome {:error :purchase-id-conflict}}
            (ledger/reserve card [(ledger/purchase-entry order-2)] order-2 zone hours)))))
 
+(deftest a-repeated-live-reservation-is-acknowledged-without-counting-itself-twice
+  (is (= {:outcome {:verdict :reserved :purchase-id "order-2" :already-reserved? true}}
+         (ledger/reserve card (conj entries (reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00"))
+                         order-2 zone hours))))
+
+(deftest a-repeated-live-reservation-the-cap-no-longer-admits-is-kept-and-reported
+  (let [held (conj entries (reservation-line "order-2" 400.00M "2026-12-26T11:00:00-03:00"))]
+    (is (= {:outcome {:verdict :over-cap :reservation-kept? true :spent 500.00M :reserved 0.00M :cap 800.00M
+                      :over-by 100.00M :stale-reservations []}}
+           (ledger/reserve (assoc card :max-spend-month 800) held order-2 zone hours)))
+    (is (match? {:outcome {:verdict :currency-mismatch :reservation-kept? true} :entries m/absent}
+                (ledger/reserve (assoc card :max-spend-currency "USD") held order-2 zone hours)))))
+
 (def ^:private stale-at "2026-12-25T11:59:59-03:00")
 
 (deftest a-repeated-reservation-whose-hold-went-stale-is-renewed-now-when-it-still-fits
@@ -234,6 +247,12 @@
            (ledger/record-purchase held order-2)))
     (is (= {:outcome {:error :purchase-id-conflict}}
            (ledger/record-purchase held (assoc order-2 :amount 401))))))
+
+(deftest a-placed-order-is-recorded-even-when-its-hold-went-stale-or-never-existed
+  (doseq [held [[legacy-line (reservation-line "order-2" 400.00M stale-at)] [legacy-line]]]
+    (testing (count held)
+      (is (= {:outcome {:recorded? true :entries 2} :entries [legacy-line (ledger/purchase-entry order-2)]}
+             (ledger/record-purchase held order-2))))))
 
 (deftest releasing-a-reservation-drops-only-that-reservation
   (let [held [legacy-line (reservation-line "order-2" 400.00M now) (reservation-line "order-3" 10.00M now)]]

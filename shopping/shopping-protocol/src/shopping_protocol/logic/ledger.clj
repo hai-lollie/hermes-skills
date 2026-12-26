@@ -165,13 +165,16 @@
   (let [{:keys [purchase-id at] :as line} (entry (assoc request :kind :reservation :card-ending (:ending card)))
         earlier (line-for entries purchase-id)
         others (without entries purchase-id)
-        verdict (monthly-cap-verdict card others line at zone hours)]
+        verdict (monthly-cap-verdict card others line at zone hours)
+        fits? (#{:within-cap :no-cap} (:verdict verdict))]
     (cond
       (not (or (nil? earlier) (and (reservation? earlier) (same-details? earlier line))))
       {:outcome {:error :purchase-id-conflict}}
       (live-reservation? at hours earlier)
-      {:outcome {:verdict :reserved :purchase-id purchase-id :already-reserved? true}}
-      (#{:within-cap :no-cap} (:verdict verdict))
+      {:outcome (if fits?
+                  {:verdict :reserved :purchase-id purchase-id :already-reserved? true}
+                  (assoc verdict :reservation-kept? true))}
+      fits?
       {:outcome (cond-> (assoc verdict :verdict :reserved :purchase-id purchase-id) earlier (assoc :renewed? true))
        :entries (conj others line)}
       :else {:outcome verdict})))

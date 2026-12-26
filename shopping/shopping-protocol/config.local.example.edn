@@ -1,32 +1,39 @@
-{:password-systems [:proton-pass :hermes-vault]
+{:password-systems        [:proton-pass :hermes-vault]
  ; Each entry is one bare site name and matches by suffix: "ebay.com" also allows
  ; www.ebay.com and every other subdomain below it, never look-alikes such as evil-ebay.com.
  ; So add only one site you trust per entry. Never add a shared ending ("com.br", "co.jp")
  ; or a platform domain ("myshopify.com", "github.io", "amazonaws.com"): it would allow
  ; every site under it, and nothing in the skill detects such an entry. Review the list yourself.
- :site-allowlist ["ebay.com" "amazon.co.jp" "mercadolivre.com.br"]
- :credit-cards [{:ending "0000"
-                 :max-spend-month 1000
-                 :max-spend-currency "USD"
-                 :bank-use-mcp false
-                 :proton-pass-item {:vault "Example Vault" :item "Example Card"}}
-                {:ending "1111"
-                 :bank-use-mcp true}]
- :delivery-addresses [{:label "Home"
-                       :matches "Example Street 1, Apt 2, Example District, Example City - EX, 00000-000, Exampleland"}]
+ :site-allowlist          ["ebay.com"
+                           "amazon.co.jp"
+                           "mercadolivre.com.br"]
+ :credit-cards            [{:ending             "0000"
+                            :max-spend-month    1000
+                            :max-spend-currency "USD"
+                            :bank-use-mcp       false
+                            :proton-pass-item   {:vault "Example Vault"
+                                                 :item  "Example Card"}}
+                           {:ending             "1111"
+                            :bank-use-mcp       true}]
+ :delivery-addresses      [{:label   "Home"
+                            :matches "Example Street 1, Apt 2, Example District, Example City - EX, 00000-000, Exampleland"}]
  ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440,
  ; and no more than :reservation-hours times 60, so a yes never outlives its budget reservation.
  :waiting-time-user-reply 30
  ; Hours a budget reservation from reserve-budget counts against the monthly cap: 1 to 168.
- :reservation-hours 24
- :timezone "America/Sao_Paulo"
- :skill-steer "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
- :buyer {:invoice-name "Example Buyer"}
- :privacy {:tracker-blocking? true
-           :type-postcode-in-calculators? false}
+ :reservation-hours       24
+ :timezone                "America/Sao_Paulo"
+ ; A private Markdown file with your own rules that steer this skill: personal preferences,
+ ; invoice-name rules, the channel to ask for approval on. The agent reads it before every buying
+ ; task. Keep it outside the repository, under ${HERMES_HOME}/local/shopping-protocol/.
+ :skill-steer             "${HERMES_HOME}/local/shopping-protocol/skill-steer.md"
+ :buyer                   {:invoice-name "Example Buyer"}
+ :privacy                 {:tracker-blocking?             true
+                           :type-postcode-in-calculators? false}
  ; Per allowlisted site: at least one page origin, each of which must pass check-site and be a host
  ; of that same site (the same allowlist entry as the key, never another allowlisted site).
  ; The field origin is the payment provider's frame and may be on another site.
- :card-fields {"mercadolivre.com.br" {:page-origins ["https://www.mercadolivre.com.br"]
-                                      :field-origin "https://ccap-internal-secure-fields-prod.mercadopago.com"
-                                      :selector "#securityCode"}}}
+ :card-fields             {"mercadolivre.com.br"
+                           {:page-origins ["https://www.mercadolivre.com.br"]
+                            :field-origin "https://ccap-internal-secure-fields-prod.mercadopago.com"
+                            :selector     "#securityCode"}}}

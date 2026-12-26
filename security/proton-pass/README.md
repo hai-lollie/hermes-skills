@@ -81,7 +81,7 @@ A sign-in fill types a secret only when the page's origin (scheme, host and port
 {:origin-rules {:www-variant true}}
 ```
 
-It is off in the public configuration. `false`, an absent key or any value other than the boolean `true` keeps the exact check. The rule is read from the configuration only: an argument on a `fill` command cannot switch it on.
+It is off in the public configuration. `false`, an absent key or any value other than the boolean `true` keeps the exact check. The rule is read from the configuration the command loads: `fill` has no argument for it, and an `:origin-rules` argument is ignored.
 
 With it on, each `https` item URL allows one more origin: its host without the leading `www.` label when it has one, otherwise its host with `www.` in front. Scheme and port stay the same. The page URL's origin, the document's real origin and the check that runs inside the document all use that same list of origins.
 

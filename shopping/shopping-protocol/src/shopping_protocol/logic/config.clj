@@ -27,13 +27,19 @@
         (not-every? password-systems systems) [(problem [:password-systems] :unknown-password-system)]
         :else []))
 
+(defn- site-name?
+  "True for a bare site name of at most 253 characters whose labels have at most 63."
+  [entry]
+  (boolean (and (string? entry) (<= (count entry) 253) (re-matches site-name entry)
+                (every? #(<= (count %) 63) (str/split entry #"\.")))))
+
 (defn- allowlist-problems
   "Problems with the site allowlist: empty, not bare site names, or public suffixes."
   [allowlist suffixes]
   (if (empty? allowlist)
     [(problem [:site-allowlist] :required)]
     (keep-indexed (fn [index entry]
-                    (cond (not (and (string? entry) (re-matches site-name entry)))
+                    (cond (not (site-name? entry))
                           (problem [:site-allowlist index] :not-a-site-name)
                           (public-suffix/public-suffix? suffixes entry)
                           (problem [:site-allowlist index] :public-suffix)))
@@ -45,7 +51,7 @@
   (let [at #(vector :credit-cards index %)]
     (cond-> []
       (not (and (string? ending) (re-matches #"\d{4}" ending))) (conj (problem (at :ending) :not-four-digits))
-      (and (some? max-spend-month) (not (and (number? max-spend-month) (pos? max-spend-month))))
+      (and (some? max-spend-month) (not (and (money/amount? max-spend-month) (pos? max-spend-month))))
       (conj (problem (at :max-spend-month) :not-a-positive-amount))
       (and (some? max-spend-month) (not (and (string? max-spend-currency) (re-matches #"[A-Z]{3}" max-spend-currency))))
       (conj (problem (at :max-spend-currency) :not-a-currency-code))
@@ -102,8 +108,8 @@
                (addresses-problems delivery-addresses)
                (card-field-problems site-allowlist (:card-fields settings) suffixes)
                (seller-problems (:seller settings))
-               (when-not (and (integer? waiting-time-user-reply) (pos? waiting-time-user-reply))
-                 [(problem [:waiting-time-user-reply] :not-positive-minutes)])
+               (when-not (and (integer? waiting-time-user-reply) (<= 1 waiting-time-user-reply 1440))
+                 [(problem [:waiting-time-user-reply] :not-1-to-1440-minutes)])
                (when (or (not (string? ledger-file)) (str/blank? ledger-file))
                  [(problem [:ledger-file] :required)])
                (cond (nil? timezone) [(problem [:timezone] :required)]

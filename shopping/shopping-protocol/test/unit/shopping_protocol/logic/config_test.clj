@@ -1,5 +1,6 @@
 (ns shopping-protocol.logic.config-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [matcher-combinators.matchers :as m]
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.logic.config :as config]
@@ -87,11 +88,13 @@
   (is (match? [{:key [:password-systems] :problem :required}]
               (problems-of (assoc complete :password-systems [])))))
 
-(deftest the-reply-wait-is-a-positive-number-of-minutes
-  (doseq [minutes [0 -5 "30" 2.5]]
+(deftest the-reply-wait-is-a-whole-number-of-minutes-up-to-a-day
+  (doseq [minutes [0 -5 "30" 2.5 1441 nil]]
     (testing (pr-str minutes)
-      (is (match? [{:key [:waiting-time-user-reply] :problem :not-positive-minutes}]
-                  (problems-of (assoc complete :waiting-time-user-reply minutes)))))))
+      (is (match? [{:key [:waiting-time-user-reply] :problem :not-1-to-1440-minutes}]
+                  (problems-of (assoc complete :waiting-time-user-reply minutes))))))
+  (doseq [minutes [1 1440]]
+    (is (= [] (problems-of (assoc complete :waiting-time-user-reply minutes))))))
 
 (deftest the-ledger-file-and-timezone-must-be-set
   (is (match? (m/in-any-order [{:key [:ledger-file] :problem :required}
@@ -145,3 +148,26 @@
          (problems-of (assoc complete :site-allowlist ["amazonaws.com"]
                              :card-fields {"amazonaws.com" (assoc card-field :page-origins
                                                                   ["https://evil.s3.af-south-1.amazonaws.com"])})))))
+
+(deftest a-monthly-cap-is-a-bounded-finite-amount
+  (doseq [cap [##Inf ##NaN 1E-99999999M 1/3 "500"]]
+    (testing (pr-str cap)
+      (is (match? [{:key [:credit-cards 0 :max-spend-month] :problem :not-a-positive-amount}]
+                  (problems-of (assoc-in complete [:credit-cards 0 :max-spend-month] cap)))))))
+
+(defn- label
+  "A site-name label of the given length."
+  [length]
+  (apply str (repeat length "a")))
+
+(deftest site-names-and-their-labels-have-dns-lengths
+  (doseq [entry [(str (label 64) ".com") (str/join "." [(label 63) (label 63) (label 63) (label 62)])]]
+    (testing (count entry)
+      (is (= [{:key [:site-allowlist 0] :problem :not-a-site-name}]
+             (problems-of (assoc complete :site-allowlist [entry]))))))
+  (let [longest (str/join "." [(label 63) (label 63) (label 63) (label 61)])]
+    (is (= [] (problems-of (assoc complete :site-allowlist [longest]))))))
+
+(deftest a-malformed-allowlist-entry-does-not-break-the-card-field-check
+  (is (= [{:key [:site-allowlist 0] :problem :not-a-site-name}]
+         (problems-of (assoc complete :site-allowlist [42 "amazon.co.jp"] :card-fields {"amazon.co.jp" card-field})))))

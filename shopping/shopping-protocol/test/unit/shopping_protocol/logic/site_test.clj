@@ -60,3 +60,28 @@
     (testing (pr-str allowlist)
       (is (match? {:allowed? true :allowlist-entry "shop.platform.example"}
                   (verdict allowlist "https://www.shop.platform.example/item"))))))
+
+(def ^:private two-sites ["shop.example" "pay.shop.example" "other.example"])
+
+(deftest a-review-page-of-the-approved-site-may-take-the-final-click
+  (doseq [[page-url approved-site] [["https://www.shop.example/checkout" "shop.example"]
+                                    ["https://SHOP.EXAMPLE./checkout" "www.shop.example"]
+                                    ["https://checkout.other.example/review" "other.example"]]]
+    (testing page-url
+      (is (nil? (site/approved-page-problem two-sites page-url approved-site))))))
+
+(deftest a-review-page-that-fails-the-site-check-is-not-allowed
+  (doseq [page-url [nil "" "http://www.shop.example/checkout" "https://www.shop.example:8443/checkout"
+                    "https://evil.invalid/checkout" "https://shop.example.evil.invalid/checkout" 42]]
+    (testing (pr-str page-url)
+      (is (= :site-not-allowed (site/approved-page-problem two-sites page-url "shop.example"))))))
+
+(deftest a-review-page-of-another-allowlisted-site-than-the-approved-one-is-not-approved
+  (doseq [[page-url approved-site] [["https://www.other.example/checkout" "shop.example"]
+                                    ["https://pay.shop.example/checkout" "shop.example"]
+                                    ["https://www.shop.example/checkout" "pay.shop.example"]
+                                    ["https://www.shop.example/checkout" "evil.invalid"]
+                                    ["https://www.shop.example/checkout" nil]
+                                    ["https://www.shop.example/checkout" :shop.example]]]
+    (testing (pr-str page-url approved-site)
+      (is (= :site-not-approved (site/approved-page-problem two-sites page-url approved-site))))))

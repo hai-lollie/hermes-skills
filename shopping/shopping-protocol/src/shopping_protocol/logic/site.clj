@@ -53,3 +53,11 @@
     (cond
       (not allowed?) :page-origin-not-allowlisted
       (not= entry (allowlist-entry allowlist card-site)) :page-origin-not-this-site)))
+
+(defn approved-page-problem
+  "Why a review page may not take the approved order's final click, or nil when it may."
+  [allowlist page-url approved-site]
+  (let [{:keys [allowed?] entry :allowlist-entry} (purchase-verdict allowlist page-url)]
+    (cond
+      (not allowed?) :site-not-allowed
+      (not (and (string? approved-site) (= entry (allowlist-entry allowlist approved-site)))) :site-not-approved)))

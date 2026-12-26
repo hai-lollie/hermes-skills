@@ -97,12 +97,24 @@
                     (pass-cli-installed?!) (conj :proton-pass))]
     (choice/sign-in-route (:password-systems settings) (apply disj available unavailable))))
 
+(defn- certified-click
+  "Keep an allowed final click only when the review page's certificate is valid."
+  [settings page-url effects verdict]
+  (let [checked (check-site settings {:url page-url} effects)]
+    (if (:allowed? checked)
+      verdict
+      {:click? false :reason :bad-certificate :certificate (get-in checked [:certificate :certificate])})))
+
 (defn- approval-check!
-  "Decide whether the final order click may happen now."
-  [settings {:keys [approval approved-order current-order]} {:keys [now!]}]
+  "Decide whether the final order click may happen now, on this review page."
+  [settings {:keys [approval approved-order current-order page-url]} {:keys [now!] :as effects}]
   (let [status (approval/approval-status (assoc approval :waiting-minutes (:waiting-time-user-reply settings))
-                                         (now! (:timezone settings)))]
-    (assoc (approval/final-click-verdict status approved-order current-order) :approval status)))
+                                         (now! (:timezone settings)))
+        page-problem (site/approved-page-problem (:site-allowlist settings) page-url (:site approved-order))
+        verdict (if page-problem
+                  {:click? false :reason page-problem}
+                  (approval/final-click-verdict status approved-order current-order))]
+    (assoc (cond->> verdict (:click? verdict) (certified-click settings page-url effects)) :approval status)))
 
 (defn- monthly-spend!
   "Check a purchase against the card's monthly cap using the ledger."

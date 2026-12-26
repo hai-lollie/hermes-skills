@@ -281,7 +281,10 @@ then official stores, then sellers `rank-sellers` puts first.
    review page). The yes is valid for `:waiting-time-user-reply` minutes
    counted from the moment the question was asked, not from the answer.
 7. Before the final click, run `approval-check` with the approval, the approved
-   order and the order as the review page shows it now. Click only on
+   order, the order as the review page shows it now and the review page's URL
+   (`:page-url`). It refuses a page that fails the site check, belongs to
+   another allowlisted site than the approved order, or has a bad certificate.
+   Click only on
    `:click? true`. Edit, decline, expiry, silence or a follow-up question is
    not a yes: answer or wait, and say plainly that nothing was bought and what
    is still in the cart. The cart lives in the user's account, so it survives
@@ -291,7 +294,8 @@ then official stores, then sellers `rank-sellers` puts first.
    `release-budget` with the purchase id.
 8. **Card security code.** When the checkout asks for the card's security
    code, run `fill-card-code` only after `approval-check` returned
-   `:click? true`, with the same approval, approved order and current order.
+   `:click? true`, with the same approval, approved order, current order and
+   `:page-url`.
    It checks the approval again and fills nothing unless the click is still
    allowed, the approved order's `:card-ending` is the chosen card and its
    `:site` is the site being paid on (`:not-approved`, `:card-not-approved`,

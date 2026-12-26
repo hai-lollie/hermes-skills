@@ -59,10 +59,12 @@
    :arrival-date "2026-12-30" :address "Home" :card-ending "0000" :invoice-name "Example Buyer" :installments 1
    :currency "BRL" :payment-method :credit-card :site "shop.example"})
 
+(def ^:private review-page "https://www.shop.example/checkout/review")
+
 (def ^:private card-code-fill
   {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay order 1"
    :approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}
-   :approved-order kettle-order :current-order kettle-order})
+   :approved-order kettle-order :current-order kettle-order :page-url review-page})
 
 (defn- answer!
   "Run one command through cli/answer! with quiet effects and return what it printed, read back as EDN."
@@ -176,13 +178,45 @@
         order kettle-order
         approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}
         late-approval (assoc approval :asked-at "2026-12-26T11:00:00-03:00" :answered-at "2026-12-26T11:20:00-03:00")
-        check {:command :approval-check :approval approval :approved-order order :current-order order}]
+        check {:command :approval-check :approval approval :approved-order order :current-order order :page-url review-page}]
     (is (match? {:approval {:status :approved} :click? true}
                 (answer! config check)))
     (is (match? {:click? false :reason :ask-again :changed [:total]}
                 (answer! config (assoc check :current-order (assoc order :total 210M)))))
     (is (match? {:approval {:status :expired} :click? false}
                 (answer! config (assoc check :approval late-approval))))))
+
+(def ^:private final-click-check
+  {:command :approval-check :approved-order kettle-order :current-order kettle-order :page-url review-page
+   :approval {:asked-at "2026-12-26T11:50:00-03:00" :answer :yes :answered-at "2026-12-26T11:55:00-03:00"}})
+
+(deftest the-final-click-happens-only-on-an-allowlisted-review-page-of-the-approved-site
+  (let [config (install! (assoc local-settings :site-allowlist ["shop.example" "other.example"]))]
+    (doseq [[page-url reason] [[nil :site-not-allowed] ["http://www.shop.example/checkout" :site-not-allowed]
+                               ["https://www.shop.example:8443/checkout" :site-not-allowed]
+                               ["https://shop.example.evil.invalid/checkout" :site-not-allowed]
+                               ["https://www.other.example/checkout" :site-not-approved]]]
+      (testing (pr-str page-url)
+        (is (match? {:click? false :reason reason :approval {:status :approved}}
+                    (answer! config (assoc final-click-check :page-url page-url))))))
+    (is (match? {:click? false :reason :site-not-approved}
+                (answer! config (assoc final-click-check :approved-order (assoc kettle-order :site "evil.invalid")
+                                       :current-order (assoc kettle-order :site "evil.invalid")))))
+    (is (match? {:click? true} (answer! config (assoc final-click-check :page-url "https://SHOP.EXAMPLE./checkout"))))))
+
+(deftest the-final-click-needs-a-valid-certificate-on-the-review-page
+  (let [hosts (atom [])
+        expired {:certificate-check! (fn [{:keys [host]}] (swap! hosts conj host) {:certificate :expired :host host})}]
+    (is (match? {:click? false :reason :bad-certificate :certificate :expired :approval {:status :approved}}
+                (answer! (install!) final-click-check expired)))
+    (is (= ["www.shop.example"] @hosts))))
+
+(deftest the-certificate-is-checked-only-for-a-click-that-is-otherwise-allowed
+  (let [hosts (atom [])
+        expired {:certificate-check! (fn [{:keys [host]}] (swap! hosts conj host) {:certificate :expired :host host})}]
+    (is (match? {:click? false :reason :ask-again}
+                (answer! (install!) (assoc final-click-check :current-order (assoc kettle-order :total 210M)) expired)))
+    (is (= [] @hosts))))
 
 (deftest the-reply-window-comes-from-config
   (is (match? {:approval {:status :waiting :minutes-left 5}}
@@ -369,6 +403,19 @@
                            fill-effects))))
     (is (= [] @requests))))
 
+(deftest a-card-code-fill-on-a-page-the-final-click-check-refuses-never-reaches-proton-pass
+  (let [requests (atom [])
+        fill-effects {:fill-card-code! #(swap! requests conj %)}
+        config (install! card-code-settings)]
+    (doseq [[page-url reason] [[nil :site-not-allowed] ["https://evil.invalid/checkout" :site-not-allowed]]]
+      (testing (pr-str page-url)
+        (is (match? {:status :refused :reason :not-approved :click-verdict {:click? false :reason reason}}
+                    (answer! config (assoc card-code-fill :page-url page-url) fill-effects)))))
+    (is (match? {:status :refused :reason :not-approved :click-verdict {:reason :bad-certificate}}
+                (answer! config card-code-fill
+                         (assoc fill-effects :certificate-check! (constantly {:certificate :untrusted})))))
+    (is (= [] @requests))))
+
 (deftest a-card-code-fill-that-config-does-not-allow-never-reaches-proton-pass
   (let [requests (atom [])]
     (is (match? {:status :refused :reason :card-field-not-configured}
@@ -377,11 +424,16 @@
 
 (deftest a-card-code-fill-for-another-site-than-the-approved-order-never-reaches-proton-pass
   (let [requests (atom [])
-        other-order (assoc kettle-order :site "other.example")]
-    (is (match? {:status :refused :reason :site-not-approved :site "shop.example"}
-                (answer! (install! card-code-settings)
-                         (assoc card-code-fill :approved-order other-order :current-order other-order)
-                         {:fill-card-code! #(swap! requests conj %)})))
+        other-order (assoc kettle-order :site "other.example")
+        config (install! (update card-code-settings :site-allowlist conj "other.example"))
+        fill (assoc card-code-fill :approved-order other-order :current-order other-order)
+        fill-effects {:fill-card-code! #(swap! requests conj %)}]
+    (testing "the review page is on the fill's site, not the approved one"
+      (is (match? {:status :refused :reason :not-approved :click-verdict {:reason :site-not-approved}}
+                  (answer! config fill fill-effects))))
+    (testing "the review page is on the approved site, the fill on another"
+      (is (match? {:status :refused :reason :site-not-approved :site "shop.example"}
+                  (answer! config (assoc fill :page-url "https://www.other.example/checkout") fill-effects))))
     (is (= [] @requests))))
 
 (deftest a-card-code-refusal-from-proton-pass-is-printed-as-its-reason

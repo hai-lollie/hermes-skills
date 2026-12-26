@@ -174,8 +174,16 @@ example no vault item for the site).
 clojure -X:run :command :approval-check \
   :approval '{:asked-at "2026-12-26T10:00:00-03:00" :answer :yes :answered-at "2026-12-26T10:05:00-03:00"}' \
   :approved-order '<order map the user approved>' \
-  :current-order '<order map as the review page shows it now>'
+  :current-order '<order map as the review page shows it now>' \
+  :page-url '"<URL of the review page where the final click happens>"'
 ```
+
+`:page-url` is required: the review page must pass the site check (HTTPS on
+the default port, a host on `:site-allowlist`), fall under the same allowlist
+entry as the approved order's `:site`, and have a valid certificate. Otherwise
+it prints `{:click? false :reason :site-not-allowed}`, `:site-not-approved` or
+`:bad-certificate` (with `:certificate` naming why). The certificate is
+checked only once everything else allows the click.
 
 Order maps carry `:item :quantity :seller :item-price :shipping :total
 :arrival-date :address :card-ending :invoice-name :installments :currency
@@ -385,11 +393,13 @@ clojure -X:run :command :fill-card-code :site '"mercadolivre.com.br"' :card-endi
   :purpose '"Pay the approved order"' \
   :approval '{:asked-at "2026-12-26T10:00:00-03:00" :answer :yes :answered-at "2026-12-26T10:05:00-03:00"}' \
   :approved-order '<order map the user approved>' \
-  :current-order '<order map as the review page shows it now>'
+  :current-order '<order map as the review page shows it now>' \
+  :page-url '"<URL of the review page>"'
 ```
 
 Runs only after `approval-check` allowed the order: it repeats that check with
-the same `:approval`, `:approved-order` and `:current-order` and refuses with
+the same `:approval`, `:approved-order`, `:current-order` and `:page-url`
+(site, approved site and certificate included) and refuses with
 `{:status :refused :reason :not-approved :click-verdict {..}}` unless the click
 is still allowed, with `:card-not-approved` unless the approved order's
 `:card-ending` is the chosen card, and with `:site-not-approved` unless the

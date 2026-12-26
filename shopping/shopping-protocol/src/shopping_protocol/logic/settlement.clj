@@ -10,18 +10,26 @@
 
 (def ^:private window-after (Duration/ofDays 7))
 
-(defn- refuse! [field value]
+(defn- refuse
+  "Throw for a charge field that cannot be read."
+  [field value]
   (throw (ex-info (str "Unreadable charge field: " (name field)) {:reason :invalid-charge :field field :value value})))
 
-(defn- moment [field text]
+(defn- moment
+  "Read an ISO time with offset, refusing anything else."
+  [field text]
   (try (.toInstant (OffsetDateTime/parse (str text)))
-       (catch DateTimeParseException _ (refuse! field text))))
+       (catch DateTimeParseException _ (refuse field text))))
 
-(defn- amount [value]
+(defn- amount
+  "The size of a charge amount given as a number or a decimal string."
+  [value]
   (try (abs (bigdec value))
-       (catch Exception _ (refuse! :amount value))))
+       (catch Exception _ (refuse :amount value))))
 
-(defn- order-charge? [{:keys [total placed-at]} charge]
+(defn- order-charge?
+  "True when a charge has the order's total and falls near the time the order was placed."
+  [{:keys [total placed-at]} charge]
   (let [placed (moment :placed-at placed-at)
         at (moment :at (:at charge))]
     (and (== (amount total) (amount (:amount charge)))
@@ -29,7 +37,7 @@
          (not (.isAfter at (.plus placed window-after))))))
 
 (defn settlement-verdict
-  "Read the bank's charges around an order: settled, authorized, denied, missing, or possibly charged twice."
+  "Read the bank's charges for an order: settled, authorized, denied, missing or doubled."
   [order charges]
   (let [matching (filterv #(order-charge? order %) charges)
         unknown (remove (into live-statuses failed-statuses) (map :status matching))

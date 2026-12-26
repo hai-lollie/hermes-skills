@@ -3,7 +3,7 @@
   (:import [java.text Normalizer Normalizer$Form]))
 
 (defn card-choice
-  "Pick the card to pay with: the named one only, else the only configured one, else ask the user."
+  "Pick the card: the named one only, else the only configured one, else ask the user."
   [cards card-ending]
   (cond
     (some? card-ending) (if-let [card (first (filter #(= card-ending (:ending %)) cards))]
@@ -13,19 +13,23 @@
     (= 1 (count cards)) {:status :chosen :card (first cards)}
     :else {:status :ask-user :card-endings (mapv :ending cards)}))
 
-(defn- plain-text [text]
+(defn- plain-text
+  "Lower-case text without accents, with digit groups such as postcodes joined."
+  [text]
   (-> (Normalizer/normalize (str text) Normalizer$Form/NFD)
       (str/replace #"\p{M}" "")
       str/lower-case
       (str/replace #"(\d)[-.](\d)" "$1$2")))
 
-(defn- address-parts [text]
+(defn- address-parts
+  "The numbers and words of an address."
+  [text]
   (let [plain (plain-text text)]
     {:numbers (set (re-seq #"\d+" plain))
      :words (set (re-seq #"[a-z]{2,}" plain))}))
 
 (defn same-address?
-  "True when every number and word of the configured address appears in the address the checkout shows."
+  "True when every number and word of the configured address appears in the shown one."
   [{:keys [matches]} shown]
   (let [wanted (address-parts matches)
         seen (address-parts shown)]
@@ -34,7 +38,7 @@
                   (every? (:words seen) (:words wanted))))))
 
 (defn address-choice
-  "Pick the delivery address: the one whose label is named, else the only configured one, else ask the user."
+  "Pick the address: the named label, else the only configured one, else ask the user."
   [addresses label]
   (cond
     (some? label) (if-let [address (first (filter #(= (str/lower-case label) (str/lower-case (str (:label %))))

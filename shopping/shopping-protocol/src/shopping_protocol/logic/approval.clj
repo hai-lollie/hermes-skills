@@ -8,16 +8,21 @@
   [:item :quantity :seller :item-price :shipping :total :arrival-date :address :card-ending :invoice-name
    :installments])
 
-(defn- moment [field text]
+(defn- moment
+  "Read an ISO time with offset, refusing anything else."
+  [field text]
   (try
     (.toInstant (OffsetDateTime/parse (str text)))
     (catch DateTimeParseException _
       (throw (ex-info (str "Unreadable time in " (name field)) {:reason :invalid-time :field field})))))
 
-(defn- after? [a b] (.isAfter a b))
+(defn- after?
+  "True when instant a comes after instant b."
+  [a b]
+  (.isAfter a b))
 
 (defn approval-status
-  "Where the approval request stands at now: approved only by an explicit yes inside the reply window."
+  "Where an approval request stands: approved only by an explicit yes inside the window."
   [{:keys [asked-at answer answered-at waiting-minutes]} now]
   (let [window (Duration/ofMinutes (or waiting-minutes default-waiting-minutes))
         asked (moment :asked-at asked-at)
@@ -34,7 +39,9 @@
           (after? now (.plus answered window)) {:status :expired}
           :else {:status :approved})))))
 
-(defn- same-value? [a b]
+(defn- same-value?
+  "Equal values, comparing numbers by amount so 199.9 equals 199.90."
+  [a b]
   (if (and (number? a) (number? b)) (== a b) (= a b)))
 
 (defn order-changes

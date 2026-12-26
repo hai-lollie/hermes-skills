@@ -2,10 +2,14 @@
   (:require [clojure.string :as str])
   (:import [java.net URI URISyntaxException]))
 
-(defn- canonical-host [host]
+(defn- canonical-host
+  "Lower-case a host name and drop trailing dots."
+  [host]
   (some-> host str/lower-case (str/replace #"\.+$" "")))
 
-(defn- page-address [url]
+(defn- page-address
+  "Scheme, host and port of a URL, or nil when it has no host."
+  [url]
   (try
     (let [uri (URI. (str url))]
       (when (seq (.getHost uri))
@@ -14,7 +18,9 @@
          :port (.getPort uri)}))
     (catch URISyntaxException _ nil)))
 
-(defn- same-site? [host entry]
+(defn- same-site?
+  "True when host is the allowlisted site or one of its subdomains."
+  [host entry]
   (or (= host entry) (str/ends-with? host (str "." entry))))
 
 (defn allowlist-entry
@@ -27,7 +33,7 @@
        first))
 
 (defn purchase-verdict
-  "Decide whether a page may be used for buying: HTTPS, default port and an allowlisted site."
+  "Whether a page may be used for buying: HTTPS, default port and an allowlisted site."
   [allowlist url]
   (let [{:keys [scheme host port] :as address} (page-address url)
         entry (when address (allowlist-entry allowlist host))]

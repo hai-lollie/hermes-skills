@@ -6,18 +6,27 @@
 
 (def ^:private site-name #"(?i)(?:[a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+[a-z](?:[a-z0-9-]*[a-z0-9])?")
 
-(defn- problem [key-path kind] {:key key-path :problem kind})
+(defn- problem
+  "One config problem: the key path and what is wrong with it."
+  [key-path kind]
+  {:key key-path :problem kind})
 
-(defn- timezone? [zone]
+(defn- timezone?
+  "True when the text names a time zone the JVM knows."
+  [zone]
   (try (ZoneId/of (str zone)) true
        (catch Exception _ false)))
 
-(defn- password-problems [systems]
+(defn- password-problems
+  "Problems with the ordered list of password systems."
+  [systems]
   (cond (empty? systems) [(problem [:password-systems] :required)]
         (not-every? password-systems systems) [(problem [:password-systems] :unknown-password-system)]
         :else []))
 
-(defn- allowlist-problems [allowlist]
+(defn- allowlist-problems
+  "Problems with the site allowlist: empty, or entries that are not bare site names."
+  [allowlist]
   (if (empty? allowlist)
     [(problem [:site-allowlist] :required)]
     (keep-indexed (fn [index entry]
@@ -25,7 +34,9 @@
                       (problem [:site-allowlist index] :not-a-site-name)))
                   allowlist)))
 
-(defn- card-problems [index {:keys [ending max-spend-month max-spend-currency bank-use-mcp]}]
+(defn- card-problems
+  "Problems with one configured card: ending, monthly cap, cap currency and bank flag."
+  [index {:keys [ending max-spend-month max-spend-currency bank-use-mcp]}]
   (let [at #(vector :credit-cards index %)]
     (cond-> []
       (not (and (string? ending) (re-matches #"\d{4}" ending))) (conj (problem (at :ending) :not-four-digits))
@@ -35,13 +46,17 @@
       (conj (problem (at :max-spend-currency) :not-a-currency-code))
       (not (boolean? bank-use-mcp)) (conj (problem (at :bank-use-mcp) :not-a-boolean)))))
 
-(defn- cards-problems [cards]
+(defn- cards-problems
+  "Problems with the configured cards, including two cards sharing an ending."
+  [cards]
   (if (empty? cards)
     [(problem [:credit-cards] :required)]
     (cond-> (vec (mapcat card-problems (range) cards))
       (not (apply distinct? (map :ending cards))) (conj (problem [:credit-cards] :duplicate-endings)))))
 
-(defn- addresses-problems [addresses]
+(defn- addresses-problems
+  "Problems with the delivery addresses: missing text or repeated labels."
+  [addresses]
   (if (empty? addresses)
     [(problem [:delivery-addresses] :required)]
     (cond-> (vec (keep-indexed (fn [index {:keys [matches]}]
@@ -52,7 +67,7 @@
       (conj (problem [:delivery-addresses] :duplicate-labels)))))
 
 (defn problems
-  "Everything in the merged config the user still has to set or fix, each named by its key path."
+  "What the user still has to set or fix in the merged config, each named by key path."
   [{:keys [site-allowlist credit-cards delivery-addresses waiting-time-user-reply ledger-file timezone]
     :as settings}]
   (vec (concat (password-problems (:password-systems settings))

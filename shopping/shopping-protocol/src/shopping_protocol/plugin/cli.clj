@@ -1,5 +1,6 @@
 (ns shopping-protocol.plugin.cli
-  (:require [clojure.java.io :as io]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [proton-pass.plugin.cli :as proton-pass]
             [shopping-protocol.logic.address :as address]
@@ -225,9 +226,10 @@
   {:error :invalid-config :type (.getSimpleName (class failure))})
 
 (defn- settings-or-refusal!
-  "Load the merged config, or a refusal naming only the failure's type if it is unreadable."
+  "Load the merged config, keeping shipped abbreviations, or a refusal naming the failure."
   [config-path]
-  (try {:settings (proton-pass/load-settings! config-path)}
+  (try {:settings (config/with-shipped-address-words (proton-pass/load-settings! config-path)
+                    (:address-words (edn/read-string (slurp config-path))))}
        (catch Exception failure {:refusal (invalid-config failure)})
        (catch StackOverflowError failure {:refusal (invalid-config failure)})))
 

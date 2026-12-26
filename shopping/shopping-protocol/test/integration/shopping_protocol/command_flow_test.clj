@@ -203,7 +203,7 @@
     (is (false? (:same-address? (answer! (install! (assoc local-settings :delivery-addresses [lane]))
                                          {:command :check-address :shown shown}))))
     (is (true? (:same-address? (answer! (install! (assoc local-settings :delivery-addresses [lane]
-                                                         :address-words {:words {"travessa" ["trav" "tv" "tr"]}}))
+                                                         :address-words {:words {"travessa" ["tr"]}}))
                                         {:command :check-address :shown shown}))))))
 
 (def ^:private readme-address
@@ -229,6 +229,16 @@
       (testing shown
         (is (match? (m/equals (merge {:address-label "Home" :same-address? (not (:mismatches expected))} expected))
                     (answer! config {:command :check-address :shown shown})))))))
+
+(deftest a-local-abbreviation-for-a-shipped-word-keeps-the-shipped-ones
+  (let [config (install! (assoc local-settings :delivery-addresses [readme-address]
+                                :address-words {:words {"rua" ["ru"]}}))]
+    (doseq [street ["R." "Ru" "Rua"]]
+      (is (= {:address-label "Home" :same-address? true}
+             (answer! config {:command :check-address
+                              :shown (str street " Exemplo, 123 - Apto 4 - Cidade Exemplo - 00000-000")}))
+          street))
+    (is (= {:ready? true :problems []} (answer! config {:command :check-config})))))
 
 (deftest the-rough-check-reads-number-labels-country-initials-and-flat-parts-in-any-order
   (let [brazil (assoc readme-address :complement "Bloco C, Apto 4")

@@ -214,6 +214,25 @@
       (is (= [{:key [:address-words :states 0] :problem :not-a-map}]
              (problems-of (assoc complete :address-words {:states {:brazil value}})))))))
 
+(deftest local-address-words-are-added-to-the-shipped-ones-never-replacing-them
+  (let [shipped {:words {"rua" ["r"] "avenida" ["av"]}
+                 :states {:brazil {"sao paulo" ["sp"]}}
+                 :countries {"brasil" ["brazil"]}}
+        merged {:words {"rua" ["ru" "r"] "avenida" ["av"] "travessa" ["tr"]}
+                :states {:brazil {"sao paulo" ["sampa"]} :chile {"santiago" ["rm"]}}
+                :countries {"brasil" ["br"]}}]
+    (is (= {:words {"rua" ["r" "ru"] "avenida" ["av"] "travessa" ["tr"]}
+            :states {:brazil {"sao paulo" ["sp" "sampa"]} :chile {"santiago" ["rm"]}}
+            :countries {"brasil" ["brazil" "br"]}}
+           (:address-words (config/with-shipped-address-words {:address-words merged} shipped)))))
+  (doseq [malformed ["words" {:words ["rua"]} {:words {"rua" "r"}} {:states ["sp"]} {:states {:brazil "sp"}}]]
+    (testing (pr-str malformed)
+      (let [settings {:address-words malformed}
+            shipped {:words {"rua" ["r"]} :states {:brazil {"sao paulo" ["sp"]}}}]
+        (is (= (problems-of (merge complete settings))
+               (problems-of (merge complete (config/with-shipped-address-words settings shipped))))))))
+  (is (= {:timezone "UTC"} (config/with-shipped-address-words {:timezone "UTC"} {:words {"rua" ["r"]}}))))
+
 (deftest password-systems-are-known-ones-in-order
   (is (match? [{:key [:password-systems] :problem :unknown-password-system}]
               (problems-of (assoc complete :password-systems [:proton-pass :sticky-note]))))

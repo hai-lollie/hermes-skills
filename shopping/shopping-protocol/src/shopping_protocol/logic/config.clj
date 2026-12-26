@@ -157,6 +157,31 @@
                           :else [(problem [:address-words :states] :not-a-map)])
                     (some->> countries (word-map-problems [:address-words :countries]))))))
 
+(defn- united-words
+  "A word map whose words keep every shipped abbreviation and gain the user's."
+  [shipped merged]
+  (if (and (map? shipped) (map? merged))
+    (merge-with (fn [shipped-variants variants]
+                  (if (and (vector? shipped-variants) (vector? variants))
+                    (vec (distinct (concat shipped-variants variants)))
+                    variants))
+                shipped merged)
+    merged))
+
+(defn with-shipped-address-words
+  "The settings with the user's abbreviations added to the shipped ones, never replacing."
+  [settings shipped]
+  (let [address-words (:address-words settings)]
+    (if (map? address-words)
+      (let [{:keys [words states countries]} address-words]
+        (assoc settings :address-words
+               (cond-> address-words
+                 words (assoc :words (united-words (:words shipped) words))
+                 (map? states) (assoc :states (reduce-kv #(assoc %1 %2 (united-words (get-in shipped [:states %2]) %3))
+                                                         {} states))
+                 countries (assoc :countries (united-words (:countries shipped) countries)))))
+      settings)))
+
 (defn- card-field-entry-problems
   "Problems with one card-field entry: a site off the allowlist, bad page or field origin."
   [allowlist position [card-site card-field]]

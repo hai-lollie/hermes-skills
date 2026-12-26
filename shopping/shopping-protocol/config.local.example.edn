@@ -35,11 +35,11 @@
                             :state         "EX"
                             :postcode      "00000-000"
                             :country       "Exampleland"}]
- ; Optional: your own abbreviations, merged into the ones config.edn ships. Each full word maps to
- ; the vector of its abbreviations. A new full word adds a set; an existing one replaces that
- ; set's vector, so copy its abbreviations from config.edn before adding yours. States go per
- ; country under :states, country names under :countries.
- :address-words           {:words {"travessa" ["trav" "tv" "tr"]}}
+ ; Optional: your own abbreviations, added to the ones config.edn ships. Each full word maps to
+ ; the vector of your extra abbreviations: for a full word config.edn already has, they are added
+ ; to its shipped ones (a shipped one cannot be removed); a new full word starts a new set. States
+ ; go per country under :states, country names under :countries.
+ :address-words           {:words {"travessa" ["tr"]}}
  ; Minutes a yes stays valid, counted from the question: a whole number from 1 to 1440,
  ; and no more than :reservation-hours times 60, so a yes never outlives its budget reservation.
  :waiting-time-user-reply 30

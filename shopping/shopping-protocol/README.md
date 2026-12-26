@@ -148,15 +148,17 @@ names). With the address above:
 
 An ambiguous abbreviation matches any of its full words (`Dr` is `Doutor`,
 `Drive` or `Doctor`), but two full words never match each other. To add your
-own, map the full word to a vector of its abbreviations in `config.local.edn`;
-it is merged into the shipped sets:
+own, map the full word to a vector of your extra abbreviations in
+`config.local.edn`:
 
 ```clojure
-:address-words {:words {"travessa" ["trav" "tv" "tr"]}}
+:address-words {:words {"travessa" ["tr"]}}
 ```
 
-Repeating a full word that `config.edn` already has replaces its vector, so
-copy the shipped abbreviations and add yours. State names go per country under
+Your abbreviations are added to the ones `config.edn` ships for the same full
+word (`travessa` then matches `trav`, `tv` and `tr`); a shipped abbreviation
+cannot be removed this way. A full word that `config.edn` lacks starts a new
+set. State names go per country under
 `:states`, country names under `:countries`. A failed check names only the
 fields and problems (`{:field :complement :problem :missing}`), never your
 address or the page's text; [command.md](command.md) lists every problem.

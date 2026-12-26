@@ -227,7 +227,9 @@ How the text is read:
   `Al.` for a configured `Alameda`). A different neighbourhood is not
   detected.
 - Abbreviations come from `:address-words` (shipped in `config.edn`, extended
-  in `config.local.edn`): each full word has a vector of abbreviations, and a
+  in `config.local.edn`, where your abbreviations for a full word are added to
+  the shipped ones and never replace them): each full word has a vector of
+  abbreviations, and a
   shown word matches a configured one when they are written alike or share a
   full word. `R.` matches `Rua`, `Av` matches `Avenida` and `Avenue`, `Dr`
   matches `Doutor`, `Drive` and `Doctor`, but a full word never matches another

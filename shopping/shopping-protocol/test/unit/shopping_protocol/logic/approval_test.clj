@@ -1,0 +1,65 @@
+(ns shopping-protocol.logic.approval-test
+  (:require [clojure.test :refer [deftest is testing]]
+            [matcher-combinators.test :refer [match?]]
+            [shopping-protocol.logic.approval :as approval]))
+
+(def ^:private order
+  {:item "Example Kettle 1.7 L (model EK-100)" :quantity 1 :seller "Example Store" :item-price 199.90M
+   :shipping 0M :total 199.90M :arrival-date "2026-12-30" :address "Home" :card-ending "0000"
+   :invoice-name "Example Buyer" :installments 1})
+
+(def ^:private asked {:asked-at "2026-12-26T10:00:00Z" :waiting-minutes 30})
+
+(deftest an-explicit-yes-inside-the-window-approves-the-order
+  (is (match? {:status :approved}
+              (approval/approval-status (assoc asked :answer :yes :answered-at "2026-12-26T10:29:59Z")
+                                        "2026-12-26T10:31:00Z"))))
+
+(deftest anything-but-yes-is-not-an-approval
+  (doseq [answer [:no :edit :question :maybe]]
+    (testing answer
+      (is (match? {:status :not-approved :answer answer}
+                  (approval/approval-status (assoc asked :answer answer :answered-at "2026-12-26T10:05:00Z")
+                                            "2026-12-26T10:06:00Z"))))))
+
+(deftest silence-inside-the-window-keeps-waiting-and-then-expires
+  (is (match? {:status :waiting :minutes-left 10}
+              (approval/approval-status asked "2026-12-26T10:20:00Z")))
+  (is (match? {:status :expired}
+              (approval/approval-status asked "2026-12-26T10:30:01Z"))))
+
+(deftest a-yes-after-the-window-is-too-late
+  (is (match? {:status :expired}
+              (approval/approval-status (assoc asked :answer :yes :answered-at "2026-12-26T10:45:00Z")
+                                        "2026-12-26T10:46:00Z"))))
+
+(deftest an-approval-goes-stale-when-the-click-waits-longer-than-the-window
+  (is (match? {:status :expired}
+              (approval/approval-status (assoc asked :answer :yes :answered-at "2026-12-26T10:10:00Z")
+                                        "2026-12-26T10:40:01Z"))))
+
+(deftest the-window-defaults-to-thirty-minutes
+  (is (match? {:status :waiting :minutes-left 1}
+              (approval/approval-status (dissoc asked :waiting-minutes) "2026-12-26T10:29:00Z"))))
+
+(deftest unchanged-orders-have-no-changes
+  (is (= [] (approval/order-changes order (assoc order :total 199.9M)))))
+
+(deftest every-changed-order-field-is-named
+  (is (= [:seller :total :arrival-date]
+         (approval/order-changes order (assoc order :seller "Other Store" :total 209.90M :arrival-date "2027-01-05")))))
+
+(deftest a-field-missing-from-the-current-order-counts-as-changed
+  (is (= [:card-ending] (approval/order-changes order (dissoc order :card-ending)))))
+
+(deftest the-final-click-needs-an-approval-and-an-unchanged-order
+  (is (match? {:click? true}
+              (approval/final-click-verdict {:status :approved} order order)))
+  (is (match? {:click? false :reason :ask-again :changed [:total]}
+              (approval/final-click-verdict {:status :approved} order (assoc order :total 250M))))
+  (is (match? {:click? false :reason :not-approved}
+              (approval/final-click-verdict {:status :waiting} order order))))
+
+(deftest unreadable-times-are-refused
+  (is (thrown-with-msg? clojure.lang.ExceptionInfo #"time"
+                        (approval/approval-status (assoc asked :asked-at "yesterday") "2026-12-26T10:00:00Z"))))

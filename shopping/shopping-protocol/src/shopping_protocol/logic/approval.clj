@@ -1,0 +1,52 @@
+(ns shopping-protocol.logic.approval
+  (:import [java.time Duration OffsetDateTime]
+           [java.time.format DateTimeParseException]))
+
+(def default-waiting-minutes 30)
+
+(def order-fields
+  [:item :quantity :seller :item-price :shipping :total :arrival-date :address :card-ending :invoice-name
+   :installments])
+
+(defn- moment [field text]
+  (try
+    (.toInstant (OffsetDateTime/parse (str text)))
+    (catch DateTimeParseException _
+      (throw (ex-info (str "Unreadable time in " (name field)) {:reason :invalid-time :field field})))))
+
+(defn- after? [a b] (.isAfter a b))
+
+(defn approval-status
+  "Where the approval request stands at now: approved only by an explicit yes inside the reply window."
+  [{:keys [asked-at answer answered-at waiting-minutes]} now]
+  (let [window (Duration/ofMinutes (or waiting-minutes default-waiting-minutes))
+        asked (moment :asked-at asked-at)
+        now (moment :now now)
+        deadline (.plus asked window)]
+    (if (nil? answer)
+      (if (after? now deadline)
+        {:status :expired}
+        {:status :waiting :minutes-left (quot (+ (.toSeconds (Duration/between now deadline)) 59) 60)})
+      (let [answered (moment :answered-at answered-at)]
+        (cond
+          (after? answered deadline) {:status :expired}
+          (not= :yes answer) {:status :not-approved :answer answer}
+          (after? now (.plus answered window)) {:status :expired}
+          :else {:status :approved})))))
+
+(defn- same-value? [a b]
+  (if (and (number? a) (number? b)) (== a b) (= a b)))
+
+(defn order-changes
+  "The order fields whose current value differs from the approved one."
+  [approved current]
+  (filterv #(not (and (contains? current %) (same-value? (get approved %) (get current %)))) order-fields))
+
+(defn final-click-verdict
+  "Allow the final order click only for an approved order whose fields are all unchanged."
+  [{:keys [status]} approved current]
+  (let [changed (order-changes approved current)]
+    (cond
+      (not= :approved status) {:click? false :reason :not-approved :status status}
+      (seq changed) {:click? false :reason :ask-again :changed changed}
+      :else {:click? true})))

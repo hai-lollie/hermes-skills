@@ -254,12 +254,16 @@ then official stores, then sellers `rank-sellers` puts first.
 3. Compare the options in chat before asking for approval, so the approval
    prompt is not the first place the user sees the alternatives or part numbers.
 4. Take the chosen item to the order review page, because discounts, taxes and
-   delivery dates are only final there. Check the shown address with
+   delivery dates are only final there. The delivery address is either one
+   the user already registered on the site, or, when a new one is needed, one
+   you ask the user for field by field (street, number, complement,
+   neighbourhood, city, state, postcode, country, as in the config) and type
+   into the site's form with exactly those values. Then check the shown address with
    `check-address`, passing the page's address text as it is. It is a rough
-   check against an obviously different address: it fails when a word or
-   number of the street, house number, complement, city or postcode is nowhere
-   on the page (abbreviations such as `R.` for `Rua` count), or when another
-   state or country is shown. It does not prove the page shows only that
+   check against an obviously different address: it fails when the street,
+   house number, complement, city or postcode is not on the page (the street
+   and city as whole phrases; abbreviations such as `R.` for `Rua` count), or
+   when another state or country is shown. It does not prove the page shows only that
    address, so also read the address yourself and ask the user when unsure.
    On `:same-address? false`, tell the user which fields failed
    (`:mismatches`) and do not go on until the page shows the configured

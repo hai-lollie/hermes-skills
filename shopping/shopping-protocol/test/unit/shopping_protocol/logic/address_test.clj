@@ -7,7 +7,8 @@
 
 (def ^:private address-words
   {:words {"rua" ["r"] "avenida" ["av"] "alameda" ["al"] "apartamento" ["apto" "ap" "apt"] "apartment" ["apt" "#"]
-           "doutor" ["dr"] "drive" ["dr"] "nossa senhora" ["n. sra."] "sem numero" ["s/n" "sn"] "north" ["n"]}
+           "doutor" ["dr"] "drive" ["dr"] "nossa senhora" ["n. sra."] "sem numero" ["s/n" "sn"] "north" ["n"]
+           "bloco" ["bl"] "edificio" ["ed"]}
    :states {:brazil {"sao paulo" ["sp"] "rio de janeiro" ["rj"] "alagoas" ["al"]}
             :united-states {"california" ["ca"] "new york" ["ny"] "alabama" ["al"] "texas" ["tx"]
                             "delaware" ["de"]}}
@@ -74,6 +75,28 @@
                  "Rua Exemplo, 123 - Apto 4 B, Cidade Exemplo, 01234-567"]]
     (testing shown
       (is (= same (check home shown))))))
+
+(deftest a-street-or-city-must-be-shown-as-one-run-of-its-words
+  (let [brazil (assoc home :country "Brasil")]
+    (is (= {:same-address? false :mismatches [{:field :street :problem :missing}]}
+           (check brazil "Rua Outra 123 Apto 4 Cidade Exemplo SP 01234-567 Brasil")))
+    (is (= {:same-address? false :mismatches [{:field :city :problem :missing}]}
+           (check brazil "Rua Exemplo 123 Apto 4 Outra Cidade SP 01234-567 Brasil")))
+    (is (= {:same-address? false :mismatches [{:field :street :problem :missing}]}
+           (check brazil "Exemplo Rua 123 Apto 4 Cidade Exemplo SP 01234-567")))
+    (is (= same (check brazil "CEP 01234-567, Cidade Exemplo/SP; R. Exemplo, nº 123, Apto 4")))))
+
+(deftest a-building-name-in-the-complement-is-one-run-while-units-and-numbers-may-move
+  (let [tower (assoc home :complement "Edifício Solar das Flores, Bloco C, Apto 4")]
+    (doseq [shown ["Rua Exemplo 123, Apto 4, Bloco C, Edificio Solar das Flores, Cidade Exemplo, 01234-567"
+                   "Rua Exemplo 123 - Ed. Solar das Flores - Bl C Ap 4 - Cidade Exemplo - 01234567"
+                   "Rua Exemplo 123, Edifício Solar das Flores, Apto C, Bloco 4, Cidade Exemplo, 01234-567"]]
+      (testing shown
+        (is (= same (check tower shown)))))
+    (doseq [shown ["Rua Exemplo 123, Apto 4, Bloco C, Edificio Solar Flores, Cidade Exemplo, 01234-567"
+                   "Rua Exemplo 123, Apto 4, Bloco C, Edificio Solar das Rosas, Flores, Cidade Exemplo, 01234-567"]]
+      (testing shown
+        (is (= {:same-address? false :mismatches [{:field :complement :problem :missing}]} (check tower shown)))))))
 
 (def ^:private five-digit-house
   {:label "Office" :street "Example Avenue" :number "12345" :city "Town" :state "CA" :postcode "90210"})

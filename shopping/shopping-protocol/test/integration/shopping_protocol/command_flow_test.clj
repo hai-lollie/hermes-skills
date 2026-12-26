@@ -244,6 +244,16 @@
     (is (nil? (check (dissoc (assoc brazil :state "Exampleshire") :country)
                      "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 00000-000")))))
 
+(deftest a-street-or-city-borrowing-words-from-another-field-is-refused
+  (let [config (install! (assoc local-settings :delivery-addresses [(assoc readme-address :country "Brasil")]))
+        check #(:mismatches (answer! config {:command :check-address :shown %}))]
+    (is (= [{:field :street :problem :missing}]
+           (check "Rua Outra 123 Apto 4 Cidade Exemplo SP 00000-000 Brasil")))
+    (is (= [{:field :city :problem :missing}]
+           (check "Rua Exemplo 123 Apto 4 Outra Cidade SP 00000-000 Brasil")))
+    (is (nil? (check "Rua Exemplo, n° 123, Apto nº 4, Cidade Exemplo SP 00000-000")))
+    (is (nil? (check "Rua Exemplo, 4 - Apto 123, Cidade Exemplo - SP, 00000-000")))))
+
 (deftest a-local-abbreviation-for-a-shipped-word-keeps-the-shipped-ones
   (let [config (install! (assoc local-settings :delivery-addresses [readme-address]
                                 :address-words {:words {"rua" ["ru"]}}))]

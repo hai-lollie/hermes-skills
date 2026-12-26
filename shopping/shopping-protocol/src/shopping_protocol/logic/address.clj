@@ -9,8 +9,6 @@
 
 (def ^:private may-be-absent #{:neighbourhood :state :country})
 
-(def ^:private prefecture-suffixes #{"都" "道" "府" "県" "to" "do" "fu" "ken"})
-
 (def ^:private cjk "\\p{IsHan}\\p{IsHiragana}\\p{IsKatakana}\\u30FC")
 
 (def ^:private cjk-run (re-pattern (str "[" cjk "]+")))
@@ -109,15 +107,6 @@
                          index (cons full-word variants))))
              {} word-sets))
 
-(defn- field-index
-  "The phrases a field is read with: all words, plus state or country names in their field."
-  [{:keys [words states countries]} field]
-  (merge-with set/union (phrase-index words)
-              (case field
-                :state (apply merge-with set/union (map phrase-index (vals states)))
-                :country (phrase-index countries)
-                {})))
-
 (defn- phrases
   "Tokens grouped into the longest known phrases, each with the full words it may mean."
   [tokens index]
@@ -136,36 +125,54 @@
   [token]
   (boolean (re-matches cjk-run token)))
 
-(defn- shown-words
-  "The shown phrases read with one field's words: texts, meanings and Japanese runs."
-  [shown-tokens index]
-  (let [shown-phrases (phrases shown-tokens index)]
-    {:texts (set (map :texts shown-phrases))
-     :meanings (set (mapcat :meanings shown-phrases))
-     :japanese (filterv japanese-word? shown-tokens)}))
+(def ^:private unit-words
+  (set (map vector ["apartamento" "bloco" "torre" "conjunto" "quadra" "lote" "casa" "sala" "andar" "edificio"
+                    "condominio" "apartment" "suite" "unit" "floor" "building" "room" "号室"])))
 
-(defn- found?
-  "True when a configured phrase is shown alike, with the same meaning or inside Japanese."
-  [shown {:keys [texts meanings]}]
-  (or (contains? (:texts shown) texts)
-      (boolean (some (:meanings shown) meanings))
-      (and (= 1 (count texts)) (japanese-word? (first texts))
-           (boolean (some #(str/includes? % (first texts)) (:japanese shown))))))
+(defn- loose-phrase?
+  "True for a complement phrase that may stand anywhere: a unit word, number or letter."
+  [{:keys [texts meanings]}]
+  (boolean (or (unit-words texts) (some unit-words meanings)
+               (and (= 1 (count texts)) (re-matches #"\d.*|\p{L}" (first texts))))))
 
-(defn- without-prefecture-suffix
-  "A prefecture without its suffix, 東京 for 東京都 or tokyo for tokyo-to; nil without one."
-  [tokens]
-  (let [last-token (peek tokens)
-        last-character (subs last-token (dec (count last-token)))]
-    (cond (and (< 1 (count tokens)) (prefecture-suffixes last-token)) (pop tokens)
-          (and (< 1 (count last-token)) (japanese-word? last-token) (prefecture-suffixes last-character))
-          (conj (pop tokens) (subs last-token 0 (dec (count last-token)))))))
+(defn- loose-runs
+  "A complement part cut into runs: units, numbers and letters alone, names whole."
+  [part-phrases]
+  (remove empty? (reduce (fn [runs phrase]
+                           (if (loose-phrase? phrase)
+                             (conj runs [phrase] [])
+                             (conj (pop runs) (conj (peek runs) phrase))))
+                         [[]] part-phrases)))
+
+(defn- field-runs
+  "The runs of phrases a field needs on the page: one run, its parts, or each number alone."
+  [field text postcode index]
+  (let [phrases-of #(phrases (joined-postcode (address-tokens %) postcode) index)]
+    (case field
+      (:number :postcode) (map vector (phrases-of text))
+      :complement (mapcat (comp loose-runs phrases-of) (str/split text #"[,;]"))
+      (remove empty? [(phrases-of text)]))))
+
+(defn- same-phrase?
+  "True when a shown phrase is the wanted one: alike, same meaning, or holding its Japanese."
+  [wanted shown]
+  (let [[wanted-text] (:texts wanted)
+        [shown-text] (:texts shown)]
+    (or (= (:texts wanted) (:texts shown))
+        (boolean (some (:meanings shown) (:meanings wanted)))
+        (and (= 1 (count (:texts wanted)) (count (:texts shown))) (japanese-word? wanted-text)
+             (str/includes? shown-text wanted-text)))))
+
+(defn- run-found?
+  "True when the run of wanted phrases is shown side by side, in order, anywhere."
+  [shown-phrases run]
+  (boolean (some (fn [start] (every? true? (map same-phrase? run (subvec shown-phrases start (+ start (count run))))))
+                 (range (inc (- (count shown-phrases) (count run)))))))
 
 (defn- field-found?
-  "True when every word of a field is shown anywhere; a prefecture may drop its suffix."
-  [shown index field tokens]
-  (boolean (some (fn [form] (and (seq form) (every? #(found? shown %) (phrases form index))))
-                 (cond-> [tokens] (and (= :state field) (seq tokens)) (conj (without-prefecture-suffix tokens))))))
+  "True when every run a field needs is shown side by side somewhere on the page."
+  [runs shown-phrases]
+  (boolean (and (seq runs) (every? #(run-found? shown-phrases %) runs))))
 
 (defn- run-of?
   "True when the run of tokens appears, in order and side by side, among the field's tokens."
@@ -211,18 +218,18 @@
 
 (defn- field-problems
   "The problems of each field: a required one missing, or another state or country."
-  [address-words configured shown-tokens]
-  (let [words-index (field-index address-words :street)
-        shown (memoize #(shown-words shown-tokens %))
+  [address-words address configured shown-tokens postcode]
+  (let [words-index (phrase-index (:words address-words))
+        shown-phrases (phrases shown-tokens words-index)
         part-of-a-field? (part-of-a-field words-index configured)]
     (for [field fields
-          :let [tokens (configured field)
-                index (field-index address-words field)
+          :let [text (get address field)
                 problem (cond
-                          (nil? tokens) nil
-                          (not (may-be-absent field)) (when-not (field-found? (shown index) index field tokens) :missing)
-                          (#{:state :country} field) (place-problem address-words configured field shown-tokens
-                                                                    part-of-a-field?))]
+                          (nil? text) nil
+                          (not (may-be-absent field))
+                          (when-not (field-found? (field-runs field text postcode words-index) shown-phrases) :missing)
+                          (#{:state :country} field)
+                          (place-problem address-words configured field shown-tokens part-of-a-field?))]
           :when problem]
       {:field field :problem problem})))
 
@@ -232,7 +239,8 @@
   (let [postcode (postcode-digits (:postcode address))
         configured (into {} (for [field fields :when (some? (get address field))]
                               [field (joined-postcode (address-tokens (get address field)) postcode)]))
-        mismatches (field-problems address-words configured (joined-postcode (address-tokens shown) postcode))]
+        mismatches (field-problems address-words address configured (joined-postcode (address-tokens shown) postcode)
+                                   postcode)]
     (if (empty? mismatches)
       {:same-address? true}
       {:same-address? false :mismatches (vec mismatches)})))

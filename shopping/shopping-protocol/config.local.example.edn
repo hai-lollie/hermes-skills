@@ -19,9 +19,9 @@
                                                  :item  "Example Card"}}
                            {:ending             "1111"}]
  ; One map per address, split into fields; put only what checkouts show. :label, :street,
- ; :number, :city and :postcode are required. Every word and number of :street, :number,
- ; :complement (when set), :city and :postcode must appear somewhere on the checkout page,
- ; in any order: a rough check against an obviously different address, not proof against a
+ ; :number, :city and :postcode are required. :street, :number, :complement (when set), :city
+ ; and :postcode must appear on the checkout page in any order, street and city each as one run
+ ; of their words: a rough check against an obviously different address, not proof against a
  ; crafted one. :neighbourhood, :state and :country may be left out by a checkout, but a
  ; different state or country shown there fails the check.
  ; Abbreviations match their full words (R. is Rua, Apto is Apartamento, SP is São Paulo in

@@ -113,15 +113,20 @@ roughly compares the checkout's address text with it:
 ```
 
 `:label`, `:street`, `:number` (`"s/n"` for a house without one), `:city` and
-`:postcode` are required. Every word and number of the street, number,
-complement (when you set one), city and postcode must appear somewhere in the
-checkout's text, in any order. The neighbourhood, state and country may be
-missing there, but a different state or country shown there fails the check.
+`:postcode` are required. The street, number, complement (when you set one),
+city and postcode must all appear in the checkout's text, in any order. Each
+field is matched as a whole phrase: the street and the city must each appear
+as one run of their own words (`R. Exemplo` for `Rua Exemplo`), never pieced
+together from words of other fields. In the complement, unit words (`Apto`,
+`Bloco`), numbers and single letters may stand anywhere, but a building's
+name must appear whole. The neighbourhood, state and country may be missing
+there, but a different state or country shown there fails the check.
 
 This is a rough check against an obviously different address: another
 street, house number, flat, city or postcode, such as a relative's address
 saved in the same shop account. It is not proof against a page crafted to
-pass: words may come from any part of the page, and extra lines are ignored.
+pass: fields may come from any part of the page, extra lines are ignored and
+swapped house and flat numbers pass.
 The agent still reads the address on the review page itself and asks you
 when unsure.
 

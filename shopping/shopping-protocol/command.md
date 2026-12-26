@@ -219,12 +219,19 @@ How the text is read:
   (`nº` is `no`, `④` and `⁴` are `4`, `Ⅳ` is `iv`), and the digits of any
   script as ASCII digits (`١٢٣` and `１２３` are `123`). Japanese kana keep
   their voicing marks (`ガ` is not `カ`).
-- Every word and number of a required field must appear somewhere in the
-  shown text, in any order and in any place. Fields may share words, and
-  anything else on the page (`CEP`, `nº`, a recipient's name, a second
-  address line, `U.S.A.`) is ignored. So `Apto nº 4, Bloco C` matches a
-  configured `Bloco C, Apto 4`, but so does a page where the `4` belongs to
-  another line: this is what makes the check rough.
+- Fields may stand in any order and anywhere in the shown text, but each is
+  matched as a whole phrase: the street, the city and the neighbourhood must
+  each appear as one run of their words, side by side and in order
+  (abbreviations count), so `Rua Outra ... Cidade Exemplo` does not satisfy a
+  street `Rua Exemplo` by borrowing `Exemplo` from the city. The complement is
+  split at commas, and its unit words (`Apto`, `Bloco`, `Edifício`, `Suite`
+  and the like), numbers and single letters may each stand anywhere; its other
+  words (a building's name) must appear together. Each part of the number and
+  the postcode may stand anywhere. Anything else on the page (`CEP`, `nº`, a
+  recipient's name, a second address line, `U.S.A.`) is ignored, and fields
+  may share words. So `Apto nº 4, Bloco C` matches a configured `Bloco C,
+  Apto 4`, and so do swapped house and flat numbers: this is what makes the
+  check rough.
 - The postcode's digit groups are joined: when your address writes the postcode
   as `01234-567`, `01234.567`, `01234 567` or `01234567`, the checkout may show
   any of those. Other numbers are never joined: `1-2-3` is three numbers,
@@ -267,9 +274,7 @@ How the text is read:
   text and is not that number. Those marks after a number (`号室` stays, as the
   room's label), `番地` and their romaji (`chome`,
   `banchi`, `ban`, `go`) are read as separators, so `1-2-3`, `1丁目2番3号` and
-  `1丁目2-3` are the same number. `〒` is ignored. A `:state` ending in `都`,
-  `道`, `府`, `県` or their romaji (`-to`, `-do`, `-fu`, `-ken`) also matches
-  without that suffix (`東京都` is found as `東京`). A city keeps its suffix
+  `1丁目2-3` are the same number. `〒` is ignored. A city keeps its suffix
   (`千代田区` is not found as `千代田`, which is often also the street name),
   so write the city the way checkouts show it.
 

@@ -72,7 +72,7 @@
                      {:outcome outcome :chosen @chosen :last-command (last @typed)})))
 
 (defn- example-login-answer
-  "Answer like an active pass-cli session whose login item is saved for example.com, recording each request."
+  "Answer like an active pass-cli session whose login item is saved for example.com."
   [calls]
   (let [item-view (assoc-in (json/read-str (fixture "item-view.json"))
                             ["item" "content" "content" "Login" "urls"]
@@ -88,7 +88,7 @@
 (def ^:private www-page-url "https://www.example.com/login")
 
 (defn- fake-www-page
-  "Build a fake DevTools sign-in page on www.example.com whose document checks the origins it is handed."
+  "Build a fake page on www.example.com whose document checks the origins it is handed."
   [inserted]
   (fn [method params]
     (case method
@@ -106,7 +106,7 @@
                                                      :origin "https://www.example.com"}}})))))
 
 (defn- www-page-fill-run!
-  "Run fill through main! for an item saved on example.com while the only open page is on www.example.com."
+  "Run fill through main! for an item on example.com while a page is open on its www host."
   [request]
   (let [calls (atom [])
         inserted (atom [])
@@ -167,7 +167,7 @@
              (match? {"https://shop.example" no-page-selected "https://example.com" no-page-selected} runs)))
 
 (defn- installed-configuration!
-  "Copy the public configuration into a workspace, beside a local file when local settings are given."
+  "Copy the public configuration into a workspace, with a local file when one is given."
   [local-settings]
   (let [workspace (workspace/workspace!)]
     (workspace/file! workspace "config.edn" "rw-------" (slurp "config.edn"))
@@ -297,7 +297,7 @@
                      runs)))
 
 (defn- card-code-run-under-origin-rules!
-  "Run fill-card-code through main! under origin rules; report the outcome, insertions and card reads."
+  "Run fill-card-code under origin rules; report the outcome, insertions and card reads."
   [origin-rules {:keys [targets frame-origin parent-origin]
                  :or {targets checkout-targets frame-origin "https://fields.example"
                       parent-origin "https://shop.example"}}]

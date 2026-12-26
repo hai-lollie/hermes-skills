@@ -218,7 +218,7 @@
                      {:refusal refusal :reads @reads})))
 
 (defn- www-variant-attempt
-  "Fill the password of an item saved for a site under origin rules; report what was read, typed and checked."
+  "Fill an item saved for a site under origin rules; report what was read, typed, checked."
   [{:keys [origin-rules item-urls page-url security-origin]
     :or {item-urls ["https://example.com/login" "https://shop.example/"]}
     :as attempt}]

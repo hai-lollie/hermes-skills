@@ -140,7 +140,7 @@
       (is (false? (allowed-with-the-www-variant? unicode-url page-url)) page-url))))
 
 (defn- host-of-length
-  "Build a host name of exactly the given length from short labels, after a prefix and under .example."
+  "Build a host name of exactly the given length from short labels, under .example."
   [prefix length]
   (let [suffix ".example"
         labels (apply str (take (- length (count prefix) (count suffix)) (cycle "abcdefghi.")))]

@@ -15,7 +15,9 @@
  ;;   and so does https://www.www.example.com: a host that starts with "www." never gains a second one;
  ;;   IP addresses and single-label hosts such as localhost get no variant;
  ;;   a host must be written in ASCII, punycode included (https://xn--caf-dma.example), to get a
- ;;   variant: a host spelled in Unicode gets none.
+ ;;   variant: a host spelled in Unicode gets none;
+ ;;   a host longer than 253 characters, or whose variant would be, gets none;
+ ;;   a port other than the default or 1 to 65535 gets none.
  ;; A secret saved for one of the two hosts can then be typed on the other, so switch it on only
  ;; if both hosts of every saved site belong to the same owner. The card code fill ignores it.
  :origin-rules {:www-variant false}}

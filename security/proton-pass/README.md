@@ -89,7 +89,8 @@ An item URL is eligible when all of these hold:
 
 - its scheme is `https`;
 - its host is a name of two or more labels written in ASCII, punycode included (`xn--caf-dma.example`): not an IP address, not a single-label host such as `localhost`, and not a name spelled in Unicode (`café.example`);
-- the host has no trailing dot and the port is not 0;
+- the host has no trailing dot and is at most 253 characters long, the longest DNS name, and so is its variant;
+- the port is the scheme's default or between 1 and 65535;
 - when the host starts with `www.`, what is left without it still has two or more labels (`www.com` is not eligible).
 
 | Item URL | Page | Result with `:www-variant true` |
@@ -106,6 +107,8 @@ An item URL is eligible when all of these hold:
 | `https://www.com` | `https://com` | refused: removing `www.` must leave a name of at least two labels |
 | `https://xn--caf-dma.example` | `https://www.xn--caf-dma.example` | accepted: a punycode host is written in ASCII |
 | `https://café.example` | `https://www.xn--caf-dma.example` | refused: a host spelled in Unicode gets no variant |
+| `https://example.com:65536` | `https://www.example.com:65536` | refused: no browser can be on a port above 65535, so the item URL gets no variant |
+| an `https` host longer than 253 characters, or one whose variant would be | any other host | refused: no DNS name is that long |
 
 A host written with a trailing dot (`https://example.com./`) and an item URL on port 0 get no variant either. The skill does not convert a Unicode host to punycode: it reads no origin from such an item URL, so that URL matches no page at all, with the rule on or off. Save the punycode spelling, which is the one the browser reports. The rule compares names only: no DNS lookup, no public-suffix list, no network.
 

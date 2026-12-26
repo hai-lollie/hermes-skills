@@ -536,7 +536,14 @@
     (answer! config (reservation "order-1" 10))
     (Files/setPosixFilePermissions (.toPath lock-file) (PosixFilePermissions/fromString "---------"))
     (try
-      (is (= {:error :ledger-access-denied} (answer! config (reservation "order-2" 10))))
+      (doseq [request [(reservation "order-2" 10)
+                       {:command :record-purchase :purchase-id "order-3" :card-ending "0000" :amount 10
+                        :currency "BRL" :site "shop.example"}
+                       {:command :release-budget :purchase-id "order-1"}]]
+        (testing (:command request)
+          (is (= {:error :ledger-access-denied} (answer! config request)))))
+      (is (match? {:verdict :within-cap :reserved 10.00M}
+                  (answer! config {:command :monthly-spend :card-ending "0000" :amount 10 :currency "BRL"})))
       (finally (Files/setPosixFilePermissions (.toPath lock-file) (PosixFilePermissions/fromString "rw-------"))))))
 
 (deftest a-ledger-folder-the-user-may-not-open-stops-every-ledger-command

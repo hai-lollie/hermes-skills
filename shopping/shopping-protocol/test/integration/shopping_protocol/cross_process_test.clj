@@ -125,14 +125,12 @@
   {:at "2026-12-26T12:00:00-03:00" :card-ending "0000" :amount 10.00M :currency "BRL" :site "shop.example"})
 
 (defn- ledger-change-code
-  "Clojure for a child JVM: mark a file, then add a ledger line under the lock, marking inside it."
+  "Child JVM code adding a ledger line under the lock; with :release it holds until that file appears."
   [{:keys [ledger before inside release line]}]
   (format (str "(require 'shopping-protocol.plugin.ledger-store) (spit %s \"\")"
                " (prn (shopping-protocol.plugin.ledger-store/change! %s"
                " (fn [entries] (spit %s \"\")"
-               " (let [deadline (+ (System/currentTimeMillis) 30000)]"
-               " (while (and %s (not (.exists (java.io.File. %s))) (< (System/currentTimeMillis) deadline))"
-               " (Thread/sleep 10)))"
+               " (while (and %s (not (.exists (java.io.File. %s)))) (Thread/sleep 10))"
                " {:outcome {:entries-seen (count entries)} :entries (conj entries '%s)})"
                " {:wait-ms 60000}))")
           (pr-str (str (workspace-file before))) (pr-str ledger) (pr-str (str (workspace-file inside)))
@@ -154,6 +152,21 @@
         (is (= [{:entries-seen 0} {:entries-seen 1}] (mapv :outcome finished)))))
     (is (= [ledger-line (assoc ledger-line :site "other.example")] (ledger-store/entries! ledger)))
     (is (= ["ledger.edn" "ledger.edn.lock"] (sort (.list (workspace-file "private")))))))
+
+(deftest a-holder-without-the-release-signal-never-writes-however-long-it-waits
+  (let [ledger (str (workspace-file "private/ledger.edn"))
+        {:keys [^Process process] :as holder}
+        (start-child! (ledger-change-code {:ledger ledger :before "holder-started" :inside "held"
+                                           :release "release" :line ledger-line}))]
+    (is (await-files! [(workspace-file "held")] 60000) (error-tail (:error-file holder)))
+    (is (not (re-find #"deadline|currentTimeMillis|nanoTime"
+                      (ledger-change-code {:ledger ledger :before "b" :inside "i" :release "r" :line ledger-line}))))
+    (Thread/sleep 500)
+    (is (.isAlive process))
+    (stop-children! [process])
+    (is (not (.isAlive process)))
+    (is (not= 0 (.exitValue process)))
+    (is (= [] (ledger-store/entries! ledger)))))
 
 (deftest a-child-still-running-is-stopped-and-awaited-before-the-workspace-goes
   (let [{:keys [^Process process]} (start-child! "(Thread/sleep 600000)")]

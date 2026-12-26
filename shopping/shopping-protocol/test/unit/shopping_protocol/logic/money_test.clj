@@ -17,3 +17,13 @@
   (let [started (System/nanoTime)]
     (is (false? (money/amount? 1E-99999999M)))
     (is (> 2000 (quot (- (System/nanoTime) started) 1000000)))))
+
+(deftest a-float-is-read-by-its-plain-value-whatever-notation-it-prints-in
+  (doseq [[value plain] [[1.0E7 "10000000"] [100000000.0 "100000000"] [1.0E29 "100000000000000000000000000000"]
+                         [199.9 "199.9"] [0.000001 "0.000001"] [0.0 "0"]]]
+    (testing (pr-str value)
+      (is (true? (money/amount? value)))
+      (is (= plain (str (money/decimal value))))))
+  (doseq [value [1.0E30 0.30000000000000004 1.0E-7]]
+    (testing (pr-str value)
+      (is (false? (money/amount? value))))))

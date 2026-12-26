@@ -110,6 +110,12 @@
               (price/budget-verdict (price/order-totals {:card-price 300.004M :pix-price 300.001M :currency "BRL"})
                                     {:max-total 300 :max-currency "BRL"}))))
 
+(deftest a-float-maximum-or-price-in-exponent-notation-is-read-by-its-plain-value
+  (let [verdict (price/budget-verdict (price/order-totals {:card-price 1.0E8 :shipping 1.0E7 :currency "BRL"})
+                                      {:max-total 1.1E8 :max-currency "BRL"})]
+    (is (match? {:verdict :within-max :card {:total 110000000.00M}} verdict))
+    (is (= "110000000" (str (:maximum verdict))))))
+
 (deftest a-shown-verdict-carries-only-rounded-totals
   (is (match? {:card (m/equals {:total 255.50M :unit-cost 12.78M :within-max? true})
                :pix (m/equals {:total 231.50M :unit-cost 11.58M :within-max? true})}

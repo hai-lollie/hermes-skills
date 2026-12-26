@@ -83,7 +83,11 @@ is the first entry). A fresh install names `:site-allowlist`, `:credit-cards`,
 Amounts everywhere (prices, maximums, caps, ledger and bank amounts) must be
 finite decimals with at most 6 decimal places and at most 30 digits, and no
 exponent above `E+6` (write `10000000`, not `1E+7`). Anything else is refused
-at once, so a number such as `1E-99999999M` cannot stall a command.
+at once, so a number such as `1E-99999999M` cannot stall a command. A number
+with a decimal point and no `M` (a float, such as `199.9` or `1.0E7`) is read
+by its plain value, whatever notation it prints in: `1.0E7` and `10000000.0`
+are both `10000000`, and the same limits apply to that plain value (`1.0E30`
+has 31 digits and is refused; `0.30000000000000004` has too many decimals).
 
 Currencies you pass to a command (`price-total`'s offer `:currency` and
 `:max-currency`, the `:currency` of `monthly-spend`, `reserve-budget` and

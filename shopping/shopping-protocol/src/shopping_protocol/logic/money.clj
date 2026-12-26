@@ -10,11 +10,19 @@
   [^BigDecimal value]
   (and (<= (abs (.scale value)) max-scale) (<= (.precision value) max-digits)))
 
+(defn decimal
+  "An amount as an exact decimal; a float by its shortest plain value, never in E form."
+  [value]
+  (if (float? value)
+    (let [stripped (.stripTrailingZeros (bigdec value))]
+      (.setScale stripped (max 0 (.scale stripped))))
+    (bigdec value)))
+
 (defn amount?
   "True for a finite, bounded number that is not a ratio, so it becomes an exact decimal."
   [value]
   (cond (decimal? value) (bounded-decimal? value)
-        (float? value) (and (Double/isFinite value) (bounded-decimal? (bigdec value)))
+        (float? value) (and (Double/isFinite value) (bounded-decimal? (decimal value)))
         :else (and (integer? value) (bounded-decimal? (bigdec value)))))
 
 (defn whole-cents?

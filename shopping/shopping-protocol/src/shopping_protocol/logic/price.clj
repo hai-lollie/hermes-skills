@@ -70,7 +70,7 @@
       (not (money/amount? max-total)) (refuse-price :max-total max-total)
       (or (nil? currency) (nil? max-currency)) (assoc shown-totals :verdict :missing-currency)
       (not= currency max-currency) (assoc shown-totals :verdict :currency-mismatch :max-currency max-currency)
-      :else (let [maximum (bigdec max-total)
+      :else (let [maximum (money/decimal max-total)
                   excess (- (::exact-total card) maximum)]
               (cond-> (assoc shown-totals :card (method-within maximum card) :pix (method-within maximum pix)
                              :maximum maximum)

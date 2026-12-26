@@ -69,3 +69,13 @@
           :when (str/includes? (str source-file) "/logic/")
           required (required-namespaces source-file)]
     (is (not (str/includes? required ".plugin.")) (str source-file " requires " required))))
+
+(def ^:private case-helper-file "src/shopping_protocol/logic/letter_case.clj")
+
+(deftest letter-case-is-changed-only-through-the-locale-independent-helper
+  (is (= [] (for [source-file (source-files)
+                  :when (not= (.getPath (io/file case-helper-file)) (.getPath source-file))
+                  [number line] (map-indexed vector (str/split-lines (slurp source-file)))
+                  :when (re-find #"str/(lower|upper)-case|\.to(Lower|Upper)Case" line)]
+              (str source-file ":" (inc number)))))
+  (is (re-find #"Locale/ROOT" (slurp case-helper-file))))

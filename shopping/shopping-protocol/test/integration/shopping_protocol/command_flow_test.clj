@@ -8,7 +8,7 @@
             [shopping-protocol.plugin.cli :as cli])
   (:import [java.nio.channels FileChannel]
            [java.nio.file Files OpenOption StandardOpenOption]
-           [java.nio.file.attribute FileAttribute]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.time OffsetDateTime]))
 
 (def ^:dynamic *workspace* nil)
@@ -31,7 +31,8 @@
    :credit-cards [{:ending "0000" :max-spend-month 300 :max-spend-currency "BRL"
                    :bank-mcp {:server "example-bank" :tools ["card_transactions" "card_bills"]}}
                   {:ending "1111"}]
-   :delivery-addresses [{:label "Home" :matches "Example Street 12, Sample District, 00000-000"}]
+   :delivery-addresses [{:label "Home" :street "Example Street" :number "12" :neighbourhood "Sample District"
+                         :city "Sample City" :postcode "00000-000"}]
    :timezone "America/Sao_Paulo"})
 
 (defn- install!
@@ -163,13 +164,222 @@
   (is (not (str/includes? (with-out-str (cli/answer! (install!) {:command :choose-address} quiet-effects))
                           "Example Street"))))
 
-(deftest the-checkout-address-is-compared-with-the-chosen-one
+(deftest the-checkout-address-is-compared-with-the-chosen-one-field-by-field
   (let [config (install!)]
-    (is (match? {:same-address? true}
-                (answer! config {:command :check-address :label "Home"
-                                 :shown "EXAMPLE STREET 12 - Sample District - 00000000"})))
-    (is (match? {:same-address? false}
-                (answer! config {:command :check-address :label "Home" :shown "Example Street 13, Sample District"})))))
+    (is (= {:address-label "Home" :same-address? true}
+           (answer! config {:command :check-address :label "Home"
+                            :shown "EXAMPLE STREET 12 - Sample District - Sample City - 00000000"})))
+    (is (= {:address-label "Home" :same-address? false
+            :mismatches [{:field :number :problem :missing} {:field :city :problem :missing}
+                         {:field :postcode :problem :missing}]}
+           (answer! config {:command :check-address :label "Home" :shown "Example Street 13, Sample District"})))))
+
+(deftest a-failed-address-check-prints-fields-and-problems-never-the-address
+  (let [printed (with-out-str (cli/answer! (install!) {:command :check-address :label "Home"
+                                                       :shown "Other Street 99, Other District, 11111-111"}
+                                           quiet-effects))]
+    (is (match? {:same-address? false} (edn/read-string printed)))
+    (doseq [text ["Example" "Sample" "Other" "00000" "11111" "99"]]
+      (is (not (str/includes? printed text)) text))))
+
+(def ^:private sao-paulo-flat
+  {:label "Home" :street "Rua Doutor Exemplo" :number "123" :complement "Apto 4" :city "São Paulo" :state "SP"
+   :postcode "01234-567" :country "Brasil"})
+
+(deftest the-shipped-address-words-read-abbreviations-states-and-countries
+  (let [config (install! (assoc local-settings :delivery-addresses [sao-paulo-flat]))
+        check #(:same-address? (answer! config {:command :check-address :shown %}))]
+    (doseq [shown ["R. Dr. Exemplo, 123 - Ap. 4 - São Paulo/SP - 01234567"
+                   "RUA DOUTOR EXEMPLO Nº 123 APARTAMENTO 4, SAO PAULO - SÃO PAULO, CEP 01234-567, BRAZIL"]]
+      (is (true? (check shown)) shown))
+    (doseq [shown ["R. Dr. Exemplo, 123 - Ap. 4 - SP - 01234567" "R. Dr. Exemplo, 123 - Ap. 4 - São Paulo/RJ - 01234567"
+                   "Rua Drive Exemplo, 123 - Ap. 4 - São Paulo/SP - 01234567"
+                   "R. Dr. Exemplo, 123 - Ap. 4 - São Paulo/SP - 01234567, Japan"]]
+      (is (false? (check shown)) shown))))
+
+(deftest a-local-config-extends-the-shipped-address-words
+  (let [lane (assoc sao-paulo-flat :street "Travessa Exemplo" :complement "Bloco 4")
+        shown "Tr. Exemplo, 123 - Bl. 4 - São Paulo/SP - 01234567"]
+    (is (false? (:same-address? (answer! (install! (assoc local-settings :delivery-addresses [lane]))
+                                         {:command :check-address :shown shown}))))
+    (is (true? (:same-address? (answer! (install! (assoc local-settings :delivery-addresses [lane]
+                                                         :address-words {:words {"travessa" ["tr"]}}))
+                                        {:command :check-address :shown shown}))))))
+
+(def ^:private readme-address
+  {:label "Home" :street "Rua Exemplo" :number "123" :complement "Apto 4" :neighbourhood "Bairro Exemplo"
+   :city "Cidade Exemplo" :state "SP" :postcode "00000-000" :country "Brasil"})
+
+(deftest the-readme-table-of-accepted-and-refused-checkout-addresses-holds
+  (let [config (install! (assoc local-settings :delivery-addresses [readme-address]))]
+    (doseq [[shown expected]
+            [["R. Exemplo, 123 - Ap. 4 - Bairro Exemplo - Cidade Exemplo/SP - 00000000" {:same-address? true}]
+             ["RUA EXEMPLO Nº 123 APARTAMENTO 4, CIDADE EXEMPLO, CEP 00000-000" {:same-address? true}]
+             ["Rua Exemplo, 125 - Apto 4, Cidade Exemplo, 00000-000" {:mismatches [{:field :number :problem :missing}]}]
+             ["Rua Exemplo, 123 - Apto 5, Cidade Exemplo, 00000-000"
+              {:mismatches [{:field :complement :problem :missing}]}]
+             ["Avenida Outra, 123 - Apto 4, Cidade Exemplo, 00000-000"
+              {:mismatches [{:field :street :problem :missing}]}]
+             ["Rua Exemplo, 123 - Apto 4, Vila Longe, 00000-000" {:mismatches [{:field :city :problem :missing}]}]
+             ["Rua Exemplo, 123 - Apto 4, Cidade Exemplo, 11111-111"
+              {:mismatches [{:field :postcode :problem :missing}]}]
+             ["Rua Exemplo, 123 - Apto 4, Cidade Exemplo/RJ, 00000-000"
+              {:mismatches [{:field :state :problem :different}]}]
+             ["Rua Exemplo, 123 - Apto 4, SP, 00000-000" {:mismatches [{:field :city :problem :missing}]}]]]
+      (testing shown
+        (is (match? (m/equals (merge {:address-label "Home" :same-address? (not (:mismatches expected))} expected))
+                    (answer! config {:command :check-address :shown shown})))))))
+
+(defn- in-turkish!
+  "Run work with tr-TR as the JVM's default locale, restoring the previous one afterwards."
+  [work]
+  (let [before (java.util.Locale/getDefault)]
+    (java.util.Locale/setDefault (java.util.Locale/forLanguageTag "tr-TR"))
+    (try (work) (finally (java.util.Locale/setDefault before)))))
+
+(deftest an-upper-case-host-with-an-i-is-allowed-under-a-turkish-locale
+  (let [config (install! (assoc local-settings :site-allowlist ["example.it"]))]
+    (in-turkish!
+     #(is (match? {:allowed? true :allowlist-entry "example.it" :certificate {:certificate :valid}}
+                  (answer! config {:command :check-site :url "HTTPS://SHOP.EXAMPLE.IT/ITEM"}))))))
+
+(deftest an-upper-case-checkout-address-matches-under-a-turkish-locale
+  (let [config (install! (assoc local-settings :delivery-addresses [readme-address]))]
+    (in-turkish!
+     #(is (= {:address-label "Home" :same-address? true}
+             (answer! config {:command :check-address
+                              :shown "RUA EXEMPLO 123 APTO 4 CIDADE EXEMPLO SP 00000-000 BRASIL"}))))))
+
+(deftest an-address-label-is-chosen-in-any-case-under-a-turkish-locale
+  (let [office (assoc readme-address :label "Office")
+        config (install! (assoc local-settings :delivery-addresses [readme-address office]))]
+    (in-turkish!
+     (fn []
+       (is (match? {:status :chosen :address-label "Home"} (answer! config {:command :choose-address :label "HOME"})))
+       (is (match? {:status :chosen :address-label "Office"}
+                   (answer! config {:command :choose-address :label "OFFICE"})))))))
+
+(deftest bank-statuses-and-titles-in-capitals-are-read-under-a-turkish-locale
+  (let [order {:total "99.90" :placed-at "2026-12-26T12:00:00Z" :currency "BRL" :merchant "Livraria Exemplo"}
+        charge {:id "a" :amount "99.90" :at "2026-12-26T12:01:00Z" :currency "BRL" :title "LIVRARIA EXEMPLO"}
+        config (install!)]
+    (in-turkish!
+     (fn []
+       (is (= {:verdict :authorized-not-posted :charge-ids ["a"]}
+              (answer! config {:command :settlement-check :order order
+                               :charges [(assoc charge :status "PENDING")]})))
+       (is (= {:verdict :settled :charge-ids ["a"]}
+              (answer! config {:command :settlement-check :order order
+                               :charges [(assoc charge :status "SETTLED")]})))))))
+
+(deftest address-labels-differing-only-in-case-are-duplicates-under-a-turkish-locale
+  (doseq [[label other] [["Itens" "ITENS"] ["Livros" "LIVROS"]]]
+    (testing other
+      (let [config (install! (assoc local-settings :delivery-addresses [(assoc readme-address :label label)
+                                                                        (assoc readme-address :label other)]))]
+        (in-turkish!
+         #(is (= {:ready? false :problems [{:key [:delivery-addresses] :problem :duplicate-labels}]}
+                 (answer! config {:command :check-config}))))))))
+
+(deftest the-shipped-state-and-country-lists-follow-the-configured-country
+  (let [check #(:mismatches (answer! (install! (assoc local-settings :delivery-addresses [%1])) {:command :check-address
+                                                                                                 :shown %2}))
+        brazil (assoc readme-address :country "Brasil")]
+    (is (= [{:field :country :problem :different}]
+           (check (assoc brazil :country "Exampleland")
+                  "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 00000-000 Japan")))
+    (is (= [{:field :state :problem :different}]
+           (check (assoc brazil :state "AL") "Rua Exemplo 123 Apto 4 Cidade Exemplo Alabama 00000-000 Brasil")))
+    (is (nil? (check (assoc brazil :state "AL") "Rua Exemplo 123 Apto 4 Cidade Exemplo Alagoas 00000-000 Brasil")))
+    (is (nil? (check brazil "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 00000-000 DE IN OR ME")))
+    (is (nil? (check (dissoc (assoc brazil :state "Exampleshire") :country)
+                     "Rua Exemplo 123 Apto 4 Cidade Exemplo SP 00000-000")))))
+
+(deftest a-street-or-city-borrowing-words-from-another-field-is-refused
+  (let [config (install! (assoc local-settings :delivery-addresses [(assoc readme-address :country "Brasil")]))
+        check #(:mismatches (answer! config {:command :check-address :shown %}))]
+    (is (= [{:field :street :problem :missing}]
+           (check "Rua Outra 123 Apto 4 Cidade Exemplo SP 00000-000 Brasil")))
+    (is (= [{:field :city :problem :missing}]
+           (check "Rua Exemplo 123 Apto 4 Outra Cidade SP 00000-000 Brasil")))
+    (is (nil? (check "Rua Exemplo, n° 123, Apto nº 4, Cidade Exemplo SP 00000-000")))
+    (is (nil? (check "Rua Exemplo, 4 - Apto 123, Cidade Exemplo - SP, 00000-000")))))
+
+(deftest a-local-abbreviation-for-a-shipped-word-keeps-the-shipped-ones
+  (let [config (install! (assoc local-settings :delivery-addresses [readme-address]
+                                :address-words {:words {"rua" ["ru"]}}))]
+    (doseq [street ["R." "Ru" "Rua"]]
+      (is (= {:address-label "Home" :same-address? true}
+             (answer! config {:command :check-address
+                              :shown (str street " Exemplo, 123 - Apto 4 - Cidade Exemplo - 00000-000")}))
+          street))
+    (is (= {:ready? true :problems []} (answer! config {:command :check-config})))))
+
+(deftest the-rough-check-reads-number-labels-country-initials-and-flat-parts-in-any-order
+  (let [brazil (assoc readme-address :complement "Bloco C, Apto 4")
+        usa {:label "Home" :street "Example Street" :number "123" :city "Sample City" :state "CA"
+             :postcode "90210" :country "United States"}]
+    (doseq [[address shown] [[brazil "Rua Exemplo, n° 123, Apto nº 4, Bloco C, Cidade Exemplo SP, 00000-000"]
+                             [brazil "Rua Exemplo, N. 123, Bl. C, Ap. 4, Cidade Exemplo, 00000000"]
+                             [usa "123 Example St, Sample City CA 90210 U.S.A."]]]
+      (testing shown
+        (is (= {:address-label "Home" :same-address? true}
+               (answer! (install! (assoc local-settings :delivery-addresses [address]))
+                        {:command :check-address :shown shown})))))))
+
+(def ^:private tokyo-flat
+  {:label "Home" :street "千代田" :number "1-2-3" :complement "101号室" :city "千代田区" :state "東京都"
+   :postcode "100-0001" :country "日本"})
+
+(deftest the-shipped-address-words-read-a-japanese-address
+  (let [config (install! (assoc local-settings :delivery-addresses [tokyo-flat]))
+        check #(:same-address? (answer! config {:command :check-address :shown %}))]
+    (doseq [shown ["〒100-0001 東京都千代田区千代田一丁目二番三号 101号室" "日本 〒100-0001 東京 千代田区 千代田 1-2-3 101号室"]]
+      (is (true? (check shown)) shown))
+    (doseq [shown ["〒100-0001 東京都千代田区千代田一丁目二番三号 102号室" "〒100-0001 東京都千代田区千代田一丁目二番三号"]]
+      (is (false? (check shown)) shown))))
+
+(deftest an-address-still-written-as-one-text-stops-every-command-until-it-is-split
+  (let [config (install! (assoc local-settings :delivery-addresses
+                                [{:label "Home" :matches "Example Street 12, Sample District, 00000-000"}]))]
+    (is (match? {:error :config-not-ready
+                 :problems (m/embeds [{:key [:delivery-addresses 0 :matches] :problem :replaced-by-fields}])}
+                (answer! config {:command :check-address :shown "Example Street 12"})))))
+
+(deftest address-words-or-a-sign-only-field-in-the-local-file-are-named-by-check-config
+  (doseq [[local problem] [[(assoc local-settings :address-words '(:words {} :states {} :countries {}))
+                            {:key [:address-words] :problem :not-a-map}]
+                           [(assoc local-settings :address-words [:words {}])
+                            {:key [:address-words] :problem :not-a-map}]
+                           [(assoc-in local-settings [:delivery-addresses 0 :street] "#")
+                            {:key [:delivery-addresses 0 :street] :problem :not-text}]]]
+    (testing (pr-str problem)
+      (is (= {:ready? false :problems [problem]} (answer! (install! local) {:command :check-config}))))))
+
+(deftest a-local-file-that-blanks-the-address-words-is-not-ready
+  (doseq [[words problem] [[nil {:key [:address-words] :problem :not-a-map}]
+                           [{:words nil} {:key [:address-words :words] :problem :not-a-map}]
+                           [{:states nil} {:key [:address-words :states] :problem :not-a-map}]
+                           [{:countries nil} {:key [:address-words :countries] :problem :not-a-map}]]]
+    (testing (pr-str words)
+      (is (= {:ready? false :problems [problem]}
+             (answer! (install! (assoc local-settings :address-words words)) {:command :check-config}))))))
+
+(deftest a-state-list-named-by-a-number-stops-check-config-and-check-address
+  (let [config (install! (assoc local-settings :delivery-addresses [(assoc readme-address :state "XP")]
+                                :address-words {:states {42 {"example province" ["xp"]}}}))
+        problems {:ready? false :problems [{:key [:address-words :states 2] :problem :not-a-country-name}]}]
+    (is (= problems (answer! config {:command :check-config})))
+    (is (= {:error :config-not-ready :problems (:problems problems)}
+           (answer! config {:command :check-address :shown "Rua Exemplo 123 Apto 4 Cidade Exemplo XP 00000-000"})))))
+
+(deftest a-local-abbreviation-that-is-another-full-word-stops-every-command
+  (let [config (install! (assoc local-settings :address-words {:words {"rua" ["avenida"]}}))
+        answer (answer! config {:command :check-config})]
+    (is (match? {:ready? false :problems [{:key [:address-words :words #(nat-int? %)] :problem :another-full-word}]}
+                answer))
+    (is (not (str/includes? (pr-str answer) "avenida"))))
+  (is (= {:ready? true :problems []} (answer! (install!) {:command :check-config}))))
 
 (deftest sign-in-follows-the-configured-password-system-order
   (let [config (install!)
@@ -379,6 +589,40 @@
     (is (= {:error :invalid-ledger} (answer! config (reservation "order-2" 10))))
     (is (= text (slurp file)))))
 
+(deftest a-ledger-lock-the-user-may-not-open-is-named-never-an-internal-error
+  (let [config (install!)
+        lock-file (io/file *workspace* "private/ledger.edn.lock")]
+    (answer! config (reservation "order-1" 10))
+    (Files/setPosixFilePermissions (.toPath lock-file) (PosixFilePermissions/fromString "---------"))
+    (try
+      (doseq [request [(reservation "order-2" 10)
+                       {:command :record-purchase :purchase-id "order-3" :card-ending "0000" :amount 10
+                        :currency "BRL" :site "shop.example"}
+                       {:command :release-budget :purchase-id "order-1"}]]
+        (testing (:command request)
+          (is (= {:error :ledger-access-denied} (answer! config request)))))
+      (is (match? {:verdict :within-cap :reserved 10.00M}
+                  (answer! config {:command :monthly-spend :card-ending "0000" :amount 10 :currency "BRL"})))
+      (finally (Files/setPosixFilePermissions (.toPath lock-file) (PosixFilePermissions/fromString "rw-------"))))))
+
+(deftest a-ledger-folder-the-user-may-not-open-stops-every-ledger-command
+  (let [config (install!)
+        folder (io/file *workspace* "private")
+        purchase {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :amount 250
+                  :currency "BRL" :site "shop.example"}]
+    (is (match? {:recorded? true} (answer! config purchase)))
+    (Files/setPosixFilePermissions (.toPath folder) (PosixFilePermissions/fromString "---------"))
+    (try
+      (doseq [request [{:command :monthly-spend :card-ending "0000" :amount 100 :currency "BRL"}
+                       (reservation "order-2" 10)
+                       (assoc purchase :purchase-id "order-3")
+                       {:command :release-budget :purchase-id "order-2"}]]
+        (testing (:command request)
+          (is (= {:error :ledger-access-denied} (answer! config request)))))
+      (finally (Files/setPosixFilePermissions (.toPath folder) (PosixFilePermissions/fromString "rwx------"))))
+    (is (match? {:verdict :over-cap :spent 250.00M}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 100 :currency "BRL"})))))
+
 (deftest a-reservation-older-than-the-configured-hours-stops-counting
   (let [config (install! (assoc local-settings :reservation-hours 1))
         later {:now! (constantly "2026-12-26T13:00:01-03:00")}]
@@ -432,6 +676,26 @@
       (is (= {:error :invalid-amount :field :amount}
              (answer! (install!) {:command :monthly-spend :card-ending "0000" :amount amount :currency "BRL"}))))))
 
+(deftest a-currency-is-trimmed-and-capitalised-and-refused-only-when-not-three-letters
+  (let [config (install!)]
+    (is (match? {:verdict :within-cap}
+                (answer! config {:command :monthly-spend :card-ending "0000" :amount 10 :currency " brl"})))
+    (is (match? {:verdict :within-max :currency "BRL"}
+                (answer! config {:command :price-total :offer {:card-price 10 :currency "brl "}
+                                 :max-total 300 :max-currency "Brl"})))
+    (doseq [currency ["BR" "BRLL" "R$"]]
+      (testing (pr-str currency)
+        (is (= {:error :invalid-currency :field :currency}
+               (answer! config {:command :monthly-spend :card-ending "0000" :amount 10 :currency currency})))
+        (is (= {:error :invalid-currency :field :currency}
+               (answer! config (assoc (reservation "order-1" 10) :currency currency))))
+        (is (= {:error :invalid-currency :field :max-currency}
+               (answer! config {:command :price-total :offer {:card-price 10 :currency "BRL"}
+                                :max-total 300 :max-currency currency})))))
+    (is (not (.exists (io/file *workspace* "private/ledger.edn"))))
+    (is (match? {:verdict :reserved} (answer! config (assoc (reservation "order-1" 10) :currency "brl"))))
+    (is (match? [{:currency "BRL"}] (edn/read-string (slurp (io/file *workspace* "private/ledger.edn")))))))
+
 (deftest a-purchase-finer-than-cents-is-refused-and-the-ledger-stays-readable
   (let [config (install!)
         purchase {:command :record-purchase :purchase-id "order-1" :card-ending "0000" :currency "BRL"
@@ -440,6 +704,28 @@
     (is (match? {:recorded? true :entries 1} (answer! config (assoc purchase :amount 10))))
     (is (match? {:verdict :within-cap :spent 10.00M}
                 (answer! config {:command :monthly-spend :card-ending "0000" :amount 1 :currency "BRL"})))))
+
+(deftest an-amount-too-long-once-written-in-cents-never-reaches-the-ledger
+  (let [config (install!)
+        file (io/file *workspace* "private/ledger.edn")
+        purchase {:command :record-purchase :card-ending "1111" :currency "BRL" :site "shop.example"}
+        reserve {:command :reserve-budget :card-ending "1111" :currency "BRL" :site "shop.example"}
+        spent #(:spent (answer! config {:command :monthly-spend :card-ending "1111" :amount 1 :currency "BRL"}))]
+    (answer! config (assoc purchase :purchase-id "order-0" :amount 10))
+    (doseq [[label amount] [["float 1.0E28" 1.0E28] ["29-digit integer" (bigint 1e28)]]]
+      (testing label
+        (let [before (slurp file)]
+          (is (= {:error :invalid-amount :field :amount}
+                 (answer! config (assoc purchase :purchase-id "order-1" :amount amount))))
+          (is (= {:error :invalid-amount :field :amount}
+                 (answer! config (assoc reserve :purchase-id "order-2" :amount amount))))
+          (is (= before (slurp file))))))
+    (is (match? {:recorded? true} (answer! config (assoc purchase :purchase-id "order-3" :amount 1.0E27))))
+    (is (match? {:verdict :reserved}
+                (answer! config (assoc reserve :purchase-id "order-4" :amount (bigint 1e27)))))
+    (is (== (+ 10M 1E27M) (spent)))
+    (is (== 1E27M (:reserved (answer! config {:command :monthly-spend :card-ending "1111" :amount 1
+                                              :currency "BRL"}))))))
 
 (deftest bank-charges-are-read-against-the-order
   (let [charge {:status "settled" :amount "199.90" :at "2026-12-26T15:01:00Z"}]
@@ -452,6 +738,17 @@
   (is (= {:error :invalid-amount :field :total}
          (answer! (install!) {:command :settlement-check
                               :order {:total "-199.90" :placed-at "2026-12-26T12:00:00-03:00"} :charges []}))))
+
+(deftest float-order-totals-and-charge-amounts-are-read-by-their-plain-value
+  (let [order {:placed-at "2026-12-26T12:00:00Z" :currency "BRL" :merchant "Example Store"}
+        charge {:id "charge-a" :status "settled" :at "2026-12-26T12:01:00Z" :currency "BRL" :title "EXAMPLE STORE"}]
+    (doseq [[total paid] [[1.0E8 100000000M] [100000000M 1.0E8] [1.0E-6 0.000001M] [0.000001M 1.0E-6]]]
+      (testing (pr-str total paid)
+        (is (= {:verdict :settled :charge-ids ["charge-a"]}
+               (answer! (install!) {:command :settlement-check :order (assoc order :total total)
+                                    :charges [(assoc charge :amount paid)]})))))
+    (is (= {:error :invalid-amount :field :total}
+           (answer! (install!) {:command :settlement-check :order (assoc order :total 1.0E30) :charges []})))))
 
 (deftest the-card-code-fill-hands-proton-pass-only-the-configured-request
   (let [requests (atom [])

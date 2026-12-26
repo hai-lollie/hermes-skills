@@ -168,7 +168,8 @@ It prints `:same-address? true` only when all of these hold:
   appears in the shown one, words and letters of any script included (Cyrillic,
   Greek and other scripts are compared as words, never dropped);
 - the shown text has no number the configured address lacks (an extra
-  delivery line fails), and no single letter of any script it lacks (`Apto 4 B` fails when
+  delivery line fails), and no single letter of any script it lacks
+  (`Apto 4 B` fails when
   you configured `Apto 4`);
 - a number with a letter stuck to it is its own number: `12B` matches only a
   configured `12B`, never `12, Bloco B`;
@@ -295,7 +296,8 @@ before purchase ids existed have neither kind nor purchase id and count as
 purchases. Its folder is created owner-only when missing; an existing folder
 keeps its permissions. `reserve-budget` and `record-purchase` always use the
 current time, read once the ledger lock is held (so a change that waited for
-the lock is timed when it is made); `record-purchase` refuses a caller's `:at` (`{:error
+the lock is timed when it is made); `record-purchase` refuses a caller's
+`:at` (`{:error
 :unsupported-option :option :at}`). Every change holds an exclusive lock on the
 owner-only `<ledger-file>.lock` while it reads, decides and atomically replaces
 the file, so concurrent changes are all kept; reads need no lock because the
@@ -303,7 +305,8 @@ file is only ever replaced whole. When another change holds the lock for more
 than 10 seconds it prints `{:error :ledger-busy}` and changes nothing: run it
 again. That 10 seconds is one deadline for the whole wait, for other changes
 in the same process and for the file lock together, so a change queued behind
-another never waits twice. The ledger and its lock must be regular files: a link, folder, pipe or
+another never waits twice. The ledger and its lock must be regular files: a
+link, folder, pipe or
 device at either path is refused with `:ledger-not-a-file`, and the link is
 never replaced. Every entry is checked when the ledger is read (positive amount
 in whole cents, four-digit ending, ISO time, three-letter currency, site, and
@@ -312,7 +315,8 @@ a purchase id, unreadable EDN or a file over 5 MiB refuses the whole ledger
 with `:invalid-ledger`, and no command changes such a ledger: the file stays
 byte for byte as it was until the user fixes it. A change whose new ledger
 would pass 5 MiB is refused with `{:error :ledger-too-large}` before anything
-is written, so the ledger never grows past the size it can be read at. Entries from before purchase
+is written, so the ledger never grows past the size it can be read at.
+Entries from before purchase
 ids (neither kind nor purchase id) may repeat.
 `monthly-spend`, `reserve-budget` and `record-purchase` refuse an `:amount`
 that is not a positive amount in whole cents (`0.001` or `199.905` is refused,

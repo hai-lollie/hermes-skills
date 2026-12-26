@@ -45,6 +45,13 @@
    :now! (constantly "2026-12-26T12:00:00-03:00")
    :pass-cli-installed?! (constantly true)})
 
+(def ^:private card-code-settings
+  (-> local-settings
+      (assoc-in [:credit-cards 0 :proton-pass-item] {:vault "Example Vault" :item "Example Card"})
+      (assoc :card-fields {"shop.example" {:page-origins ["https://www.shop.example"]
+                                           :field-origin "https://fields.example"
+                                           :selector "#securityCode"}})))
+
 (defn- answer!
   "Run one command through main! and return what it printed, read back as EDN."
   [config options]
@@ -164,14 +171,9 @@
 
 (deftest the-card-code-fill-hands-proton-pass-only-the-configured-request
   (let [requests (atom [])
-        config (install! (-> local-settings
-                             (assoc-in [:credit-cards 0 :proton-pass-item] {:vault "Example Vault" :item "Example Card"})
-                             (assoc :card-fields {"shop.example" {:page-origins ["https://www.shop.example"]
-                                                                  :field-origin "https://fields.example"
-                                                                  :selector "#securityCode"}})))
         printed (with-out-str
-                  (cli/main! {:config config :command :fill-card-code :site "shop.example" :card-ending "0000"
-                              :purpose "Pay order 1"
+                  (cli/main! {:config (install! card-code-settings) :command :fill-card-code :site "shop.example"
+                              :card-ending "0000" :purpose "Pay order 1"
                               :effects (assoc quiet-effects :fill-card-code!
                                               (fn [request]
                                                 (swap! requests conj request)
@@ -192,11 +194,7 @@
 
 (deftest a-card-code-refusal-from-proton-pass-is-printed-as-its-reason
   (is (match? {:error :wrong-card}
-              (answer! (install! (-> local-settings
-                                     (assoc-in [:credit-cards 0 :proton-pass-item] {:vault "V" :item "Card"})
-                                     (assoc :card-fields {"shop.example" {:page-origins ["https://shop.example"]
-                                                                          :field-origin "https://fields.example"
-                                                                          :selector "#securityCode"}})))
+              (answer! (install! card-code-settings)
                        {:command :fill-card-code :site "shop.example" :card-ending "0000" :purpose "Pay"
                         :effects (assoc quiet-effects :fill-card-code!
                                         (fn [_] (throw (ex-info "The saved card does not end in the expected digits"

@@ -8,7 +8,7 @@
             [shopping-protocol.plugin.cli :as cli])
   (:import [java.nio.channels FileChannel]
            [java.nio.file Files OpenOption StandardOpenOption]
-           [java.nio.file.attribute FileAttribute]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.time OffsetDateTime]))
 
 (def ^:dynamic *workspace* nil)
@@ -378,6 +378,15 @@
     (is (= {:error :invalid-ledger} (answer! config (assoc (reservation "order-1" 200) :command :record-purchase))))
     (is (= {:error :invalid-ledger} (answer! config (reservation "order-2" 10))))
     (is (= text (slurp file)))))
+
+(deftest a-ledger-lock-the-user-may-not-open-is-named-never-an-internal-error
+  (let [config (install!)
+        lock-file (io/file *workspace* "private/ledger.edn.lock")]
+    (answer! config (reservation "order-1" 10))
+    (Files/setPosixFilePermissions (.toPath lock-file) (PosixFilePermissions/fromString "---------"))
+    (try
+      (is (= {:error :ledger-access-denied} (answer! config (reservation "order-2" 10))))
+      (finally (Files/setPosixFilePermissions (.toPath lock-file) (PosixFilePermissions/fromString "rw-------"))))))
 
 (deftest a-reservation-older-than-the-configured-hours-stops-counting
   (let [config (install! (assoc local-settings :reservation-hours 1))

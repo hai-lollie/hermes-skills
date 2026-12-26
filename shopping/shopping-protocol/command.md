@@ -317,7 +317,11 @@ in the same process and for the file lock together, so a change queued behind
 another never waits twice. The ledger and its lock must be regular files: a
 link, folder, pipe or
 device at either path is refused with `:ledger-not-a-file`, and the link is
-never replaced. Every entry is checked when the ledger is read (positive amount
+never replaced. When the user's file permissions do not let the command open
+the ledger, its `.lock` file or write in its folder (for example a lock file
+left with mode `000`), it prints `{:error :ledger-access-denied}` and changes
+nothing: fix the permissions (`chmod 600` on the files, `700` on the folder).
+Every entry is checked when the ledger is read (positive amount
 in whole cents, four-digit ending, ISO time, three-letter currency, site, and
 kind and purchase id together or neither); one bad entry, two entries sharing
 a purchase id, unreadable EDN or a file over 5 MiB refuses the whole ledger

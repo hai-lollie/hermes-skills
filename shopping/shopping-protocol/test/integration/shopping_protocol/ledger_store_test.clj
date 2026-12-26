@@ -94,6 +94,30 @@
     (record! file entry)
     (is (= "rw-------" (permissions (str file ".lock"))))))
 
+(defn- set-permissions!
+  "Set the POSIX permissions of a path from a string such as rw-------."
+  [path permission-string]
+  (Files/setPosixFilePermissions (.toPath (io/file path)) (PosixFilePermissions/fromString permission-string)))
+
+(defn- with-permissions!
+  "Run work while a path has the given permissions, restoring the old ones afterwards."
+  [path permission-string work]
+  (let [before (permissions path)]
+    (set-permissions! path permission-string)
+    (try (work) (finally (set-permissions! path before)))))
+
+(deftest a-ledger-lock-or-folder-the-user-may-not-open-is-named-as-such
+  (let [folder (str *workspace* "/ledger")
+        file (str folder "/ledger.edn")]
+    (record! file entry)
+    (doseq [[path permission-string] [[(str file ".lock") "---------"] [file "---------"] [folder "r-x------"]]]
+      (testing (str (.getName (io/file path)) " " permission-string)
+        (with-permissions! path permission-string
+          #(is (= {:reason :ledger-access-denied}
+                  (try (record! file entry) nil
+                       (catch clojure.lang.ExceptionInfo refused (ex-data refused))))))))
+    (is (= [entry] (ledger-store/entries! file)))))
+
 (defn- refusal
   "The ex-data of the refusal a ledger read throws, or nil when it reads."
   [file]

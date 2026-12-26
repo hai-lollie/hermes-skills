@@ -3,7 +3,7 @@
  :credit-cards []
  :delivery-addresses []
  :waiting-time-user-reply 30
- :timezone "UTC"
+ :timezone nil
  :ledger-file "${HERMES_HOME}/shopping-protocol/ledger.edn"
  :proton-pass-config "../../security/proton-pass/config.edn"
  :local-notes nil

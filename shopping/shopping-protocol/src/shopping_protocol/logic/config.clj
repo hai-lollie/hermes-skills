@@ -78,5 +78,5 @@
                  [(problem [:waiting-time-user-reply] :not-positive-minutes)])
                (when (or (not (string? ledger-file)) (str/blank? ledger-file))
                  [(problem [:ledger-file] :required)])
-               (when-not (timezone? timezone)
-                 [(problem [:timezone] :unknown-timezone)]))))
+               (cond (nil? timezone) [(problem [:timezone] :required)]
+                     (not (timezone? timezone)) [(problem [:timezone] :unknown-timezone)]))))

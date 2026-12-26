@@ -11,14 +11,15 @@
    :delivery-addresses []
    :waiting-time-user-reply 30
    :ledger-file "/home/user/.hermes/shopping-protocol/ledger.edn"
-   :timezone "UTC"
+   :timezone nil
    :seller {:min-sales 100 :min-stars 4.0}})
 
 (def ^:private complete
   (assoc public-defaults
          :site-allowlist ["ebay.com" "amazon.co.jp"]
          :credit-cards [{:ending "0000" :max-spend-month 500 :max-spend-currency "BRL" :bank-use-mcp false}]
-         :delivery-addresses [{:label "Home" :matches "Example Street 1, Example City, 00000-000"}]))
+         :delivery-addresses [{:label "Home" :matches "Example Street 1, Example City, 00000-000"}]
+         :timezone "America/Sao_Paulo"))
 
 (deftest a-complete-config-has-no-problems
   (is (= [] (config/problems complete))))
@@ -26,7 +27,8 @@
 (deftest a-fresh-install-names-every-key-the-user-must-set
   (is (match? (m/in-any-order [{:key [:site-allowlist] :problem :required}
                                {:key [:credit-cards] :problem :required}
-                               {:key [:delivery-addresses] :problem :required}])
+                               {:key [:delivery-addresses] :problem :required}
+                               {:key [:timezone] :problem :required}])
               (config/problems public-defaults))))
 
 (deftest allowlist-entries-are-bare-site-names

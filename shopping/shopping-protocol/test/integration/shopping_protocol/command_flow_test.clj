@@ -62,7 +62,7 @@
 (deftest a-fresh-install-names-every-key-to-set
   (is (match? {:ready? false
                :problems (m/in-any-order [{:key [:site-allowlist]} {:key [:credit-cards]}
-                                          {:key [:delivery-addresses]}])}
+                                          {:key [:delivery-addresses]} {:key [:timezone] :problem :required}])}
               (answer! (install! nil) {:command :check-config}))))
 
 (deftest a-configured-install-is-ready

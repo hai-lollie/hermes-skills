@@ -36,11 +36,13 @@
                                           ["https://www.market.example" "http://www.market.example"])
                                 {:site "market.example" :purpose "Pay"}))))
 
+(def ^:private bucket-field
+  (assoc card-field :page-origins ["https://evil.s3.af-south-1.amazonaws.com"]))
+
 (deftest a-card-field-page-below-a-public-suffix-under-the-entry-is-refused
   (is (match? {:status :refused :reason :page-origin-not-allowlisted :site "amazonaws.com"}
               (approved-request (assoc settings :site-allowlist ["amazonaws.com"]
-                                       :card-fields {"amazonaws.com" (assoc card-field :page-origins
-                                                                            ["https://evil.s3.af-south-1.amazonaws.com"])})
+                                       :card-fields {"amazonaws.com" bucket-field})
                                 {:site "amazonaws.com" :purpose "Pay"}))))
 
 (deftest a-configured-site-and-card-make-a-fill-request

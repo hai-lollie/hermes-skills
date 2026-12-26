@@ -5,7 +5,8 @@
             [shopping-protocol.logic.config :as config]
             [shopping-protocol.logic.public-suffix :as public-suffix]))
 
-(def ^:private suffixes (public-suffix/rule-set "com\nco.jp\ncom.br\nmyshopify.com\ngithub.io\ns3.af-south-1.amazonaws.com\n"))
+(def ^:private suffixes
+  (public-suffix/rule-set "com\nco.jp\ncom.br\nmyshopify.com\ngithub.io\ns3.af-south-1.amazonaws.com\n"))
 
 (defn- problems-of
   "The config problems of settings, judged against a small public suffix list."

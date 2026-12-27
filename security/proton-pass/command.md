@@ -71,17 +71,18 @@ clojure -M:test integration
 clojure -M:test browser
 clj-kondo --lint src test
 H="$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh"
-bash "$H" --check
-clojure -M:mutate src/proton_pass/logic/access.clj --mutate-all \
-  --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
-clojure -M:mutate src/proton_pass/plugin/card_fill.clj --mutate-all \
-  --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
-clojure -M:mutate src/proton_pass/plugin/devtools.clj --mutate-all \
-  --test-command "bash $H browser" --test-roots test --no-coverage --max-workers 2
-clojure -M:mutate src/proton_pass/logic/remote_browser.clj --mutate-all \
-  --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
-clojure -M:mutate src/proton_pass/plugin/remote_browser.clj --mutate-all \
-  --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
+bash "$H" --check && {
+  clojure -M:mutate src/proton_pass/logic/access.clj --mutate-all \
+    --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
+  clojure -M:mutate src/proton_pass/plugin/card_fill.clj --mutate-all \
+    --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
+  clojure -M:mutate src/proton_pass/plugin/devtools.clj --mutate-all \
+    --test-command "bash $H browser" --test-roots test --no-coverage --max-workers 2
+  clojure -M:mutate src/proton_pass/logic/remote_browser.clj --mutate-all \
+    --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
+  clojure -M:mutate src/proton_pass/plugin/remote_browser.clj --mutate-all \
+    --test-command "bash $H unit integration" --test-roots test --no-coverage --max-workers 2
+}
 ```
 
 Mutation runs go through the repository's development script `scripts/mutation-suite.sh`, which gives each clj-mutate worker the skill's files before running `clojure -M:test` with the suites named after it. Run `bash "$H" --check` first and trust a score only when it passes. The pinned `clj-mutate` defaults to `:spec` and `:cov` aliases this project does not define, so always pass the test command and `--no-coverage`. Keep `--max-workers 2`: more parallel workers slow every run until mutants report timeouts.

@@ -37,9 +37,10 @@ clojure -M:test unit
 clojure -M:test integration
 clj-kondo --lint src test
 H="$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh"
-bash "$H" --check
-clojure -M:mutate src/proton_drive/plugin/drive_cli.clj --mutate-all \
-  --test-command "bash $H" --test-roots "test" --no-coverage --max-workers 2
+bash "$H" --check && {
+  clojure -M:mutate src/proton_drive/plugin/drive_cli.clj --mutate-all \
+    --test-command "bash $H" --test-roots "test" --no-coverage --max-workers 2
+}
 ```
 
 Mutation runs go through the repository's development script `scripts/mutation-suite.sh`, which gives each clj-mutate worker the skill's files before running `clojure -M:test`. Run `bash "$H" --check` first and trust a score only when it passes. Keep `--max-workers 2`: more parallel workers slow every run until mutants report timeouts.

@@ -1,5 +1,6 @@
 (ns nfe-archiver.bills-flow-test
   (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.plugin.pdf :as pdf]
@@ -129,6 +130,15 @@
   (let [{:keys [summary]} (sweep! (pdf-bytes ["Condições gerais, vencimento 01.01.2000"] nil) {:bills rules})]
     (is (= 0 (:pending summary)))
     (is (not (contains? summary :unclassified)))))
+
+(deftest a-leftover-that-cannot-be-deleted-does-not-stop-the-sweep
+  (let [refused (atom [])
+        {:keys [summary]} (with-redefs [io/delete-file (workspace/refusing-deletes refused)]
+                            (sweep! (pdf-bytes ["Condições gerais, vencimento 01.01.2000"] nil) {:bills rules}))]
+    (is (= 1 (count @refused)))
+    (is (every? #(.exists (io/file %)) @refused))
+    (is (= 0 (:pending summary)))
+    (is (= [] (:errors summary)))))
 
 (deftest a-sender-rule-also-places-that-senders-invoices
   (let [invoice ["DANFE" "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"

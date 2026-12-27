@@ -206,6 +206,18 @@
     (is (= "edited by hand" (slurp first-path)))
     (is (= [{:message-id "rfc-1" :reason :changed-local-pdf}] (:errors summary)))))
 
+(deftest a-duplicate-download-that-cannot-be-removed-does-not-stop-the-sweep
+  (let [settings (sweep-settings)
+        mail (mailbox-holding (atom (invoice-bytes "Original product" "20260101")))
+        first-run (sweep! mail settings)
+        refused (atom [])
+        again (with-redefs [io/delete-file (workspace/refusing-deletes refused)]
+                (sweep! mail settings))]
+    (is (seq @refused))
+    (is (every? #(.exists (io/file %)) @refused))
+    (is (= (:pending first-run) (:pending again)))
+    (is (= [] (:errors (:summary again))))))
+
 (deftest a-failed-search-never-prints-the-configured-names
   (let [settings (assoc-in (sweep-settings) [:mail :search-terms] ["Private Clinic Name"])
         mail (scripted-mail/mail-provider

@@ -67,3 +67,5 @@ bash "$H" --check && {
 ```
 
 Mutation runs go through the repository's development script `scripts/mutation-suite.sh`, which gives each clj-mutate worker the skill's files and absolute paths to `email-reader` and `proton-drive-handler` before running `clojure -M:test`. Run `bash "$H" --check` first and trust a score only when it passes. Inspect every mutation survivor rather than weakening a test to hide it.
+
+Before any suite or mutation run, put blocking stand-ins for `proton-drive` and `himalaya` first on `PATH` (scripts that log their arguments and exit 127), and check their log stays empty after the unchanged suite. The unchanged suite never calls either CLI, but some destination mutants drop the injected effects and reach the real `proton-drive`: with a signed-in CLI they would read from, and could upload synthetic PDFs to, the real Drive. The stand-in fails those mutants instead.

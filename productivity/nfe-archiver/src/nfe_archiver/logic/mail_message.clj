@@ -16,12 +16,12 @@
   (map second (re-seq #"(?i)href\s*=\s*[\"']([^\"']+)[\"']" (or html ""))))
 
 (defn- trim-trailing-punctuation
-  "Trim consecutive closing punctuation with a backward linear scan."
-  [url]
-  (loop [index (dec (count url))]
-    (if (and (>= index 0) (contains? #{\) \. \, \;} (nth url index)))
-      (recur (dec index))
-      (subs url 0 (inc index)))))
+  "Trim closing punctuation by scanning back from the end, without copying the link."
+  [^String url]
+  (loop [end (count url)]
+    (if (and (pos? end) (#{\) \. \, \;} (.charAt url (dec end))))
+      (recur (dec end))
+      (subs url 0 end))))
 
 (defn- plain-links
   "Read absolute links from a plain-text email body."
@@ -108,7 +108,7 @@
   "Shorten a printed or sender name to a few file-safe words."
   [printed-name]
   (when printed-name
-    (let [brand (or (second (re-find #"\(([^()]+)\)\s*$" printed-name)) printed-name)
+    (let [brand (or (re-find #"\([^()]+\)\s*$" printed-name) printed-name)
           words (-> (java.text.Normalizer/normalize brand java.text.Normalizer$Form/NFD)
                     (str/replace #"\p{M}" "")
                     str/lower-case

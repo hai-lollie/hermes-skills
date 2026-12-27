@@ -11,14 +11,13 @@
   ([text label]
    (text-after-label text label []))
   ([text label stop-labels]
-   (when (and text label)
-     (when-let [label-index (index-of-ignoring-case text label)]
-       (let [remaining (subs text (+ label-index (count label)))
-             stop-index (some->> stop-labels
-                                 (keep #(index-of-ignoring-case remaining %))
-                                 seq
-                                 (apply min))]
-         (if stop-index (subs remaining 0 stop-index) remaining))))))
+   (when-let [label-index (index-of-ignoring-case text label)]
+     (let [remaining (subs text (+ label-index (count label)))
+           stop-index (some->> stop-labels
+                               (keep #(index-of-ignoring-case remaining %))
+                               seq
+                               (apply min))]
+       (if stop-index (subs remaining 0 stop-index) remaining)))))
 
 (defn- match-after-label
   "Return the full field match after one label, before section boundaries."

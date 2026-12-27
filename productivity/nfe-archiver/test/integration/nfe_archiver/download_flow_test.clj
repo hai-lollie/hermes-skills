@@ -119,6 +119,17 @@
                                         (ex-data exception))))]
              (match? {:reason :download-timeout} refusal)
              (match? false (.exists (io/file destination))))
+  (flow/flow "a body of exactly the byte limit is kept whole"
+             [base-url (flow/get-state :base-url)
+              workspace (flow/invoke #(workspace/workspace! "nfe-limit"))
+              destination (flow/return (str workspace "/limit.pdf"))
+              downloaded (flow/invoke #(download/download-pdf!
+                                        (str base-url "/plain-pdf")
+                                        destination
+                                        {:allow-http? true :allow-private? true
+                                         :max-bytes (count "%PDF-1.7 plain")}))]
+             (match? {:kind :pdf :path destination} downloaded)
+             (match? "%PDF-1.7 plain" (slurp destination)))
   (flow/flow "the fixture server stops"
              [server (flow/get-state :server)]
              (flow/invoke #(.stop server 0))))

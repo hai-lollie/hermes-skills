@@ -3,7 +3,7 @@
   (:import [java.net ConnectException InetSocketAddress Socket SocketTimeoutException UnknownHostException]
            [java.security.cert CertificateExpiredException CertificateNotYetValidException X509Certificate]
            [java.time Duration Instant]
-           [javax.net.ssl SNIHostName SSLContext SSLSocket]))
+           [javax.net.ssl SSLContext SSLSocket]))
 
 (def ^:private default-timeout-ms 10000)
 
@@ -30,14 +30,12 @@
 (defn- verified-socket!
   "Open a TLS socket that verifies the certificate chain and the host name."
   [^SSLContext context host port timeout-ms]
-  (let [plain (doto (Socket.) (.connect (InetSocketAddress. ^String host (int port)) (int timeout-ms)))
+  (let [plain (doto (Socket.) (.connect (InetSocketAddress. ^String host (int port)) timeout-ms))
         socket ^SSLSocket (.createSocket (.getSocketFactory context) plain ^String host (int port) true)
         parameters (doto (.getSSLParameters socket)
                      (.setEndpointIdentificationAlgorithm "HTTPS"))]
-    (when-not (re-matches #"[\d.:]+" host)
-      (.setServerNames parameters [(SNIHostName. ^String host)]))
     (.setSSLParameters socket parameters)
-    (.setSoTimeout socket (int timeout-ms))
+    (.setSoTimeout socket timeout-ms)
     socket))
 
 (defn certificate-check!

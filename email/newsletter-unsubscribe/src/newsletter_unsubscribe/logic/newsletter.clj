@@ -63,7 +63,6 @@
             (cond
               (and (map? existing) (map? incoming)) (merge-with merge-value existing incoming)
               (or (nil? existing) (and (string? existing) (str/blank? existing))) incoming
-              (or (nil? incoming) (and (string? incoming) (str/blank? incoming))) existing
               :else existing))]
     (let [ordered (sort-by pr-str copies)
           merged (reduce (fn [left right] (merge-with merge-value left right)) {} ordered)

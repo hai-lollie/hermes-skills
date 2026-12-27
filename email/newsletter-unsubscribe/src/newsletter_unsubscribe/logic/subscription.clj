@@ -43,14 +43,12 @@
                            matcher (re-matcher label-pattern plain-body)]
                        (when (.find matcher)
                          (let [candidates (subs plain-body (.end matcher))]
-                           (loop [segments (str/split candidates #",\s+")]
-                             (when-let [segment (first segments)]
-                               (when-not (str/includes? segment "|")
-                                 (or (when-let [[_ candidate]
-                                                (re-find #"^\s*(https://[^\s<>\"']+)" segment)]
-                                       (when-let [url (https-url (str/replace candidate #"[).,;]+$" ""))]
-                                         {:url url :source :body}))
-                                     (recur (next segments)))))))))))
+                           (->> (str/split candidates #",\s+")
+                                (take-while #(not (str/includes? % "|")))
+                                (some (fn [segment]
+                                        (when-let [[_ candidate] (re-find #"^\s*(https://[^\s<>\"']+)" segment)]
+                                          (when-let [url (https-url (str/replace candidate #"[).,;]+$" ""))]
+                                            {:url url :source :body}))))))))))
              first)))))
 
 (defn- anchor-body-link

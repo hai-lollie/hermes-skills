@@ -179,3 +179,20 @@
   (is (nil? (fiscal-document/read-fiscal-document
              "Monthly statement with no Brazilian fiscal identifiers or issue date."
              health-terms))))
+
+(deftest a-recipient-printed-against-its-label-is-read-test
+  (let [text (str "DANFE Documento Auxiliar "
+                  "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 "
+                  "Destinatário/Remetente00.000.000/0001-00 Empresa Exemplo "
+                  "Data de emissão 03/03/2026 "
+                  "Itens da nota fiscal Descrição do produto/serviço")]
+    (is (= "00000000000100" (:recipient-id (fiscal-document/read-fiscal-document text health-terms))))))
+
+(deftest a-key-shaped-number-wins-over-an-earlier-checked-number-test
+  (let [barcode "35260300000000000000000000000000000000000012"
+        access-key "35260300000000000000550010000001231000000019"
+        text (str "Código de barras " barcode " "
+                  "Chave de acesso " access-key " "
+                  "Destinatário/Remetente Cliente Exemplo 000.000.000-00 "
+                  "Data de emissão 03/03/2026")]
+    (is (= access-key (:fiscal-id (fiscal-document/read-fiscal-document text health-terms))))))

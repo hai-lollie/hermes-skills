@@ -28,6 +28,10 @@
   (is (match? {:card {:total 99.90M :unit-cost 99.90M}}
               (price/order-totals {:card-price 99.9}))))
 
+(deftest shipping-and-import-taxes-both-add-to-the-total
+  (is (match? {:card {:total 275.50M} :pix {:total 251.50M}}
+              (price/order-totals (assoc offer :import-taxes 20.00M)))))
+
 (deftest a-unit-cost-that-does-not-divide-evenly-is-rounded-to-cents
   (is (match? {:card {:total 10.00M :unit-cost 3.33M}}
               (price/order-totals {:card-price 10 :units-per-pack 3}))))
@@ -41,7 +45,7 @@
               (price/budget-verdict (price/order-totals offer) {:max-total 250 :max-currency "BRL"}))))
 
 (deftest a-total-exactly-at-the-maximum-is-within-it
-  (is (match? {:verdict :within-max}
+  (is (match? {:verdict :within-max :card {:within-max? true}}
               (price/budget-verdict (price/order-totals offer) {:max-total 255.50M :max-currency "BRL"}))))
 
 (deftest without-a-maximum-the-user-confirms-the-prices-before-anything-past-the-cart

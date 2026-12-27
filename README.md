@@ -86,14 +86,18 @@ ln -s "$HERMES_SKILLS_REPO/email/email-reader" \
 Copy each selected skill and its dependencies into Hermes's primary skills directory:
 
 ```bash
-mkdir -p ~/.hermes/skills/email
-cp -a "$HERMES_SKILLS_REPO/email/email-reader" \
-  ~/.hermes/skills/email/email-reader
+DEST="${HERMES_HOME:-$HOME/.hermes}/skills/email/email-reader"
+mkdir -p "${DEST%/*}"
+if [ -e "$DEST" ] || [ -L "$DEST" ]; then
+  printf 'Destination exists; follow the migration steps below.\n' >&2
+  exit 1
+fi
+cp -a "$HERMES_SKILLS_REPO/email/email-reader" "$DEST"
 ```
 
 **Best for:** private customization and Hermes's self-improvement loop. Real local copies take precedence over external copies, and background improvements do not rewrite the public checkout. You can later review and publish selected improvements yourself.
 
-**Things to know:** `git pull` does not update copies. Compare and recopy upstream changes manually, preserving your `config.local.edn` and intentional local improvements. Copy dependencies to the same relative paths as well.
+**Things to know:** `git pull` does not update copies. Compare and recopy upstream changes manually, preserving your `config.local.edn` and intentional local improvements. Copy dependencies to the same relative paths as well. Never copy over an existing destination: it can nest the new copy inside an existing directory or follow a previous symlink. To migrate from a symlink, remove only the link with `rm "$DEST"` and rerun the guarded copy; the checkout and its configuration stay intact. For an existing real directory, rename it to a backup first, rerun the copy, then merge back its private configuration and intentional improvements.
 
 ### Installation choices at a glance
 
@@ -159,7 +163,7 @@ For Proton Pass and Proton Drive on a headless Linux host, see their READMEs for
 
 Read the selected skill's `README.md` and `SKILL.md`, then create its local configuration when provided:
 
-Set `SKILL_DIR` to the **installed** skill directory, then create the local configuration only when it does not already exist:
+Set `SKILL_DIR` to the **installed** skill directory and `CONFIG_TEMPLATE` to the template named in that skill's README. Email Reader uses `config.local.example.edn`; Obsidian uses `config.template.edn`. Create the local configuration only when it does not already exist:
 
 ```bash
 # Options 1 and 2: the checkout is the installed skill.
@@ -167,9 +171,13 @@ SKILL_DIR="$HERMES_SKILLS_REPO/email/email-reader"
 # Option 3: use this destination instead, within the active profile's Hermes home.
 # SKILL_DIR="${HERMES_HOME:-$HOME/.hermes}/skills/email/email-reader"
 
+CONFIG_TEMPLATE=config.local.example.edn
+# For Obsidian, use this instead:
+# CONFIG_TEMPLATE=config.template.edn
+
 cd "$SKILL_DIR" || exit 1
 if [ ! -e config.local.edn ] && [ ! -L config.local.edn ]; then
-  cp config.local.example.edn config.local.edn
+  cp "$CONFIG_TEMPLATE" config.local.edn
 fi
 chmod 600 config.local.edn
 ```

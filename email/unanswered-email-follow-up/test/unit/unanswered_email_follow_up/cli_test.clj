@@ -2942,3 +2942,22 @@
         "the first twin is skipped at once and the second stops, so the message is both stuck and skipped")
     (is (= {:identity twin :runs 1} (:stuck-read (:cursor (backfill-at! mailbox "2027-01-15T00:00:00Z"))))
         "once the skip expires, the old count is forgotten and the stop counts from one")))
+
+(deftest a-failed-message-that-gained-an-envelope-id-is-recognised-on-its-page-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-gained-envelope-id-test"
+                            {"1" {:envelopes (envelopes "a") :nextPage "2"}
+                             "2" {:envelopes (rfc-only-envelopes "f")}}
+                            200)
+        _ (unreadable! workspace :archive "<f@example.invalid>")
+        {stopped :cursor} (backfill-run! mailbox)
+        _ (serve-pages! workspace {"1" {:envelopes (envelopes "a") :nextPage "2"}
+                                   "2" {:envelopes (envelopes "g" "f")}})
+        _ (unreadable! workspace :archive "f")
+        {:keys [cursor errors]} (backfill-run! mailbox)]
+    (is (= "<f@example.invalid>" (:stopped-message-id stopped)))
+    (is (= [] errors) "the run tried the same message again, so it has not moved")
+    (is (= {:processed-count 2 :next-page "2" :page-complete? false :resume-envelope-id "g"
+            :stopped-envelope-id "f"}
+           (select-keys cursor [:processed-count :next-page :page-complete? :resume-envelope-id
+                                :stopped-envelope-id :stopped-message-id])))))

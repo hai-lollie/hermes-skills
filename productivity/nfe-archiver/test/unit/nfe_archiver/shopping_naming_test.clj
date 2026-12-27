@@ -145,6 +145,8 @@
     nil {:name "Linx Fiscal Flow" :email "a@linx.com.br"} nil ; public-scan: allow
     nil [{:email "a@outlook.com"}] nil ; public-scan: allow
     nil {:name "../../etc" :email nil} "etc"
+    nil [{:name "Livraria Exemplo" :email "a@livraria.example"}] "livraria-exemplo"
+    nil {:name "Nota Fiscal" :email "nfe@loja.olist.example"} nil
     nil nil nil))
 
 (deftest a-shopping-path-says-when-who-and-which-invoice-test

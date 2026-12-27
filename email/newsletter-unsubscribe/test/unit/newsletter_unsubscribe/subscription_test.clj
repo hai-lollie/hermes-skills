@@ -23,6 +23,13 @@
     (is (match? {:url "https://example.com/sair?id=7&origem=email" :source :body}
                 (subscription/from-message [portuguese] message)))))
 
+(deftest one-matching-wording-in-one-locale-is-enough-for-an-unsubscribe-anchor-test
+  (is (match? {:url "https://example.com/leave" :source :body}
+              (subscription/from-message
+               [{:locale "en-US" :unsubscribe-patterns ["(?i)opt out" "(?i)unsubscribe"]}
+                {:locale "pt-BR" :unsubscribe-patterns ["(?i)descadastrar"]}]
+               {:body "<a href=\"https://example.com/leave\">Unsubscribe</a>"}))))
+
 (deftest portuguese-no-longer-receive-wording-only-accepts-https-test
   (let [portuguese (edn/read-string (slurp "src/newsletter_unsubscribe/pt_br.edn"))
         body (fn [url]

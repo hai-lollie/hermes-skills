@@ -114,3 +114,36 @@
              (match? {:drive-cli {:command "proton-drive" :credentials-store "pass"
                                   :remote-prefix "/my-files" :timeout-ms 1000}}
                      loaded)))
+
+(defflow settings-without-an-override-never-replace-a-remote-file-flow
+  {:init local-invoice!}
+  (flow/flow "an existing remote file with other content is left alone when :override is not set"
+             [local-path (flow/get-state :local-path)
+              drive (flow/invoke #(fake-drive/drive-with {"/my-files/Invoices" {:type :folder}
+                                                          "/my-files/Invoices/invoice.pdf" {:type :file
+                                                                                            :content "older"}}))
+              outcome (flow/invoke #(cli/main! {:command :upload
+                                                :settings (dissoc settings :override)
+                                                :run-command! (fake-drive/fake-drive-runner! drive (atom []))
+                                                :local-path local-path :remote-path "invoice.pdf"}))]
+             (match? {:outcome {:action :ignore :reason :override-disabled} :content "older"}
+                     {:outcome outcome :content (get-in @drive ["/my-files/Invoices/invoice.pdf" :content])})))
+
+(defflow only-a-browser-plan-carries-the-sign-in-flow
+  {:init local-invoice!}
+  (flow/flow "listings and stored uploads come back as they are, and a nil :sign-in switches the provider off"
+             [local-path (flow/get-state :local-path)
+              drive (flow/invoke #(fake-drive/drive-with {"/my-files/Invoices" {:type :folder}}))
+              run! (flow/return (fn [request run-settings]
+                                  (cli/main! (merge {:settings run-settings :local-path local-path
+                                                     :remote-path "invoice.pdf"
+                                                     :run-command! (fake-drive/fake-drive-runner! drive (atom []))}
+                                                    request))))
+              stored (flow/invoke #(run! {:command :upload} settings))
+              listed (flow/invoke #(run! {:command :list :remote-path ""} settings))
+              unsigned (flow/invoke #(run! {:command :upload}
+                                           (assoc settings :effects-provider :browser :sign-in nil)))]
+             (match? {:stored {:action :store} :listed [{:name "invoice.pdf" :type :file :size 3}]
+                      :unsigned {:action :browser-required} :sign-ins [false false]}
+                     {:stored stored :listed listed :unsigned unsigned
+                      :sign-ins (mapv #(contains? % :sign-in) [stored unsigned])})))

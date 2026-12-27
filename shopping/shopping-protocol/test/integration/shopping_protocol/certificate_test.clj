@@ -76,10 +76,11 @@
     (assert (zero? (.waitFor process)) (str "keytool failed: " (first args)))))
 
 (defn- load-store
-  "Load a PKCS12 store from the workspace."
+  "Load a PKCS12 store from the workspace, closing the file afterwards."
   [file-name]
-  (doto (KeyStore/getInstance "PKCS12")
-    (.load (io/input-stream (str *workspace* "/" file-name)) (.toCharArray store-password))))
+  (with-open [in (io/input-stream (str *workspace* "/" file-name))]
+    (doto (KeyStore/getInstance "PKCS12")
+      (.load in (.toCharArray store-password)))))
 
 (defn- authority-signed-stores!
   "A server store for localhost signed by a test authority with the given dates, and a store trusting it."

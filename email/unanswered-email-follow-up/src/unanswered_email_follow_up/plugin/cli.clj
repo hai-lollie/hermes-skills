@@ -596,7 +596,7 @@
                 (expire-skips (let [stored-state (cursor-state! (:backfill-file options) provider-config)]
                                 (if (= fingerprint (:fingerprint stored-state))
                                   stored-state
-                                  {:version 1 :fingerprint fingerprint
+                                  {:fingerprint fingerprint
                                    :collection-id (str "backfill-" fingerprint)
                                    :cursors {}}))
                               cursor-keys

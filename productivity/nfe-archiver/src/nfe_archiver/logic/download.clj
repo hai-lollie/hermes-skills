@@ -70,7 +70,7 @@
               (let [value (quoted-source (subs body tag-start tag-end))]
                 (if (and value (str/includes? (str/lower-case value) "notaprintpdf"))
                   value
-                  (recur (inc tag-end)))))))))))
+                  (recur tag-end))))))))))
 
 (defn document-response
   "Classify one HTTP response and discover any embedded PDF link."

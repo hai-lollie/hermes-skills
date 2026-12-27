@@ -4,11 +4,11 @@
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.plugin.certificate :as certificate])
   (:import [com.sun.net.httpserver HttpsConfigurator HttpsServer]
-           [java.net InetSocketAddress ServerSocket]
+           [java.net InetAddress InetSocketAddress ServerSocket Socket SocketTimeoutException]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.security KeyStore]
-           [javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory]))
+           [javax.net.ssl KeyManagerFactory SSLContext SSLSocket TrustManagerFactory]))
 
 (def ^:private store-password "test-only-password")
 
@@ -103,6 +103,24 @@
            "-file" (file "authority.pem") store)
     {:server (load-store "site.p12") :trust (load-store "trust.p12")}))
 
+(defn- connection-closed-after-handshake!
+  "Run work against a one-handshake TLS server: its outcome and whether the client hung up."
+  [store work]
+  (with-open [listener (ServerSocket. 0 1 (InetAddress/getLoopbackAddress))]
+    (let [hung-up (future
+                    (with-open [^Socket connection (.accept listener)]
+                      (.setSoTimeout connection 5000)
+                      (let [tls (doto ^SSLSocket (.createSocket (.getSocketFactory (server-context store))
+                                                                connection nil false)
+                                  (.setUseClientMode false)
+                                  (.startHandshake))]
+                        (.read (.getInputStream tls))
+                        (.setSoTimeout connection 2000)
+                        (try (= -1 (.read (.getInputStream connection)))
+                             (catch SocketTimeoutException _ false)))))
+          outcome (work (.getLocalPort listener))]
+      {:outcome outcome :hung-up? (deref hung-up 10000 :no-answer)})))
+
 (defn- closed-port!
   "A loopback port with nothing listening."
   []
@@ -115,6 +133,12 @@
         (is (match? {:certificate :valid :host "localhost" :days-left #(<= 1 % 3)}
                     (certificate/certificate-check! {:host "localhost" :port port
                                                      :ssl-context (trusting-context store)})))))))
+
+(deftest the-check-closes-its-connection-to-the-site
+  (let [store (key-store! "closing.p12")
+        check #(certificate/certificate-check! {:host "localhost" :port % :ssl-context (trusting-context store)})]
+    (is (match? {:outcome {:certificate :valid} :hung-up? true}
+                (connection-closed-after-handshake! store check)))))
 
 (deftest a-certificate-nobody-vouches-for-is-untrusted
   (let [store (key-store! "untrusted.p12")]

@@ -68,6 +68,41 @@
     (try (work (.getPort (.getAddress server)))
          (finally (.stop server 0)))))
 
+(defn- keytool!
+  "Run keytool with these arguments; fail the test when it fails."
+  [& args]
+  (let [process (.start (.redirectErrorStream (ProcessBuilder. ^java.util.List (vec (cons "keytool" args))) true))]
+    (slurp (.getInputStream process))
+    (assert (zero? (.waitFor process)) (str "keytool failed: " (first args)))))
+
+(defn- load-store
+  "Load a PKCS12 store from the workspace."
+  [file-name]
+  (doto (KeyStore/getInstance "PKCS12")
+    (.load (io/input-stream (str *workspace* "/" file-name)) (.toCharArray store-password))))
+
+(defn- authority-signed-stores!
+  "A server store for localhost signed by a test authority with the given dates, and a store trusting it."
+  [& validity-args]
+  (let [file #(str *workspace* "/" %)
+        store ["-storetype" "PKCS12" "-storepass" store-password]]
+    (apply keytool! "-genkeypair" "-alias" "authority" "-keyalg" "RSA" "-dname" "CN=Test Authority"
+           "-ext" "bc:c" "-keystore" (file "authority.p12") "-validity" "3" store)
+    (apply keytool! "-exportcert" "-rfc" "-alias" "authority" "-keystore" (file "authority.p12")
+           "-file" (file "authority.pem") store)
+    (apply keytool! "-genkeypair" "-alias" "site" "-keyalg" "RSA" "-dname" "CN=localhost"
+           "-keystore" (file "site.p12") store)
+    (apply keytool! "-certreq" "-alias" "site" "-keystore" (file "site.p12") "-file" (file "site.csr") store)
+    (apply keytool! (concat ["-gencert" "-rfc" "-alias" "authority" "-keystore" (file "authority.p12")
+                             "-infile" (file "site.csr") "-outfile" (file "site.pem") "-ext" "SAN=dns:localhost"]
+                            validity-args store))
+    (apply keytool! "-importcert" "-noprompt" "-alias" "authority" "-keystore" (file "site.p12")
+           "-file" (file "authority.pem") store)
+    (apply keytool! "-importcert" "-alias" "site" "-keystore" (file "site.p12") "-file" (file "site.pem") store)
+    (apply keytool! "-importcert" "-noprompt" "-alias" "authority" "-keystore" (file "trust.p12")
+           "-file" (file "authority.pem") store)
+    {:server (load-store "site.p12") :trust (load-store "trust.p12")}))
+
 (defn- closed-port!
   "A loopback port with nothing listening."
   []
@@ -111,6 +146,22 @@
         (is (match? {:certificate :expired}
                     (certificate/certificate-check! {:host "localhost" :port port
                                                      :ssl-context (trusting-context store)})))))))
+
+(deftest an-expired-certificate-from-a-trusted-authority-is-expired
+  (let [{:keys [server trust]} (authority-signed-stores! "-startdate" "-10d" "-validity" "2")]
+    (with-https-server! server
+      (fn [port]
+        (is (match? {:certificate :expired}
+                    (certificate/certificate-check! {:host "localhost" :port port
+                                                     :ssl-context (trusting-context trust)})))))))
+
+(deftest a-certificate-whose-validity-has-not-started-is-refused
+  (let [{:keys [server trust]} (authority-signed-stores! "-startdate" "+10d" "-validity" "2")]
+    (with-https-server! server
+      (fn [port]
+        (is (match? {:certificate :not-yet-valid}
+                    (certificate/certificate-check! {:host "localhost" :port port
+                                                     :ssl-context (trusting-context trust)})))))))
 
 (deftest a-site-that-does-not-answer-is-unreachable
   (is (match? {:certificate :unreachable}

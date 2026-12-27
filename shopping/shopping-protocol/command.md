@@ -592,8 +592,12 @@ origin closed.
 clojure -M:test
 clj-kondo --lint src test
 clojure-lsp diagnostics --raw --filenames src,test
+H="$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh"
+bash "$H" --check || exit 1
 for source in $(find src -name '*.clj'); do
-  clojure -M:mutate "$source" --mutate-all --test-command "clojure -M:test" \
+  clojure -M:mutate "$source" --mutate-all --test-command "bash $H" \
     --test-roots test/unit,test/integration --no-coverage --max-workers 2 || exit 1
 done
 ```
+
+Mutation runs go through the repository's development script `scripts/mutation-suite.sh`, which gives each clj-mutate worker the skill's files and an absolute path to `proton-pass` before running `clojure -M:test`. Run `bash "$H" --check` first and trust a score only when it passes.

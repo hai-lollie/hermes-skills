@@ -1,6 +1,6 @@
 (ns package-tracker.tracking-test
   (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [matcher-combinators.test :refer [match?]]
             [package-tracker.plugin.config :as config]
             [package-tracker.logic.tracking :as tracking]))
@@ -623,3 +623,128 @@
                  "2026-12-15T13:00:00Z")))
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"No shipment matches the supplied ID"
                           (tracking/confirm-out-for-delivery state "tracking:UNKNOWN" "2026-12-15T13:00:00Z")))))
+
+(deftest mail-without-a-message-id-is-not-taken-for-another-message-test
+  (let [first-parcel (dissoc shipped-message :message-id)
+        second-parcel (assoc first-parcel
+                             :sent-at "2026-12-12T10:00:00Z"
+                             :body "Your order shipped. Tracking number: XY987654321DC. Order Number: B-2002")
+        state (tracking/record-messages locales {} [first-parcel second-parcel] "2026-12-12T12:00:00Z")]
+    (is (= #{"tracking:AB123456789CD" "tracking:XY987654321DC"}
+           (set (keys (:shipments state)))))))
+
+(deftest an-order-update-without-tracking-code-joins-its-only-parcel-test
+  (let [order-update (assoc shipped-message
+                            :message-id "synthetic-order-only-delivered"
+                            :sent-at "2026-12-15T10:00:00Z"
+                            :subject "Bookstore: Delivered"
+                            :body "Your package was delivered. Order Number: B-1001")
+        state (scanned {} "2026-12-15T12:00:00Z" shipped-message order-update)]
+    (is (match? {:shipments {"tracking:AB123456789CD" {:shipment {:status :delivered}}}}
+                state))
+    (is (= 1 (count (:shipments state))))))
+
+(deftest an-order-update-without-tracking-code-keeps-two-parcels-apart-test
+  (let [second-parcel (assoc shipped-message
+                             :message-id "synthetic-second-parcel-of-order"
+                             :sent-at "2026-12-12T10:00:00Z"
+                             :body (str/replace (:body shipped-message) "AB123456789CD" "XY987654321DC"))
+        order-update (assoc shipped-message
+                            :message-id "synthetic-order-only-update"
+                            :sent-at "2026-12-13T10:00:00Z"
+                            :subject "Bookstore: update"
+                            :body "Your order is delayed. Order Number: B-1001")
+        state (scanned {} "2026-12-13T12:00:00Z" shipped-message second-parcel order-update)]
+    (is (match? {"tracking:AB123456789CD" {:shipment {:status :shipped}}
+                 "tracking:XY987654321DC" {:shipment {:status :shipped}}}
+                (:shipments state)))))
+
+(defn- reminder-text
+  "The pending reminder text for one parcel mail scanned on its own."
+  [message]
+  (let [state (scanned {} "2026-12-18T12:00:00Z" message)]
+    (:what (first (vals (:pending state))))))
+
+(deftest pulse-text-keeps-an-80-character-product-name-and-shortens-a-longer-one-test
+  (let [product-message (fn [product-name]
+                          {:provider :proton
+                           :message-id (str "synthetic-product-" (count product-name))
+                           :subject (str "Delivery estimate update: " product-name)
+                           :sent-at "2026-12-18T10:00:00Z"
+                           :from {:name "Example Market" :email "orders@example.test"}
+                           :body "Your package was delivered.\nOrder # 112-0000000-0000001"})
+        exact-name (apply str (repeat 80 "a"))
+        long-name (str (apply str (repeat 79 "b")) "cdefg")]
+    (testing "a name at the limit stays whole"
+      (is (= (str "Example Market order 112-0000000-0000001: " exact-name ". Delivered.")
+             (reminder-text (product-message exact-name)))))
+    (testing "a longer name keeps its first 79 characters and an ellipsis"
+      (is (= (str "Example Market order 112-0000000-0000001: " (apply str (repeat 79 "b")) "…. Delivered.")
+             (reminder-text (product-message long-name)))))))
+
+(deftest pulse-text-keeps-300-characters-and-shortens-a-longer-reminder-test
+  (let [details " order B-1001: Shipped. Tracking: AB123456789CD. Estimated delivery: 2026-12-15."
+        merchant-of-length (fn [n] (str "M" (apply str (repeat (dec n) "x"))))
+        exact-merchant (merchant-of-length (- 300 (count details)))
+        long-merchant (merchant-of-length (- 301 (count details)))
+        from-merchant (fn [merchant] (assoc shipped-message :from {:name merchant :email "orders@example.test"}))]
+    (testing "a reminder at the limit stays whole"
+      (is (= (str exact-merchant details)
+             (reminder-text (from-merchant exact-merchant)))))
+    (testing "a longer reminder keeps its first 299 characters and an ellipsis"
+      (is (= (str (subs (str long-merchant details) 0 299) "…")
+             (reminder-text (from-merchant long-merchant)))))))
+
+(def ^:private tracking-only-message
+  (assoc shipped-message
+         :message-id "synthetic-tracking-only"
+         :body "Your order shipped. Tracking number: AB123456789CD."))
+
+(def ^:private order-only-message
+  (assoc shipped-message
+         :message-id "synthetic-order-only"
+         :sent-at "2026-12-12T08:00:00Z"
+         :subject "Order #B-1001 confirmed"
+         :body "Thank you for your order!"))
+
+(def ^:private linking-message
+  (assoc shipped-message :message-id "synthetic-linking" :sent-at "2026-12-13T09:00:00Z"))
+
+(deftest consolidation-keeps-the-latest-pulse-acknowledgement-test
+  (let [acknowledged (-> (scanned {} "2026-12-12T10:00:00Z" tracking-only-message order-only-message)
+                         (tracking/acknowledge-pulse "tracking:AB123456789CD" {:id "pulse-tracking"}
+                                                     "2026-12-12T10:01:00Z")
+                         (tracking/acknowledge-pulse "order:bookstore:B-1001" {:id "pulse-order"}
+                                                     "2026-12-12T11:01:00Z"))
+        consolidated (scanned acknowledged "2026-12-13T12:00:00Z" linking-message)]
+    (is (= ["tracking:AB123456789CD"] (keys (:shipments consolidated))))
+    (is (match? {:id "pulse-order" :acknowledged-at "2026-12-12T11:01:00Z"}
+                (get-in consolidated [:shipments "tracking:AB123456789CD" :last-pulse])))))
+
+(deftest consolidation-keeps-the-earliest-pending-reminder-time-test
+  (let [both-pending (-> (scanned {} "2026-12-12T10:00:00Z" tracking-only-message)
+                         (scanned "2026-12-12T11:00:00Z" order-only-message))
+        consolidated (scanned both-pending "2026-12-13T12:00:00Z" linking-message)]
+    (is (match? {"tracking:AB123456789CD" {:created-at "2026-12-12T10:00:00Z"}}
+                (:pending consolidated)))
+    (is (= 1 (count (:pending consolidated))))))
+
+(deftest a-legacy-out-for-delivery-notice-is-marked-alerted-at-its-acknowledgement-test
+  (let [shipment-id "tracking:AB123456789CD"
+        legacy (-> (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
+                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                   (update-in [:shipments shipment-id] dissoc :out-for-delivery-alerted-at))
+        rescanned (scanned legacy "2026-12-15T15:00:00Z" out-for-delivery-message)]
+    (is (= "2026-12-15T13:01:00Z"
+           (get-in rescanned [:shipments shipment-id :out-for-delivery-alerted-at])))))
+
+(deftest an-order-stored-before-aliases-existed-still-resolves-after-consolidation-test
+  (let [legacy (update-in (scanned {} "2026-12-12T10:00:00Z" order-only-message)
+                          [:shipments "order:bookstore:B-1001"] dissoc :shipment-aliases)
+        consolidated (scanned legacy "2026-12-13T12:00:00Z" linking-message)
+        confirmed (tracking/confirm-delivery consolidated "order:bookstore:B-1001" "2026-12-15T09:00:00Z")]
+    (is (match? {:status :delivered :status-source :user-confirmed}
+                (get-in confirmed [:shipments "tracking:AB123456789CD" :shipment])))))
+
+(deftest scanned-state-carries-schema-version-1-test
+  (is (= 1 (:version (scanned {} "2026-12-12T12:00:00Z" shipped-message)))))

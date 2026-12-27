@@ -69,15 +69,17 @@
 
 (defn- start-child!
   "Start a JVM on this classpath running code, registered for cleanup before anything else runs."
-  [code]
-  (let [error-file (workspace-file (str "child-" (count @*children*) ".err"))
-        child (-> (ProcessBuilder. ^java.util.List [(str (System/getProperty "java.home") "/bin/java")
-                                                    "-cp" (System/getProperty "java.class.path")
-                                                    "clojure.main" "-e" code])
-                  (.redirectError error-file)
-                  .start)]
-    (swap! *children* conj child)
-    {:process child :error-file error-file}))
+  ([code] (start-child! code {}))
+  ([code environment]
+   (let [error-file (workspace-file (str "child-" (count @*children*) ".err"))
+         builder (-> (ProcessBuilder. ^java.util.List [(str (System/getProperty "java.home") "/bin/java")
+                                                       "-cp" (System/getProperty "java.class.path")
+                                                       "clojure.main" "-e" code])
+                     (.redirectError error-file))
+         _ (.putAll (.environment builder) environment)
+         child (.start builder)]
+     (swap! *children* conj child)
+     {:process child :error-file error-file})))
 
 (defn- await-files!
   "Wait up to the given milliseconds until every file exists; true when they all do."
@@ -167,6 +169,27 @@
     (is (not (.isAlive process)))
     (is (not= 0 (.exitValue process)))
     (is (= [] (ledger-store/entries! ledger)))))
+
+(defn- sign-in-route-code
+  "Child JVM code printing the sign-in route the CLI picks with its real pass-cli lookup."
+  [config]
+  (format "(require 'shopping-protocol.plugin.cli) (shopping-protocol.plugin.cli/answer! %s '%s {}) nil"
+          (pr-str config) (pr-str {:command :sign-in-route})))
+
+(deftest pass-cli-in-any-folder-on-the-path-makes-proton-pass-the-sign-in-route
+  (let [config (install!)
+        folder (fn [folder-name] (doto (workspace-file folder-name) .mkdirs))
+        with-pass-cli (folder "with-pass-cli")
+        without (folder "without-pass-cli")
+        path-of #(str/join ":" (map str %))]
+    (doto (io/file with-pass-cli "pass-cli")
+      (spit "#!/bin/sh\nexit 127\n")
+      (.setExecutable true))
+    (is (match? {:exit 0 :outcome {:status :chosen :password-system :proton-pass}}
+                (finish! (start-child! (sign-in-route-code config)
+                                       {"PATH" (path-of [without with-pass-cli without])}))))
+    (is (match? {:exit 0 :outcome {:status :chosen :password-system :hermes-vault}}
+                (finish! (start-child! (sign-in-route-code config) {"PATH" (path-of [without])}))))))
 
 (deftest a-child-still-running-is-stopped-and-awaited-before-the-workspace-goes
   (let [{:keys [^Process process]} (start-child! "(Thread/sleep 600000)")]

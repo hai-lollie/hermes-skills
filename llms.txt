@@ -15,6 +15,8 @@ Requirements: Hermes Agent, Git, Java JDK 17+, and the Clojure CLI. Babashka and
 - [Clojure CLI installation](https://clojure.org/guides/install_clojure): Install the JVM toolchain used by every published skill
 - [Babashka installation](https://github.com/babashka/babashka#installation): Install `bb` for integration fixture commands
 - [clojure-mcp installation](https://github.com/bhauman/clojure-mcp#-installation): Install and configure a persistent nREPL connection for Clojure development
+- [Firecrawl](https://www.firecrawl.dev/referral?rid=WPZCA3Z5): Optional remote browser provider; this is a referral link
+- [Firecrawl browser documentation](https://docs.firecrawl.dev/features/browser): Launch a real remote browser, connect through the Chrome DevTools Protocol, navigate, and close the session
 
 ## Skills
 

@@ -34,7 +34,7 @@ Most skills run on the Java Virtual Machine through the Clojure CLI. Install the
 | Java JDK 17 or newer | Runs Clojure and the skills; JDK 17+ is also required by clojure-mcp | [OpenJDK](https://openjdk.org/), then `java -version` |
 | Clojure CLI | Runs commands, downloads Maven and git dependencies, and starts test or nREPL aliases | [Clojure installation guide](https://clojure.org/guides/install_clojure), then `clojure --version` |
 
-Clojure library dependencies are declared in each skill's `deps.edn` and downloaded by the Clojure CLI. You do not need to install those libraries one by one.
+Maven and git library dependencies are declared in each skill's `deps.edn` and downloaded by the Clojure CLI. Relative `:local/root` skill dependencies are not downloaded; link or copy them at the paths described above.
 
 Linux and macOS are supported by the Obsidian skills. Some process-control and Proton integrations are Linux-only, so always check the skill's own **Requirements** section before installing it.
 
@@ -44,7 +44,7 @@ Start with one checkout, wherever you keep source code:
 
 ```bash
 git clone https://github.com/hai-lollie/hermes-skills.git
-cd hermes-skills
+cd hermes-skills || exit 1
 export HERMES_SKILLS_REPO="$PWD"
 ```
 
@@ -108,14 +108,17 @@ cp -a "$HERMES_SKILLS_REPO/email/email-reader" \
 Review the changes, then fast-forward your checkout:
 
 ```bash
-cd "$HERMES_SKILLS_REPO"
+cd "$HERMES_SKILLS_REPO" || exit 1
 git fetch --prune origin
-git pull --ff-only
+git log --oneline HEAD..'@{upstream}'
+git diff HEAD..'@{upstream}'
+# Review the commits and diff before continuing.
+git merge --ff-only '@{upstream}'
 ```
 
 External-directory and symlink installs see the updates after Hermes reloads its skills. For real copies, compare the updated checkout with your local versions, then copy selected changes without overwriting private configuration or improvements you want to keep.
 
-For a non-default Hermes profile, use that profile's Hermes home instead of `~/.hermes`. After installing or updating, restart Hermes or start a new session, then check `hermes skills list`.
+For a non-default Hermes profile, use its Hermes home for file paths and select that profile for Hermes CLI operations with the global `-p` option, for example `hermes -p <profile> config get skills.external_dirs`, `hermes -p <profile> config set ...`, and `hermes -p <profile> skills list`. Use the same selection for `hermes doctor` and MCP registration when configuring that profile. After installing or updating, restart Hermes or start a new session, then check `hermes skills list`.
 
 > **Why not install these from the Skills Hub?** Hub installation copies supporting folders such as `references/`, `templates/`, `scripts/`, `assets/`, and `examples/`, but not the Clojure `src/` tree. Use one of the clone-based methods above for these skills.
 
@@ -132,17 +135,46 @@ The table in [The skill shelf](#the-skill-shelf-) lists skill-to-skill dependenc
 | Proton Drive Handler | [Proton Drive CLI 0.9+](https://proton.me/support/drive-cli), `pass`, and Linux `setsid` and `pgrep`. Proton Pass and Hermes's managed browser are used only for the browser fallback. |
 | Obsidian, Obsidian Knowledge | A directory of Markdown notes. Their READMEs also show how to link optional command wrappers into `~/.local/bin`. |
 
+### Optional: Firecrawl remote browsers 🌐
+
+[Firecrawl](https://www.firecrawl.dev/referral?rid=WPZCA3Z5) (**referral link**) can provide a real remote browser for navigation, sign-ins, and checkouts. Create an API key, store it as `FIRECRAWL_API_KEY` in the active profile's `.env`, then select Hermes's bundled provider:
+
+```bash
+hermes config set browser.cloud_provider firecrawl
+```
+
+Ask Hermes to open a URL, read the page, and navigate in small steps with its browser tools. This provider choice applies to the whole profile. Remote sessions cost credits, and anything typed into a page, including passwords, one-time codes, and card data, is handled on Firecrawl's machines. Close sessions when the task ends.
+
+Proton Pass can fill **login identifiers, passwords, one-time codes, and card security codes** in an allowed remote browser through its `fill` and `fill-card-code` commands. List the exact host from the session's `wss://` Chrome DevTools Protocol address in Proton Pass's private configuration:
+
+```clojure
+{:remote-browser {:hosts ["<exact-cdp-host>"]}}
+```
+
+Keep the full DevTools address out of chat and command arguments. Store it in an owner-only file and pass that file through `:remote-browser` as shown in the [Proton Pass remote-browser guide](security/proton-pass/README.md#remote-browsers). Never add a remote host you do not trust with those secrets.
+
 For Proton Pass and Proton Drive on a headless Linux host, see their READMEs for token scope, credential storage, sign-in, and verification steps. Never paste access tokens, passwords, or one-time codes into chat.
 
 ## Configure without committing secrets 🔐
 
 Read the selected skill's `README.md` and `SKILL.md`, then create its local configuration when provided:
 
+Set `SKILL_DIR` to the **installed** skill directory, then create the local configuration only when it does not already exist:
+
 ```bash
-cd "$HERMES_SKILLS_REPO/email/email-reader"
-cp config.local.example.edn config.local.edn
+# Options 1 and 2: the checkout is the installed skill.
+SKILL_DIR="$HERMES_SKILLS_REPO/email/email-reader"
+# Option 3: use this destination instead, within the active profile's Hermes home.
+# SKILL_DIR="${HERMES_HOME:-$HOME/.hermes}/skills/email/email-reader"
+
+cd "$SKILL_DIR" || exit 1
+if [ ! -e config.local.edn ] && [ ! -L config.local.edn ]; then
+  cp config.local.example.edn config.local.edn
+fi
 chmod 600 config.local.edn
 ```
+
+Real copies load configuration from their destination, not from the checkout. Never overwrite an existing `config.local.edn` during setup or updates.
 
 `config.local.edn` is gitignored and deep-merged over the public defaults for skills that use this pattern. Keep credentials and personal values there, never in tracked files. Some skills also support symlinking that file to private configuration outside the checkout; follow the individual README.
 
@@ -213,6 +245,6 @@ Skill-specific development, nREPL, integration, and mutation commands live in ea
 
 ## Contribute with care 💗
 
-Each published skill includes unit and integration tests, architecture checks, sanitized fixtures, and privacy guidance. Keep private configuration, credentials, runtime mail, tracking state, and generated caches out of version control. Preserve every documented safety and approval guarantee, and run the skill's checks before opening a pull request.
+The published skills include tests and privacy guidance; most also include integration and architecture checks. See each skill's `command.md` for its actual checks. Keep private configuration, credentials, runtime mail, tracking state, and generated caches out of version control. Preserve every documented safety and approval guarantee, and run the skill's checks before opening a pull request.
 
 Made with Clojure, careful tests, and a little alchemy~ 🌷

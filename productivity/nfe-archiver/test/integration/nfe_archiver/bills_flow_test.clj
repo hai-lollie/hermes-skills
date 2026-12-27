@@ -1,5 +1,6 @@
 (ns nfe-archiver.bills-flow-test
   (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.test :refer [deftest is testing]]
             [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.plugin.pdf :as pdf]
@@ -131,16 +132,11 @@
     (is (not (contains? summary :unclassified)))))
 
 (deftest a-leftover-that-cannot-be-deleted-does-not-stop-the-sweep
-  (let [read-text pdf/read-pdf-text!
-        locked-folders (atom [])
-        {:keys [summary]} (with-redefs [pdf/read-pdf-text! (fn [path]
-                                                             (let [folder (.getParentFile (java.io.File. ^String path))]
-                                                               (swap! locked-folders conj folder)
-                                                               (.setWritable folder false)
-                                                               (read-text path)))]
+  (let [refused (atom [])
+        {:keys [summary]} (with-redefs [io/delete-file (workspace/refusing-deletes refused)]
                             (sweep! (pdf-bytes ["Condições gerais, vencimento 01.01.2000"] nil) {:bills rules}))]
-    (run! #(.setWritable ^java.io.File % true) @locked-folders)
-    (is (= 1 (count @locked-folders)))
+    (is (= 1 (count @refused)))
+    (is (every? #(.exists (io/file %)) @refused))
     (is (= 0 (:pending summary)))
     (is (= [] (:errors summary)))))
 

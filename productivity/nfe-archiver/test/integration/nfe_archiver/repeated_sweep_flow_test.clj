@@ -210,16 +210,11 @@
   (let [settings (sweep-settings)
         mail (mailbox-holding (atom (invoice-bytes "Original product" "20260101")))
         first-run (sweep! mail settings)
-        read-text pdf/read-pdf-text!
-        locked-folders (atom [])
-        again (with-redefs [pdf/read-pdf-text! (fn [path]
-                                                 (let [folder (.getParentFile (io/file path))]
-                                                   (swap! locked-folders conj folder)
-                                                   (.setWritable folder false)
-                                                   (read-text path)))]
+        refused (atom [])
+        again (with-redefs [io/delete-file (workspace/refusing-deletes refused)]
                 (sweep! mail settings))]
-    (run! #(.setWritable ^java.io.File % true) @locked-folders)
-    (is (seq @locked-folders))
+    (is (seq @refused))
+    (is (every? #(.exists (io/file %)) @refused))
     (is (= (:pending first-run) (:pending again)))
     (is (= [] (:errors (:summary again))))))
 

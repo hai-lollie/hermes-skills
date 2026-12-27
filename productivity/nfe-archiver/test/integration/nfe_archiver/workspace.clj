@@ -33,3 +33,10 @@
   (let [file (Files/createTempFile prefix suffix (make-array FileAttribute 0))]
     (swap! created conj (str file))
     file))
+
+(defn refusing-deletes
+  "An `io/delete-file` stand-in that keeps the file, records its path and fails like it."
+  [refused]
+  (fn [file & [silently]]
+    (swap! refused conj (str file))
+    (or silently (throw (java.io.IOException. (str "Couldn't delete " file))))))

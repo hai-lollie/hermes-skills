@@ -6,11 +6,16 @@ Run from this skill directory.
 clojure -M:test
 clj-kondo --lint src test
 clojure -M:test:nrepl --bind 127.0.0.1 --port 7888
-clojure -M:mutate src/obsidian_knowledge/logic/notes.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
-clojure -M:mutate src/obsidian_knowledge/plugin/index.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
-clojure -M:mutate src/obsidian_knowledge/plugin/cli.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
-clojure -M:mutate src/obsidian_knowledge/plugin/config.clj --mutate-all --test-command "clojure -M:test" --test-roots test/unit --no-coverage --max-workers 2
+H="$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh"
+bash "$H" --check && {
+  clojure -M:mutate src/obsidian_knowledge/logic/notes.clj --mutate-all --test-command "bash $H" --test-roots test/unit --no-coverage --max-workers 2
+  clojure -M:mutate src/obsidian_knowledge/plugin/index.clj --mutate-all --test-command "bash $H" --test-roots test/unit --no-coverage --max-workers 2
+  clojure -M:mutate src/obsidian_knowledge/plugin/cli.clj --mutate-all --test-command "bash $H" --test-roots test/unit --no-coverage --max-workers 2
+  clojure -M:mutate src/obsidian_knowledge/plugin/config.clj --mutate-all --test-command "bash $H" --test-roots test/unit --no-coverage --max-workers 2
+}
 ```
+
+Mutation runs go through the repository's development script `scripts/mutation-suite.sh`, which gives each clj-mutate worker the skill's files before running `clojure -M:test`. Run `bash "$H" --check` first and trust a score only when it passes.
 
 The smoke test uses only synthetic notes and an explicit temporary index for every indexed command. It never reads or overwrites the configured index. Run it from this skill directory:
 

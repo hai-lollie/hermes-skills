@@ -251,6 +251,12 @@ clojure-lsp diagnostics --raw --filenames src,test
 
 Skill-specific development, nREPL, integration, and mutation commands live in each `command.md`.
 
+Mutation runs use `scripts/mutation-suite.sh` as clj-mutate's test command. It is development tooling for this repository, not part of any installed skill. clj-mutate runs each mutant in a bare worker folder under `target/mutation-workers/`, where relative `:local/root` dependencies and files such as `tests.edn` or `config.edn` are missing; a failing classpath there counts as a killed mutant. The script gives the worker absolute local roots and links the skill's files before it runs `clojure -M:test`. Before trusting a score, run its self-check from the skill directory; it runs the unchanged suite in a worker-shaped folder and fails unless the suite passes:
+
+```bash
+bash "$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh" --check
+```
+
 ## Contribute with care 💗
 
 The published skills include tests and privacy guidance; most also include integration and architecture checks. See each skill's `command.md` for its actual checks. Keep private configuration, credentials, runtime mail, tracking state, and generated caches out of version control. Preserve every documented safety and approval guarantee, and run the skill's checks before opening a pull request.

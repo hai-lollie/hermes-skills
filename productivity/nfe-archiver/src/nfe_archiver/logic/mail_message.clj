@@ -16,9 +16,12 @@
   (map second (re-seq #"(?i)href\s*=\s*[\"']([^\"']+)[\"']" (or html ""))))
 
 (defn- trim-trailing-punctuation
-  "Trim consecutive closing punctuation with a backward linear scan."
-  [url]
-  (subs url 0 (count (drop-while #{\) \. \, \;} (reverse url)))))
+  "Trim closing punctuation by scanning back from the end, without copying the link."
+  [^String url]
+  (loop [end (count url)]
+    (if (and (pos? end) (#{\) \. \, \;} (.charAt url (dec end))))
+      (recur (dec end))
+      (subs url 0 end))))
 
 (defn- plain-links
   "Read absolute links from a plain-text email body."

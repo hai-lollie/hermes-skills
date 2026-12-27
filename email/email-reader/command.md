@@ -29,9 +29,10 @@ The printed summary holds `:provider`, `:output`, `:messages` (a count), `:gaps`
 clojure -M:test
 clj-kondo --lint src test
 H="$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh"
-bash "$H" --check
-clojure -M:mutate src/email_reader/logic/pagination.clj --mutate-all \
-  --test-command "bash $H" --test-roots test/unit,test/integration --no-coverage --max-workers 4
+bash "$H" --check && {
+  clojure -M:mutate src/email_reader/logic/pagination.clj --mutate-all \
+    --test-command "bash $H" --test-roots test/unit,test/integration --no-coverage --max-workers 4
+}
 ```
 
 Mutation runs go through the repository's development script `scripts/mutation-suite.sh`, which gives each clj-mutate worker the skill's files before running `clojure -M:test`. Run `bash "$H" --check` first and trust a score only when it passes.

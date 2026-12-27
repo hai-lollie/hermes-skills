@@ -34,6 +34,14 @@
                   :reply-suggestion string?}]
                 (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
 
+(deftest candidates-are-listed-by-their-latest-message-oldest-first-test
+  (let [days (range 1 13)
+        messages (map #(message (str "incoming-" %) (str "thread-" %) :incoming
+                                (format "2026-12-%02dT12:00:00Z" %) "Could you send the report?")
+                      (reverse days))]
+    (is (= (map #(format "2026-12-%02dT12:00:00Z" %) days)
+           (map :latest-sent-at (follow-up/candidates locales messages "2026-12-27T12:00:00Z"))))))
+
 (deftest a-later-outgoing-reply-clears-the-thread-test
   (let [messages [(message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
                            "Could you send the report?")

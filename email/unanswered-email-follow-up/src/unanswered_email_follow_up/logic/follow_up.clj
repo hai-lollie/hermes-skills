@@ -258,7 +258,7 @@
          first)))
 
 (defn candidates
-  "Find threads whose latest decisive message is an unanswered incoming request."
+  "Find threads whose latest decisive message is an unanswered request, oldest first."
   ([locales messages reference-instant]
    (candidates locales messages reference-instant {}))
   ([locales messages reference-instant options]
@@ -277,9 +277,9 @@
                                (older-than-cutoff? cutoff latest unanswered-after-days)
                                (or (direct-request? locales (:body latest))
                                    (some #(= :outgoing (:direction %)) thread-messages)))
-                      (candidate (best-locale locales (:body latest)) latest)))))
+                      latest))))
           (sort-by sent-at)
-          vec))))
+          (mapv #(candidate (best-locale locales (:body %)) %))))))
 
 (defn read-evidence
   "The evidence of every read message, to test whether a candidate's latest was read."

@@ -32,6 +32,9 @@
                 second-scan))
     (is (not (re-find #"Private full body" (pr-str second-scan))))))
 
+(deftest recorded-state-names-its-format-version-test
+  (is (= 1 (:version (report/record-follow-ups {} [candidate] "2026-12-14T08:00:00Z")))))
+
 (deftest empty-scan-clears-only-the-current-follow-up-report-test
   (let [reported (report/record-follow-ups {} [candidate] "2026-12-14T08:00:00Z")
         next-state (report/record-follow-ups reported [] "2026-12-15T08:00:00Z")]

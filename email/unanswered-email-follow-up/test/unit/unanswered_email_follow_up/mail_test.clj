@@ -33,6 +33,17 @@
   (is (= "<p>html</p>" (:body (mail/follow-up-message (assoc canonical :html "<p>html</p>") []))))
   (is (= "" (:body (mail/follow-up-message (assoc canonical :text nil) [])))))
 
+(deftest header-names-may-be-keywords-or-text-test
+  (is (= {"list-id" "<list.example.invalid>" "auto-submitted" "no"}
+         (:headers (mail/follow-up-message (assoc canonical :headers {:List-Id "<list.example.invalid>"
+                                                                      "Auto-Submitted" "no"})
+                                           [])))))
+
+(deftest public-text-is-cut-only-beyond-240-characters-test
+  (let [text (fn [length] (apply str (take length (cycle "abcdefghij"))))]
+    (is (= (text 240) (mail/redact-private-text (text 240))))
+    (is (= (str (text 239) "…") (mail/redact-private-text (text 241))))))
+
 (deftest reader-gaps-become-sanitized-coverage-errors-test
   (is (= {:provider :proton :phase :search :gap :search-failed
           :error "Mail command failed for [redacted-email]" :page-token-rejected? true}
@@ -159,6 +170,13 @@
                                                    {:messages [] :listed-pages [nil "2"]
                                                     :resume {:page-token nil :page-complete? true}})))
         "a stop on the first listed page keeps the whole page budget")))
+
+(deftest a-continuation-can-always-list-the-stops-own-page-test
+  (is (= {:max-pages 1 :page-token "2"}
+         (mail/continuation-search {:max-pages 1}
+                                   {:messages [] :listed-pages [nil "2"]
+                                    :resume {:page-token "2" :page-complete? true}}))
+      "even when the stopped reading listed more pages than its budget"))
 
 (deftest expired-skips-become-one-informational-note-per-mailbox-test
   (let [expired {[:proton "All Mail"] 2 [:gmail "[Mail]/All Mail"] 0 [:other "All Mail"] 1}

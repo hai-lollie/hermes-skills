@@ -272,7 +272,8 @@
             :states {:brazil {"sao paulo" ["sp" "sampa"]} :chile {"santiago" ["rm"]}}
             :countries {"brasil" ["brazil" "br"]}}
            (:address-words (config/with-shipped-address-words {:address-words merged} shipped)))))
-  (doseq [malformed ["words" {:words ["rua"]} {:words {"rua" "r"}} {:states ["sp"]} {:states {:brazil "sp"}}]]
+  (doseq [malformed ["words" {:words ["rua"]} {:words {"rua" "r"}} {:words {"rua" '("ru")}} {:states ["sp"]}
+                     {:states {:brazil "sp"}}]]
     (testing (pr-str malformed)
       (let [settings {:address-words malformed}
             shipped {:words {"rua" ["r"]} :states {:brazil {"sao paulo" ["sp"]}}}]

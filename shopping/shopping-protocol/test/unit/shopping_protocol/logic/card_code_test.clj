@@ -95,6 +95,13 @@
               (approved-request (update-in settings [:credit-cards 0] dissoc :proton-pass-item)
                                 {:site "market.example" :purpose "Pay"}))))
 
+(deftest a-card-item-without-its-vault-or-its-item-name-is-refused
+  (doseq [half-item [{:vault "Example Vault"} {:item "Example Card"}]]
+    (testing (pr-str half-item)
+      (is (match? {:status :refused :reason :card-item-not-configured :card-ending "0000"}
+                  (approved-request (assoc-in settings [:credit-cards 0 :proton-pass-item] half-item)
+                                    {:site "market.example" :purpose "Pay"}))))))
+
 (deftest a-fill-without-a-purpose-is-refused
   (doseq [purpose [nil "" "  " 42 :pay]]
     (testing (pr-str purpose)

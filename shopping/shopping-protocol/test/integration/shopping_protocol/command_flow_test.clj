@@ -547,7 +547,7 @@
                      (reset! released (System/nanoTime))
                      run)))]
         (is (match? {:error m/absent} @run))
-        (is (<= @released @sampled))))))
+        (is (<= @released (deref sampled 10000 Long/MIN_VALUE)) "the clock was read before the lock, or never")))))
 
 (deftest a-reservation-over-the-cap-writes-nothing
   (let [config (install!)]

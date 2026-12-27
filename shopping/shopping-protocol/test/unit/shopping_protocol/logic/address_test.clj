@@ -98,6 +98,12 @@
       (testing shown
         (is (= {:same-address? false :mismatches [{:field :complement :problem :missing}]} (check tower shown)))))))
 
+(deftest a-number-or-letter-after-a-building-name-may-stand-apart-from-it
+  (doseq [[building unit] [["Residencial Aurora 2" "2"] ["Residencial Aurora C" "C"]]]
+    (testing building
+      (is (= same (check (assoc home :complement building)
+                         (str "Rua Exemplo 123, " unit " - Residencial Aurora, Cidade Exemplo, 01234-567")))))))
+
 (def ^:private five-digit-house
   {:label "Office" :street "Example Avenue" :number "12345" :city "Town" :state "CA" :postcode "90210"})
 
@@ -122,6 +128,10 @@
            (check hyphenated "Example Street, Town 90210")))
     (is (= same (check hyphenated "Example Street 90-210, Town 90210")))
     (is (= same (check (assoc hyphenated :number "12") "Example Street 12, Town 90 210")))))
+
+(deftest a-postcode-with-letters-is-never-joined-so-its-parts-may-stand-anywhere
+  (let [lettered {:label "Office" :street "Example Avenue" :number "12" :city "Town" :postcode "AB 1234"}]
+    (is (= same (check lettered "Example Avenue 12, Town, 1234 AB")))))
 
 (deftest another-block-letter-is-another-address
   (is (match? (refused {:field :complement :problem :missing})

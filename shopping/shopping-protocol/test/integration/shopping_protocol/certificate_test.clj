@@ -4,11 +4,11 @@
             [matcher-combinators.test :refer [match?]]
             [shopping-protocol.plugin.certificate :as certificate])
   (:import [com.sun.net.httpserver HttpsConfigurator HttpsServer]
-           [java.net InetSocketAddress ServerSocket]
+           [java.net InetAddress InetSocketAddress ServerSocket Socket SocketTimeoutException]
            [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]
            [java.security KeyStore]
-           [javax.net.ssl KeyManagerFactory SSLContext TrustManagerFactory]))
+           [javax.net.ssl KeyManagerFactory SSLContext SSLSocket TrustManagerFactory]))
 
 (def ^:private store-password "test-only-password")
 
@@ -68,6 +68,60 @@
     (try (work (.getPort (.getAddress server)))
          (finally (.stop server 0)))))
 
+(defn- keytool!
+  "Run keytool with these arguments; fail the test when it fails."
+  [& args]
+  (let [process (.start (.redirectErrorStream (ProcessBuilder. ^java.util.List (vec (cons "keytool" args))) true))]
+    (slurp (.getInputStream process))
+    (assert (zero? (.waitFor process)) (str "keytool failed: " (first args)))))
+
+(defn- load-store
+  "Load a PKCS12 store from the workspace, closing the file afterwards."
+  [file-name]
+  (with-open [in (io/input-stream (str *workspace* "/" file-name))]
+    (doto (KeyStore/getInstance "PKCS12")
+      (.load in (.toCharArray store-password)))))
+
+(defn- authority-signed-stores!
+  "A server store for localhost signed by a test authority with the given dates, and a store trusting it."
+  [& validity-args]
+  (let [file #(str *workspace* "/" %)
+        store ["-storetype" "PKCS12" "-storepass" store-password]]
+    (apply keytool! "-genkeypair" "-alias" "authority" "-keyalg" "RSA" "-dname" "CN=Test Authority"
+           "-ext" "bc:c" "-keystore" (file "authority.p12") "-validity" "3" store)
+    (apply keytool! "-exportcert" "-rfc" "-alias" "authority" "-keystore" (file "authority.p12")
+           "-file" (file "authority.pem") store)
+    (apply keytool! "-genkeypair" "-alias" "site" "-keyalg" "RSA" "-dname" "CN=localhost"
+           "-keystore" (file "site.p12") store)
+    (apply keytool! "-certreq" "-alias" "site" "-keystore" (file "site.p12") "-file" (file "site.csr") store)
+    (apply keytool! (concat ["-gencert" "-rfc" "-alias" "authority" "-keystore" (file "authority.p12")
+                             "-infile" (file "site.csr") "-outfile" (file "site.pem") "-ext" "SAN=dns:localhost"]
+                            validity-args store))
+    (apply keytool! "-importcert" "-noprompt" "-alias" "authority" "-keystore" (file "site.p12")
+           "-file" (file "authority.pem") store)
+    (apply keytool! "-importcert" "-alias" "site" "-keystore" (file "site.p12") "-file" (file "site.pem") store)
+    (apply keytool! "-importcert" "-noprompt" "-alias" "authority" "-keystore" (file "trust.p12")
+           "-file" (file "authority.pem") store)
+    {:server (load-store "site.p12") :trust (load-store "trust.p12")}))
+
+(defn- connection-closed-after-handshake!
+  "Run work against a one-handshake TLS server: its outcome and whether the client hung up."
+  [store work]
+  (with-open [listener (ServerSocket. 0 1 (InetAddress/getLoopbackAddress))]
+    (let [hung-up (future
+                    (with-open [^Socket connection (.accept listener)]
+                      (.setSoTimeout connection 5000)
+                      (let [tls (doto ^SSLSocket (.createSocket (.getSocketFactory (server-context store))
+                                                                connection nil false)
+                                  (.setUseClientMode false)
+                                  (.startHandshake))]
+                        (.read (.getInputStream tls))
+                        (.setSoTimeout connection 2000)
+                        (try (= -1 (.read (.getInputStream connection)))
+                             (catch SocketTimeoutException _ false)))))
+          outcome (work (.getLocalPort listener))]
+      {:outcome outcome :hung-up? (deref hung-up 10000 :no-answer)})))
+
 (defn- closed-port!
   "A loopback port with nothing listening."
   []
@@ -80,6 +134,12 @@
         (is (match? {:certificate :valid :host "localhost" :days-left #(<= 1 % 3)}
                     (certificate/certificate-check! {:host "localhost" :port port
                                                      :ssl-context (trusting-context store)})))))))
+
+(deftest the-check-closes-its-connection-to-the-site
+  (let [store (key-store! "closing.p12")
+        check #(certificate/certificate-check! {:host "localhost" :port % :ssl-context (trusting-context store)})]
+    (is (match? {:outcome {:certificate :valid} :hung-up? true}
+                (connection-closed-after-handshake! store check)))))
 
 (deftest a-certificate-nobody-vouches-for-is-untrusted
   (let [store (key-store! "untrusted.p12")]
@@ -111,6 +171,22 @@
         (is (match? {:certificate :expired}
                     (certificate/certificate-check! {:host "localhost" :port port
                                                      :ssl-context (trusting-context store)})))))))
+
+(deftest an-expired-certificate-from-a-trusted-authority-is-expired
+  (let [{:keys [server trust]} (authority-signed-stores! "-startdate" "-10d" "-validity" "2")]
+    (with-https-server! server
+      (fn [port]
+        (is (match? {:certificate :expired}
+                    (certificate/certificate-check! {:host "localhost" :port port
+                                                     :ssl-context (trusting-context trust)})))))))
+
+(deftest a-certificate-whose-validity-has-not-started-is-refused
+  (let [{:keys [server trust]} (authority-signed-stores! "-startdate" "+10d" "-validity" "2")]
+    (with-https-server! server
+      (fn [port]
+        (is (match? {:certificate :not-yet-valid}
+                    (certificate/certificate-check! {:host "localhost" :port port
+                                                     :ssl-context (trusting-context trust)})))))))
 
 (deftest a-site-that-does-not-answer-is-unreachable
   (is (match? {:certificate :unreachable}

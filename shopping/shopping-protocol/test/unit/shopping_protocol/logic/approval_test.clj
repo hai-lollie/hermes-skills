@@ -87,6 +87,10 @@
 (deftest extra-keys-compare-numbers-by-amount
   (is (= [] (approval/order-changes (assoc order :discount 10M) (assoc order :discount 10.0)))))
 
+(deftest a-number-shown-as-text-counts-as-changed
+  (is (= [:total] (approval/order-changes order (assoc order :total "199.90"))))
+  (is (= [:total] (approval/order-changes (assoc order :total "199.90") order))))
+
 (deftest an-extra-key-that-changed-stops-the-click
   (is (match? {:click? false :reason :ask-again :changed [:total :protection-plan]}
               (approval/final-click-verdict {:status :approved} order

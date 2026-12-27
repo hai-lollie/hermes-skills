@@ -45,6 +45,28 @@
                                {:seller-name "More" :sales 800 :stars 4.0}]
                               thresholds))))
 
+(deftest a-low-volume-flag-ranks-below-unflagged-sellers-whatever-the-rating
+  (is (match? [{:seller-name "Steady" :flags []} {:seller-name "Newcomer" :flags [:low-volume]}]
+              (seller/ranking [{:seller-name "Newcomer" :sales 99 :stars 5.0}
+                               {:seller-name "Steady" :sales 100 :stars 4.0}]
+                              thresholds))))
+
+(deftest a-rating-at-the-minimum-is-not-low
+  (is (match? [{:seller-name "At Minimum" :flags []}]
+              (seller/ranking [{:seller-name "At Minimum" :sales 500 :stars 4.0}] thresholds))))
+
+(deftest a-minimum-rating-with-decimals-pulls-ratings-toward-its-exact-value
+  (is (match? [{:seller-name "Perfect"} {:seller-name "Long Record"}]
+              (seller/ranking [{:seller-name "Long Record" :sales 3000 :stars 4.75}
+                               {:seller-name "Perfect" :sales 1000 :stars 5.0}]
+                              (assoc thresholds :min-stars 4.5)))))
+
+(deftest sales-counts-past-two-billion-are-weighed-like-any-other
+  (is (match? [{:seller-name "Better Rated"} {:seller-name "Busier"}]
+              (seller/ranking [{:seller-name "Busier" :sales 5000000000 :stars 4.5}
+                               {:seller-name "Better Rated" :sales 3000000000 :stars 4.9}]
+                              (assoc thresholds :prior-sales 3000000000)))))
+
 (deftest an-impossible-reputation-is-flagged-and-ranked-last
   (doseq [bad [{:sales 500 :stars 49.0} {:sales 500 :stars -1} {:sales 500 :stars 5.01} {:sales -3 :stars 4.8}
                {:sales "900" :stars 4.8} {:sales 900 :stars "4.8"} {:sales 900 :stars Double/NaN}]]

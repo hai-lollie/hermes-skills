@@ -3,9 +3,13 @@
   (:import [java.net ConnectException InetSocketAddress Socket SocketTimeoutException UnknownHostException]
            [java.security.cert CertificateExpiredException CertificateNotYetValidException X509Certificate]
            [java.time Duration Instant]
-           [javax.net.ssl SNIHostName SSLContext SSLSocket]))
+           [javax.net.ssl SSLContext SSLSocket]))
 
 (def ^:private default-timeout-ms 10000)
+
+(def ^:private unreachable-failures
+  "Failures a socket raises itself, never wrapped, when the site cannot be reached."
+  [UnknownHostException ConnectException SocketTimeoutException])
 
 (defn- causes
   "An exception followed by every cause below it."
@@ -20,9 +24,7 @@
     (cond
       (some #(instance? CertificateExpiredException %) chain) :expired
       (some #(instance? CertificateNotYetValidException %) chain) :not-yet-valid
-      (some #(instance? UnknownHostException %) chain) :unreachable
-      (some #(instance? ConnectException %) chain) :unreachable
-      (some #(instance? SocketTimeoutException %) chain) :unreachable
+      (some #(instance? % error) unreachable-failures) :unreachable
       (re-find #"(?i)no subject alternative|no name matching|subject alternative names" messages) :hostname-mismatch
       (re-find #"(?i)PKIX|unable to find valid certification path|certificate_unknown" messages) :untrusted
       :else :handshake-failed)))
@@ -30,14 +32,12 @@
 (defn- verified-socket!
   "Open a TLS socket that verifies the certificate chain and the host name."
   [^SSLContext context host port timeout-ms]
-  (let [plain (doto (Socket.) (.connect (InetSocketAddress. ^String host (int port)) (int timeout-ms)))
+  (let [plain (doto (Socket.) (.connect (InetSocketAddress. ^String host (int port)) timeout-ms))
         socket ^SSLSocket (.createSocket (.getSocketFactory context) plain ^String host (int port) true)
         parameters (doto (.getSSLParameters socket)
                      (.setEndpointIdentificationAlgorithm "HTTPS"))]
-    (when-not (re-matches #"[\d.:]+" host)
-      (.setServerNames parameters [(SNIHostName. ^String host)]))
     (.setSSLParameters socket parameters)
-    (.setSoTimeout socket (int timeout-ms))
+    (.setSoTimeout socket timeout-ms)
     socket))
 
 (defn certificate-check!

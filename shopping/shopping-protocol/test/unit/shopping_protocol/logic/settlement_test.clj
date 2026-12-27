@@ -342,6 +342,11 @@
     (is (match? {:verdict :settled}
                 (settlement/settlement-verdict (assoc order :currency "BRL") [paid (assoc odd :currency "USD")])))))
 
+(deftest a-charge-first-seen-before-the-window-is-another-purchase-whatever-its-status
+  (let [earlier {:id "earlier" :status "posted" :amount "35.00" :at "2026-12-26T13:00:00Z" :currency "BRL"}]
+    (is (= {:verdict :settled :charge-ids ["paid"]}
+           (settlement/settlement-verdict order [paid earlier (assoc earlier :at "2026-12-26T16:00:00Z")])))))
+
 (deftest merchant-names-match-without-accents-spacing-or-instalment-marks
   (let [store-order (assoc order :merchant "Exemplo  Lojã")]
     (doseq [title ["EXEMPLO LOJA*2" "Exemplo   Loja 2/3" "exemplo loja parcela 2" "EXEMPLO LOJÁ"]]
@@ -426,3 +431,9 @@
                     (try (settlement/settlement-verdict order [(charge "settled" amount "2026-12-26T15:01:00Z")])
                          (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))))
     (is (> 2000 (quot (- (System/nanoTime) started) 1000000)))))
+
+(deftest an-amount-text-of-sixty-four-characters-is-still-read
+  (let [padded (str (apply str (repeat 58 "0")) "199.90")]
+    (is (= 64 (count padded)))
+    (is (= {:verdict :settled :charge-ids ["paid"]}
+           (settlement/settlement-verdict order [(assoc paid :amount padded)])))))

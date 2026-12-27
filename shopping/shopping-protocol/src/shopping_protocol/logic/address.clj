@@ -50,8 +50,8 @@
   "Whole kanji numerals before 丁目, 番 or 号 as digits, those marks after a number as spaces."
   [text]
   (-> text
-      (str/replace #"(?<![〇零一二三四五六七八九十百千万億])([一二三四五六七八九十百千][零一二三四五六七八九十百千]*)(?=丁目|番|号)"
-                   #(str (or (kanji-number (second %)) (second %))))
+      (str/replace #"(?<![〇零一二三四五六七八九十百千万億])[一二三四五六七八九十百千][零一二三四五六七八九十百千]*(?=丁目|番|号)"
+                   #(str (or (kanji-number %) %)))
       (str/replace #"(\d)(?:\s*-?\s*(?:chome|banchi|ban|go)\b|\s*(?:丁目|番地|番|号(?!室)))" "$1 ")))
 
 (defn- plain-text

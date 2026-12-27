@@ -1,10 +1,12 @@
 (ns nfe-archiver.pdf-flow-test
-  (:require [nfe-archiver.plugin.pdf :as pdf]
+  (:require [clojure.test :refer [deftest is]]
+            [nfe-archiver.plugin.pdf :as pdf]
             [nfe-archiver.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files]
            [org.apache.pdfbox.pdmodel PDDocument PDPage PDPageContentStream]
+           [org.apache.pdfbox.pdmodel.common PDRectangle]
            [org.apache.pdfbox.pdmodel.font PDType1Font Standard14Fonts$FontName]))
 
 (defn- create-pdf!
@@ -23,6 +25,31 @@
       (.save document (.toFile path))
       (finally (.close document)))
     {:pdf-path (str path)}))
+
+(defn- text-runs-pdf!
+  "Save a one-page landscape PDF, 1500 by 750 points, showing each Courier text run."
+  [runs]
+  (let [path (workspace/temp-file! "nfe-archiver-drawing" ".pdf")]
+    (with-open [document (PDDocument.)]
+      (let [page (PDPage. (PDRectangle. 1500 750))]
+        (.addPage document page)
+        (with-open [content (PDPageContentStream. document page)]
+          (doseq [{:keys [text x scale]} runs]
+            (.beginText content)
+            (.setFont content (PDType1Font. Standard14Fonts$FontName/COURIER) 10)
+            (.setHorizontalScaling content (float scale))
+            (.newLineAtOffset content x 700)
+            (.showText content text)
+            (.endText content))))
+      (.save document (.toFile path)))
+    (str path)))
+
+(deftest a-landscape-page-is-drawn-at-most-1500-pixels-wide-test
+  (is (= [1500 1500] (mapv first (pdf/drawing! (text-runs-pdf! [{:text "M" :x 100 :scale 100}]))))))
+
+(deftest text-covering-the-same-boxes-draws-alike-test
+  (is (true? (pdf/same-drawing! (text-runs-pdf! [{:text "MM" :x 100 :scale 100}])
+                                (text-runs-pdf! [{:text "M" :x 100 :scale 200}])))))
 
 (defflow pdf-reader-extracts-real-document-text-flow
   {:init create-pdf!}

@@ -77,3 +77,14 @@
         pending (archive/record-document {} document)
         archived (archive/acknowledge-document pending (:fiscal-id document) {:verified-at "2026-12-14"})]
     (is (nil? (get-in archived [:archived (:fiscal-id document) :local-path])))))
+
+(deftest queued-mail-outside-this-sweep-stays-queued-test
+  (let [earlier {:provider :proton :envelope-id "1" :message-id "rfc-earlier" :fiscal-ids #{"a"}}
+        state {:mail-to-mark {"rfc-earlier" earlier}}]
+    (is (= {"rfc-earlier" earlier}
+           (:mail-to-mark (archive/queue-mail state [] [] #{}))))))
+
+(deftest queued-mail-with-any-revised-document-is-dropped-test
+  (let [mixed {:provider :proton :envelope-id "2" :message-id "rfc-mixed" :fiscal-ids #{"kept" "revised"}}
+        state {:mail-to-mark {"rfc-mixed" mixed}}]
+    (is (= {} (:mail-to-mark (archive/queue-mail state [] [] #{"revised"}))))))

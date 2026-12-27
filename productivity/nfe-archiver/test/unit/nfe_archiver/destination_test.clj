@@ -26,6 +26,11 @@
                  {:destination {:type :proton-drive :root "Invoices" :override true}} {})]
     (is (= {:override true} (destination/upload-policy handler)))))
 
+(deftest an-injected-destination-never-overrides-test
+  (let [handler (destination/destination-handler
+                 {:destination {:type :injected :root "Invoices" :override true}} {})]
+    (is (= {:override false} (destination/upload-policy handler)))))
+
 (deftest proton-upload-normalizes-unexpected-statuses-to-needs-review-test
   (let [handler (destination/destination-handler
                  {:destination {:type :proton-drive :root "Invoices"}}

@@ -196,12 +196,14 @@
               (.release file-lock))))))))
 
 (defn read-messages!
-  "Read normalized JSON messages in deterministic filename order."
+  "Read normalized JSON messages in filename order, keeping header names as text."
   [messages-directory]
   (let [directory (io/file messages-directory)]
     (if (.exists directory)
       (mapv (fn [message-file]
-              (json/read-str (slurp message-file) :key-fn keyword))
+              (let [message (json/read-str (slurp message-file) :key-fn keyword)]
+                (cond-> message
+                  (:headers message) (update :headers update-keys name))))
             (sort-by #(.getName %)
                      (filter #(and (.isFile %) (.endsWith (.getName %) ".json"))
                              (.listFiles directory))))

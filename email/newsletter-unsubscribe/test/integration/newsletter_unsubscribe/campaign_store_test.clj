@@ -1,9 +1,11 @@
 (ns newsletter-unsubscribe.campaign-store-test
-  (:require [clojure.test :refer [deftest is use-fixtures]]
+  (:require [clojure.java.io :as io]
+            [clojure.string :as str]
+            [clojure.test :refer [deftest is use-fixtures]]
             [newsletter-unsubscribe.plugin.campaign-store :as store]
             [newsletter-unsubscribe.workspace :as workspace])
-  (:import [java.nio.file AtomicMoveNotSupportedException Files]
-           [java.nio.file.attribute FileAttribute]))
+  (:import [java.nio.file AtomicMoveNotSupportedException Files LinkOption]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 (defn- temporary-directory!
   "Create an isolated store test workspace."
@@ -224,3 +226,72 @@
                                    (java.nio.file.attribute.PosixFilePermissions/fromString "rwxrwxrwx"))
     (is (thrown? clojure.lang.ExceptionInfo
                  (store/save-state! state-file {:version 1})))))
+
+(defn- permissions
+  "The POSIX permission string of one path."
+  [path]
+  (PosixFilePermissions/toString
+   (Files/getPosixFilePermissions (.toPath (io/file path)) (make-array LinkOption 0))))
+
+(defn- journals
+  "Names of the initialization journals left in a directory."
+  [directory]
+  (filterv #(str/starts-with? % ".newsletter-init-") (.list (io/file directory))))
+
+(defn- interrupt-shared-ancestor-sync!
+  "Leave an unfinished journal in the workspace by failing the save's second sync there."
+  [workspace state-file]
+  (let [workspace-syncs (atom 0)]
+    (with-redefs [store/sync-directory!
+                  (fn [path]
+                    (when (and (= (str path) workspace) (= 2 (swap! workspace-syncs inc)))
+                      (throw (java.io.IOException. "simulated shared ancestor failure"))))]
+      (is (thrown? java.io.IOException (store/save-state! state-file {:version 1}))))))
+
+(deftest state-lock-and-journal-files-are-private-without-execute-permission-test
+  (let [workspace (temporary-directory!)
+        state-file (str workspace "/one/campaigns.edn")
+        atomic-move! @#'store/atomic-move!
+        published (atom {})]
+    (with-redefs [store/atomic-move! (fn [temporary target]
+                                       (swap! published assoc (str (.getParent target)) (permissions (str temporary)))
+                                       (atomic-move! temporary target))]
+      (store/with-state-lock! state-file #(store/save-state! state-file {:version 1})))
+    (is (= {workspace "rw-------" (str workspace "/one") "rw-------"} @published))
+    (is (= ["rw-------" "rw-------"]
+           (mapv permissions [state-file (str state-file ".lock")])))))
+
+(deftest a-finished-recovery-removes-its-own-journal-test
+  (let [workspace (temporary-directory!)
+        state-file (str workspace "/one/campaigns.edn")]
+    (interrupt-shared-ancestor-sync! workspace state-file)
+    (is (= 1 (count (journals workspace))))
+    (store/save-state! state-file {:version 2})
+    (is (= [] (journals workspace)))))
+
+(deftest folders-created-beside-an-unfinished-sibling-are-private-test
+  (let [workspace (temporary-directory!)]
+    (interrupt-shared-ancestor-sync! workspace (str workspace "/shared/a/campaigns.edn"))
+    (store/save-state! (str workspace "/shared/b/deep/campaigns.edn") {:version 1})
+    (is (= ["rwx------" "rwx------" "rwx------"]
+           (mapv #(permissions (str workspace %)) ["/shared" "/shared/b" "/shared/b/deep"])))))
+
+(deftest a-vanished-journal-directory-is-not-trusted-test
+  (is (false? (@#'store/trusted-directory? (io/file (temporary-directory!) "vanished")))))
+
+(deftest only-json-files-are-read-and-deleted-as-messages-test
+  (let [messages-directory (str (temporary-directory!) "/messages")]
+    (store/append-messages! messages-directory [{:id "first"}])
+    (spit (io/file messages-directory "notes.txt") "not a message")
+    (.mkdir (io/file messages-directory "folder.json"))
+    (is (= "rw-------" (permissions (str messages-directory "/000000.json"))))
+    (is (= [{:id "first"}] (store/read-messages! messages-directory)))
+    (store/delete-messages! messages-directory)
+    (is (= #{"notes.txt" "folder.json"} (set (.list (io/file messages-directory)))))))
+
+(deftest staged-messages-keep-their-header-names-as-text-test
+  (let [messages-directory (str (temporary-directory!) "/messages")
+        messages [{:id "with-headers" :headers {"list-unsubscribe" "<https://example.com/leave>"}}
+                  {:id "without-headers"}]]
+    (store/write-messages! messages-directory messages)
+    (is (= messages (store/read-messages! messages-directory)))))

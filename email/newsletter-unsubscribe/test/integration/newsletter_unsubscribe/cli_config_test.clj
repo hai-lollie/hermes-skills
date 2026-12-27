@@ -1,11 +1,14 @@
 (ns newsletter-unsubscribe.cli-config-test
-  (:require [clojure.edn :as edn]
+  (:require [babashka.process :as process]
+            [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.test :refer [deftest is use-fixtures]]
+            [clojure.test :refer [deftest is testing use-fixtures]]
             [newsletter-unsubscribe.logic.report :as report]
             [newsletter-unsubscribe.plugin.campaign-store :as store]
             [newsletter-unsubscribe.plugin.cli :as cli]
-            [newsletter-unsubscribe.workspace :as workspace]))
+            [newsletter-unsubscribe.plugin.config :as config]
+            [newsletter-unsubscribe.workspace :as workspace])
+  (:import [java.time Instant]))
 
 (use-fixtures :once workspace/delete-workspaces-fixture)
 
@@ -131,3 +134,85 @@
     (is (= :verified-reply
            (get-in (store/read-state! state-file)
                    [:resolutions campaign-id :verification-method])))))
+
+(defn- config-directory!
+  "A workspace holding a public config.edn and, when given, a config.local.edn."
+  [public-settings local-settings]
+  (let [directory (workspace/workspace! "newsletter-config")]
+    (spit (str directory "/config.edn") (pr-str public-settings))
+    (when local-settings
+      (spit (str directory "/config.local.edn") (pr-str local-settings)))
+    directory))
+
+(def ^:private public-settings
+  {:messages-dir "/srv/newsletter/messages"
+   :state-file "/srv/newsletter/campaigns.edn"
+   :schedule {:timezone "America/Sao_Paulo" :weekdays [:monday] :times ["09:00"]}})
+
+(deftest local-settings-override-public-values-and-keep-nested-siblings-test
+  (let [directory (config-directory! public-settings {:schedule {:times ["10:00"]}})]
+    (is (= {:timezone "America/Sao_Paulo" :weekdays [:monday] :times ["10:00"]}
+           (:schedule (config/load-config! (str directory "/config.edn")))))))
+
+(deftest a-local-nil-switches-off-a-public-section-test
+  (let [directory (config-directory! public-settings {:schedule nil})]
+    (is (nil? (:schedule (config/load-config! (str directory "/config.edn")))))))
+
+(defn- messages-dir-in-environment
+  "The :messages-dir that load-config! resolves in a separate bb process with this environment."
+  [config-file environment]
+  (let [program (pr-str `(do (require 'newsletter-unsubscribe.plugin.config)
+                             (prn (:messages-dir
+                                   (newsletter-unsubscribe.plugin.config/load-config! ~config-file)))))
+        outcome (process/shell {:out :string :err :string :continue true
+                                :env (merge {"PATH" (System/getenv "PATH")} environment)}
+                               "bb" "-cp" (str (System/getProperty "user.dir") "/src") "-e" program)]
+    (when (zero? (:exit outcome))
+      (edn/read-string (:out outcome)))))
+
+(deftest hermes-home-placeholder-follows-the-environment-test
+  (let [directory (config-directory! {:messages-dir "${HERMES_HOME}/newsletter/messages"
+                                      :state-file "${HERMES_HOME}/newsletter/campaigns.edn"} nil)
+        config-file (str directory "/config.edn")]
+    (testing "HERMES_HOME wins when it is set"
+      (is (= "/srv/hermes/newsletter/messages"
+             (messages-dir-in-environment config-file {"HERMES_HOME" "/srv/hermes" "HOME" "/home/user"}))))
+    (testing "without HERMES_HOME the placeholder falls back to .hermes under HOME"
+      (is (= "/home/user/.hermes/newsletter/messages"
+             (messages-dir-in-environment config-file {"HOME" "/home/user"}))))))
+
+(deftest a-scan-uses-the-requested-instant-or-the-clock-test
+  (let [directory (workspace/workspace! "newsletter-scan-instant")
+        config-file (str directory "/config.edn")
+        messages-directory (str directory "/messages")
+        state-file (str directory "/campaigns.edn")
+        scanned-at! (fn [options sent-at]
+                      (store/write-messages! messages-directory
+                                             [{:message-id "one" :sent-at sent-at :subject "News"
+                                               :from {:name "Example" :email "news@example.com"}
+                                               :headers {"list-unsubscribe" "<https://example.com/leave>"}}])
+                      (store/save-state! state-file {})
+                      (with-out-str (cli/main! (merge {:command :scan :config config-file} options)))
+                      (get-in (store/read-state! state-file) [:pending :weekly :report-id]))
+        before (Instant/now)]
+    (spit config-file (pr-str {:locale-files [] :minimum-messages-per-window 1
+                               :messages-dir messages-directory :state-file state-file}))
+    (is (= "2026-12-14T12:00:00Z"
+           (scanned-at! {:at "2026-12-14T12:00:00Z"} "2026-12-12T12:00:00Z")))
+    (is (not (.isBefore (Instant/parse (scanned-at! {} (str (.minusSeconds before 60)))) before)))))
+
+(deftest a-newsletter-known-only-by-its-header-is-reported-with-its-link-test
+  (let [directory (workspace/workspace! "newsletter-header-only")
+        config-file (str directory "/config.edn")
+        messages-directory (str directory "/messages")
+        state-file (str directory "/campaigns.edn")]
+    (spit config-file (pr-str {:locale-files [] :minimum-messages-per-window 1
+                               :messages-dir messages-directory :state-file state-file}))
+    (store/write-messages! messages-directory
+                           [{:message-id "one" :sent-at "2026-12-12T12:00:00Z" :subject "News"
+                             :from {:name "Example" :email "news@example.com"}
+                             :headers {"list-unsubscribe" "<https://example.com/leave>"}
+                             :body "Our weekly update"}])
+    (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-14T12:00:00Z"}))
+    (is (= [{:url "https://example.com/leave" :source :list-unsubscribe}]
+           (->> (store/read-state! state-file) :campaigns vals (mapcat :messages) (map :unsubscribe))))))

@@ -58,7 +58,7 @@
         header-file (Files/createTempFile "nfe-headers" ".txt" (make-array FileAttribute 0))
         command ["curl" "--disable" "--silent" "--show-error" "--noproxy" "*"
                  "--connect-timeout" "15"
-                 "--max-time" (str (/ (double read-timeout-ms) 1000.0))
+                 "--max-time" (str (/ read-timeout-ms 1000.0))
                  "--max-filesize" (str max-bytes)
                  "--dump-header" (str header-file)
                  "--resolve" (curl-resolve-rule uri addresses)
@@ -72,7 +72,7 @@
                 read-task (.submit executor ^java.util.concurrent.Callable
                                    (fn []
                                      (with-open [input (.getInputStream process)]
-                                       (.readNBytes input (int (inc max-bytes))))))]
+                                       (.readNBytes input (inc max-bytes)))))]
             (try
               (let [bytes (.get read-task read-timeout-ms java.util.concurrent.TimeUnit/MILLISECONDS)]
                 (when (> (count bytes) max-bytes)
@@ -89,12 +89,11 @@
                    :location (response-header headers "location")
                    :body bytes}))
               (catch java.util.concurrent.TimeoutException exception
-                (.cancel read-task true)
                 (.destroyForcibly process)
                 (throw (ex-info "Fiscal download timed out" {:reason :download-timeout} exception)))
               (finally (.shutdownNow executor))))
           (finally
-            (when (.isAlive process) (.destroyForcibly process)))))
+            (.destroyForcibly process))))
       (finally (Files/deleteIfExists header-file)))))
 
 (defn- fetch-response!

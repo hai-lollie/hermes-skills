@@ -78,6 +78,16 @@
     (is (match? {:url "https://example.com/leave" :source :body}
                 (subscription/from-message locales {:body body})))))
 
+(deftest only-an-unsafe-unsubscribe-anchor-blocks-the-direct-text-link-test
+  (let [direct-text "<p>Unsubscribe: https://example.com/leave</p>"]
+    (is (match? {:url "https://example.com/leave" :source :body}
+                (subscription/from-message
+                 locales
+                 {:body (str "<a href=\"mailto:help@example.com\">Contact us</a>" direct-text)})))
+    (is (nil? (subscription/from-message
+               locales
+               {:body (str "<a href=\"mailto:leave@example.com\">Unsubscribe</a>" direct-text)})))))
+
 (deftest direct-unsubscribe-url-stops-before-trailing-prose-test
   (is (match? {:url "https://example.com/u" :source :body}
               (subscription/from-message

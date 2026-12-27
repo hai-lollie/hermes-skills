@@ -15,3 +15,12 @@
                              {:weekdays [:monday] :times []}
                              {:weekdays [] :times ["09:00"]}]]
     (is (= [] (schedule/cron-schedules delivery-schedule)))))
+
+(deftest delivery-times-outside-strict-hh-mm-are-refused-test
+  (doseq [fixed-time ["9:00" "24:00" "09:60" "09:00:00" 900 nil]]
+    (is (= {:fixed-time fixed-time}
+           (try
+             (schedule/cron-schedules {:timezone "America/Sao_Paulo" :weekdays [:monday] :times [fixed-time]})
+             (catch clojure.lang.ExceptionInfo refusal
+               (ex-data refusal))))
+        (pr-str fixed-time))))

@@ -27,6 +27,23 @@
                 ["Example News" "news@example.com" "First subject" "Second subject" "1a" "1b"]))
     (is (not (str/includes? (pr-str state) "Secret body")))))
 
+(deftest weekly-report-numbers-senders-and-shows-each-link-or-its-absence-test
+  (let [second-campaign {:sender {:name "Other News" :email "other@example.com"}
+                         :messages [{:message-id "three" :sent-at "2026-12-13T12:00:00Z" :subject "Third subject"}]}
+        state (report/record-campaigns {} [campaign second-campaign] "2026-12-14T12:00:00Z")
+        report-lines (str/split-lines (get-in state [:pending :weekly :text]))]
+    (is (= ["1. Example News <news@example.com> (2 emails)"
+            "  - 2026-12-08T12:00:00Z | First subject | https://example.com/leave?id=one"
+            "  - 2026-12-12T12:00:00Z | Second subject | No verified HTTPS unsubscribe link"
+            "2. Other News <other@example.com> (1 emails)"
+            "  - 2026-12-13T12:00:00Z | Third subject | No verified HTTPS unsubscribe link"]
+           (->> report-lines
+                (filter #(re-find #"^(\d+\. |  - )" %))
+                (mapv #(str/replace % #" \[campaign-[0-9a-f]+\]$" "")))))))
+
+(deftest recorded-state-names-its-format-version-test
+  (is (= 1 (:version (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")))))
+
 (deftest verified-unsubscribe-suppresses-future-campaigns-test
   (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
         campaign-id (first (keys (:campaigns reported)))
@@ -92,3 +109,14 @@
     (is (match? {:resolutions {campaign-id {:action :unsubscribe
                                             :verification-method :verified-reply}}}
                 resolved))))
+
+(deftest verified-reply-is-recorded-only-for-the-unsubscribe-it-verified-test
+  (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+        campaign-id (first (keys (:campaigns reported)))
+        resolution (fn [action options]
+                     (get-in (report/resolve-campaign reported campaign-id action "2026-12-14T12:05:00Z" options)
+                             [:resolutions campaign-id]))]
+    (is (= {:action :unsubscribe :resolved-at "2026-12-14T12:05:00Z"}
+           (resolution :unsubscribe {})))
+    (is (= {:action :trash :resolved-at "2026-12-14T12:05:00Z"}
+           (resolution :trash {:verification-method :verified-reply})))))

@@ -244,8 +244,8 @@
 
 (defn- retain-pending-reminder
   "Keep unchanged outbox work under the consolidated shipment ID."
-  [state parcel-id fingerprint pending]
-  (if (and pending (= fingerprint (:fingerprint pending)))
+  [state parcel-id pending]
+  (if pending
     (assoc-in state [:pending parcel-id] (assoc pending :shipment-id parcel-id))
     (update state :pending dissoc parcel-id)))
 
@@ -282,18 +282,18 @@
       (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
 
       (= fingerprint last-notified)
-      (retain-pending-reminder next-state parcel-id fingerprint current-pending)
+      (retain-pending-reminder next-state parcel-id current-pending)
 
       (and (= :delivered (:status latest))
            (= :user-confirmed (:status-source latest)))
       (retain-pending-reminder
        (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
-       parcel-id fingerprint current-pending)
+       parcel-id current-pending)
 
       (historical-update? latest scanned-at)
       (retain-pending-reminder
        (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
-       parcel-id fingerprint current-pending)
+       parcel-id current-pending)
 
       :else
       (assoc-in next-state [:pending parcel-id]

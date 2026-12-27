@@ -58,11 +58,12 @@ clojure -M:test
 clj-kondo --lint src test
 clojure-lsp diagnostics --raw --filenames src,test
 H="$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh"
-bash "$H" --check || exit 1
-for source in src/nfe_archiver/logic/*.clj src/nfe_archiver/plugin/*.clj; do
-  clojure -M:mutate "$source" --test-command "bash $H" \
-    --test-roots test/unit,test/integration --no-coverage --max-workers 4 || exit 1
-done
+bash "$H" --check && {
+  for source in src/nfe_archiver/logic/*.clj src/nfe_archiver/plugin/*.clj; do
+    clojure -M:mutate "$source" --test-command "bash $H" \
+      --test-roots test/unit,test/integration --no-coverage --max-workers 4 || break
+  done
+}
 ```
 
 Mutation runs go through the repository's development script `scripts/mutation-suite.sh`, which gives each clj-mutate worker the skill's files and absolute paths to `email-reader` and `proton-drive-handler` before running `clojure -M:test`. Run `bash "$H" --check` first and trust a score only when it passes. Inspect every mutation survivor rather than weakening a test to hide it.

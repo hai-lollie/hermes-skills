@@ -17,8 +17,12 @@
 #     written with Babashka);
 #   - links every file and folder of the skill that the worker lacks, at any
 #     level of the worker's real directories (tests.edn, config.edn, README.md,
-#     references/, test/fixtures, ...), except target/, .cpcache/, .nrepl-port
-#     and *.local.edn files (personal config never enters a worker);
+#     references/, test/fixtures, ...), except target/, .cpcache/ and
+#     .nrepl-port;
+#   - keeps personal files out of the worker: no *.local.* file at any depth
+#     (*.local.example.* templates stay) is reachable from it. A linked folder
+#     that holds one, including the test roots and source siblings clj-mutate
+#     links, becomes a real folder whose other entries are linked one by one;
 #   - runs `clojure -M:test` with this script's arguments.
 #
 # Outside a worker it only runs `clojure -M:test "$@"` and changes nothing.
@@ -39,11 +43,12 @@
 #   bash "$(git rev-parse --show-toplevel)/scripts/mutation-suite.sh" --check \
 #     [--test-roots test/unit,test/integration] [kaocha args...]
 #
-# It builds target/mutation-workers/check/worker-0 with the layout clj-mutate
-# makes (config copies, linked test roots, a source overlay), runs the unchanged
-# suite there through this script, prints the test summary, deletes the
-# directory and exits non-zero unless the suite passes. --test-roots defaults to
-# the existing :extra-paths of the :test alias.
+# It builds target/mutation-workers/check.XXXXXX/worker-0 (a fresh folder per
+# run, so parallel checks don't collide) with the layout clj-mutate makes
+# (config copies, linked test roots, a source overlay), runs the unchanged suite
+# there through this script, prints the test summary, deletes its own folder
+# and exits non-zero unless the suite passes. --test-roots defaults to the
+# existing :extra-paths of the :test alias.
 
 set -euo pipefail
 
@@ -87,6 +92,53 @@ read -r -d '' absolute_roots_bb <<'CLJ' || true
   nil)
 CLJ
 
+# True when file name $1 is personal: *.local.* except *.local.example.*.
+private_name() {
+  case "$1" in
+    *.local.example.*) return 1 ;;
+    *.local.*) return 0 ;;
+  esac
+  return 1
+}
+
+# True when directory $1 holds a personal file at any depth, links followed.
+holds_private() {
+  [ -n "$(find -L "$1" -name '*.local.*' ! -name '*.local.example.*' -print -quit 2> /dev/null)" ]
+}
+
+# Make $1 reachable at $2 without its personal files: skip a personal file,
+# link anything else, but turn a directory holding one into a real directory
+# whose entries are linked the same way.
+link_public() {
+  local from="$1" to="$2" entry
+  private_name "${from##*/}" && return 0
+  if [ -d "$from" ] && holds_private "$from"; then
+    mkdir -p "$to"
+    for entry in "$from"/* "$from"/.[!.]* "$from"/..?*; do
+      [ -e "$entry" ] || [ -L "$entry" ] || continue
+      link_public "$entry" "$to/${entry##*/}"
+    done
+  else
+    ln -s "$from" "$to"
+  fi
+}
+
+# Remove personal files from the links already in worker $1 (clj-mutate links
+# its test roots and source siblings whole): drop a link to a personal file and
+# replace a directory link holding one with link_public's filtered copy.
+seal_worker() {
+  local worker="$1" link target
+  while IFS= read -r -d '' link; do
+    if private_name "${link##*/}"; then
+      rm -f -- "$link"
+    elif [ -d "$link" ] && holds_private "$link"; then
+      target="$(readlink -f "$link")"
+      rm -f -- "$link"
+      link_public "$target" "$link"
+    fi
+  done < <(find "$worker" -type l -print0)
+}
+
 # Link each entry of skill dir $1 missing from worker dir $2; recurse into the
 # worker's real (non-link) directories, which clj-mutate builds partially.
 mirror_missing() {
@@ -96,11 +148,11 @@ mirror_missing() {
     name="${entry##*/}"
     if [ "$top" = top ]; then
       case "$name" in
-        target | .cpcache | .nrepl-port | *.local.edn) continue ;;
+        target | .cpcache | .nrepl-port) continue ;;
       esac
     fi
     if [ ! -e "$into/$name" ] && [ ! -L "$into/$name" ]; then
-      ln -s "$entry" "$into/$name"
+      link_public "$entry" "$into/$name"
     elif [ -d "$into/$name" ] && [ ! -L "$into/$name" ] && [ -d "$entry" ]; then
       mirror_missing "$entry" "$into/$name" nested
     fi
@@ -127,6 +179,7 @@ prepare_worker() {
         die "could not rewrite local roots in $worker/$config"
     fi
   done
+  seal_worker "$worker"
   mirror_missing "$skill" "$worker" top
 }
 
@@ -140,7 +193,10 @@ worker_skill_dir() {
   fi
 }
 
-# Build the worker layout clj-mutate creates for source file $3 in $1.
+# Build the worker layout clj-mutate creates for source file $3 in $1. Like
+# clj-mutate, it links test roots and source siblings whole, personal files
+# included; prepare_worker seals them before the suite runs, which this check
+# then exercises.
 build_check_worker() {
   local skill="$1" worker="$2" source="$3" roots="$4" config root rel next dir child
   mkdir -p "$worker"
@@ -161,8 +217,8 @@ build_check_worker() {
     next="${segments[$i]}"
     dir="$skill/$rel"
     mkdir -p "$worker/$rel"
-    for child in "$dir"/* "$dir"/.[!.]*; do
-      [ -e "$child" ] || continue
+    for child in "$dir"/* "$dir"/.[!.]* "$dir"/..?*; do
+      [ -e "$child" ] || [ -L "$child" ] || continue
       [ "${child##*/}" = "$next" ] || ln -sfn "$child" "$worker/$rel/${child##*/}"
     done
     rel="$rel/$next"
@@ -170,9 +226,23 @@ build_check_worker() {
   cp "$skill/$source" "$worker/$source"
 }
 
+# State of the running --check, read by remove_check_run on exit.
+check_skill=""
+check_run=""
+check_log=""
+
+# Remove this --check run's own folder and log, and target/ when left empty.
+remove_check_run() {
+  if [ -n "$check_run" ]; then rm -rf -- "$check_run"; fi
+  if [ -n "$check_log" ]; then rm -f -- "$check_log"; fi
+  if [ -n "$check_skill" ]; then
+    rmdir -- "$check_skill/target/mutation-workers" "$check_skill/target" 2> /dev/null || true
+  fi
+}
+
 # --check: run the unchanged suite through this script in a worker-shaped dir.
 self_check() {
-  local skill roots="" source base worker log status summary
+  local skill roots="" source worker status summary
   skill="$(pwd -P)"
   [ -f "$skill/deps.edn" ] && [ -d "$skill/src" ] ||
     die "--check must run from a skill directory (deps.edn and src/)"
@@ -191,19 +261,19 @@ self_check() {
   [ -n "$roots" ] || die "no test roots: pass --test-roots"
   source="$(cd "$skill" && find src -name '*.clj' -type f | LC_ALL=C sort | head -n 1)"
   [ -n "$source" ] || die "no .clj file under $skill/src"
-  base="$skill/target/mutation-workers/check"
-  worker="$base/worker-0"
-  log="$(mktemp "${TMPDIR:-/tmp}/mutation-suite-check.XXXXXX")"
-  # shellcheck disable=SC2064
-  trap "rm -rf -- '$base' '$log'; rmdir -- '$skill/target/mutation-workers' '$skill/target' 2> /dev/null || true" EXIT
-  rm -rf -- "$base"
+  check_skill="$skill"
+  trap remove_check_run EXIT
+  mkdir -p "$skill/target/mutation-workers"
+  check_run="$(mktemp -d "$skill/target/mutation-workers/check.XXXXXX")"
+  check_log="$(mktemp "${TMPDIR:-/tmp}/mutation-suite-check.XXXXXX")"
+  worker="$check_run/worker-0"
   build_check_worker "$skill" "$worker" "$source" "$roots"
   echo "mutation-suite --check: $worker (test roots $roots, overlay $source)"
   set +e
-  (cd "$worker" && bash "$me" "$@") 2>&1 | tee "$log"
+  (cd "$worker" && bash "$me" "$@") 2>&1 | tee "$check_log"
   status="${PIPESTATUS[0]}"
   set -e
-  summary="$(sed 's/\x1b\[[0-9;]*m//g' "$log" | grep -E '^[0-9]+ tests, [0-9]+ assertions' | tail -n 1 || true)"
+  summary="$(sed 's/\x1b\[[0-9;]*m//g' "$check_log" | grep -E '^[0-9]+ tests, [0-9]+ assertions' | tail -n 1 || true)"
   if [ "$status" -eq 0 ] && [ -n "$summary" ]; then
     echo "mutation-suite --check PASSED: $summary"
   else

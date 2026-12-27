@@ -426,3 +426,9 @@
                     (try (settlement/settlement-verdict order [(charge "settled" amount "2026-12-26T15:01:00Z")])
                          (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))))
     (is (> 2000 (quot (- (System/nanoTime) started) 1000000)))))
+
+(deftest an-amount-text-of-sixty-four-characters-is-still-read
+  (let [padded (str (apply str (repeat 58 "0")) "199.90")]
+    (is (= 64 (count padded)))
+    (is (= {:verdict :settled :charge-ids ["paid"]}
+           (settlement/settlement-verdict order [(assoc paid :amount padded)])))))

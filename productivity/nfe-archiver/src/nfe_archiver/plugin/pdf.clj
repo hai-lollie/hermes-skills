@@ -1,7 +1,8 @@
 (ns nfe-archiver.plugin.pdf
   (:require [clojure.java.io :as io]
             [clojure.string :as str])
-  (:import [java.nio ByteBuffer]
+  (:import [java.awt.geom Path2D]
+           [java.nio ByteBuffer]
            [java.nio.file Files StandardCopyOption]
            [java.security MessageDigest]
            [org.apache.pdfbox.pdmodel.encryption InvalidPasswordException]
@@ -38,7 +39,7 @@
                                 (.transformPoint matrix width 1) (.transformPoint matrix 0 1))]
     (when (.isFill mode)
       (box!)
-      (.fillPath drawer 1))
+      (.fillPath drawer Path2D/WIND_NON_ZERO))
     (when (.isStroke mode)
       (box!)
       (.strokePath drawer))))

@@ -91,3 +91,24 @@
 (deftest ipv6-unique-local-addresses-are-private-test
   (is (true? (download/private-address? (java.net.InetAddress/getByName "fd00::1"))))
   (is (false? (download/private-address? (java.net.InetAddress/getByName "2001:4860:4860::8888")))))
+
+(deftest iframes-with-a-bare-or-empty-source-are-skipped-test
+  (doseq [skipped ["<iframe src>" "<iframe src >" "<iframe src=>" "<iframe src= >"]]
+    (is (= "https://nfe.example.invalid/notaprintpdf.aspx"
+           (:url (download/document-response {:url "https://nfe.example.invalid/"
+                                              :content-type "text/html"
+                                              :body (str skipped "<iframe src=\"notaprintpdf.aspx\">")})))
+        skipped)))
+
+(deftest spaces-around-the-source-equals-sign-are-accepted-test
+  (is (= "https://nfe.example.invalid/notaprintpdf.aspx"
+         (:url (download/document-response {:url "https://nfe.example.invalid/"
+                                            :content-type "text/html"
+                                            :body "<iframe src = \"notaprintpdf.aspx\">"})))))
+
+(deftest the-bare-pdf-signature-is-a-pdf-test
+  (let [signature (.getBytes "%PDF-" java.nio.charset.StandardCharsets/UTF_8)]
+    (is (= {:kind :pdf :bytes signature}
+           (download/document-response {:url "https://nfe.example.invalid/download"
+                                        :content-type "application/octet-stream"
+                                        :body signature})))))

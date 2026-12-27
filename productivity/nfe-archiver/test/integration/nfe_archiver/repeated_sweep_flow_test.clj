@@ -206,6 +206,23 @@
     (is (= "edited by hand" (slurp first-path)))
     (is (= [{:message-id "rfc-1" :reason :changed-local-pdf}] (:errors summary)))))
 
+(deftest a-duplicate-download-that-cannot-be-removed-does-not-stop-the-sweep
+  (let [settings (sweep-settings)
+        mail (mailbox-holding (atom (invoice-bytes "Original product" "20260101")))
+        first-run (sweep! mail settings)
+        read-text pdf/read-pdf-text!
+        locked-folders (atom [])
+        again (with-redefs [pdf/read-pdf-text! (fn [path]
+                                                 (let [folder (.getParentFile (io/file path))]
+                                                   (swap! locked-folders conj folder)
+                                                   (.setWritable folder false)
+                                                   (read-text path)))]
+                (sweep! mail settings))]
+    (run! #(.setWritable ^java.io.File % true) @locked-folders)
+    (is (seq @locked-folders))
+    (is (= (:pending first-run) (:pending again)))
+    (is (= [] (:errors (:summary again))))))
+
 (deftest a-failed-search-never-prints-the-configured-names
   (let [settings (assoc-in (sweep-settings) [:mail :search-terms] ["Private Clinic Name"])
         mail (scripted-mail/mail-provider

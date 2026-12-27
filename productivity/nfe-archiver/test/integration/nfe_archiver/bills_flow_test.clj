@@ -130,6 +130,20 @@
     (is (= 0 (:pending summary)))
     (is (not (contains? summary :unclassified)))))
 
+(deftest a-leftover-that-cannot-be-deleted-does-not-stop-the-sweep
+  (let [read-text pdf/read-pdf-text!
+        locked-folders (atom [])
+        {:keys [summary]} (with-redefs [pdf/read-pdf-text! (fn [path]
+                                                             (let [folder (.getParentFile (java.io.File. ^String path))]
+                                                               (swap! locked-folders conj folder)
+                                                               (.setWritable folder false)
+                                                               (read-text path)))]
+                            (sweep! (pdf-bytes ["Condições gerais, vencimento 01.01.2000"] nil) {:bills rules}))]
+    (run! #(.setWritable ^java.io.File % true) @locked-folders)
+    (is (= 1 (count @locked-folders)))
+    (is (= 0 (:pending summary)))
+    (is (= [] (:errors summary)))))
+
 (deftest a-sender-rule-also-places-that-senders-invoices
   (let [invoice ["DANFE" "Chave de acesso 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000"
                  "CPF 000.000.000-00" "Data de emissão 03/03/2026"]

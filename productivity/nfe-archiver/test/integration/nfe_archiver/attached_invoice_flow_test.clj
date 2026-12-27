@@ -89,6 +89,10 @@
     (is (= [{:message-id "rfc-1" :reason :download-failed}] (:errors summary)))
     (is (not (contains? summary :covered-links)))))
 
+(deftest a-refused-link-keeps-its-reason
+  (is (= [{:message-id "rfc-1" :reason :private-address}]
+         (:errors (sweep! {:part pdf-part :content @payment-slip :link-failure :private-address})))))
+
 (deftest a-pdf-sent-with-a-generic-type-is-opened-and-verified
   (is (= 1 (:pending-count (sweep! {:part {:mime "application/octet-stream" :filename "NOTA.PDF"}
                                     :content @invoice

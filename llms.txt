@@ -1,0 +1,71 @@
+# Hermes Skills
+
+> A kawaii atelier of reusable Hermes Agent skills, with Clojure implementations, tested command-line interfaces, explicit safety boundaries, and private local configuration.
+
+Repository: https://github.com/hai-lollie/hermes-skills
+README: https://github.com/hai-lollie/hermes-skills/blob/main/README.md
+Install: `git clone https://github.com/hai-lollie/hermes-skills.git`, then choose `skills.external_dirs`, symlinks, or real local copies as explained in the README.
+Requirements: Hermes Agent, Git, Java JDK 17+, and the Clojure CLI. Babashka and clojure-mcp support development; individual skills document additional CLIs and services.
+
+## Getting Started
+
+- [README and installation guide](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/README.md): Skill catalog, core and skill-specific dependencies, three installation methods, updates, self-improvement behavior, configuration, Babashka, clojure-mcp, tests, and linting
+- [Hermes Agent installation](https://hermes-agent.nousresearch.com/docs/getting-started/installation): Install the agent that discovers and runs these skills
+- [Hermes Skills System](https://hermes-agent.nousresearch.com/docs/user-guide/features/skills): Skill discovery, external directories, precedence, agent-managed improvements, write approval, and hub behavior
+- [Clojure CLI installation](https://clojure.org/guides/install_clojure): Install the JVM toolchain used by every published skill
+- [Babashka installation](https://github.com/babashka/babashka#installation): Install `bb` for integration fixture commands
+- [clojure-mcp installation](https://github.com/bhauman/clojure-mcp#-installation): Install and configure a persistent nREPL connection for Clojure development
+
+## Skills
+
+- [Email Reader](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/SKILL.md): Provider-neutral, read-only mail access with resumable pagination, explicit coverage gaps, attachments, and opt-in marking as read
+  - [Overview, requirements, providers, installation, and configuration](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/command.md)
+  - Provider references: [Gmail](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/gmail.md), [himalaya](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/himalaya.md), [MCP staging](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/mcp-staging.md), [Proton Mail](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/proton-mail.md)
+
+- [Newsletter Unsubscribe](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/newsletter-unsubscribe/SKILL.md): Find frequent newsletters and prepare approval-gated unsubscribe or Trash actions
+  - [Overview, requirements, installation, configuration, and development](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/newsletter-unsubscribe/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/newsletter-unsubscribe/command.md)
+  - [Approved newsletter actions](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/newsletter-unsubscribe/references/approved-actions.md)
+
+- [NFe Archiver](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/nfe-archiver/SKILL.md): Extract, classify, and archive Brazilian fiscal documents with durable pending state and verified Proton Drive uploads
+  - [Overview, requirements, installation, configuration, destinations, and verification](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/nfe-archiver/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/nfe-archiver/command.md)
+  - [Proton Drive browser upload fallback](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/nfe-archiver/references/browser-upload.md)
+
+- [Obsidian](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian/SKILL.md): Filesystem-first reading, searching, creation, and editing of Obsidian-style Markdown notes with privacy boundaries
+  - [Overview, requirements, installation, configuration, usage, and privacy](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian/README.md)
+  - [Development commands](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian/command.md)
+  - References: [Configuration](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian/references/configuration.md), [Shared-memory migration](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian/references/shared-memory-migration.md)
+
+- [Obsidian Knowledge](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian-knowledge/SKILL.md): Incremental indexing, ranked local search, and wiki-link navigation for Markdown vaults
+  - [Overview, requirements, installation, configuration, search model, and privacy](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian-knowledge/README.md)
+  - [Development commands](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/productivity/obsidian-knowledge/command.md)
+
+- [Package Tracker](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/SKILL.md): Read shipping email, deduplicate delivery evidence, and route only new or changed package updates
+  - [Overview, requirements, installation, configuration, schedules, and delivery adapters](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/command.md)
+  - References: [Carrier lookups](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/references/carrier-lookups.md), [Real-mail fixtures](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/references/fixtures.md), [Out-for-delivery alerts](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/references/out-for-delivery.md), [Conduit Pulse adapter](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/references/pulse.md), [Pulse reconciliation](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/references/pulse-reconciliation.md), [Scheduler chat adapter](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/package-tracker/references/scheduler-chat.md)
+
+- [Proton Drive Handler](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/file-management/proton-drive-handler/SKILL.md): Safe Proton Drive navigation, uploads, downloads, PDF reading, duplicate handling, and SHA-256 verification
+  - [Overview, requirements, installation, configuration, duplicate policy, and fallbacks](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/file-management/proton-drive-handler/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/file-management/proton-drive-handler/command.md)
+  - [Browser effects reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/file-management/proton-drive-handler/references/browser-effects.md)
+
+- [Proton Pass](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/SKILL.md): Read scoped Proton Pass credentials and fill browser forms without exposing secrets in the transcript
+  - [Overview, requirements, token scope, installation, configuration, origin rules, and security](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/command.md)
+
+- [Shopping Protocol](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/SKILL.md): Research and purchase online with site allowlists, seller and price checks, budget limits, and explicit order approval
+  - [Overview, requirements, installation, configuration, allowlists, addresses, cards, and safety](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/command.md)
+  - References: [Amazon Brazil checkout](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/references/amazon-br-checkout.md), [Amazon.com](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/references/amazon-com.md), [Brazilian store platforms](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/references/br-store-platforms.md), [Marketplace search](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/references/marketplace-search.md), [Mercado Livre checkout](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/references/mercadolivre-checkout.md), [Visual product matching](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/references/visual-product-matching.md)
+
+- [Unanswered Email Follow-up](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/unanswered-email-follow-up/SKILL.md): Find older unanswered threads and prepare language-matching summaries and drafts without sending or modifying mail
+  - [Overview, requirements, installation, configuration, migration, and operations](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/unanswered-email-follow-up/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/unanswered-email-follow-up/command.md)
+
+## Optional
+
+- [Proton Drive CLI fixture contract](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/file-management/proton-drive-handler/test/fixtures/drive-cli/README.md): Synthetic command output used by Proton Drive Handler tests
+- [Proton Pass CLI fixture contract](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/test/fixtures/pass-cli/README.md): Synthetic command output used by Proton Pass tests

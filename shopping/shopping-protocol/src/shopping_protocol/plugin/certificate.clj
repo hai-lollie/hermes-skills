@@ -7,6 +7,10 @@
 
 (def ^:private default-timeout-ms 10000)
 
+(def ^:private unreachable-failures
+  "Failures a socket raises itself, never wrapped, when the site cannot be reached."
+  [UnknownHostException ConnectException SocketTimeoutException])
+
 (defn- causes
   "An exception followed by every cause below it."
   [error]
@@ -20,9 +24,7 @@
     (cond
       (some #(instance? CertificateExpiredException %) chain) :expired
       (some #(instance? CertificateNotYetValidException %) chain) :not-yet-valid
-      (some #(instance? UnknownHostException %) chain) :unreachable
-      (some #(instance? ConnectException %) chain) :unreachable
-      (some #(instance? SocketTimeoutException %) chain) :unreachable
+      (some #(instance? % error) unreachable-failures) :unreachable
       (re-find #"(?i)no subject alternative|no name matching|subject alternative names" messages) :hostname-mismatch
       (re-find #"(?i)PKIX|unable to find valid certification path|certificate_unknown" messages) :untrusted
       :else :handshake-failed)))

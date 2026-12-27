@@ -141,7 +141,7 @@
 (defn- archive-pdf!
   "Unlock and read one downloaded PDF: an outbox entry, or why it needs the operator."
   [settings handler message pdf-path]
-  (let [sender (if (sequential? (:from message)) (first (:from message)) (:from message))
+  (let [sender (:from message)
         locked (pdf/locked? pdf-path)
         password (when locked
                    (bill/sender-rule (:pdf-passwords settings) sender))

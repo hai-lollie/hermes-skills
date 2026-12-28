@@ -116,7 +116,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 1. Run the documented `:fetch` command. It reads every configured provider through email-reader, read-only, and writes one normalized JSON file per message into `messages-dir`: provider, mailbox, message ID, sent-at, subject, sender and body only.
 2. Check the printed summary:
    - `:errors` lists providers or messages that could not be read. Report them; never hide one.
-   - `:coverage` notes caps, such as `:envelope-cap-reached` when more than `:max-envelopes` messages matched. They are normal and not failures.
+   - `:coverage` notes caps, such as `:envelope-cap-reached` when more than `:max-envelopes` messages matched. They are normal and not failures, but mail older than the listed messages was not read in this sweep.
    - `:awaiting-staging` lists `:mcp` providers. For each, follow steps 1 to 4 of email-reader's [references/mcp-staging.md](../../email/email-reader/references/mcp-staging.md) with the same query and cap, but skip its step 5: instead run this skill's `:fetch` with `:provider` and `:staged-file`, which reads and then deletes the file.
 3. Search hits are candidates only: IMAP text searches can return unrelated messages, and extraction reads the message itself.
 4. Run the documented `:scan` command.

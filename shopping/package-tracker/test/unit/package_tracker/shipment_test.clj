@@ -633,6 +633,7 @@
                 "Your package was not yet successfully delivered."
                 "Your package was never successfully delivered."
                 "Your package could be marked Delivered."
+                "Your package status could be set to Delivered."
                 "Your package had not been delivered."
                 "Your parcel deserves Excellence, Simply Delivered"
                 "Seu pedido deverá ter sido entregue até amanhã."
@@ -649,12 +650,15 @@
                 "Your parcel was delivered to the original sender."
                 "Your parcel was out for delivery yesterday and was delivered back to the sender today."
                 "Seu pedido foi entregue para o remetente."
+                "Seu pedido foi entregue ao nosso remetente."
                 "Seu pedido foi entregue ao remetente."]]
     (is (= :return-to-sender (status-of text)) text)))
 
 (deftest delivery-wording-survives-extra-spaces-and-wrapped-lines-test
   (doseq [[text status] {"Seu pedido não  foi entregue." :delivery-attempt
                          "Seu pedido não\tfoi entregue." :delivery-attempt
+                         "Código de rastreio: AB123456789BR\nSeu pedido não foi\nEntregue." :delivery-attempt
+                         "Tracking number: AB123456789CD\nYour package was not\nDelivered." :delivery-attempt
                          "Código de rastreio: AB123456789BR\nSeu pedido não\nfoi entregue." :delivery-attempt
                          "Your package has  been delivered." :delivered
                          "Tracking number: AB123456789CD\nYour package has been \r\n delivered." :delivered

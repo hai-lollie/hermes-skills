@@ -20,10 +20,10 @@
                 {:status :delivered :patterns ["(?iu)(?<!\\p{L})(?<!não\\s)(?:foi|está|acab(?:a|ou)\\sde\\sser)\\s+(?:\\p{L}+mente\\s+)?entregue(?!\\p{L})(?!\\s+(?:à|a|aos?|para(?:\\s+[ao]s?)?)\\s+(?:(?:noss|su)[ao]\\s+)?(?:transportador|correios|parceir[ao]\\s+log[ií]stic|remetente|empresa\\s+de\\s+(?:transporte|entrega|log[ií]stica)))"
                                                "(?iu)(?<!\\p{L})(?:objeto|pedido|pacote|encomenda|remessa|compra)\\s+(?:[#\\w-]{0,30}\\d[\\w-]{0,30}\\s*[:–-]?\\s*)?entregue(?!\\p{L})(?!\\s+(?:chega|amanhã|até)(?!\\p{L}))(?!\\s+(?:à|a|aos?|para(?:\\s+[ao]s?)?)\\s+(?:(?:noss|su)[ao]\\s+)?(?:transportador|correios|parceir[ao]\\s+log[ií]stic|remetente|empresa\\s+de\\s+(?:transporte|entrega|log[ií]stica)))"
                                                "(?iu)(?<!\\p{L})(?:status|situação)\\s*[:–-]?\\s*entregue(?!\\p{L})"
-                                               "(?<!(?iu:como|ser|será|não|foi|está|for|seja|estiver|sido) [\"“‘']?)\\b(?:Entregue|ENTREGUE)\\b(?!\\s+(?iu:chega|amanhã|até)(?!\\p{L}))(?!\\s+(?iu:(?:à|a|aos?|para(?:\\s+[ao]s?)?)\\s+(?:(?:noss|su)[ao]\\s+)?(?:transportador|correios|parceir[ao]\\s+log[ií]stic|remetente|empresa\\s+de\\s+(?:transporte|entrega|log[ií]stica))))"]}
+                                               "(?<!(?iu:como|ser|será|não|foi|está|for|seja|estiver|sido)\\s[\"“‘']?)\\b(?:Entregue|ENTREGUE)\\b(?!\\s+(?iu:chega|amanhã|até)(?!\\p{L}))(?!\\s+(?iu:(?:à|a|aos?|para(?:\\s+[ao]s?)?)\\s+(?:(?:noss|su)[ao]\\s+)?(?:transportador|correios|parceir[ao]\\s+log[ií]stic|remetente|empresa\\s+de\\s+(?:transporte|entrega|log[ií]stica))))"]}
                 {:status :delivery-attempt :patterns ["(?im)^\\s*tentativa de entrega\\b|não conseguimos entregar"
                                                       "(?iu)não\\s+(?:(?:foi|p[ôo]de\\s+ser)\\s+)?entregue\\b"]}
-                {:status :return-to-sender :patterns ["(?iu)(?:saiu para (?:a )?entrega\\s+ao|(?<!\\p{L})entregue\\s+(?:ao|para\\s+o))\\s+remetente(?!\\p{L})"]}
+                {:status :return-to-sender :patterns ["(?iu)(?:saiu para (?:a )?entrega\\s+ao|(?<!\\p{L})entregue\\s+(?:ao|para\\s+o))\\s+(?:(?:nosso|seu)\\s+)?remetente(?!\\p{L})"]}
                 {:status :out-for-delivery :patterns ["(?i)(?:saiu para (?:a )?entrega|em rota de entrega)(?![\\s>→·•|/–-]+(?:entregue|finalizad[oa]|conclu[ií]d[oa])\\b)"]}
                 {:status :delayed :patterns ["(?i)\\b(?:atraso|atrasad[oa])\\b"]}
                 {:status :exception :patterns ["(?i)problema na entrega"]}

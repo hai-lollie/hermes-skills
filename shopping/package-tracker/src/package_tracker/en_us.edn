@@ -27,8 +27,8 @@
                                                "(?i)\\b(?:DHL|FedEx|UPS|USPS|courier|carrier|driver)(?:\\shas)?(?:\\s(?:now|already|just))?(?:\\s\\w+ly)?\\sdelivered\\s(?:your|the)\\b"
                                                "(?i)(?<!\\b(?:be|been|not|yet|never|was|were|is|are)\\s)(?<!n['’]t\\s)\\bsuccessfully\\sdelivered\\b"
                                                "(?i)\\b(?:status|(?:order|package|parcel|shipment)\\s#?[\\w-]{0,30}\\d[\\w-]{0,30})\\s*[:–-]?\\s*delivered\\b(?!\\s+(?:back\\s+)?to\\s+(?:the\\s+)?(?:carrier|courier|sender)\\b)"
-                                               "(?<!\\b(?i:as|be|been|being|was|were|is|are|not|yet|never|it|them|get|show|marked|simply) [\"“‘']?)\\b(?:Delivered|DELIVERED)\\b(?!\\s+(?i:(?:back\\s+)?to\\s+(?:the\\s+)?(?:carrier|courier|sender))\\b)"
-                                               "(?im)^\\s*(?:(?:your\\s+)?(?:package|parcel|order|shipment)\\s+)?delivered\\b(?!\\s+(?:back\\s+)?to\\s+(?:the\\s+)?(?:carrier|courier|sender)\\b)"]}
+                                               "(?<!\\b(?i:as|be|been|being|was|were|is|are|not|yet|never|show|marked)\\s[\"“‘']?)(?<!\\b(?i:it|them|get|to|simply) [\"“‘']?)\\b(?:Delivered|DELIVERED)\\b(?!\\s+(?i:(?:back\\s+)?to\\s+(?:the\\s+)?(?:carrier|courier|sender))\\b)"
+                                               "(?im)^(?<!\\b(?:as|be|been|being|was|were|is|are|not|yet|never|to|get)\\s)\\s*(?:(?:your\\s+)?(?:package|parcel|order|shipment)\\s+)?delivered\\b(?!\\s+(?:back\\s+)?to\\s+(?:the\\s+)?(?:carrier|courier|sender)\\b)"]}
                 {:status :delivery-attempt :patterns ["(?i)delivery attempt"
                                                       "(?i)(?:\\b(?:could\\snot|cannot|can\\snot|unable\\sto)|\\b(?:couldn|can)['’]t)\\sbe\\s(?:\\w+ly\\s)?delivered\\b"
                                                       "(?i)\\b(?:was|were)(?:\\snot|n['’]t)(?:\\s\\w+ly)?\\sdelivered\\b"]}

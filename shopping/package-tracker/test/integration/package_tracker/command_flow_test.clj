@@ -60,6 +60,7 @@
                                :messages-dir (str workspace "/messages")
                                :state-file (str workspace "/tracking.edn")
                                :tempfile (str workspace "/tracking.edn.tmp")
+                               :lookup-log (str workspace "/lookups.json")
                                :mail {:reader-config reader-config
                                       :providers tracker-providers
                                       :lookback-days 45
@@ -93,7 +94,8 @@
              (match? 1 (flow/invoke #(count (:pending (store/read-state! state-file)))))
              (match? 0 (flow/invoke #(count (.list (io/file workspace "messages")))))
              (flow/invoke #(cli/main! {:command :ack :config config-file :shipment-id shipment-id
-                                       :pulse-id "pulse-integration-1" :comes-at "2026-12-15"
+                                       :pulse-id "pulse-integration-1"
+                                       :news-id (:news-id (tracking/reminder (store/read-state! state-file) shipment-id)) :comes-at "2026-12-15"
                                        :at "2026-12-12T12:01:00Z"}))
              (match? {:shipments {shipment-id {:last-pulse {:id "pulse-integration-1"}}}
                       :pending {}}
@@ -203,7 +205,8 @@
               confirmed (flow/invoke #(tracker! :confirm-out-for-delivery "2026-12-15T06:10:00Z" :shipment-id shipment-id))
               at-night (flow/invoke #(tracker! :alerts "2026-12-15T06:11:00Z"))
               by-day (flow/invoke #(tracker! :alerts "2026-12-15T13:11:00Z"))
-              _ (flow/invoke #(tracker! :ack "2026-12-15T13:12:00Z" :shipment-id shipment-id :pulse-id "pulse-1"))
+              _ (flow/invoke #(tracker! :ack "2026-12-15T13:12:00Z" :shipment-id shipment-id :pulse-id "pulse-1"
+                                        :news-id (:news-id (first by-day))))
               repeated (flow/invoke #(tracker! :confirm-out-for-delivery "2026-12-15T18:00:00Z" :shipment-id shipment-id))
               after (flow/invoke #(tracker! :alerts "2026-12-15T18:00:00Z"))]
              (match? [] before)

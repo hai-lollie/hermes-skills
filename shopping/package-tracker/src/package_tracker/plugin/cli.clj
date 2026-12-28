@@ -1,6 +1,7 @@
 (ns package-tracker.plugin.cli
   (:require [package-tracker.logic.delivery-alert :as delivery-alert]
             [package-tracker.logic.delivery-schedule :as schedule]
+            [package-tracker.logic.page :as page]
             [package-tracker.logic.tracking :as tracking]
             [package-tracker.plugin.config :as config]
             [package-tracker.plugin.delivery :as delivery]
@@ -15,10 +16,16 @@
 (defn- runtime-options
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
-  (merge {:lock-wait-ms lock-wait-ms}
+  (merge {:lock-wait-ms lock-wait-ms
+          :timezone (get-in settings [:schedule :timezone])}
          (select-keys settings [:messages-dir :state-file :tempfile :lookup-log :no-mail-merchants :mail])
-         (select-keys options [:messages-dir :provider :staged-file :at :shipment-id :pulse-id :comes-at
+         (select-keys options [:messages-dir :provider :staged-file :at :shipment-id :pulse-id :comes-at :news-id
                                :lock-wait-ms])))
+
+(defn- waiting-reminders
+  "Every unsent reminder with the code that acknowledges it."
+  [state]
+  (mapv #(tracking/reminder state %) (keys (:pending state))))
 
 (defn- current-instant!
   "Use the requested instant or read the current clock once."
@@ -54,17 +61,17 @@
     (store/save-state! (:state-file options) (:tempfile options) state)
     (store/delete-messages! (:messages-dir options))
     (print-edn! {:messages-read (count messages)
-                 :pending (vec (vals (:pending state)))})))
+                 :pending (waiting-reminders state)})))
 
 (defn- confirm-delivery!
   "Persist a user-confirmed delivery for one exact shipment ID."
   [options]
-  (let [state (store/read-state! (:state-file options))
-        next-state (tracking/confirm-delivery state (:shipment-id options)
-                                              (current-instant! options))]
+  (let [next-state (tracking/confirm-delivery (store/read-state! (:state-file options)) (:shipment-id options)
+                                              (current-instant! options))
+        shipment-id (tracking/known-shipment-id next-state (:shipment-id options))]
     (store/save-state! (:state-file options) (:tempfile options) next-state)
-    (print-edn! {:confirmed (:shipment-id options)
-                 :status (get-in next-state [:shipments (:shipment-id options) :shipment :status])
+    (print-edn! {:confirmed shipment-id
+                 :status (get-in next-state [:shipments shipment-id :shipment :status])
                  :pending (count (:pending next-state))})))
 
 (defn- confirm-out-for-delivery!
@@ -81,22 +88,25 @@
   "Print unsent out-for-delivery alerts with the local time each should come."
   [options settings]
   (let [now (current-instant! options)
+        state (store/read-state! (:state-file options))
         alert-time (delivery-alert/alert-time (assoc (:alerts settings)
                                                      :timezone (get-in settings [:schedule :timezone]))
                                               now)]
-    (print-edn! (mapv #(assoc % :when alert-time)
-                      (tracking/out-for-delivery-alerts (store/read-state! (:state-file options)) now)))))
+    (print-edn! (mapv #(assoc %
+                              :when alert-time
+                              :news-id (:news-id (tracking/reminder state (:shipment-id %))))
+                      (tracking/out-for-delivery-alerts state now)))))
 
 (defn- acknowledge-pulse!
-  "Persist a successful Pulse acknowledgement for one shipment."
+  "Persist that one reminder reached the user, only while it still holds that news."
   [options]
-  (let [state (store/read-state! (:state-file options))
+  (let [state (tracking/holding-news (store/read-state! (:state-file options)) (:shipment-id options)
+                                     (:news-id options))
         pulse-response (cond-> {:id (:pulse-id options)}
                          (:comes-at options) (assoc :comes-at (:comes-at options)))
         next-state (tracking/acknowledge-pulse state (:shipment-id options)
                                                pulse-response (current-instant! options))]
     (store/save-state! (:state-file options) (:tempfile options) next-state)
-    (pages/settle-lookup! options (:shipment-id options))
     (print-edn! {:acknowledged (:shipment-id options) :pending (count (:pending next-state))})))
 
 (defn- deliver-reminders!
@@ -109,7 +119,6 @@
                                    next-state (tracking/acknowledge-pulse
                                                state (:shipment-id reminder) response delivered-at)]
                                (store/save-state! (:state-file options) (:tempfile options) next-state)
-                               (pages/settle-lookup! options (:shipment-id reminder))
                                next-state))
                            (store/read-state! (:state-file options))
                            pending)]
@@ -118,7 +127,7 @@
 (defn- pending!
   "Print all unacknowledged Pulse reminders from durable state."
   [options]
-  (print-edn! (vec (vals (:pending (store/read-state! (:state-file options)))))))
+  (print-edn! (waiting-reminders (store/read-state! (:state-file options)))))
 
 (defn- schedules!
   "Print cron schedules from the schedule nested in config.edn."
@@ -126,8 +135,7 @@
   (print-edn! (schedule/cron-schedules (:schedule settings))))
 
 (def ^:private saving-commands
-  #{:scan :confirm-delivery :confirm-out-for-delivery :ack :deliver
-    :add-order :record-lookup :ack-lookup :correct-status :remove-shipment})
+  #{:scan :confirm-delivery :confirm-out-for-delivery :ack :deliver :add-order :record-lookup :remove-shipment})
 
 (defn- run-command!
   "Execute one command with its loaded settings and delivery plugin."
@@ -145,17 +153,17 @@
     :add-order (print-edn! (pages/add-order! runtime options (current-instant! runtime)))
     :open-shipments (print-edn! (pages/open-shipments! runtime (current-instant! runtime)))
     :record-lookup (print-edn! (pages/record-lookup! runtime options (current-instant! runtime)))
-    :ack-lookup (print-edn! (pages/acknowledge-lookup! runtime options))
-    :correct-status (print-edn! (pages/correct-status! runtime options (current-instant! runtime)))
     :remove-shipment (print-edn! (pages/remove-shipment! runtime options))
     (throw (ex-info (str "Unknown command. Use schedules, fetch, scan, pending, alerts, confirm-delivery, "
-                         "confirm-out-for-delivery, ack, deliver, add-order, open-shipments, record-lookup, "
-                         "ack-lookup, correct-status or remove-shipment.")
+                         "confirm-out-for-delivery, ack, deliver, add-order, open-shipments, record-lookup "
+                         "or remove-shipment.")
                     {:command command}))))
 
 (defn main!
   "Load config and delivery plugin, then execute a command, alone when it saves."
-  [{:keys [command] :as options}]
+  [{:keys [command at] :as options}]
+  (page/usable options [(when-not (or (nil? at) (page/iso-instant? at))
+                          [:at "must be a moment in UTC such as 2027-01-31T12:00:00Z, or left out"])])
   (let [settings (config/load-config! (or (:config options) "config.edn"))
         runtime (runtime-options settings options)
         dependencies (merge {:scheduler-publish! println}

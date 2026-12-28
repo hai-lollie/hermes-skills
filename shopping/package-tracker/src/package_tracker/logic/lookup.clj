@@ -16,14 +16,14 @@
   (into {} (remove (comp nil? val)) fields))
 
 (defn- entry-ids
-  "Every ID a shipment's lookups may be logged under, the current one first."
+  "Every ID a shipment's lookups may be logged under, the current one last."
   [state shipment-id]
-  (cons shipment-id (sort (get-in state [:shipments shipment-id :shipment-aliases]))))
+  (concat (sort (get-in state [:shipments shipment-id :shipment-aliases])) [shipment-id]))
 
 (defn- logged
-  "The lookup entry of a shipment, under its current or a former ID."
+  "All that was logged about a shipment under any of its IDs, the current one first."
   [log state shipment-id]
-  (some log (entry-ids state shipment-id)))
+  (apply merge (map log (entry-ids state shipment-id))))
 
 (defn- open?
   "Whether a shipment still needs a page check."
@@ -50,11 +50,13 @@
 
 (defn- found-problems
   "Each unusable field of a lookup whose page showed the parcel."
-  [{:keys [status eta]}]
+  [{:keys [status eta product]}]
   [(when-not (contains? tracking/status-labels status)
      [:status (str "must be one of " (str/join ", " (sort (keys tracking/status-labels))))])
    (when-not (or (nil? eta) (page/iso-date? eta))
-     [:eta "must be a date such as 2027-01-31, or left out"])])
+     [:eta "must be a date such as 2027-01-31, or left out"])
+   (when-not (or (nil? product) (page/short-text? product text-limit))
+     [:product "must be a short name, or left out"])])
 
 (defn- failed-problems
   "Each unusable field of a lookup whose page showed nothing."
@@ -79,149 +81,73 @@
              [:event-at "must be the date and time as the page shows them, or left out"])]))
 
 (defn- checked-entry
-  "A lookup entry brought up to date, keeping what was reported and noted."
+  "A lookup entry brought up to date, keeping what was noted."
   [entry shipment {:keys [result status eta event-at reason page carrier]} now]
   (if (= :found result)
-    (merge entry
+    (merge (dissoc entry "reported")
            {"result" "found" "status" (name status) "eta" eta "event_at" event-at "reason" nil "checked_at" now}
            (present {"tracking_url" page "carrier" carrier "tracking_code" (:tracking-code shipment)}))
     (merge (present {"tracking_url" page})
            entry
            {"result" "failed" "reason" (str/replace (name reason) "-" " ") "checked_at" now})))
 
-(defn log-lookup
-  "Log what one page check showed, refused unless every field is usable."
-  [log state parcel-id reading now]
-  (let [shipment-id (tracking/known-shipment-id state parcel-id)]
+(defn- reported-before?
+  "Whether an earlier version already told the user what a page shows now."
+  [{:strs [reported]} {:keys [status eta]}]
+  (and (= (name status) (get reported "status"))
+       (or (nil? eta) (= eta (get reported "eta")))))
+
+(defn- with-page
+  "The state after a page check, without a reminder for what was already told."
+  [state shipment-id entry {:keys [result] :as reading} now]
+  (if (= :found result)
+    (cond-> (tracking/record-page state shipment-id reading now)
+      (reported-before? entry reading) (tracking/already-heard shipment-id))
+    state))
+
+(defn record
+  "The state and log after one page check, refused unless every field is usable."
+  [state log parcel-id reading now]
+  (let [shipment-id (tracking/known-shipment-id state parcel-id)
+        entry (logged log state shipment-id)]
     (page/usable reading (lookup-problems reading))
-    (assoc (apply dissoc log (entry-ids state shipment-id))
-           shipment-id
-           (checked-entry (logged log state shipment-id) (get-in state [:shipments shipment-id :shipment])
-                          reading now))))
-
-(defn- shown
-  "The status and date a logged page showed."
-  [entry]
-  {:status (keyword (get entry "status")) :estimated-delivery (get entry "eta")})
-
-(defn- known
-  "The status and date the user last heard, from a page or else from mail."
-  [tracked entry]
-  (if-let [reported (get entry "reported")]
-    (shown reported)
-    (merge {:estimated-delivery nil}
-           (select-keys (:last-notified-fingerprint tracked) [:status :estimated-delivery]))))
+    {:state (with-page state shipment-id entry reading now)
+     :log (assoc (apply dissoc log (entry-ids state shipment-id))
+                 shipment-id
+                 (checked-entry entry (get-in state [:shipments shipment-id :shipment]) reading now))}))
 
 (defn- ahead?
-  "Whether a date is after today."
-  [date now]
-  (t/> (t/date date) (t/date (t/in (t/instant now) "UTC"))))
+  "Whether a date is after today in the user's timezone."
+  [date timezone now]
+  (t/> (t/date date) (t/date (t/in (t/instant now) timezone))))
 
-(defn- news
-  "The text to send about a page result, dated when its delivery is still ahead."
-  [shipment now]
-  (let [delivery-date (tracking/pending-delivery-date shipment)]
-    (cond-> {:notify? true :what (tracking/pulse-text shipment)}
-      (and delivery-date (ahead? delivery-date now)) (assoc :when delivery-date))))
+(defn- message
+  "What to send for a waiting reminder, dated only while its delivery is ahead."
+  [{delivery-date :when :as reminder} timezone now]
+  (cond-> (select-keys reminder [:what :news-id])
+    (and delivery-date (ahead? delivery-date timezone now)) (assoc :when delivery-date)))
 
-(defn- pending-step
-  "What to do with a waiting reminder once its page was read."
-  [{waiting-status :status waiting-date :estimated-delivery} {:keys [status estimated-delivery]}]
-  (let [finished? (tracking/finished-statuses status)]
-    (cond
-      (and (= waiting-status status) (or finished? (= waiting-date estimated-delivery))) :deliver-pending
-      (and waiting-date (nil? estimated-delivery) (not finished?)) :leave-pending
-      :else :correct-status)))
-
-(defn- moved-date?
-  "Whether a parcel already alerted as out for delivery shows another date."
-  [{:keys [out-for-delivery-alerted-at shipment]} entry {:keys [estimated-delivery]}]
-  (boolean (and out-for-delivery-alerted-at
-                estimated-delivery
-                (not= estimated-delivery (if-let [reported (get entry "reported")]
-                                           (get reported "eta")
-                                           (:estimated-delivery shipment))))))
-
-(defn- found-outcome
-  "What to tell the user and do next after a page showed the parcel."
-  [state shipment-id entry now]
-  (let [tracked (get-in state [:shipments shipment-id])
-        page (shown entry)
-        status (:status page)
-        pending (get-in state [:pending shipment-id])
-        told-now (news (merge (:shipment tracked) page) now)
-        silent {:notify? false}]
-    (cond
-      (= :out-for-delivery status)
-      (assoc (if (moved-date? tracked entry page) told-now silent) :next :confirm-out-for-delivery)
-
-      (= :delivered status)
-      (assoc (if (= status (:status (known tracked entry))) silent told-now) :next :confirm-delivery)
-
-      pending
-      (assoc silent :next (pending-step (:fingerprint pending) page))
-
-      (tracking/finished-statuses status)
-      (assoc silent :next :correct-status)
-
-      (= page (known tracked entry))
-      silent
-
-      :else
-      told-now)))
-
-(defn outcome
-  "Whether a logged lookup is news for the user, its text and the next command."
-  [state log parcel-id now]
+(defn answer
+  "What one recorded page check leaves to send or do."
+  [state parcel-id {:keys [result status]} {:keys [timezone]} now]
   (let [shipment-id (tracking/known-shipment-id state parcel-id)
-        entry (logged log state shipment-id)]
-    (if (= "found" (get entry "result"))
-      (merge {:shipment-id shipment-id :result :found :status (:status (shown entry))}
-             (found-outcome state shipment-id entry now))
-      (cond-> {:shipment-id shipment-id :result :failed :notify? false}
-        (contains? (:pending state) shipment-id) (assoc :next :leave-pending)))))
-
-(defn- reported-now
-  "An entry marked as told to the user exactly as its page showed it."
-  [entry]
-  (assoc entry "reported" (select-keys entry ["result" "status" "eta"])))
-
-(defn acknowledge
-  "Mark a found lookup as told to the user, refused when there is none."
-  [log state parcel-id pulse-id]
-  (let [shipment-id (tracking/known-shipment-id state parcel-id)
-        entry (logged log state shipment-id)]
-    (when-not (= "found" (get entry "result"))
-      (throw (ex-info "No found lookup to acknowledge for this shipment"
-                      {:reason :no-found-lookup :shipment-id parcel-id})))
-    (assoc (apply dissoc log (entry-ids state shipment-id))
-           shipment-id
-           (cond-> (reported-now entry)
-             pulse-id (assoc "pulse_id" pulse-id)))))
-
-(defn settle
-  "Mark a found lookup as told when a reminder just told the user the same."
-  [log state parcel-id]
-  (let [shipment-id (tracking/known-shipment-id state parcel-id)
-        entry (logged log state shipment-id)
-        page (shown entry)
-        told (get-in state [:shipments shipment-id :last-notified-fingerprint])]
-    (if (and (= "found" (get entry "result"))
-             (= (:status told) (:status page))
-             (or (nil? (:estimated-delivery page))
-                 (= (:estimated-delivery told) (:estimated-delivery page))))
-      (acknowledge log state shipment-id nil)
-      log)))
+        reminder (tracking/reminder state shipment-id)]
+    (cond-> {:shipment-id shipment-id :result result}
+      status (assoc :status status)
+      reminder (merge (cond
+                        (= :failed result) {:waiting? true}
+                        (= :out-for-delivery status) {:next :alerts}
+                        :else {:send (message reminder timezone now)})))))
 
 (defn start-log
-  "Log a newly added parcel's page as already told, never rewriting an entry."
+  "Log a newly added parcel's page, never rewriting an entry."
   [log shipment-id {:keys [status estimated-delivery]} {:keys [page note]} now]
   (if (contains? log shipment-id)
     log
     (assoc log shipment-id
-           (reported-now (merge {"result" "found" "status" (name status) "eta" estimated-delivery
-                                 "checked_at" now "tracking_url" page}
-                                (present {"note" note}))))))
+           (merge {"result" "found" "status" (name status) "eta" estimated-delivery
+                   "checked_at" now "tracking_url" page}
+                  (present {"note" note})))))
 
 (defn forget
   "Drop a shipment's lookups under every ID it had."

@@ -1,21 +1,45 @@
 (ns package-tracker.page-reading-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is testing]]
             [package-tracker.logic.tracking :as tracking]))
 
 (def ^:private read-at "2027-01-02T12:00:00Z")
 
+(def ^:private later "2027-01-03T12:00:00Z")
+
+(def ^:private locales [(edn/read-string (slurp "src/package_tracker/en_us.edn"))])
+
 (def ^:private parcel
   {:merchant "Example Market" :order-id "1001/A" :product-name "Notebook" :status :order-confirmed
-   :status-source :official-marketplace :status-confirmed-at read-at :status-sent-at read-at
+   :status-source :official-page :status-confirmed-at read-at :status-sent-at read-at
    :sent-at read-at :estimated-delivery "2027-01-08"})
 
 (def ^:private parcel-id "order:example market:1001/A")
 
 (def ^:private mailed-id "tracking:AB123456789CD")
 
-(def ^:private mailed
-  {:merchant "Bookstore" :order-id "B-1001" :tracking-code "AB123456789CD" :product-name "Novel" :status :shipped
-   :sent-at "2027-01-01T09:00:00Z" :status-sent-at "2027-01-01T09:00:00Z" :estimated-delivery "2027-01-05"})
+(defn- mail
+  "A shop mail about the parcel with the given ID, moment and sentence."
+  [message-id sent-at sentence]
+  {:provider "shop" :mailbox "All Mail" :message-id message-id :sent-at sent-at :subject "Your order"
+   :from {:name "Bookstore" :email "orders@example.test"}
+   :body (str "Tracking number: AB123456789CD. " sentence)})
+
+(def ^:private shipped-mail
+  (mail "m-1" "2027-01-01T09:00:00Z" "Your order has shipped. Estimated delivery: January 5, 2027"))
+
+(defn- scan
+  "The state after a sweep scanned some mail."
+  [state & messages]
+  (tracking/record-messages locales state messages later))
+
+(defn- sent
+  "The state after the waiting reminder reached the user."
+  [state]
+  (tracking/acknowledge-pulse state mailed-id {:id "1"} read-at))
+
+(def ^:private state
+  (sent (scan {} shipped-mail)))
 
 (defn- told
   "A tracked parcel whose current status the user already knows."
@@ -24,14 +48,23 @@
                                            :estimated-delivery])]
     {:shipment shipment :fingerprint fingerprint :last-notified-fingerprint fingerprint}))
 
-(def ^:private state
-  {:version 1 :shipments {mailed-id (told mailed)} :pending {}})
-
 (defn- refusal
-  "What a refused change says, or the state it returned."
+  "Why a change was refused and the fields it names, or the state it returned."
   [change]
   (try {:returned (change)}
-       (catch clojure.lang.ExceptionInfo refused (select-keys (ex-data refused) [:reason :shipment-id]))))
+       (catch clojure.lang.ExceptionInfo refused
+         (let [{:keys [reason problems]} (ex-data refused)]
+           [reason (mapv first problems)]))))
+
+(defn- read-page
+  "The state after a page showed a status, and perhaps a date, at one moment."
+  ([state page] (read-page state page read-at))
+  ([state page at] (tracking/record-page state mailed-id page at)))
+
+(defn- waiting
+  "The text and date of the reminder a state holds for the mailed parcel."
+  [state]
+  (some-> (get-in state [:pending mailed-id]) (select-keys [:what :when])))
 
 (deftest a-parcel-added-from-its-page-is-tracked-without-a-reminder-test
   (let [added (tracking/add-parcel state parcel)]
@@ -42,79 +75,172 @@
       (is (= #{mailed-id parcel-id "order:example market:1001/B"}
              (set (keys (:shipments (tracking/add-parcel added (assoc parcel :order-id "1001/B"))))))))
     (testing "a parcel now stored under another ID is recognised by its former one"
-      (let [renamed (-> state
-                        (assoc-in [:shipments "tracking:ZZ000000000ZZ"]
-                                  (assoc (told parcel) :shipment-aliases #{parcel-id})))]
+      (let [renamed (assoc-in state [:shipments "tracking:ZZ000000000ZZ"]
+                              (assoc (told parcel) :shipment-aliases #{parcel-id}))]
         (is (= renamed (tracking/add-parcel renamed parcel))))))
   (testing "the first parcel ever starts a versioned state"
     (is (= {:version 1 :shipments {parcel-id (told parcel)}} (tracking/add-parcel {} parcel)))))
 
 (deftest removing-a-parcel-takes-only-that-parcel-and-its-reminder-test
-  (let [waiting (-> (tracking/add-parcel state parcel)
-                    (assoc :pending {parcel-id {:shipment-id parcel-id} mailed-id {:shipment-id mailed-id}}))]
+  (let [both (-> (tracking/add-parcel state parcel)
+                 (assoc :pending {parcel-id {:shipment-id parcel-id} mailed-id {:shipment-id mailed-id}}))]
     (is (= (assoc state :pending {mailed-id {:shipment-id mailed-id}})
-           (tracking/remove-parcel waiting parcel-id)))
-    (is (= {:shipment-id "order:example market:9/Z" :reason :unknown-shipment}
-           (refusal #(tracking/remove-parcel waiting "order:example market:9/Z"))))))
+           (tracking/remove-parcel both parcel-id)))
+    (is (= [:unknown-shipment [:shipment-id]] (refusal #(tracking/remove-parcel both "order:example market:9/Z"))))))
 
-(deftest a-corrected-status-replaces-the-mailed-one-and-waits-to-be-told-test
-  (let [page {:status :in-transit :source :official-carrier :eta "2027-01-06"}
-        corrected (tracking/correct-status state mailed-id page read-at)]
-    (is (= (assoc mailed
-                  :status :in-transit :status-source :official-carrier :status-confirmed-at read-at
-                  :status-sent-at read-at :mail-known-until "2027-01-01T09:00:00Z" :sent-at read-at
-                  :estimated-delivery "2027-01-06")
-           (get-in corrected [:shipments mailed-id :shipment])))
-    (is (= {:what "Bookstore order B-1001: Novel. In transit. Tracking: AB123456789CD. Estimated delivery: 2027-01-06."
-            :when "2027-01-06" :created-at read-at}
-           (select-keys (get-in corrected [:pending mailed-id]) [:what :when :created-at])))
-    (testing "a product name read on the page replaces the mailed one"
-      (is (= "Atlas" (get-in (tracking/correct-status state mailed-id (assoc page :product "Atlas") read-at)
-                             [:shipments mailed-id :shipment :product-name]))))
-    (testing "a waiting reminder keeps its age, and goes away when the user already knows the page's status"
-      (let [waiting (assoc-in state [:pending mailed-id] {:shipment-id mailed-id :created-at "2027-01-01T10:00:00Z"
-                                                          :fingerprint {:status :delayed}})]
-        (is (= "2027-01-01T10:00:00Z"
-               (get-in (tracking/correct-status waiting mailed-id page read-at) [:pending mailed-id :created-at])))
-        (is (= {} (:pending (tracking/correct-status waiting mailed-id
-                                                     {:status :shipped :source :official-carrier :eta "2027-01-05"}
-                                                     read-at))))))))
+(deftest a-new-status-on-a-page-is-stored-with-its-provenance-and-queued-test
+  (let [read (read-page state {:status :in-transit :eta "2027-01-06"})]
+    (is (= {:status :in-transit :status-source :official-page :status-confirmed-at read-at :status-sent-at read-at
+            :mail-known-until "2027-01-01T09:00:00Z" :sent-at read-at :estimated-delivery "2027-01-06"
+            :source {:provider "shop" :message-id "m-1"}}
+           (select-keys (get-in read [:shipments mailed-id :shipment])
+                        [:status :status-source :status-confirmed-at :status-sent-at :mail-known-until :sent-at
+                         :estimated-delivery :source])))
+    (is (= {:what "Bookstore: In transit. Tracking: AB123456789CD. Estimated delivery: 2027-01-06." :when "2027-01-06"}
+           (waiting read)))))
 
-(deftest a-return-read-on-a-page-finishes-the-parcel-without-a-date-test
-  (let [returned (tracking/correct-status state mailed-id {:status :return-to-sender :source :official-marketplace} read-at)]
-    (is (= [:return-to-sender :official-marketplace]
-           ((juxt :status :status-source) (get-in returned [:shipments mailed-id :shipment]))))
-    (is (not (contains? (get-in returned [:pending mailed-id]) :when)))))
+(deftest a-page-that-shows-nothing-new-changes-nothing-test
+  (is (= state (read-page state {:status :shipped :eta "2027-01-05"})))
+  (testing "a page without a date does not take the mailed one away"
+    (is (= state (read-page state {:status :shipped}))))
+  (testing "a reminder the page confirms keeps waiting, unchanged"
+    (let [unsent (scan {} shipped-mail)]
+      (is (some? (waiting unsent)))
+      (is (= unsent (read-page unsent {:status :shipped :eta "2027-01-05"})))))
+  (testing "a new date or product name alone is a change"
+    (is (= "2027-01-07" (:when (waiting (read-page state {:status :shipped :eta "2027-01-07"})))))
+    (is (= "Bookstore: Atlas. Shipped. Tracking: AB123456789CD. Estimated delivery: 2027-01-05."
+           (:what (waiting (read-page state {:status :shipped :product "Atlas"})))))))
 
-(deftest a-correction-that-has-its-own-command-or-would-be-undone-is-refused-test
-  (doseq [[page reason] {{:status :delivered :source :official-carrier} :use-confirm-delivery
-                         {:status :out-for-delivery :source :official-carrier} :use-confirm-out-for-delivery
-                         {:status :lost :source :official-carrier} :unknown-status
-                         {:status nil :source :official-carrier} :unknown-status
-                         {:status :in-transit :source :user-confirmed} :unknown-source
-                         {:status :in-transit} :unknown-source
-                         {:status :in-transit :source :official-carrier} :eta-cleared}]
-    (is (= {:reason reason :shipment-id mailed-id}
-           (refusal #(tracking/correct-status state mailed-id page read-at)))
-        (pr-str page)))
-  (testing "a parcel that never had a date needs none"
-    (is (= :in-transit
-           (-> (tracking/correct-status (update-in state [:shipments mailed-id :shipment] dissoc :estimated-delivery)
-                                        mailed-id {:status :in-transit :source :official-carrier} read-at)
-               (get-in [:shipments mailed-id :shipment :status])))))
-  (testing "what the user confirmed stays"
-    (is (= {:reason :user-confirmed :shipment-id mailed-id}
-           (refusal #(tracking/correct-status (tracking/confirm-delivery state mailed-id read-at) mailed-id
-                                              {:status :delayed :source :official-carrier} read-at)))))
-  (testing "an unknown shipment is named"
-    (is (= {:reason :unknown-shipment :shipment-id "tracking:XX"}
-           (refusal #(tracking/correct-status state "tracking:XX" {:status :delayed :source :official-carrier} read-at))))))
+(deftest news-from-a-page-is-not-repeated-by-mail-that-says-the-same-test
+  (let [heard (sent (read-page state {:status :in-transit}))]
+    (is (nil? (waiting heard)))
+    (testing "neither by newer mail nor by reading the old mail again"
+      (is (nil? (waiting (scan heard (mail "m-2" "2027-01-03T09:00:00Z" "Your order is in transit.")))))
+      (is (nil? (waiting (scan heard shipped-mail)))))
+    (testing "while a page that falls back to an earlier status is news again"
+      (is (re-find #"Shipped" (:what (waiting (read-page heard {:status :shipped} later))))))))
 
-(deftest a-correction-with-an-unusable-date-or-name-is-refused-by-field-test
-  (doseq [[field value] [[:eta "soon"] [:eta "2027-02-30"] [:product ""] [:product (apply str (repeat 81 "x"))]]]
-    (is (= [field]
-           (try (tracking/correct-status state mailed-id
-                                         (assoc {:status :in-transit :source :official-carrier :eta "2027-01-06"} field value)
-                                         read-at)
-                (catch clojure.lang.ExceptionInfo refused (mapv first (:problems (ex-data refused))))))
-        (pr-str field value))))
+(deftest a-page-corrects-a-waiting-reminder-or-drops-it-when-already-heard-test
+  (let [misread (-> state
+                    (assoc-in [:shipments mailed-id :shipment :status] :delayed)
+                    (assoc-in [:pending mailed-id] {:shipment-id mailed-id :created-at "2027-01-01T10:00:00Z"
+                                                    :fingerprint {:status :delayed}}))
+        corrected (read-page misread {:status :in-transit})]
+    (is (= {} (:pending (read-page misread {:status :shipped}))))
+    (is (re-find #"In transit" (:what (waiting corrected))))
+    (is (= "2027-01-01T10:00:00Z" (get-in corrected [:pending mailed-id :created-at])))))
+
+(deftest a-delay-without-a-date-withdraws-the-old-date-for-good-test
+  (doseq [status [:delayed :exception :delivery-attempt :recipient-unavailable]
+          :let [read (read-page state {:status status})
+                date (fn [state] (get-in state [:shipments mailed-id :shipment :estimated-delivery]))]]
+    (is (some? (waiting read)) status)
+    (is (not (contains? (waiting read) :when)) status)
+    (is (not (re-find #"Estimated" (:what (waiting read)))) status)
+    (testing "reading the old mail again does not bring it back, also after newer mail without a date"
+      (is (nil? (date (scan (sent read) shipped-mail))))
+      (is (nil? (date (-> (sent read)
+                          (scan (mail "m-2" "2027-01-03T09:00:00Z" "Your order is in transit."))
+                          (scan shipped-mail))))))
+    (testing "a date in newer mail counts, and stays"
+      (is (= "2027-01-09"
+             (date (-> (sent read)
+                       (scan (mail "m-3" "2027-01-03T09:00:00Z"
+                                   "Your order is in transit. Estimated delivery: January 9, 2027"))
+                       (scan shipped-mail)))))))
+  (testing "a date on a later page counts, and old mail does not remove it"
+    (let [dated (-> (read-page state {:status :delayed}) (read-page {:status :delayed :eta "2027-01-12"} later))]
+      (is (= "2027-01-12" (:when (waiting dated)) (:when (waiting (scan dated shipped-mail)))))))
+  (testing "a delay with a date keeps that date, and other statuses keep the mailed one"
+    (is (= "2027-01-09" (:when (waiting (read-page state {:status :delayed :eta "2027-01-09"})))))
+    (is (= "2027-01-05" (:when (waiting (read-page state {:status :in-transit})))))))
+
+(deftest a-delivery-read-on-a-page-is-told-once-and-mail-cannot-reopen-it-test
+  (let [delivered (read-page state {:status :delivered :eta "2027-01-05"})
+        scanned (scan (sent delivered) shipped-mail (mail "m-2" "2027-01-03T09:00:00Z" "Your order has shipped."))]
+    (is (= {:what "Bookstore: Delivered. Tracking: AB123456789CD."} (waiting delivered)))
+    (is (= [:delivered :official-page nil read-at]
+           ((juxt :status :status-source :estimated-delivery :status-confirmed-at)
+            (get-in scanned [:shipments mailed-id :shipment]))))
+    (is (nil? (waiting scanned)))
+    (testing "but a later page can correct a delivery that was read wrongly"
+      (is (= {:what "Bookstore: In transit. Tracking: AB123456789CD."}
+             (waiting (read-page (sent delivered) {:status :in-transit} later)))))))
+
+(deftest a-return-read-on-a-page-has-no-delivery-date-test
+  (is (= {:what "Bookstore: Returning to sender. Tracking: AB123456789CD."}
+         (waiting (read-page state {:status :return-to-sender})))))
+
+(deftest a-page-out-for-delivery-alerts-once-with-the-page-date-test
+  (let [alerts (fn [state] (mapv :what (tracking/out-for-delivery-alerts state read-at)))
+        heard (sent (read-page state {:status :out-for-delivery :eta "2027-01-02"}))]
+    (is (= ["Bookstore: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2027-01-02."]
+           (alerts (read-page state {:status :out-for-delivery :eta "2027-01-02"}))))
+    (is (= heard (read-page heard {:status :out-for-delivery :eta "2027-01-02"} later)))
+    (testing "a second round alerts again only with a new date"
+      (let [missed (read-page heard {:status :delivery-attempt :eta "2027-01-02"})]
+        (is (= [] (alerts (read-page missed {:status :out-for-delivery :eta "2027-01-02"}))))
+        (is (= ["Bookstore: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2027-01-03."]
+               (alerts (read-page missed {:status :out-for-delivery :eta "2027-01-03"}))
+               (alerts (read-page heard {:status :out-for-delivery :eta "2027-01-03"}))))))
+    (testing "a date moved by mail stays silent"
+      (is (= [] (alerts (tracking/confirm-out-for-delivery
+                         (assoc-in heard [:shipments mailed-id :shipment :estimated-delivery] "2027-01-04")
+                         mailed-id later)))))))
+
+(deftest a-page-revives-an-unsent-alert-whose-mail-grew-old-test
+  (let [mailed-out (scan {} (mail "m-9" "2027-01-01T09:00:00Z" "Your order is out for delivery."))
+        now "2027-01-03T12:00:00Z"]
+    (is (= [] (tracking/out-for-delivery-alerts mailed-out now)))
+    (is (= [mailed-id] (mapv :shipment-id (tracking/out-for-delivery-alerts
+                                           (read-page mailed-out {:status :out-for-delivery} now) now))))))
+
+(deftest joined-records-keep-what-only-one-of-them-knows-test
+  (let [order-id "order:bookstore:B-1001"
+        order {:merchant "Bookstore" :order-id "B-1001" :status :out-for-delivery :sent-at "2027-01-01T08:00:00Z"
+               :source {:provider "shop" :message-id "m-0"}}
+        both (-> state
+                 (assoc-in [:shipments order-id] (assoc (told order) :out-for-delivery-alerted-at read-at))
+                 (assoc-in [:shipments mailed-id :out-for-delivery-alerted-at] nil))
+        joined (scan both (update (mail "m-2" "2027-01-02T09:00:00Z" "Order Number: B-1001. Your order has shipped.")
+                                  :body str))]
+    (is (= [mailed-id] (keys (:shipments joined))))
+    (is (= read-at (get-in joined [:shipments mailed-id :out-for-delivery-alerted-at])))))
+
+(deftest a-page-cannot-overrule-the-user-or-name-an-unknown-shipment-test
+  (is (= [:user-confirmed [:shipment-id]]
+         (refusal #(read-page (tracking/confirm-delivery state mailed-id read-at) {:status :delayed}))))
+  (is (= [:unknown-shipment [:shipment-id]]
+         (refusal #(tracking/record-page state "tracking:XX" {:status :delayed} read-at)))))
+
+(deftest a-reminder-is-acknowledged-only-by-the-news-it-still-holds-test
+  (let [first-news (read-page state {:status :in-transit :eta "2027-01-06"})
+        news-id (:news-id (tracking/reminder first-news mailed-id))
+        changed (read-page first-news {:status :delayed :eta "2027-01-09"} later)]
+    (is (re-matches #"[0-9a-f]{8}" news-id))
+    (is (= (waiting first-news) (select-keys (tracking/reminder first-news mailed-id) [:what :when])))
+    (is (nil? (tracking/reminder state mailed-id)))
+    (is (= first-news (tracking/holding-news first-news mailed-id news-id)))
+    (testing "a key without a value does not make other news"
+      (is (= news-id (:news-id (tracking/reminder (update-in first-news [:pending mailed-id :fingerprint]
+                                                             (fn [fingerprint] (into {} (filter val) fingerprint)))
+                                                  mailed-id)))))
+    (is (= [:news-changed [:news-id]] (refusal #(tracking/holding-news changed mailed-id news-id))))
+    (is (= [:news-changed [:news-id]] (refusal #(tracking/holding-news first-news mailed-id nil))))
+    (is (= [:nothing-pending [:shipment-id]] (refusal #(tracking/holding-news state mailed-id news-id))))
+    (is (= [:unknown-shipment [:shipment-id]] (refusal #(tracking/holding-news state "tracking:XX" news-id))))))
+
+(deftest what-the-user-already-heard-leaves-no-reminder-test
+  (let [read (read-page state {:status :in-transit :eta "2027-01-06"})
+        heard (tracking/already-heard read mailed-id)]
+    (is (= {} (:pending heard)))
+    (is (nil? (waiting (read-page heard {:status :in-transit :eta "2027-01-06"} later))))
+    (is (some? (waiting (read-page heard {:status :shipped :eta "2027-01-06"} later))))
+    (is (= state (tracking/already-heard state mailed-id)))))
+
+(deftest a-refusal-never-repeats-the-shipment-id-test
+  (let [refused (try (tracking/remove-parcel state "tracking:PRIVATE1")
+                     (catch clojure.lang.ExceptionInfo refused refused))]
+    (is (= :unknown-shipment (:reason (ex-data refused))))
+    (is (not (re-find #"PRIVATE1" (str (ex-message refused) (ex-data refused)))))))

@@ -14,17 +14,28 @@
     {}))
 
 (defn read-state!
-  "Read durable tracking state from disk."
+  "Read durable tracking state; a missing file is a new tracker, a damaged one is refused."
   [path]
-  (read-edn! path))
+  (let [state (try (read-edn! path)
+                   (catch RuntimeException _ nil))]
+    (if (map? state)
+      state
+      (throw (ex-info "The tracking state is damaged and was left as it is." {:reason :invalid-state})))))
+
+(defn- owner-only
+  "The attribute that creates a file readable and writable by its owner only."
+  []
+  (into-array FileAttribute [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
 
 (defn save-state!
-  "Write state through the injected tempfile and atomically rename it."
+  "Write private state through the injected tempfile and atomically rename it."
   [path tempfile state]
   (let [target (.getAbsoluteFile (io/file path))
         temporary (.getAbsoluteFile (io/file tempfile))]
     (.mkdirs (.getParentFile target))
     (.mkdirs (.getParentFile temporary))
+    (Files/deleteIfExists (.toPath temporary))
+    (Files/createFile (.toPath temporary) (owner-only))
     (spit temporary (pr-str state))
     (try
       (Files/move (.toPath temporary) (.toPath target)
@@ -35,18 +46,21 @@
                     (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))
     state))
 
-(defn- owner-only
-  "The attribute that creates a file readable and writable by its owner only."
-  []
-  (into-array FileAttribute [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
+(defn- whole-json!
+  "The one JSON value a file holds, or nil when it holds anything else."
+  [path]
+  (with-open [reader (java.io.PushbackReader. (io/reader path) 64)]
+    (try (let [value (json/read reader)]
+           (when (= ::end (json/read reader :eof-error? false :eof-value ::end))
+             value))
+         (catch Exception _ nil))))
 
 (defn read-lookups!
   "Read the lookup log with its keys as text; a missing file holds no lookups."
   [path]
   (if (.exists (io/file path))
-    (let [log (try (json/read-str (slurp path))
-                   (catch Exception _ nil))]
-      (if (map? log)
+    (let [log (whole-json! path)]
+      (if (and (map? log) (every? map? (vals log)))
         log
         (throw (ex-info "The lookup log is damaged and was left as it is." {:reason :invalid-lookup-log}))))
     {}))

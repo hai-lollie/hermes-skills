@@ -10,6 +10,13 @@
                 (try (t/date value)
                      (catch Exception _ nil)))))
 
+(defn iso-instant?
+  "Whether a value is the text of a moment in UTC, such as 2027-01-31T12:00:00Z."
+  [value]
+  (boolean (and (string? value)
+                (try (t/instant value)
+                     (catch Exception _ nil)))))
+
 (defn short-text?
   "Whether a value is one line of text, not blank and at most limit characters long."
   [value limit]
@@ -27,10 +34,15 @@
                             (.getHost address)))
                      (catch Exception _ nil)))))
 
+(defn refusal
+  "The exception for a refused change: its reason and each field to fix, never a value."
+  [reason problems]
+  (ex-info (str "Nothing was changed. " (str/join "; " (map #(str/join " " %) problems)) ".")
+           {:reason reason :problems (vec problems)}))
+
 (defn usable
   "Return a page reading, or refuse it naming each field a problem was found in."
   [reading problems]
   (if-let [found (seq (remove nil? problems))]
-    (throw (ex-info (str "Nothing was changed. " (str/join "; " (map #(str/join " " %) found)) ".")
-                    {:reason :unusable-reading :problems (vec found)}))
+    (throw (refusal :unusable-reading found))
     reading))

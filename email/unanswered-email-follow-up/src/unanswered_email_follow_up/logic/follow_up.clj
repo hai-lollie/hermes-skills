@@ -257,20 +257,22 @@
          (sort-by :language-score >)
          first)))
 
-(defn- answered-ids
-  "The Message-IDs a message's reply headers name."
+(defn- own-ids
+  "The RFC Message-IDs by which reply headers may name a message; usually one."
   [message]
-  (mapcat #(rfc-identities (% message)) [:references :in-reply-to]))
+  (set (rfc-identities (:message-id message))))
 
-(defn- own-id
-  "A message's RFC Message-ID as reply headers name it, or nil."
+(defn- answered-ids
+  "The Message-IDs of other mail that a message's reply headers name."
   [message]
-  (first (rfc-identities (:message-id message))))
+  (remove (own-ids message) (mapcat #(rfc-identities (% message)) [:references :in-reply-to])))
 
 (defn- ids-before
   "The Message-IDs that mail sent up to an instant answers, directly or through others."
   [instant messages]
-  (let [answered-by-id (reduce #(update %1 (own-id %2) (fnil into []) (answered-ids %2)) {} messages)
+  (let [answered-by-id (reduce (fn [answered [id message]] (update answered id (fnil into []) (answered-ids message)))
+                               {}
+                               (for [message messages, id (own-ids message)] [id message]))
         no-later? #(some-> (sent-at %) (.isAfter instant) not)]
     (loop [pending (into [] (comp (filter no-later?) (mapcat answered-ids)) messages)
            earlier #{}]
@@ -284,15 +286,15 @@
   "True when an own message of unknown or equal time may have come after the request."
   [request messages]
   (let [request-instant (sent-at request)
-        dated (into #{} (comp (filter sent-at) (keep own-id)) messages)
+        dated (into #{} (comp (filter sent-at) (keep (comp not-empty own-ids))) messages)
         earlier (ids-before request-instant messages)]
     (boolean
      (some (fn [message]
              (and (= :outgoing (:direction message))
                   (if-let [message-instant (sent-at message)]
                     (= message-instant request-instant)
-                    (not (dated (own-id message))))
-                  (not (earlier (own-id message)))))
+                    (not (dated (own-ids message))))
+                  (not-any? earlier (own-ids message))))
            messages))))
 
 (defn candidates

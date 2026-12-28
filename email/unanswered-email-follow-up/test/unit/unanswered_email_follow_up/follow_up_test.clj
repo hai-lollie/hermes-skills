@@ -107,11 +107,11 @@
                     (assoc (message (str "<" id "@example.invalid>") "thread-1" direction sent-at "Could you check?")
                            :in-reply-to (str "<" earlier-id "@example.invalid>")))
         chain (map (fn [n]
-                     (answering (str "n" n) :incoming "2026-12-01T12:00:00Z" (if (zero? n) "undated" (str "n" (dec n)))))
+                     (answering (str "n" n) :incoming nil (if (zero? n) "undated" (str "n" (dec n)))))
                    (range 50))
         waiting (fn [messages] (count (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))]
     (is (= 1 (waiting (concat [undated] chain [(answering "last" :incoming "2026-12-03T12:00:00Z" "n49")])))
-        "the request answers it through other mail")
+        "the request answers it through other undated mail")
     (is (= 1 (waiting [undated
                        (answering "own" :outgoing "2026-12-02T12:00:00Z" "undated")
                        (message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z"
@@ -124,7 +124,25 @@
         "undated mail that answers it proves nothing")
     (is (= 0 (waiting [(assoc undated :in-reply-to "<last@example.invalid>")
                        (answering "last" :incoming "2026-12-03T12:00:00Z" "last")]))
-        "a message that names itself is no loop")))
+        "a message that names itself is no loop")
+    (is (= 0 (waiting [(message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z" "Could you check?")
+                       (assoc (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "last")
+                              :references ["<last@example.invalid>" "<same-time@example.invalid>"])]))
+        "a reply that names itself is not older than the request")))
+
+(deftest every-id-of-an-odd-message-id-header-counts-test
+  (let [odd-reply (fn [id sent-at] (message (str "<alias@example.invalid> <" id "@example.invalid>") "thread-1"
+                                            :outgoing sent-at "Here it is."))
+        request (message "<request@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z" "Could you check?")
+        waiting (fn [messages] (count (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))]
+    (is (= 1 (waiting [(odd-reply "reply" nil) (assoc request :in-reply-to "<reply@example.invalid>")]))
+        "the request answers it by its second ID")
+    (is (= 1 (waiting [(message "<first@example.invalid>" "thread-1" :outgoing nil "Which one?")
+                       (assoc (odd-reply "between" nil) :direction :incoming :in-reply-to "<first@example.invalid>")
+                       (assoc request :in-reply-to "<between@example.invalid>")]))
+        "through mail named by its second ID")
+    (is (= 0 (waiting [(odd-reply "old" "2026-12-01T12:00:00Z") request (odd-reply "new" nil)]))
+        "one shared ID does not make two messages copies")))
 
 (deftest read-evidence-names-each-read-message-and-candidates-carry-their-latest-test
   (let [question (assoc (message "<question@example.invalid>" "thread-1" :incoming "2026-12-01T12:00:00Z"

@@ -123,6 +123,7 @@ From Clojure, inject your own dependencies:
 | Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
 | A file sits where a folder belongs | `:folder-conflict` refusal | rename or move the remote file; nothing is created over it |
 | An upload's private copy not deleted | the normal outcome plus `:leftover` | nothing with `:cleanup-retry` set and `:scheduled true`; otherwise run `:clean-up` |
+| `:cleanup-retry` is not a map | `:invalid-cleanup-retry` refusal before anything is uploaded | fix the setting, or leave it out |
 | `:clean-up` on a folder not named like an upload's snapshot, a link, a folder others can read, or one with more than one file | `:not-a-snapshot` refusal, nothing deleted | check the path |
 | `:clean-up` can't delete the copy | `:leftover-not-removed` refusal | check the folder's permissions, then delete it by hand |
 | CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |

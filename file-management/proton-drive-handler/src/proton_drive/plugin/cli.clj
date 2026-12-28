@@ -77,6 +77,9 @@
 (defn- with-leftover-report!
   "Settings whose uploads report, announce and retry a private copy that stays behind."
   [{:keys [cleanup-retry] :as settings} schedule-command!]
+  (when (and cleanup-retry (not (map? cleanup-retry)))
+    (throw (ex-info "Set :cleanup-retry in config.local.edn to a map, or leave it out"
+                    {:reason :invalid-cleanup-retry})))
   (let [retry (when cleanup-retry (merge default-cleanup-retry cleanup-retry))
         schedule-command! (or schedule-command! (process/command-runner! (:command retry) schedule-timeout-ms))]
     (assoc settings :on-leftover! #(leftovers/report-leftover! retry schedule-command! %))))

@@ -1,6 +1,7 @@
 (ns proton-drive.logic.leftovers
   (:require [clojure.string :as str])
-  (:import [java.time Duration Instant]
+  (:import [java.io File]
+           [java.time Duration Instant]
            [java.time.temporal ChronoUnit]))
 
 (defn snapshot-folder?
@@ -10,7 +11,8 @@
     (and (some? parent)
          (not-any? #{"." ".."} (str/split parent #"/"))
          (boolean (or (and (str/ends-with? parent "/staging") (re-matches #"snapshot\d+" folder))
-                      (and (= temporary-dir parent) (re-matches #"proton-drive-snapshot\d+" folder)))))))
+                      (and (= (File. temporary-dir) (File. parent))
+                           (re-matches #"proton-drive-snapshot\d+" folder)))))))
 
 (defn printable?
   "True for a path without line breaks, control or invisible formatting characters."

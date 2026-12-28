@@ -48,6 +48,9 @@
          (map leftovers/printable? [path "/srv/caf\u00e9 folder/staging/snapshot1" "/srv/a\nb/staging/snapshot1"
                                     "/srv/a\u202eb/staging/snapshot1" "/srv/a\u2028b/staging/snapshot1"]))))
 
+(deftest the-temporary-folder-may-be-written-with-a-trailing-slash-test
+  (is (true? (leftovers/snapshot-folder? "/tmp/" "/tmp/proton-drive-snapshot456"))))
+
 (deftest only-paths-named-like-an-upload-snapshot-may-be-cleaned-test
   (is (= {"/srv/proton-drive/staging/snapshot123" true
           "/tmp/proton-drive-snapshot456" true

@@ -222,6 +222,33 @@
              (match? {:action :browser-required :fallback {:from :drive-cli} :leftover {:path string? :scheduled true}}
                      outcome)))
 
+(defflow a-staging-folder-that-is-a-link-still-gets-its-clean-up-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "the copy is reported below the staging link, where the clean-up command looks for it"
+             [{:keys [workspace] :as state} (flow/get-state identity)
+              {:keys [outcome]} (flow/invoke
+                                 #(let [store (doto (io/file workspace "private-store") .mkdirs)
+                                        runtime (doto (io/file workspace "runtime") .mkdirs)]
+                                    (Files/createSymbolicLink (.toPath (io/file runtime "staging")) (.toPath store)
+                                                              (make-array FileAttribute 0))
+                                    (upload-with-a-stuck-copy! state {:drive (empty-drive) :schedule! scheduled})))
+              cleaned (flow/invoke #(clean-up! (get-in outcome [:leftover :path])))]
+             (match? {:cleaned {:action :removed} :left []}
+                     {:cleaned cleaned :left (vec (.list (io/file workspace "private-store")))})))
+
+(defflow a-retry-setting-that-is-not-a-map-is-refused-by-name-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "a wrong :cleanup-retry stops the upload before anything is copied; false switches it off"
+             [state (flow/get-state identity)
+              upload! (flow/return (fn [setting]
+                                     (:outcome (upload-with-a-stuck-copy!
+                                                (assoc-in state [:settings :cleanup-retry] setting)
+                                                {:drive (empty-drive) :schedule! scheduled}))))
+              wrong (flow/invoke #(upload! true))
+              off (flow/invoke #(upload! false))]
+             (match? {:wrong {:reason :invalid-cleanup-retry} :off {:action :store} :off-schedules? false}
+                     {:wrong wrong :off off :off-schedules? (contains? (:leftover off) :scheduled)})))
+
 (defflow a-refused-schedule-is-reported-with-the-upload-flow
   {:init workspace! :cleanup delete-workspace!}
   (flow/flow "a scheduler that fails, can't start or breaks never turns a stored file into a failure"

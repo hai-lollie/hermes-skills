@@ -55,9 +55,9 @@
   (let [owner-only (PosixFilePermissions/fromString "rwx------")
         owner-only-attribute (into-array FileAttribute [(PosixFilePermissions/asFileAttribute owner-only)])
         snapshot-dir (if staging-dir
-                       (let [staging-path (-> (.toPath (io/file staging-dir))
-                                              (Files/createDirectories owner-only-attribute)
-                                              (.toRealPath (make-array LinkOption 0)))]
+                       (let [created (Files/createDirectories (.toPath (io/file staging-dir)) owner-only-attribute)
+                             staging-path (.resolve (.toRealPath (.getParent created) (make-array LinkOption 0))
+                                                    (.getFileName created))]
                          (Files/setPosixFilePermissions staging-path owner-only)
                          (Files/createTempDirectory staging-path "snapshot" owner-only-attribute))
                        (Files/createTempDirectory "proton-drive-snapshot" owner-only-attribute))

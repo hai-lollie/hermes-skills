@@ -29,9 +29,11 @@
   "A workspace with one mailed shipment waiting to be told and one shop that sends no mail."
   []
   (let [directory (workspace/workspace! "package-tracker-pages")
+        reader-config (str directory "/reader.edn")
         paths {:config (str directory "/config.edn")
                :state-file (str directory "/tracking.edn")
                :lookup-log (str directory "/lookups.json")}]
+    (spit reader-config (pr-str {:providers {} :staging-dir (str directory "/staging")}))
     (spit (:config paths) (pr-str {:schedule {:timezone "America/Sao_Paulo" :times ["03:00"]}
                                    :alerts {:lead-minutes 2}
                                    :locale-files []
@@ -40,8 +42,7 @@
                                    :tempfile (str directory "/tracking.edn.tmp")
                                    :lookup-log (:lookup-log paths)
                                    :no-mail-merchants ["Example Market"]
-                                   :mail {:reader-config (str (System/getProperty "user.dir") "/../../email/email-reader/config.edn")
-                                          :providers [] :lookback-days 45}}))
+                                   :mail {:reader-config reader-config :providers [] :lookback-days 45}}))
     (store/save-state! (:state-file paths) (str directory "/tracking.edn.tmp") mailed-state)
     (assoc paths :workspace directory)))
 

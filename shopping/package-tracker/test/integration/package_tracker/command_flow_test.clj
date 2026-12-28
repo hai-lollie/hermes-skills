@@ -232,6 +232,51 @@
                        :body "Your order shipped. Tracking number: AB123456789CD. Order Number: B-1001. Estimated delivery: December 15, 2026"}]
                      (flow/invoke #(written-messages workspace)))))
 
+(defn- proton-mailbox!
+  "Write synthetic mails to the workspace and answer a provider that searches them like Proton Mail."
+  [workspace mails]
+  (let [mails-file (str workspace "/mailbox.json")
+        command ["bb" (str (System/getProperty "user.dir") "/test/fixtures/proton_mailbox.clj") mails-file]]
+    (spit mails-file (json/write-str (map-indexed (fn [index [subject text]]
+                                                    {:id (str "mail-" index)
+                                                     :messageId (str "<mail-" index "@example.test>")
+                                                     :subject subject
+                                                     :text text
+                                                     :date "2026-12-12T09:00:00Z"
+                                                     :from [{:name "Bookstore" :email "orders@example.test"}]})
+                                                  mails)))
+    {:type :command
+     :mailbox "All Mail"
+     :timeout-ms 20000
+     :search-command (conj command "search" "{query-terms}" "{page}")
+     :read-command (conj command "read" "{message-id}")}))
+
+(defflow shipped-search-lists-delivery-mail-in-every-language-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "the shipped search terms list delivery mail that phrases and accented words miss"
+             [workspace (flow/get-state :workspace)
+              :let [shipped (config/load-config! "config.edn")
+                    provider (proton-mailbox! workspace [["Atualização" "Seu pedido foi entregue."]
+                                                         ["Atualização" "Seu pacote está em rota de entrega."]
+                                                         ["Actualización" "Tu paquete ha sido entregado."]
+                                                         ["Mise à jour" "Votre colis a été livré."]
+                                                         ["Für Sie" "Ihr Paket wurde zugestellt."]
+                                                         ["Novità" "Il tuo pacco è stato consegnato."]
+                                                         ["Café Bookstore" "Your parcel is out for delivery."]
+                                                         ["Café Bookstore" "Your package was delivered."]
+                                                         ["Café Bookstore" "Três livros novos esta semana."]])
+                    config-file (write-workspace! workspace {:shop provider} [:shop])
+                    _ (spit config-file (pr-str (-> (edn/read-string (slurp config-file))
+                                                    (assoc-in [:mail :query-terms] (get-in shipped [:mail :query-terms]))
+                                                    (assoc :locale-files (mapv #(.getAbsolutePath (io/file %))
+                                                                               (:locale-files shipped))))))]
+              {:keys [summary]} (flow/invoke #(fetch! {:config config-file}))
+              _ (flow/invoke #(cli/main! {:command :scan :config config-file :at "2026-12-12T12:00:00Z"}))]
+             (match? {:messages-written 8 :errors []} summary)
+             (match? {:delivered 6 :out-for-delivery 2}
+                     (flow/invoke #(frequencies (map (comp :status :shipment val)
+                                                     (:shipments (store/read-state! (str workspace "/tracking.edn")))))))))
+
 (defflow failing-provider-does-not-hide-others-flow
   {:init workspace-state! :cleanup cleanup-workspace!}
   (flow/flow "a provider that fails is an error and the other providers still deliver mail"

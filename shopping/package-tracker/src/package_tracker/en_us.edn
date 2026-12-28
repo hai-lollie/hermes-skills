@@ -19,10 +19,15 @@
                                "(?i)\\b(?:will|to) (?:soon |then )?be (?:loaded|placed|put) (?:on|onto|in|into) (?:(?:the|a|an|our) )?(?:[^\\s.!?,:;]+ )?vehicle for delivery"
                                "(?i)\\bnext step\\b[^.!?\\r\\n]{0,30}out for delivery"
                                "(?i)\\breturn (?:package|parcel|shipment|order)\\b[^.!?\\r\\n]{0,20}out for delivery"
-                               "(?i)\\bout for delivery (?:alerts|notifications|updates|to all|to the (?:seller|sender|merchant|retailer))\\b"]
+                               "(?i)\\bout for delivery (?:alerts|notifications|updates|to all|to the (?:seller|sender|merchant|retailer))\\b"
+                               "(?i)(?<!\\bunable )(?:\\b(?:will|shall|should|may|might|must|would|to|can(?! not))|['’]ll)(?: \\w+)? be (?:\\w+ )?delivered\\b"
+                               "\\b(?i:when|once|until|before|if|as soon as)\\s+(?:[^\\s.!?,:;]+[^\\S\\r\\n]+)?(?:(?!(?i:today|now|because|and|but)\\s|(?:Your|We|The|It)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,9}(?i:delivered)\\b"
+                               "(?i)(?:\\bnot|n['’]t) (?:yet (?:been )?|been )delivered\\b"
+                               "(?i)\\bsimply delivered\\b"]
  :status-rules [{:status :damaged-return :patterns ["(?i)\\bpackage\\b[^\\r\\n.]*\\bdamaged\\b[^\\r\\n.]*\\breturned\\b"]}
                 {:status :recipient-unavailable :patterns ["(?i)recipient (?:was )?unavailable"]}
-                {:status :delivered :patterns ["(?i)\\bdelivered\\b"]}
+                {:status :delivery-attempt :patterns ["(?i)\\b(?:could ?not|cannot|can not|couldn['’]t|can['’]t|unable to) be delivered\\b|\\b(?:was|were)(?: not|n['’]t) delivered\\b"]}
+                {:status :delivered :patterns ["(?i)\\bdelivered\\b(?!\\s+to (?:the |our |a )?(?:shipping |delivery )?(?:carrier|courier|partner|company)\\b)"]}
                 {:status :delivery-attempt :patterns ["(?i)delivery attempt"]}
                 {:status :out-for-delivery :patterns ["(?i)(?:out for delivery(?![\\s>→·•|/–-]+deliver(?:ed|y complete)\\b)|vehicle for delivery|with (?:the )?(?:delivery courier|courier for delivery))"]}
                 {:status :return-to-sender :patterns ["(?i)return(?:ing)? to sender"]}
@@ -30,7 +35,8 @@
                 {:status :exception :patterns ["(?i)delivery exception"]}
                 {:status :label-created :patterns ["(?i)shipping label created"]}
                 {:status :in-transit :patterns ["(?i)(?:\\bin transit\\b|on its way|on the way)"]}
-                {:status :shipped :patterns ["(?i)(?:(?<!will be )\\bshipped\\b|being shipped)"]}
+                {:status :shipped :patterns ["(?i)(?:(?<!will be )\\bshipped\\b|being shipped)"
+                                             "(?i)\\bdelivered to (?:the |our |a )?(?:shipping |delivery )?(?:carrier|courier|partner|company)\\b"]}
                 {:status :order-confirmed :patterns ["(?im)^\\s*Order\\b[^\\r\\n]*\\bconfirmed\\b"]}]
  :delivery-dates [{:pattern "(?i)(?:estimated delivery|expected delivery|delivery date|arriving)\\D{0,30}?([A-Za-z]+ \\d{1,2}, \\d{4})"
                    :date-format "MMMM d, uuuu" :locale "en-US"}

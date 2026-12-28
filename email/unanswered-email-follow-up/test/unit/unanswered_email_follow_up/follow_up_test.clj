@@ -128,7 +128,12 @@
     (is (= 0 (waiting [(message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z" "Could you check?")
                        (assoc (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "last")
                               :references ["<last@example.invalid>" "<same-time@example.invalid>"])]))
-        "a reply that names itself is not older than the request")))
+        "a reply that names itself is not older than the request")
+    (is (= 0 (waiting [(message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z" "Could you check?")
+                       (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "other")
+                       (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "other")
+                       (answering "other" :incoming nil "same-time")]))
+        "nor one that names itself through other mail or its own copy")))
 
 (deftest every-id-of-an-odd-message-id-header-counts-test
   (let [odd-reply (fn [id sent-at] (message (str "<alias@example.invalid> <" id "@example.invalid>") "thread-1"

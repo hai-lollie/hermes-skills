@@ -263,9 +263,9 @@
   (set (rfc-identities (:message-id message))))
 
 (defn- answered-ids
-  "The Message-IDs of other mail that a message's reply headers name."
+  "The Message-IDs a message's reply headers name."
   [message]
-  (remove (own-ids message) (mapcat #(rfc-identities (% message)) [:references :in-reply-to])))
+  (mapcat #(rfc-identities (% message)) [:references :in-reply-to]))
 
 (defn- ids-before
   "The Message-IDs that mail sent up to an instant answers, directly or through others."
@@ -287,14 +287,15 @@
   [request messages]
   (let [request-instant (sent-at request)
         dated (into #{} (comp (filter sent-at) (keep (comp not-empty own-ids))) messages)
-        earlier (ids-before request-instant messages)]
+        older? (fn [ids]
+                 (some (ids-before request-instant (remove #(some ids (own-ids %)) messages)) ids))]
     (boolean
      (some (fn [message]
              (and (= :outgoing (:direction message))
                   (if-let [message-instant (sent-at message)]
                     (= message-instant request-instant)
                     (not (dated (own-ids message))))
-                  (not-any? earlier (own-ids message))))
+                  (not (older? (own-ids message)))))
            messages))))
 
 (defn candidates

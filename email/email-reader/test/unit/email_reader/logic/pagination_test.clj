@@ -237,6 +237,17 @@
                 (pagination/walk (assoc limits :max-envelopes 1) {nil {:envelopes [{:id 1} {:id "1"} {:id "z"}]}}))
         "a number and its text are one ID, as when resuming")))
 
+(deftest walk-resumed-by-both-ids-refuses-a-renumbered-envelope-test
+  (let [resume {:after-envelope-id "2" :after-message-id "<b@example.invalid>"}
+        resumed (fn [page] (pagination/walk (merge limits resume) {nil {:envelopes page}}))
+        [b c d] (map #(hash-map :messageId (str "<" % "@example.invalid>")) ["b" "c" "d"])]
+    (is (match? {:envelopes [{:id "3"}] :gaps []} (resumed [(assoc b :id "2") (assoc c :id "3")])))
+    (is (match? {:envelopes [{:id "1"} {:id "2"} {:id "3"}] :gaps [{:gap :resume-anchor-missing :envelope-id "2"}]}
+                (resumed [(assoc b :id "1") (assoc c :id "2") (assoc d :id "3")]))
+        "the number now belongs to another message")
+    (is (match? {:envelopes [{:id "3"}] :gaps []} (resumed [{:id "2"} {:id "3"}]))
+        "a listing without Message-IDs can't contradict the number")))
+
 (deftest walk-resumes-after-a-numeric-envelope-id-in-either-form-test
   (let [pages {nil {:envelopes [{:id 1} {:id 2} {:id 3}]}}]
     (doseq [anchor [2 "2"]]

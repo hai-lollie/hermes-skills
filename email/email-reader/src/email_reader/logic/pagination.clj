@@ -53,19 +53,25 @@
 
 (defn- after-anchor
   "The envelopes after the anchor, or all of them with a gap when the anchor is gone."
-  [page-envelopes identity-of anchor-key anchor-id]
-  (let [before-anchor? #(not= (str anchor-id) (str (identity-of %)))
-        from-anchor (drop-while before-anchor? page-envelopes)]
+  [page-envelopes anchor? anchor-key anchor-id]
+  (let [from-anchor (drop-while (complement anchor?) page-envelopes)]
     (if (seq from-anchor)
       {:envelopes (vec (rest from-anchor)) :gaps []}
       {:envelopes page-envelopes :gaps [{:gap :resume-anchor-missing anchor-key anchor-id}]})))
 
+(defn- last-read?
+  "True for the envelope with the resume ID, unless it lists another Message-ID."
+  [{:keys [after-envelope-id after-message-id]} envelope]
+  (and (= (str after-envelope-id) (str (envelope-identity envelope)))
+       (or (nil? after-message-id)
+           (contains? #{nil after-message-id} (rfc-identity envelope)))))
+
 (defn- first-page-envelopes
   "The first page's envelopes after whichever resume anchor the walk was given."
-  [listed {:keys [after-envelope-id after-message-id]}]
+  [listed {:keys [after-envelope-id after-message-id] :as limits}]
   (cond
-    after-envelope-id (after-anchor listed envelope-identity :envelope-id after-envelope-id)
-    after-message-id (after-anchor listed rfc-identity :message-id after-message-id)
+    after-envelope-id (after-anchor listed #(last-read? limits %) :envelope-id after-envelope-id)
+    after-message-id (after-anchor listed #(= after-message-id (rfc-identity %)) :message-id after-message-id)
     :else {:envelopes listed :gaps []}))
 
 (defn- before-stop

@@ -34,8 +34,11 @@
     cursor
     (let [anchor (rfc-anchor messages)
           resume-page (some-> next-page str str/trim not-empty)
-          resume-envelope (some-> resume-envelope-id str str/trim not-empty)]
-      (cond-> (assoc (dissoc cursor :resume-envelope-id :next-page :page-complete?)
+          resume-envelope (some-> resume-envelope-id str str/trim not-empty)
+          resume-message (if (seq messages)
+                           (some-> (:message-id (last messages)) str str/trim not-empty)
+                           (:resume-message-id cursor))]
+      (cond-> (assoc (dissoc cursor :resume-envelope-id :resume-message-id :next-page :page-complete?)
                      :processed-count (+ (:processed-count cursor) (count messages))
                      :updated-at updated-at)
         anchor (assoc :last-message-id (:message-id anchor)
@@ -43,6 +46,7 @@
         (and resume-page (not history-exhausted?)) (assoc :next-page resume-page
                                                           :page-complete? (true? page-complete?))
         (and resume-envelope (not history-exhausted?)) (assoc :resume-envelope-id resume-envelope)
+        (and resume-envelope resume-message (not history-exhausted?)) (assoc :resume-message-id resume-message)
         history-exhausted? (-> (assoc :phase :incremental :complete? true)
                                (dissoc :restarted-after-empty-end?))))))
 

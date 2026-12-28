@@ -3107,6 +3107,28 @@
         (is (true? (:complete? (:cursor (backfill-run! mailbox)))))
         (is (= #{"a" "b" "c" "d" "e" "f"} (set (staged-envelope-ids mailbox))) (str runs-before))))))
 
+(deftest a-mailbox-renumbered-during-its-backfill-loses-no-mail-test
+  (let [numbered (fn [& names]
+                   (map-indexed (fn [index name]
+                                  {:id (str "bare-" (inc index)) :messageId (str "<" name "@example.invalid>")})
+                                names))
+        {:keys [workspace backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-renumbered-test" {"1" {:envelopes (numbered "a" "b" "c" "d")}} 2)
+        first-run (backfill-run! mailbox)]
+    (is (= {:resume-envelope-id "bare-2" :resume-message-id "<b@example.invalid>"}
+           (select-keys (:cursor first-run) [:resume-envelope-id :resume-message-id])))
+    (scripted-mailbox workspace :archive {"1" {:envelopes (numbered "b" "c" "d")}})
+    (dotimes [_ 4] (backfill-run! mailbox))
+    (let [{:keys [cursor]} (backfill-run! mailbox)]
+      (is (true? (:complete? cursor)))
+      (is (not-any? #(contains? cursor %) [:resume-envelope-id :resume-message-id])))
+    (is (= (set (map #(str "<" % "@example.invalid>") ["a" "b" "c" "d"]))
+           (->> (:collection-id (store/read-state! backfill-file))
+                (str workspace "/messages/")
+                store/read-messages!
+                (map :message-id)
+                set)))))
+
 (deftest numeric-or-repeated-envelope-ids-never-stall-a-backfill-test
   (doseq [[first-page expected chunk-size] [[[{:id 1} {:id 2}] ["1" "2" "3"] 1]
                                             [[{:id 1} {:id 2}] ["1" "2" "3"] 2]

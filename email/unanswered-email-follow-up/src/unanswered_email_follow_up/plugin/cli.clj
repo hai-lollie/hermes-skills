@@ -476,8 +476,10 @@
   [options provider-config cursor]
   (let [page-token (present (:next-page cursor))
         resume-envelope (present (:resume-envelope-id cursor))
-        anchor (when-not (or resume-envelope (and page-token (true? (:page-complete? cursor))))
-                 (present (:last-message-id cursor)))]
+        anchor (cond
+                 resume-envelope (present (:resume-message-id cursor))
+                 (and page-token (true? (:page-complete? cursor))) nil
+                 :else (present (:last-message-id cursor)))]
     (cond-> {:query-terms (:query-terms provider-config)
              :sort :oldest-first
              :max-envelopes (or (:backfill-chunk-size options) 1000)

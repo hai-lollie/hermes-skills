@@ -1,5 +1,6 @@
 (ns proton-drive.handler-flow-test
-  (:require [clojure.set :as set]
+  (:require [clojure.java.io :as io]
+            [clojure.set :as set]
             [proton-drive.plugin.handler :as drive]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
@@ -217,3 +218,49 @@
              (match? {:under-staging? true :staging-empty? true}
                      {:under-staging? (.startsWith ^String @stored-path (str workspace "/runtime/staging/"))
                       :staging-empty? (empty? (.list (java.io.File. (str workspace "/runtime/staging"))))})))
+
+(defflow only-a-browser-plan-names-the-original-local-file-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive-plan" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:local-path local-path}))}
+  (flow/flow "without a storage effect the plan points at the user's file, never at the private snapshot"
+             [local-path (flow/get-state :local-path)
+              upload! (flow/return (fn [effects]
+                                     (drive/upload-file! (drive/handler {:root "Invoices"} effects)
+                                                         local-path "2026/invoice.pdf")))
+              planned (flow/invoke #(upload! {:remote-metadata! (constantly {:exists? false})}))
+              stored (flow/invoke #(upload! {:remote-metadata! (constantly {:exists? false})
+                                             :store! (constantly {:verified true})}))]
+             (match? {:planned {:action :browser-required :local-path local-path}
+                      :stored {:action :store}
+                      :stored-names-a-local-path? false}
+                     {:planned planned :stored stored
+                      :stored-names-a-local-path? (contains? stored :local-path)})))
+
+(defflow a-snapshot-folder-that-stays-behind-keeps-the-upload-outcome-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-drive-leftover" (make-array FileAttribute 0)))
+                 local-path (str workspace "/invoice.pdf")]
+             (spit local-path "abc")
+             {:workspace workspace :local-path local-path}))}
+  (flow/flow "an upload that Drive verified is still reported when its empty snapshot folder can't be deleted"
+             [local-path (flow/get-state :local-path)
+              workspace (flow/get-state :workspace)
+              snapshot-folder (flow/invoke #(atom nil))
+              outcome (flow/invoke
+                       #(let [delete-file io/delete-file]
+                          (with-redefs [io/delete-file (fn [file & [silently]]
+                                                         (if (= (io/file file) @snapshot-folder)
+                                                           (or silently (throw (java.io.IOException. "synthetic")))
+                                                           (delete-file file silently)))]
+                            (drive/upload-file!
+                             (drive/handler {:root "Invoices" :runtime-dir (str workspace "/runtime")}
+                                            {:remote-metadata! (constantly {:exists? false})
+                                             :store! (fn [snapshot-path _remote-path]
+                                                       (reset! snapshot-folder (.getParentFile (io/file snapshot-path)))
+                                                       {:verified true})})
+                             local-path "2026/invoice.pdf"))))]
+             (match? {:outcome {:action :store :stored {:verified true}} :left []}
+                     {:outcome outcome :left (vec (.list ^java.io.File @snapshot-folder))})))

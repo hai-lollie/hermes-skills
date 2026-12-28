@@ -5,6 +5,7 @@
             [clojure.walk :as walk]
             [proton-drive.plugin.drive-cli :as drive-cli]
             [proton-drive.plugin.handler :as drive]
+            [proton-drive.plugin.leftovers :as leftovers]
             [proton-drive.plugin.process :as process]))
 
 (def ^:private default-settings
@@ -12,6 +13,10 @@
    :effects-provider :drive-cli
    :drive-cli {:command "proton-drive" :credentials-store "pass" :remote-prefix "/my-files" :timeout-ms 600000}
    :sign-in {:provider :proton-pass}})
+
+(def ^:private default-cleanup-retry {:command "hermes" :deliver "origin" :after-minutes 60})
+
+(def ^:private schedule-timeout-ms 60000)
 
 (defn- deep-merge
   "Merge nested maps so an override keeps the sibling keys it does not name."
@@ -59,18 +64,38 @@
     (try
       (run-command-with! request settings (drive-cli/drive-cli-effects! cli-settings run-command!))
       (catch clojure.lang.ExceptionInfo refusal
-        (if (= :drive-cli-unavailable (:reason (ex-data refusal)))
-          (assoc (run-command-with! request settings {}) :fallback {:from :drive-cli :reason :drive-cli-unavailable})
-          (throw refusal))))))
+        (let [{:keys [reason leftover]} (ex-data refusal)]
+          (if (= :drive-cli-unavailable reason)
+            (cond-> (assoc (try
+                             (run-command-with! request settings {})
+                             (catch Throwable failure
+                               (throw (drive/naming-leftover failure leftover))))
+                           :fallback {:from :drive-cli :reason :drive-cli-unavailable})
+              leftover (assoc :leftover leftover))
+            (throw refusal)))))))
+
+(defn- with-leftover-report!
+  "Settings whose uploads report, announce and retry a private copy that stays behind."
+  [{:keys [cleanup-retry] :as settings} schedule-command!]
+  (when (and cleanup-retry (not (map? cleanup-retry)))
+    (throw (ex-info "Set :cleanup-retry in config.local.edn to a map, or leave it out"
+                    {:reason :invalid-cleanup-retry})))
+  (let [retry (when cleanup-retry (merge default-cleanup-retry cleanup-retry))
+        schedule-command! (or schedule-command! (process/command-runner! (:command retry) schedule-timeout-ms))]
+    (assoc settings :on-leftover! #(leftovers/report-leftover! retry schedule-command! %))))
 
 (defn main!
-  "Run a Proton Drive plan, upload, listing or download through the configured provider."
-  [{:keys [command settings effects run-command! config] :as request}]
-  (let [settings (deep-merge default-settings (or settings (load-settings! (or config "config.edn"))))
-        outcome (-> (cond
-                      (or effects (= :plan command)) (run-command-with! request settings effects)
-                      (= :browser (:effects-provider settings)) (run-command-with! request settings {})
-                      :else (drive-cli-outcome! request settings run-command!))
-                    (with-sign-in settings))]
+  "Run a Proton Drive command or clean-up through the configured provider."
+  [{:keys [command settings effects run-command! schedule-command! config leftover-path] :as request}]
+  (let [outcome (if (= :clean-up command)
+                  (leftovers/clean-up! leftover-path)
+                  (let [settings (-> (deep-merge default-settings
+                                                 (or settings (load-settings! (or config "config.edn"))))
+                                     (with-leftover-report! schedule-command!))]
+                    (-> (cond
+                          (or effects (= :plan command)) (run-command-with! request settings effects)
+                          (= :browser (:effects-provider settings)) (run-command-with! request settings {})
+                          :else (drive-cli-outcome! request settings run-command!))
+                        (with-sign-in settings))))]
     (println (pr-str outcome))
     outcome))

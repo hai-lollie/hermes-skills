@@ -109,13 +109,13 @@
 (defn- ensure-folders!
   "Create each absent folder of a Drive path, parent first, refusing files in the way."
   [{:keys [remote-prefix] :as settings} run-command! folder-path]
-  (doseq [segments (rest (reductions conj [] (str/split folder-path #"/")))
-          :let [relative-path (str/join "/" segments)
-                cli-path (drive-cli/cli-path remote-prefix relative-path)]
+  (doseq [relative-path (reductions #(str %1 "/" %2) (str/split folder-path #"/"))
+          :let [cli-path (drive-cli/cli-path remote-prefix relative-path)
+                folder (io/file relative-path)]
           :when (not (folder-present! settings run-command! cli-path relative-path))]
     (run-drive! settings run-command!
                 ["filesystem" "create-folder" "--json"
-                 (drive-cli/cli-path remote-prefix (str/join "/" (butlast segments))) (last segments)])
+                 (drive-cli/cli-path remote-prefix (.getParent folder)) (.getName folder)])
     (when-not (folder-present! settings run-command! cli-path relative-path)
       (throw (ex-info "Proton Drive folder was not created" {:reason :folder-unverified :path folder-path}))))
   {:action :created-or-present :path folder-path})

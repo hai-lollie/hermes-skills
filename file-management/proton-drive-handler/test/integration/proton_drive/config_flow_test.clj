@@ -1,5 +1,6 @@
 (ns proton-drive.config-flow-test
-  (:require [clojure.edn :as edn]
+  (:require [babashka.process :as process]
+            [clojure.edn :as edn]
             [proton-drive.plugin.cli :as cli]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
@@ -35,6 +36,32 @@
                      loaded)
              (match? {:action :browser-required :remote-path "CustomRoot/2026/health/invoice.pdf"}
                      outcome)))
+
+(defn- runtime-dir-in-environment!
+  "The :runtime-dir that load-settings! resolves in a separate JVM with this environment."
+  [config-path environment]
+  (let [program (pr-str `(do (require 'proton-drive.plugin.cli)
+                             (prn (:runtime-dir (proton-drive.plugin.cli/load-settings! ~config-path)))))
+        outcome (process/shell {:out :string :err :string :continue true
+                                :env (merge {"PATH" (System/getenv "PATH")} environment)}
+                               (str (System/getProperty "java.home") "/bin/java")
+                               "-cp" (System/getProperty "java.class.path") "clojure.main" "-e" program)]
+    (when (zero? (:exit outcome))
+      (edn/read-string (:out outcome)))))
+
+(defflow hermes-home-placeholder-follows-the-environment-flow
+  {:init (fn []
+           (let [workspace (str (Files/createTempDirectory "proton-hermes-home" (make-array FileAttribute 0)))
+                 config-path (str workspace "/config.edn")]
+             (spit config-path (pr-str {:root "Invoices" :runtime-dir "${HERMES_HOME}/proton-drive"}))
+             {:config-path config-path}))}
+  (flow/flow "HERMES_HOME wins when it is set; without it the placeholder is .hermes in the user's home"
+             [config-path (flow/get-state :config-path)
+              configured (flow/invoke #(runtime-dir-in-environment! config-path {"HERMES_HOME" "/srv/hermes"}))
+              fallback (flow/invoke #(runtime-dir-in-environment! config-path {}))]
+             (match? {:configured "/srv/hermes/proton-drive"
+                      :fallback (str (System/getProperty "user.home") "/.hermes/proton-drive")}
+                     {:configured configured :fallback fallback})))
 
 (defflow default-config-isolated-from-local-overrides-flow
   {:init (fn []

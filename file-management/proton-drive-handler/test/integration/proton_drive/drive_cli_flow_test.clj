@@ -260,6 +260,49 @@
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))]
              (match? {:reason :upload-unverified :remote-path "Invoices/invoice.pdf"} refusal)))
 
+(defn- store-refusal!
+  "Store a local file through a runner that meddles with the fake Drive around each upload."
+  [local-path meddle!]
+  (let [drive (fake-drive/drive-with {"/my-files/Invoices" {:type :folder}})
+        runner (fake-drive/fake-drive-runner! drive (atom []))
+        effects (drive-cli/drive-cli-effects!
+                 (assoc cli-settings :override false)
+                 (fn [{:keys [arguments] :as request}]
+                   (if (= "upload" (second arguments))
+                     (meddle! drive #(runner request))
+                     (runner request))))]
+    (try ((:store! effects) local-path "Invoices/invoice.pdf")
+         (catch clojure.lang.ExceptionInfo e (ex-data e)))))
+
+(defflow an-upload-needs-both-a-transfer-and-the-right-size-flow
+  {:init #(local-invoice! "abcd")}
+  (flow/flow "neither a skipped file of the same size nor a truncated transfer is reported as stored"
+             [local-path (flow/get-state :local-path)
+              put! (flow/return (fn [drive content]
+                                  (swap! drive assoc "/my-files/Invoices/invoice.pdf" {:type :file :content content})))
+              skipped (flow/invoke #(store-refusal! local-path (fn [drive upload!]
+                                                                 (put! drive "zzzz")
+                                                                 (upload!))))
+              truncated (flow/invoke #(store-refusal! local-path (fn [drive upload!]
+                                                                   (let [answer (upload!)]
+                                                                     (put! drive "ab")
+                                                                     answer))))]
+             (match? {:skipped {:reason :upload-unverified} :truncated {:reason :upload-unverified}}
+                     {:skipped skipped :truncated truncated})))
+
+(defflow only-a-missing-or-signed-out-cli-is-unavailable-flow
+  (flow/flow "exit 127 means the CLI is missing; any other failure is reported as a failed command"
+             [refusal-for (flow/return
+                           (fn [outcome]
+                             (try ((:remote-metadata! (drive-cli/drive-cli-effects! cli-settings (constantly outcome)))
+                                   "Invoices/invoice.pdf")
+                                  (catch clojure.lang.ExceptionInfo e (ex-data e)))))
+              missing (flow/invoke #(refusal-for {:exit 127 :out "" :err "not found"}))
+              failed (flow/invoke #(refusal-for {:exit 2 :out "" :err "network unreachable"}))]
+             (match? {:missing {:reason :drive-cli-unavailable :exit 127}
+                      :failed {:reason :drive-cli-failed :exit 2}}
+                     {:missing missing :failed failed})))
+
 (defflow signed-out-cli-is-reported-unavailable-flow
   (flow/flow "a Drive CLI without a session is refused as unavailable"
              [drive (flow/invoke #(fake-drive/drive-with {}))

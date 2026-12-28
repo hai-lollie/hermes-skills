@@ -210,15 +210,35 @@
                 (resumed {"2" {:envelopes (envelopes "e")}}))
         "the last envelope read is gone or moved, which the consumer can see")))
 
-(deftest walk-resumed-under-a-page-cap-of-one-still-moves-on-test
+(deftest walk-resumed-under-a-page-cap-of-one-reads-one-page-past-a-finished-one-test
   (let [pages {nil {:envelopes (envelopes "a" "b") :next-page "2"}
-               "2" {:envelopes (envelopes "c") :next-page nil}}
+               "2" {:envelopes (envelopes "c") :next-page "3"}
+               "3" {:envelopes [] :next-page "4"}
+               "4" {:envelopes (envelopes "d") :next-page nil}}
         run (fn [resume] (pagination/walk (merge (assoc limits :max-pages 1) resume) pages))
-        runs (take 3 (rest (iterate (comp run :resume) {})))]
-    (is (= [["a" "b"] [] ["c"]] (map #(map :id (:envelopes %)) runs)))
-    (is (= {:page-token "2" :page-complete? true :after-envelope-id nil} (:resume (second runs)))
-        "a page with nothing left to read resumes at the next one")
-    (is (= [false false true] (map :history-exhausted? runs)))))
+        runs (take 4 (rest (iterate (comp run :resume) {})))]
+    (is (= [["a" "b"] ["c"] [] ["d"]] (map #(map :id (:envelopes %)) runs)))
+    (is (= [{:page-token nil :page-complete? false :after-envelope-id "b"}
+            {:page-token "2" :page-complete? false :after-envelope-id "c"}
+            {:page-token "4" :page-complete? true :after-envelope-id nil}
+            nil]
+           (map :resume runs))
+        "only a page without envelopes has no last one to remember")
+    (is (= [false false false true] (map :history-exhausted? runs)))))
+
+(deftest walk-never-anchors-on-an-id-the-listed-page-repeats-test
+  (let [pages {nil {:envelopes (envelopes "a" "b" "a") :next-page "2"} "2" {:envelopes (envelopes "c")}}
+        resumed (fn [page cap] (pagination/walk (assoc limits :max-envelopes cap :after-envelope-id "b") page))]
+    (is (= {:page-token "2" :page-complete? true :after-envelope-id nil} (:resume (resumed pages 1)))
+        "the repeat lies before the envelope this walk resumed after")
+    (is (match? {:gaps [{:gap :envelope-cap-reached} {:gap :resume-anchor-ambiguous}] :resume nil}
+                (resumed (assoc-in pages [nil :envelopes] (envelopes "a" "b" "a" "d")) 1)))))
+
+(deftest walk-resumes-after-a-numeric-envelope-id-in-either-form-test
+  (let [pages {nil {:envelopes [{:id 1} {:id 2} {:id 3}]}}]
+    (doseq [anchor [2 "2"]]
+      (is (match? {:envelopes [{:id 3}] :gaps []}
+                  (pagination/walk (assoc limits :after-envelope-id anchor) pages))))))
 
 (deftest walk-capped-on-a-full-page-without-an-id-resumes-at-the-next-page-test
   (doseq [page [[{:id "a"} {:subject "no identity"}] [{:id "a"} {:id "a"}]]]

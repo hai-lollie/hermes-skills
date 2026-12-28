@@ -48,7 +48,7 @@
                    (catch Exception _ nil))]
       (if (map? log)
         log
-        (throw (ex-info "The lookup log is damaged. Nothing was changed." {:reason :invalid-lookup-log}))))
+        (throw (ex-info "The lookup log is damaged and was left as it is." {:reason :invalid-lookup-log}))))
     {}))
 
 (defn save-lookups!

@@ -1,5 +1,6 @@
 (ns package-tracker.logic.tracking
   (:require [clojure.string :as str]
+            [package-tracker.logic.page :as page]
             [package-tracker.logic.shipment :as shipment]
             [tick.core :as t])
   (:import [java.nio.charset StandardCharsets]
@@ -9,7 +10,7 @@
 (def ^:private shipment-fields
   [:merchant :product-name :order-id :carrier :tracking-code :status :estimated-delivery])
 
-(def ^:private status-labels
+(def status-labels
   {:delivered "Delivered"
    :delivery-attempt "Delivery attempted"
    :recipient-unavailable "Delivery attempted, recipient unavailable"
@@ -106,7 +107,7 @@
                    matches)]
     (mapv first selected)))
 
-(defn- sent-at-instant
+(defn sent-at-instant
   "Convert a parcel's sent-at value to an instant or the epoch."
   [parcel]
   (if-let [sent-at (:sent-at parcel)]
@@ -116,7 +117,7 @@
         epoch))
     epoch))
 
-(def ^:private finished-statuses
+(def finished-statuses
   #{:delivered :damaged-return :return-to-sender})
 
 (defn- finished-behind-page?
@@ -164,13 +165,13 @@
       (str (subs product-name 0 (dec pulse-product-name-limit)) "…")
       product-name)))
 
-(defn- pending-delivery-date
+(defn pending-delivery-date
   "Return an estimate only while the current parcel can still arrive."
   [{:keys [estimated-delivery status]}]
   (when (and estimated-delivery (not (finished-statuses status)))
     estimated-delivery))
 
-(defn- pulse-text
+(defn pulse-text
   "Shape one shipment into a Pulse reminder of at most 300 characters."
   [{:keys [merchant product-name order-id carrier tracking-code status] :as parcel}]
   (let [parcel-owner (str (or merchant "Package") (when order-id (str " order " order-id)))
@@ -319,47 +320,98 @@
                 shipment-id))
             (sort-by first (:shipments state)))))
 
+(defn known-shipment-id
+  "The current ID behind a shipment ID or one of its former IDs, refused when unknown."
+  [state parcel-id]
+  (or (stored-shipment-id state parcel-id)
+      (throw (ex-info "No shipment matches the supplied ID"
+                      {:reason :unknown-shipment :shipment-id parcel-id}))))
+
+(defn add-parcel
+  "Track a parcel the user already knows about, leaving one already tracked untouched."
+  [state parcel]
+  (let [parcel-id (shipment-identity parcel)
+        fingerprint (select-keys parcel shipment-fields)]
+    (if (stored-shipment-id state parcel-id)
+      state
+      (-> (assoc state :version 1)
+          (assoc-in [:shipments parcel-id] {:shipment parcel
+                                            :fingerprint fingerprint
+                                            :last-notified-fingerprint fingerprint})))))
+
+(defn remove-parcel
+  "Stop tracking one parcel and drop its reminder."
+  [state parcel-id]
+  (let [shipment-id (known-shipment-id state parcel-id)]
+    (-> state
+        (update :shipments dissoc shipment-id)
+        (update :pending dissoc shipment-id))))
+
+(defn- read-on-page
+  "A stored parcel with the status its official page showed at one moment."
+  [parcel {:keys [status source]} read-at]
+  (assoc parcel
+         :status status
+         :status-source source
+         :status-confirmed-at read-at
+         :status-sent-at read-at
+         :mail-known-until (or (:mail-known-until parcel) (str (sent-at-instant parcel)))
+         :sent-at read-at))
+
+(defn- correction-refusal
+  "Why a page status cannot replace the stored one, or nil when it can."
+  [parcel {:keys [status source eta]}]
+  (cond
+    (= :delivered status) :use-confirm-delivery
+    (= :out-for-delivery status) :use-confirm-out-for-delivery
+    (not (contains? status-labels status)) :unknown-status
+    (not (#{:official-carrier :official-marketplace} source)) :unknown-source
+    (= :user-confirmed (:status-source parcel)) :user-confirmed
+    (and (:estimated-delivery parcel) (nil? eta) (not (finished-statuses status))) :eta-cleared))
+
+(defn correct-status
+  "Replace a mailed status with the one an official page shows, and queue the news."
+  [state parcel-id {:keys [eta product] :as page} read-at]
+  (let [shipment-id (known-shipment-id state parcel-id)
+        parcel (get-in state [:shipments shipment-id :shipment])]
+    (page/usable page [(when-not (or (nil? eta) (page/iso-date? eta))
+                         [:eta "must be a date such as 2027-01-31, or left out"])
+                       (when-not (or (nil? product) (page/short-text? product pulse-product-name-limit))
+                         [:product (str "must be a name of at most " pulse-product-name-limit
+                                        " characters, or left out")])])
+    (when-let [reason (correction-refusal parcel page)]
+      (throw (ex-info (str "Nothing was changed. The status was not corrected: " (name reason))
+                      {:reason reason :shipment-id parcel-id})))
+    (record-parcel state
+                   (cond-> (read-on-page parcel page read-at)
+                     eta (assoc :estimated-delivery eta)
+                     product (assoc :product-name product))
+                   read-at)))
+
 (defn confirm-delivery
   "Record a user-confirmed delivery and suppress its obsolete reminder."
   [state parcel-id confirmed-at]
-  (let [shipment-id (stored-shipment-id state parcel-id)
-        existing (get-in state [:shipments shipment-id])]
-    (when-not existing
-      (throw (ex-info "No shipment matches the supplied ID" {:shipment-id parcel-id})))
-    (let [confirmed (assoc (:shipment existing)
-                           :status :delivered
-                           :estimated-delivery nil
-                           :status-source :user-confirmed
-                           :status-confirmed-at confirmed-at)
-          fingerprint (select-keys confirmed shipment-fields)]
-      (-> state
-          (assoc-in [:shipments shipment-id :shipment] confirmed)
-          (assoc-in [:shipments shipment-id :fingerprint] fingerprint)
-          (assoc-in [:shipments shipment-id :last-notified-fingerprint] fingerprint)
-          (update :pending dissoc shipment-id)))))
+  (let [shipment-id (known-shipment-id state parcel-id)
+        confirmed (assoc (get-in state [:shipments shipment-id :shipment])
+                         :status :delivered
+                         :estimated-delivery nil
+                         :status-source :user-confirmed
+                         :status-confirmed-at confirmed-at)
+        fingerprint (select-keys confirmed shipment-fields)]
+    (-> state
+        (assoc-in [:shipments shipment-id :shipment] confirmed)
+        (assoc-in [:shipments shipment-id :fingerprint] fingerprint)
+        (assoc-in [:shipments shipment-id :last-notified-fingerprint] fingerprint)
+        (update :pending dissoc shipment-id))))
 
 (defn confirm-out-for-delivery
   "Record a carrier page showing the parcel out for delivery, alerting only once."
   [state parcel-id confirmed-at]
-  (let [shipment-id (stored-shipment-id state parcel-id)
-        existing (get-in state [:shipments shipment-id :shipment])]
-    (cond
-      (nil? existing)
-      (throw (ex-info "No shipment matches the supplied ID" {:shipment-id parcel-id}))
-
-      (finished-statuses (:status existing))
+  (let [parcel (get-in state [:shipments (known-shipment-id state parcel-id) :shipment])]
+    (if (finished-statuses (:status parcel))
       state
-
-      :else
       (record-parcel state
-                     (assoc existing
-                            :status :out-for-delivery
-                            :status-source :official-carrier
-                            :status-confirmed-at confirmed-at
-                            :status-sent-at confirmed-at
-                            :mail-known-until (or (:mail-known-until existing)
-                                                  (str (sent-at-instant existing)))
-                            :sent-at confirmed-at)
+                     (read-on-page parcel {:status :out-for-delivery :source :official-carrier} confirmed-at)
                      confirmed-at))))
 
 (defn- out-for-delivery?

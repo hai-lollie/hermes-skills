@@ -6,14 +6,19 @@
             [package-tracker.plugin.delivery :as delivery]
             [package-tracker.plugin.delivery-selection :as selection]
             [package-tracker.plugin.mail-reader :as mail-reader]
+            [package-tracker.plugin.page-commands :as pages]
             [package-tracker.plugin.tracking-store :as store]
             [tick.core :as t]))
+
+(def ^:private lock-wait-ms 60000)
 
 (defn- runtime-options
   "Merge explicit exec overrides into the loaded runtime configuration."
   [settings options]
-  (merge (select-keys settings [:messages-dir :state-file :tempfile :mail])
-         (select-keys options [:messages-dir :provider :staged-file :at :shipment-id :pulse-id :comes-at])))
+  (merge {:lock-wait-ms lock-wait-ms}
+         (select-keys settings [:messages-dir :state-file :tempfile :lookup-log :no-mail-merchants :mail])
+         (select-keys options [:messages-dir :provider :staged-file :at :shipment-id :pulse-id :comes-at
+                               :lock-wait-ms])))
 
 (defn- current-instant!
   "Use the requested instant or read the current clock once."
@@ -25,11 +30,16 @@
   [value]
   (println (pr-str value)))
 
+(defn- with-lock!
+  "Run work as the only tracker command that saves."
+  [options work!]
+  (store/with-lock! (:state-file options) (:lock-wait-ms options) work!))
+
 (defn- fetch-mail!
   "Read mail through email-reader and write normalized runtime mail."
   [options]
   (let [fetched (mail-reader/fetch-mail! (:mail options) (select-keys options [:provider :staged-file]))]
-    (store/write-messages! (:messages-dir options) (:messages fetched))
+    (with-lock! options #(store/write-messages! (:messages-dir options) (:messages fetched)))
     (print-edn! {:messages-written (count (:messages fetched))
                  :errors (:errors fetched)
                  :coverage (:coverage fetched)
@@ -86,6 +96,7 @@
         next-state (tracking/acknowledge-pulse state (:shipment-id options)
                                                pulse-response (current-instant! options))]
     (store/save-state! (:state-file options) (:tempfile options) next-state)
+    (pages/settle-lookup! options (:shipment-id options))
     (print-edn! {:acknowledged (:shipment-id options) :pending (count (:pending next-state))})))
 
 (defn- deliver-reminders!
@@ -98,6 +109,7 @@
                                    next-state (tracking/acknowledge-pulse
                                                state (:shipment-id reminder) response delivered-at)]
                                (store/save-state! (:state-file options) (:tempfile options) next-state)
+                               (pages/settle-lookup! options (:shipment-id reminder))
                                next-state))
                            (store/read-state! (:state-file options))
                            pending)]
@@ -113,25 +125,43 @@
   [settings]
   (print-edn! (schedule/cron-schedules (:schedule settings))))
 
+(def ^:private saving-commands
+  #{:scan :confirm-delivery :confirm-out-for-delivery :ack :deliver
+    :add-order :record-lookup :ack-lookup :correct-status :remove-shipment})
+
+(defn- run-command!
+  "Execute one command with its loaded settings and delivery plugin."
+  [{:keys [command] :as options} settings runtime plugin]
+  (case command
+    :schedules (schedules! settings)
+    :fetch (fetch-mail! runtime)
+    :scan (scan-mail! runtime (config/load-locales! settings))
+    :pending (pending! runtime)
+    :alerts (alerts! runtime settings)
+    :confirm-delivery (confirm-delivery! runtime)
+    :confirm-out-for-delivery (confirm-out-for-delivery! runtime)
+    :ack (acknowledge-pulse! runtime)
+    :deliver (deliver-reminders! runtime plugin)
+    :add-order (print-edn! (pages/add-order! runtime options (current-instant! runtime)))
+    :open-shipments (print-edn! (pages/open-shipments! runtime (current-instant! runtime)))
+    :record-lookup (print-edn! (pages/record-lookup! runtime options (current-instant! runtime)))
+    :ack-lookup (print-edn! (pages/acknowledge-lookup! runtime options))
+    :correct-status (print-edn! (pages/correct-status! runtime options (current-instant! runtime)))
+    :remove-shipment (print-edn! (pages/remove-shipment! runtime options))
+    (throw (ex-info (str "Unknown command. Use schedules, fetch, scan, pending, alerts, confirm-delivery, "
+                         "confirm-out-for-delivery, ack, deliver, add-order, open-shipments, record-lookup, "
+                         "ack-lookup, correct-status or remove-shipment.")
+                    {:command command}))))
+
 (defn main!
-  "Load config, locales and delivery plugin, then execute a command."
+  "Load config and delivery plugin, then execute a command, alone when it saves."
   [{:keys [command] :as options}]
   (let [settings (config/load-config! (or (:config options) "config.edn"))
-        locales (config/load-locales! settings)
         runtime (runtime-options settings options)
         dependencies (merge {:scheduler-publish! println}
                             (select-keys options [:pulse-add! :scheduler-publish!]))
-        plugin (or (:delivery-plugin options) (selection/delivery-plugin dependencies))]
-    (case command
-      :schedules (schedules! settings)
-      :fetch (fetch-mail! runtime)
-      :scan (scan-mail! runtime locales)
-      :pending (pending! runtime)
-      :alerts (alerts! runtime settings)
-      :confirm-delivery (confirm-delivery! runtime)
-      :confirm-out-for-delivery (confirm-out-for-delivery! runtime)
-      :ack (acknowledge-pulse! runtime)
-      :deliver (deliver-reminders! runtime plugin)
-      (throw (ex-info (str "Unknown command. Use schedules, fetch, scan, pending, alerts, confirm-delivery, "
-                           "confirm-out-for-delivery, ack or deliver.")
-                      {:command command})))))
+        plugin (or (:delivery-plugin options) (selection/delivery-plugin dependencies))
+        work! #(run-command! options settings runtime plugin)]
+    (if (saving-commands command)
+      (with-lock! runtime work!)
+      (work!))))

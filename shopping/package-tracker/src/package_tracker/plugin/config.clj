@@ -33,16 +33,22 @@
     path
     (str (.normalize (.toPath (io/file (config-directory config-file) path))))))
 
+(defn- with-lookup-log
+  "Settings that name the lookup log, beside the state file unless configured."
+  [{:keys [state-file lookup-log] :as settings}]
+  (assoc settings :lookup-log (or lookup-log (str (io/file (.getParentFile (io/file state-file)) "lookups.json")))))
+
 (defn load-config!
   "Read config.edn with its config.local.edn override and resolve its runtime paths."
   [path]
   (let [local-file (io/file (config-directory path) "config.local.edn")
-        settings (merged (edn/read-string (slurp path))
-                         (when (.exists local-file) (edn/read-string (slurp local-file))))]
+        settings (with-lookup-log
+                   (merged (edn/read-string (slurp path))
+                           (when (.exists local-file) (edn/read-string (slurp local-file)))))]
     (cond-> (reduce (fn [expanded setting]
                       (update expanded setting expand-runtime-path!))
                     settings
-                    [:messages-dir :state-file :tempfile])
+                    [:messages-dir :state-file :tempfile :lookup-log])
       (get-in settings [:mail :reader-config])
       (update-in [:mail :reader-config] #(beside-config path (expand-runtime-path! %))))))
 

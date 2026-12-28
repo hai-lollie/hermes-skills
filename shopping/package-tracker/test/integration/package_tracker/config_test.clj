@@ -39,6 +39,13 @@
     (is (= {:lead-minutes 2 :quiet-hours nil}
            (:alerts (config/load-config! (str directory "/config.edn")))))))
 
+(deftest the-lookup-log-follows-its-setting-or-stands-beside-the-state-test
+  (let [lookup-log (fn [settings]
+                     (:lookup-log (config/load-config! (str (config-directory! (merge (runtime-paths "/srv/tracker") settings) nil)
+                                                            "/config.edn"))))]
+    (is (= "/srv/tracker/package-tracker/lookups.json" (lookup-log {})))
+    (is (= (str (System/getenv "HOME") "/logs/pages.json") (lookup-log {:lookup-log "${HOME}/logs/pages.json"})))))
+
 (defn- messages-dir-in-environment
   "The :messages-dir that load-config! resolves in a separate bb process with this environment."
   [config-file environment]

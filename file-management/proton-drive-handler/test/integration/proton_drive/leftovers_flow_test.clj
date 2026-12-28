@@ -3,6 +3,7 @@
             [clojure.string :as str]
             [proton-drive.fake-drive :as fake-drive]
             [proton-drive.plugin.cli :as cli]
+            [proton-drive.plugin.handler :as drive]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files LinkOption]
@@ -94,6 +95,37 @@
                                                (update state :local-path str ".missing")
                                                {:drive (empty-drive) :schedule! scheduled}))]
              (match? {:leftover {:path string? :scheduled true}} outcome)))
+
+(defflow a-folder-path-with-a-line-break-never-enters-a-job-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "the copy is only reported when its path could read like an instruction"
+             [state (flow/get-state identity)
+              {:keys [outcome jobs]} (flow/invoke #(upload-with-a-stuck-copy!
+                                                    (update-in state [:settings :runtime-dir] str "\nmore")
+                                                    {:drive (empty-drive) :schedule! scheduled}))]
+             (match? {:action :store :leftover {:path #"\nmore/staging/snapshot" :scheduled false :announced false}
+                      :jobs []}
+                     (assoc outcome :jobs jobs))))
+
+(defn- failure-with-a-stuck-copy!
+  "The message and data of an upload whose storage effect throws while its copy can't be deleted."
+  [{:keys [settings local-path]} failure]
+  (let [handler (drive/handler settings {:remote-metadata! (constantly {:exists? false})
+                                         :store! (fn [_ _] (throw failure))})]
+    (with-redefs [io/delete-file (fn [_file & [silently]] silently)]
+      (try (drive/upload-file! handler local-path "invoice.pdf")
+           (catch clojure.lang.ExceptionInfo refusal
+             {:message (ex-message refusal) :data (ex-data refusal) :cause? (= failure (ex-cause refusal))})))))
+
+(defflow a-failed-upload-keeps-its-own-message-and-cause-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "naming the leftover adds to a failure and never hides what went wrong"
+             [state (flow/get-state identity)
+              told (flow/invoke #(failure-with-a-stuck-copy! state (java.io.IOException. "disk full")))
+              silent (flow/invoke #(failure-with-a-stuck-copy! state (java.io.IOException.)))]
+             (match? {:told {:message "disk full" :data {:leftover {:path string?}} :cause? true}
+                      :silent {:message "The upload failed" :data {:leftover {:path string?}} :cause? true}}
+                     {:told told :silent silent})))
 
 (defflow a-fallback-to-the-browser-keeps-the-leftover-flow
   {:init workspace! :cleanup delete-workspace!}

@@ -53,7 +53,7 @@ When the user asks about a specific marketplace order rather than a mail sweep:
 
 ## Track an order that sends no mail
 
-Some marketplaces send no shipping mail, so `:scan` never sees their orders. Never tell the user that a sweep will find such an order by itself. Add it from the signed-in order page:
+Some marketplaces, Mercado Livre for example, can send no shipping mail, so `:scan` never sees their orders. Treat any other shop the same way when the user has an open order there and a mail search for the shop and order ID finds no shipping mail. Never tell the user that a sweep will find such an order by itself. Add it from the signed-in order page:
 
 1. Follow the user's private notes first when they cover that marketplace, for example `shopping-protocol`'s `:skill-steer` file. A rule or helper script there replaces the steps below.
 2. Open the marketplace's order list in the signed-in browser and list its open **parcels**. One order can hold several, each with its own page and date. When it does, use order plus parcel as the `:order-id` (`<order>/<parcel>`), and keep each parcel's own URL.

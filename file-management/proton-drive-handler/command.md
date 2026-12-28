@@ -20,6 +20,14 @@ clojure -X:run :command :plan :local-path '"/path/to/invoice.pdf"' :remote-path 
 
 Personal values go in `config.local.edn` beside `config.edn`; it is git-ignored and deep-merged automatically. To use another directory, point `:config` at that directory's complete base `config.edn` (its sibling `config.local.edn` is merged too), never at the local file itself: `:config '"/path/to/config.edn"'`.
 
+## Clean up a copy left behind
+
+When an upload's outcome has `:leftover`, pass its `:path`. Only a snapshot folder this skill made is accepted.
+
+```bash
+clojure -X:run :command :clean-up :leftover-path '"/path/to/proton-drive/staging/snapshot123"'
+```
+
 ## Drive CLI session
 
 ```bash

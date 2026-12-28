@@ -69,6 +69,18 @@ cp config.local.example.edn config.local.edn
 
 `:root` is required: without it every command refuses with `:missing-root` instead of guessing a folder. The fingerprinted snapshot and the transfer workspaces live in `<runtime-dir>/staging` with owner-only permissions and are removed after each transfer. The exception is `:cleanup-failed`: the `transfer*` workspace is then kept on purpose, because a Drive CLI process may still be writing to it, and it can hold a plaintext copy of the file. Confirm that the whole process group has exited: `pgrep -g <process-group>` (the `:process-group` from the refusal) must exit with status 1, meaning no process matched. Any other status, even with empty output, is an error and confirms nothing. Only then delete every directory listed in the refusal's `:workspaces` (a checksum download keeps two nested ones). If the group ID is unknown, keep the workspaces. Browser uploads use no snapshot: they attach the original file, so leave it unchanged until the upload is verified. Local paths are passed to the Drive CLI with glob characters escaped, so names such as `invoice[1].pdf` upload literally. Any other key can be overridden the same way, for example `{:drive-cli {:timeout-ms 60000}}`.
 
+### When the private copy can't be deleted
+
+An upload works on an owner-only snapshot, `<runtime-dir>/staging/snapshot*`. If that folder can't be deleted afterwards, the upload still counts, and its outcome names the folder under `:leftover`. With `:cleanup-retry` set, two one-time Hermes cron jobs are created as well: a notice after one minute, and a retry after `:after-minutes`. Both deliver to `:deliver`. They are agent jobs, because the Hermes Inbox takes no script-only jobs.
+
+| Key in `:cleanup-retry` | Default | Meaning |
+| --- | --- | --- |
+| `:deliver` | `"origin"` | where both messages go, any `hermes cron create --deliver` target |
+| `:after-minutes` | `60` | when the retry runs |
+| `:command` | `"hermes"` | the Hermes executable |
+
+`:leftover` then also holds `:retry-at` and `:scheduled`. `:scheduled false` means that at least one job could not be created: run the clean-up command from [command.md](command.md) yourself. Set `:cleanup-retry` only on a host with Hermes; it is off by default.
+
 ## Usage
 
 ```bash
@@ -110,6 +122,9 @@ From Clojure, inject your own dependencies:
 | Browser sign-in, Proton Pass unavailable | Hermes `browser_vault` item for `https://account.proton.me` | say that the vault fallback was used |
 | Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
 | A file sits where a folder belongs | `:folder-conflict` refusal | rename or move the remote file; nothing is created over it |
+| An upload's private copy not deleted | the normal outcome plus `:leftover` | nothing with `:cleanup-retry` set and `:scheduled true`; otherwise run `:clean-up` |
+| `:clean-up` on another folder, a link, or a folder with more than one file | `:not-a-snapshot` refusal, nothing deleted | check the path |
+| `:clean-up` can't delete the copy | `:leftover-not-removed` refusal | check the folder's permissions, then delete it by hand |
 | CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |
 | A command's processes not confirmed stopped | `:cleanup-failed` refusal; the `transfer*` workspaces in `<runtime-dir>/staging` are kept | run `pgrep -g <process-group>` from the refusal; only when it exits with status 1, delete every path in `:workspaces` and retry |
 | Downloading a folder path | `:download-failed` refusal; the local file is untouched | download individual files |

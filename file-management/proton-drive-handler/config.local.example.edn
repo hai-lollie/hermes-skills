@@ -1,3 +1,8 @@
 {:root "<Drive folder>"
  :sign-in {:vault "<Proton Pass vault>"
-           :item "<Proton login item>"}}
+           :item "<Proton login item>"}
+ ;; Optional. When an upload can't delete its private temporary copy: tell me now and try again later,
+ ;; through two one-time Hermes cron jobs. Without this key the upload's outcome only names the folder.
+ ;; :deliver takes any target of `hermes cron create --deliver`, such as "inbox".
+ :cleanup-retry {:deliver "inbox"
+                 :after-minutes 60}}

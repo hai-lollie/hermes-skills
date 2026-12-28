@@ -8,7 +8,8 @@
             [newsletter-unsubscribe.plugin.campaign-store :as store]
             [newsletter-unsubscribe.plugin.cli :as cli]
             [newsletter-unsubscribe.plugin.config :as config]
-            [newsletter-unsubscribe.workspace :as workspace])
+            [newsletter-unsubscribe.workspace :as workspace]
+            [tick.core :as t])
   (:import [java.time Instant]))
 
 (use-fixtures :once workspace/delete-workspaces-fixture)
@@ -182,28 +183,6 @@
       (is (= "/home/user/.hermes/newsletter/messages"
              (messages-dir-in-environment config-file {"HOME" "/home/user"}))))))
 
-(deftest a-scan-uses-the-requested-instant-or-the-clock-test
-  (let [directory (workspace/workspace! "newsletter-scan-instant")
-        config-file (str directory "/config.edn")
-        messages-directory (str directory "/messages")
-        state-file (str directory "/campaigns.edn")
-        scanned-at! (fn [options sent-at]
-                      (store/write-messages! messages-directory
-                                             [{:message-id "one" :sent-at sent-at :subject "News"
-                                               :from {:name "Example" :email "news@example.com"}
-                                               :headers {"list-unsubscribe" "<https://example.com/leave>"}}])
-                      (store/save-state! state-file {})
-                      (with-out-str (cli/main! (merge {:command :scan :config config-file} options)))
-                      (get-in (store/read-state! state-file) [:pending :weekly :report-id]))
-        before (Instant/now)]
-    (spit config-file (pr-str {:locale-files [] :minimum-messages-per-window 1
-                               :messages-dir messages-directory :state-file state-file}))
-    (is (= "2026-12-14T12:00:00Z"
-           (scanned-at! {:at "2026-12-14T12:00:00Z"} "2026-12-12T12:00:00Z")))
-    (let [scanned-at (Instant/parse (scanned-at! {} (str (.minusSeconds before 60))))]
-      (is (not (.isBefore scanned-at before)))
-      (is (not (.isAfter scanned-at (Instant/now)))))))
-
 (defn- scanner!
   "A workspace with its state file and functions to stage, scan and deliver there."
   []
@@ -217,13 +196,26 @@
     {:run! run!
      :scan! (fn [at & messages]
               (store/write-messages! messages-directory messages)
-              (edn/read-string (run! :scan {:at at})))}))
+              (edn/read-string (run! :scan (if at {:at at} {}))))}))
 
 (defn- header-only-message
   "A message from one sender whose only unsubscribe evidence is the given headers."
   [email headers]
   {:message-id (str "message-of-" email) :sent-at "2026-12-12T12:00:00Z" :subject "News"
    :from {:name "Example" :email email} :headers headers :body "Our weekly update"})
+
+(deftest a-scan-uses-the-requested-instant-or-reads-the-clock-once-test
+  (let [clock-reads (atom 0)
+        report-id (fn [options]
+                    (let [{:keys [run! scan!]} (scanner!)]
+                      (with-redefs [t/instant (fn []
+                                                (swap! clock-reads inc)
+                                                (Instant/parse "2026-12-13T12:00:00Z"))]
+                        (scan! options (header-only-message "news@example.com"
+                                                            {"list-unsubscribe" "<https://example.com/leave>"})))
+                      (second (re-find #"Report ID: (\S+)" (run! :deliver {})))))]
+    (is (= ["2026-12-14T12:00:00Z" 0] [(report-id "2026-12-14T12:00:00Z") @clock-reads]))
+    (is (= ["2026-12-13T12:00:00Z" 1] [(report-id nil) @clock-reads]))))
 
 (deftest a-newsletter-known-only-by-its-header-is-reported-with-its-link-test
   (let [{:keys [run! scan!]} (scanner!)]

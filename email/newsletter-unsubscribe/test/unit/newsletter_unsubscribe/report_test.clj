@@ -1,6 +1,6 @@
 (ns newsletter-unsubscribe.report-test
   (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [matcher-combinators.test :refer [match?]]
             [newsletter-unsubscribe.logic.report :as report]))
 
@@ -171,6 +171,40 @@
     (is (= {} (waiting-messages (report/record-campaigns (unsubscribe reported) [newer] "2026-12-21T12:00:00Z"))))
     (is (not (str/includes? (report/delivery-text waiting-then-unsubscribed) "Found since")))
     (is (= {} (:pending next-report) (:campaigns next-report)))))
+
+(deftest a-message-is-never-listed-twice-across-reports-test
+  (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+        rescan #(report/record-campaigns %1 [%2] "2026-12-21T12:00:00Z")]
+    (testing "a reported message found again with spaces around its ID, or under another sender, does not wait"
+      (is (= reported (rescan reported (assoc-in campaign [:messages 0 :message-id] " one "))))
+      (is (= reported (rescan reported (assoc other-campaign :messages (:messages campaign))))))
+    (testing "a waiting message found again under another sender waits only there"
+      (is (= {"third@example.com" ["three"]}
+             (-> reported
+                 (rescan other-campaign)
+                 (rescan (assoc-in other-campaign [:sender :email] "third@example.com"))
+                 waiting-messages))))
+    (testing "messages without a Message-ID are told apart by their place in the mailbox"
+      (let [place (fn [envelope-id] {:provider "gmail" :mailbox "All Mail" :envelope-id envelope-id
+                                     :sent-at "2026-12-12T12:00:00Z" :subject "News"})
+            placed (report/record-campaigns {} [(assoc campaign :messages [(place "7")])] "2026-12-14T12:00:00Z")]
+        (is (= ["8"] (->> (rescan placed (assoc campaign :messages [(place "7") (place "8")]))
+                          :waiting vals (mapcat :messages) (map :envelope-id))))))))
+
+(deftest every-printed-campaign-id-belongs-to-the-sender-beside-it-test
+  (let [state (report/record-campaigns {} [campaign other-campaign] "2026-12-14T12:00:00Z")
+        printed (->> (report/delivery-text state)
+                     (re-seq #"<([^>]+)> \(\d+ emails\) \[(campaign-[0-9a-f]{64})\]")
+                     (into {} (map (fn [[_ email id]] [id email]))))]
+    (is (= {"news@example.com" 1 "other@example.com" 1} (frequencies (vals printed))))
+    (is (= printed (update-vals (:campaigns state) (comp :email :sender))))))
+
+(deftest newer-mail-of-a-trashed-sender-still-waits-test
+  (let [newer (assoc campaign :messages [{:message-id "four" :sent-at "2026-12-20T12:00:00Z" :subject "Fourth"}])
+        rescanned (-> (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+                      (report/record-campaigns [newer] "2026-12-21T12:00:00Z"))
+        trashed (report/resolve-campaign rescanned (first (keys (:campaigns rescanned))) :trash "2026-12-21T12:30:00Z")]
+    (is (= {"news@example.com" ["four"]} (waiting-messages trashed)))))
 
 (deftest nothing-is-delivered-without-a-pending-report-test
   (is (nil? (report/delivery-text {}))))

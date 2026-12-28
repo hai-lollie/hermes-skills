@@ -1,5 +1,6 @@
 (ns newsletter-unsubscribe.logic.report
-  (:require [clojure.string :as str])
+  (:require [clojure.string :as str]
+            [newsletter-unsubscribe.logic.newsletter :as newsletter])
   (:import [java.nio.charset StandardCharsets]
            [java.security MessageDigest]))
 
@@ -70,23 +71,15 @@
         (pos? senders) (str "\n\nFound since this report: newsletters from " senders
                             (if (= 1 senders) " sender. They wait" " senders. They wait") " for the next report.")))))
 
-(defn- message-identity
-  "A message's RFC Message-ID, else its place in the provider's mailbox."
-  [{:keys [message-id provider mailbox envelope-id]}]
-  (if (str/blank? (str message-id))
-    [provider mailbox envelope-id]
-    message-id))
-
-(defn- unreported
-  "Campaigns by ID, keeping only messages the pending report does not list."
-  [state campaigns-by-id]
-  (into {}
-        (keep (fn [[id campaign]]
-                (let [reported (into #{} (map message-identity) (get-in state [:campaigns id :messages]))
-                      messages (into [] (remove (comp reported message-identity)) (:messages campaign))]
-                  (when (seq messages)
-                    [id (assoc campaign :messages messages)]))))
-        campaigns-by-id))
+(defn- without-messages-of
+  "Campaigns by ID without any message the other campaigns list, whoever its sender is."
+  [campaigns-by-id others-by-id]
+  (let [listed (into #{} (comp (mapcat :messages) (map newsletter/message-key)) (vals others-by-id))]
+    (into {}
+          (keep (fn [[id campaign]]
+                  (when-let [messages (seq (remove (comp listed newsletter/message-key) (:messages campaign)))]
+                    [id (assoc campaign :messages (vec messages))])))
+          campaigns-by-id)))
 
 (defn record-campaigns
   "Record a new report; while one is unacknowledged, keep it and let new campaigns wait."
@@ -95,10 +88,11 @@
                    (map snapshot)
                    (remove #(= :unsubscribe (get-in state [:resolutions (:campaign-id %) :action])))
                    (into {} (map (juxt :campaign-id identity))))
-        campaign-map (merge (:waiting state)
-                            (if (get-in state [:pending :weekly]) (unreported state found) found))
+        pending? (some? (get-in state [:pending :weekly]))
+        fresh (if pending? (without-messages-of found (:campaigns state)) found)
+        campaign-map (merge (without-messages-of (:waiting state) fresh) fresh)
         snapshots (vec (sort-by sender-key (vals campaign-map)))]
-    (if (get-in state [:pending :weekly])
+    (if pending?
       (cond-> state
         (seq campaign-map) (assoc :waiting campaign-map))
       (cond-> (assoc (dissoc state :waiting) :version 1 :campaigns campaign-map)

@@ -47,7 +47,7 @@
                    (not (pos? (.compareTo (Duration/between (sent-at earlier) (sent-at later))
                                           frequency-window)))))))))
 
-(defn- message-key
+(defn message-key
   "Separate RFC identity from provider-local envelope identity."
   [message]
   (let [rfc-id (:message-id message)]

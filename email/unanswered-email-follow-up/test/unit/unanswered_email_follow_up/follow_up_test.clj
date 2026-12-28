@@ -34,6 +34,21 @@
                   :reply-suggestion string?}]
                 (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
 
+(deftest candidates-are-listed-by-their-latest-message-oldest-first-test
+  (let [days (range 1 13)
+        messages (map #(message (str "incoming-" %) (str "thread-" %) :incoming
+                                (format "2026-12-%02dT12:00:00Z" %) "Could you send the report?")
+                      (reverse days))]
+    (is (= (map #(format "2026-12-%02dT12:00:00Z" %) days)
+           (map :latest-sent-at (follow-up/candidates locales messages "2026-12-27T12:00:00Z"))))))
+
+(deftest an-address-that-is-not-text-does-not-stop-the-scan-test
+  (let [odd (assoc (message "odd" nil :incoming "2026-12-01T12:00:00Z" "Could you send the report?")
+                   :subject "Odd recipient" :to [{:email 7} {:email nil} {:email "owner@example.com"}])
+        good (message "good" "thread-good" :incoming "2026-12-02T12:00:00Z" "Could you send the report?")]
+    (is (= ["Odd recipient" "Report question"]
+           (map :subject (follow-up/candidates locales [odd good] "2026-12-14T12:00:00Z"))))))
+
 (deftest a-later-outgoing-reply-clears-the-thread-test
   (let [messages [(message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
                            "Could you send the report?")
@@ -358,3 +373,80 @@
                           "Pode me enviar o relatório? This is an English legal disclaimer.")]
     (is (match? [{:language "pt-BR" :reply-suggestion "Agradeço pela sua mensagem."}]
                 (follow-up/candidates both-locales [incoming] "2026-12-14T12:00:00Z")))))
+
+(deftest one-matching-request-or-question-pattern-is-enough-test
+  (let [several-patterns [(assoc (first locales)
+                                 :question-patterns ["(?i)\\?" "(?i)\\bany news\\b"]
+                                 :direct-request-patterns ["(?i)\\bplease\\b" "(?i)\\blet me know\\b"])]]
+    (doseq [body ["Please send the report." "Let me know about the report." "Is the report ready?"
+                  "Any news about the report."]
+            :let [incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z" body)]]
+      (is (= [body]
+             (mapv :summary (follow-up/candidates several-patterns [incoming] "2026-12-14T12:00:00Z")))
+          body))))
+
+(deftest a-summary-is-cut-only-beyond-240-characters-test
+  (let [request (fn [length] (str "Could you " (apply str (repeat (- length 11) "a")) "?"))
+        summary (fn [body]
+                  (:summary (first (follow-up/candidates
+                                    locales [(message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z" body)]
+                                    "2026-12-14T12:00:00Z"))))]
+    (is (= (request 240) (summary (request 240))))
+    (is (= (str (subs (request 241) 0 239) "…") (summary (request 241))))))
+
+(deftest reply-context-keeps-the-last-2000-characters-test
+  (let [ending (apply str (repeat 2000 "b"))
+        incoming (message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                          (str "Could you send the report? " ending))]
+    (is (= ending (:reply-context (first (follow-up/candidates locales [incoming] "2026-12-14T12:00:00Z")))))))
+
+(deftest a-provider-without-a-mailbox-still-keeps-its-threads-apart-test
+  (let [from-provider (fn [provider thread-id direction sent-at]
+                        (assoc (message nil thread-id direction sent-at "Could you send the report?")
+                               :provider provider))]
+    (is (= [:gmail]
+           (mapv (comp :provider :latest-message)
+                 (follow-up/candidates locales
+                                       [(from-provider :gmail nil :incoming "2026-12-01T12:00:00Z")
+                                        (from-provider :proton nil :outgoing "2026-12-10T12:00:00Z")]
+                                       "2026-12-14T12:00:00Z")))
+        "a reply at another provider under the same subject answers nothing")
+    (is (= 2 (count (set (map :thread-id
+                              (follow-up/candidates locales
+                                                    [(from-provider :gmail "shared" :incoming "2026-12-01T12:00:00Z")
+                                                     (from-provider :proton "shared" :incoming "2026-12-02T12:00:00Z")]
+                                                    "2026-12-14T12:00:00Z")))))
+        "two providers can use the same native thread ID")))
+
+(deftest a-thread-without-a-native-id-is-named-by-its-first-known-message-test
+  (let [thread-id (fn [changes]
+                    (:thread-id (first (follow-up/candidates
+                                        locales
+                                        [(merge (message "<own@example.invalid>" nil :incoming "2026-12-01T12:00:00Z"
+                                                         "Could you send the report?")
+                                                changes)]
+                                        "2026-12-14T12:00:00Z"))))]
+    (is (= "<first@example.invalid>"
+           (thread-id {:in-reply-to ["<first@example.invalid>" "<second@example.invalid>"]})))
+    (is (= "<own@example.invalid>" (thread-id {})))
+    (doseq [blank [nil "" " "]]
+      (is (= [:subject "report question" ["friend@example.com" "owner@example.com"]]
+             (thread-id {:message-id blank}))
+          (pr-str blank)))))
+
+(deftest references-join-messages-whose-subjects-differ-test
+  (let [question (message "<question@example.invalid>" nil :incoming "2026-12-01T12:00:00Z"
+                          "Could you send the report?")
+        answer (assoc (message "<answer@example.invalid>" nil :outgoing "2026-12-10T12:00:00Z" "Here it is.")
+                      :subject "Attached document")]
+    (is (= 1 (count (follow-up/candidates locales [question answer] "2026-12-14T12:00:00Z")))
+        "nothing but a reference connects the two")
+    (doseq [link [{:references ["<question@example.invalid>"]} {:in-reply-to "<question@example.invalid>"}]]
+      (is (= [] (follow-up/candidates locales [question (merge answer link)] "2026-12-14T12:00:00Z"))
+          (pr-str link)))))
+
+(deftest blank-message-ids-never-join-unrelated-threads-test
+  (let [question (message " " "thread-a" :incoming "2026-12-01T12:00:00Z" "Could you send the report?")
+        unrelated (message " " "thread-b" :outgoing "2026-12-10T12:00:00Z" "Here is the report.")]
+    (is (= ["thread-a"]
+           (mapv :thread-id (follow-up/candidates locales [question unrelated] "2026-12-14T12:00:00Z"))))))

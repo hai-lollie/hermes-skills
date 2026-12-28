@@ -83,7 +83,7 @@
   [{:keys [from to cc]}]
   (let [addresses (concat [(:email from)] (map :email to) (map :email cc))]
     (->> addresses
-         (remove str/blank?)
+         (filter #(and (string? %) (not (str/blank? %))))
          (map canonical-email)
          distinct
          sort
@@ -173,15 +173,10 @@
   "Collect every native, RFC, and eligible fallback conversation identity."
   [{:keys [thread-id message-id references in-reply-to provider mailbox] :as message}]
   (let [native (when thread-id [:native provider mailbox thread-id])
-        linked-references (->> [references in-reply-to]
-                               (mapcat rfc-identities)
-                               (filter #(and (string? %) (not (str/blank? %))))
-                               vec)
-        rfc-identities (->> (concat [message-id] linked-references)
-                            (filter #(and (string? %) (not (str/blank? %))))
-                            (mapv #(vector :rfc %)))]
+        linked-references (mapcat rfc-identities [references in-reply-to])
+        own-identity (when (and (string? message-id) (not (str/blank? message-id))) [message-id])]
     (vec (concat (when native [native])
-                 rfc-identities
+                 (map #(vector :rfc %) (concat own-identity linked-references))
                  (when (and (nil? native) (empty? linked-references))
                    [(conversation-fallback message)])))))
 
@@ -196,16 +191,14 @@
 (defn- union-links
   "Join every identity belonging to one message into one component."
   [parents links]
-  (if-let [first-identity (first links)]
-    (let [thread-root (find-root parents first-identity)]
-      (reduce (fn [updated-parents identity]
-                (let [identity-root (find-root updated-parents identity)]
-                  (if (= thread-root identity-root)
-                    updated-parents
-                    (assoc updated-parents identity-root thread-root))))
-              parents
-              (rest links)))
-    parents))
+  (let [thread-root (find-root parents (first links))]
+    (reduce (fn [updated-parents identity]
+              (let [identity-root (find-root updated-parents identity)]
+                (if (= thread-root identity-root)
+                  updated-parents
+                  (assoc updated-parents identity-root thread-root))))
+            parents
+            links)))
 
 (defn- thread-groups
   "Group messages by their transitively connected conversation identities."
@@ -224,9 +217,7 @@
   (let [context (-> (.text (latest-content-document body))
                     (str/replace #"\s+" " ")
                     str/trim)]
-    (if (> (count context) 2000)
-      (subs context (- (count context) 2000))
-      context)))
+    (subs context (max 0 (- (count context) 2000)))))
 
 (defn- message-evidence
   "A read message's identity: RFC Message-ID, else its envelope, time and thread; or nil."
@@ -257,18 +248,17 @@
   [locales body]
   (let [visible-text (searchable-text body)
         score (fn [locale-rules]
-                (reduce + 0
+                (reduce +
                         (map (fn [pattern]
                                (count (re-seq (re-pattern pattern) visible-text)))
                              (:language-patterns locale-rules))))]
-    (or (->> locales
-             (map #(assoc % :language-score (score %)))
-             (sort-by :language-score >)
-             first)
-        (first locales))))
+    (->> locales
+         (map #(assoc % :language-score (score %)))
+         (sort-by :language-score >)
+         first)))
 
 (defn candidates
-  "Find threads whose latest decisive message is an unanswered incoming request."
+  "Find threads whose latest decisive message is an unanswered request, oldest first."
   ([locales messages reference-instant]
    (candidates locales messages reference-instant {}))
   ([locales messages reference-instant options]
@@ -287,9 +277,9 @@
                                (older-than-cutoff? cutoff latest unanswered-after-days)
                                (or (direct-request? locales (:body latest))
                                    (some #(= :outgoing (:direction %)) thread-messages)))
-                      (candidate (best-locale locales (:body latest)) latest)))))
+                      latest))))
           (sort-by sent-at)
-          vec))))
+          (mapv #(candidate (best-locale locales (:body %)) %))))))
 
 (defn read-evidence
   "The evidence of every read message, to test whether a candidate's latest was read."

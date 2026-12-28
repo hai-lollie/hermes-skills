@@ -35,14 +35,13 @@
     (let [anchor (rfc-anchor messages)
           resume-page (some-> next-page str str/trim not-empty)
           resume-envelope (some-> resume-envelope-id str str/trim not-empty)]
-      (cond-> (assoc (dissoc cursor :resume-envelope-id)
+      (cond-> (assoc (dissoc cursor :resume-envelope-id :next-page :page-complete?)
                      :processed-count (+ (:processed-count cursor) (count messages))
                      :updated-at updated-at)
         anchor (assoc :last-message-id (:message-id anchor)
                       :last-sent-at (:sent-at anchor))
         (and resume-page (not history-exhausted?)) (assoc :next-page resume-page
                                                           :page-complete? (true? page-complete?))
-        (or history-exhausted? (nil? resume-page)) (dissoc :next-page :page-complete?)
         (and resume-envelope (not history-exhausted?)) (assoc :resume-envelope-id resume-envelope)
         history-exhausted? (-> (assoc :phase :incremental :complete? true)
                                (dissoc :restarted-after-empty-end?))))))
@@ -236,7 +235,7 @@
                            vec)
         next-stuck (cond
                      stop {:identity stop
-                           :runs (if (= stop (:identity stuck)) (inc (:runs stuck)) 1)}
+                           :runs (if (= stop (:identity stuck)) (inc (:runs stuck 0)) 1)}
                      (some #{(:identity stuck)} skipped) nil
                      (read? (:identity stuck)) nil
                      :else stuck)
@@ -260,7 +259,7 @@
   "True when more than the given days passed between two instants, without overflowing."
   [^Instant at ^Instant now days]
   (let [elapsed (Duration/between at now)]
-    (and (<= days (inc (.toDays elapsed)))
+    (and (<= days (.toDays elapsed))
          (pos? (.compareTo elapsed (Duration/ofDays days))))))
 
 (defn expire-skipped-reads

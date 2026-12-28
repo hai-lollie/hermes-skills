@@ -1,7 +1,10 @@
 (ns unanswered-email-follow-up.config-test
   (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is use-fixtures]]
+            [unanswered-email-follow-up.mail-fixture :as fixture]
             [unanswered-email-follow-up.plugin.config :as config]))
+
+(use-fixtures :each fixture/delete-workspaces)
 
 (deftest home-placeholders-expand-only-when-needed-test
   (is (= "/absolute/path"
@@ -47,6 +50,18 @@
         (java.nio.file.Files/deleteIfExists (.toPath (java.io.File. local-file)))
         (java.nio.file.Files/deleteIfExists (.toPath (java.io.File. config-file)))
         (java.nio.file.Files/deleteIfExists workspace)))))
+
+(deftest only-two-maps-are-merged-and-any-other-local-value-wins-test
+  (let [workspace (fixture/workspace! "follow-up-config-replace-test")
+        config-file (str workspace "/config.edn")
+        loaded (fn [public-schedule local-schedule]
+                 (spit config-file (pr-str {:schedule public-schedule}))
+                 (spit (str workspace "/config.local.edn") (pr-str {:schedule local-schedule}))
+                 (:schedule (config/load-config! config-file)))]
+    (is (= {:timezone "UTC" :times ["09:00"]} (loaded {:timezone "UTC" :times ["08:00"]} {:times ["09:00"]})))
+    (is (nil? (loaded {:timezone "UTC"} nil)))
+    (is (= "off" (loaded {:timezone "UTC"} "off")))
+    (is (= {:timezone "UTC"} (loaded "off" {:timezone "UTC"})))))
 
 (deftest backfill-numeric-settings-require-positive-integers-test
   (let [config-file (java.nio.file.Files/createTempFile

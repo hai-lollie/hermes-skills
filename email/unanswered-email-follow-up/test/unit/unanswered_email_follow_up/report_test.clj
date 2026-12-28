@@ -32,6 +32,9 @@
                 second-scan))
     (is (not (re-find #"Private full body" (pr-str second-scan))))))
 
+(deftest recorded-state-names-its-format-version-test
+  (is (= 1 (:version (report/record-follow-ups {} [candidate] "2026-12-14T08:00:00Z")))))
+
 (deftest empty-scan-clears-only-the-current-follow-up-report-test
   (let [reported (report/record-follow-ups {} [candidate] "2026-12-14T08:00:00Z")
         next-state (report/record-follow-ups reported [] "2026-12-15T08:00:00Z")]
@@ -229,6 +232,20 @@
                     (report/public-report (:pending state) (assoc recency :max-age-days nil))]]
       (is (= ["Last year"] (mapv :subject (get-in public [:follow-up :candidates]))))
       (is (= #{} (set (filter #{:hidden-older-count :report-max-age-days} (keys (:follow-up public)))))))))
+
+(deftest fresh-and-carried-over-candidates-are-listed-together-oldest-first-test
+  (let [configured {:complete? true :provider-fingerprint "config-a"}
+        reported (report/record-follow-ups {:coverage configured}
+                                           [(aged-candidate "thread-offset" "Offset" "2026-12-01T03:00:00+05:00")
+                                            (aged-candidate "thread-first" "First" "2026-12-01T00:00:00Z")]
+                                           "2026-12-14T08:00:00Z")
+        partial (report/record-follow-ups (assoc reported :coverage (merge configured partial-coverage))
+                                          [(aged-candidate "thread-fresh" "Fresh" "2026-12-06T00:00:00Z")
+                                           (aged-candidate "thread-early" "Early" "2026-11-20T00:00:00Z")]
+                                          "2026-12-15T08:00:00Z" {:read-evidence #{}})]
+    (is (= ["Early" "Offset" "First" "Fresh"]
+           (mapv :subject (get-in partial [:pending :follow-up :candidates]))
+           (mapv :subject (get-in (report/public-report (:pending partial)) [:follow-up :candidates]))))))
 
 (deftest carried-over-candidates-are-hidden-by-age-too-test
   (let [reported (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}

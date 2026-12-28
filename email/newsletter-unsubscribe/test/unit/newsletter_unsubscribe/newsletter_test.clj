@@ -34,6 +34,32 @@
                 (newsletter/campaigns locales [first-copy first-copy second-message]
                                       "2026-12-14T12:00:00Z")))))
 
+(deftest a-copy-without-its-message-id-is-still-the-same-message-test
+  (let [stored-at (fn [message envelope-id]
+                    (assoc message :provider :mail :mailbox "All Mail" :envelope-id envelope-id))
+        named (stored-at (newsletter-message "one" "2026-12-08T12:00:00Z" "First") "7")
+        candidates (fn [messages]
+                     (mapcat :messages (newsletter/campaigns locales messages "2026-12-14T12:00:00Z")))]
+    (doseq [missing-id [nil "" " "]
+            :let [unnamed (assoc named :message-id missing-id)]
+            copies [[named unnamed] [unnamed named]]]
+      (is (empty? (candidates copies)) "one message is not two")
+      (is (= ["one" "two"]
+             (map :message-id
+                  (candidates (conj copies (stored-at (newsletter-message "two" "2026-12-09T12:00:00Z" "Second") "8")))))))
+    (is (= 2 (count (candidates [(assoc named :message-id nil) (assoc named :message-id nil :envelope-id "8")]))))
+    (is (= 2 (count (candidates [(assoc named :message-id nil) (assoc named :mailbox "Archive")]))))))
+
+(deftest an-envelope-id-two-messages-shared-never-joins-them-test
+  (let [stored-at (fn [message] (assoc message :provider :mail :mailbox "All Mail" :envelope-id "7"))
+        first-message (stored-at (newsletter-message "one" "2026-12-08T12:00:00Z" "First"))
+        second-message (stored-at (newsletter-message "two" "2026-12-09T12:00:00Z" "Second"))
+        unnamed (assoc first-message :message-id nil)]
+    (is (= #{"one" "two" nil}
+           (set (mapcat #(map :message-id (:messages %))
+                        (newsletter/campaigns locales [first-message second-message unnamed]
+                                              "2026-12-14T12:00:00Z")))))))
+
 (deftest messages-without-valid-dates-are-skipped-test
   (let [undated (assoc (newsletter-message "undated" "2026-12-08T12:00:00Z" "Undated")
                        :sent-at nil)]

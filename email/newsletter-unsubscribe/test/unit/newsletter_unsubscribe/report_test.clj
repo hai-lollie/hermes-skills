@@ -152,6 +152,16 @@
     (is (= (set (keys (:campaigns next-report))) (set (keys (:waiting rescanned)))))
     (is (not (contains? next-report :waiting)))))
 
+(deftest a-reported-message-that-gains-its-message-id-is-not-reported-again-test
+  (let [stored {:provider :mail :mailbox "All Mail" :envelope-id "7" :sent-at "2026-12-08T12:00:00Z" :subject "First"}
+        campaign-of (fn [message] (assoc campaign :messages [message]))]
+    (doseq [[reported rescanned] [[stored (assoc stored :message-id "one")]
+                                  [(assoc stored :message-id "one") stored]]]
+      (is (not (contains? (-> {}
+                              (report/record-campaigns [(campaign-of reported)] "2026-12-14T12:00:00Z")
+                              (report/record-campaigns [(campaign-of rescanned)] "2026-12-15T12:00:00Z"))
+                          :waiting))))))
+
 (deftest waiting-mail-joins-newer-mail-of-the-same-sender-test
   (let [found-later (fn [message-id sent-at]
                       (assoc other-campaign :messages [{:message-id message-id :sent-at sent-at :subject "Later"}]))

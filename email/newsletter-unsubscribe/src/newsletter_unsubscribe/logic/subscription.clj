@@ -3,15 +3,20 @@
   (:import [java.net URI]
            [org.jsoup Jsoup]))
 
+(def ^:private longest-url
+  "The longest link accepted, the usual limit of web servers."
+  8192)
+
 (defn- https-url
-  "Return a normalized HTTPS URL, or nil when it is unsafe or carries credentials."
+  "Return a normalized HTTPS URL, or nil when it is unsafe, overlong or carries credentials."
   [candidate]
   (try
-    (let [uri (URI. candidate)]
-      (when (and (= "https" (str/lower-case (or (.getScheme uri) "")))
-                 (.getHost uri)
-                 (nil? (.getRawUserInfo uri)))
-        (str uri)))
+    (when (<= (count candidate) longest-url)
+      (let [uri (URI. candidate)]
+        (when (and (= "https" (str/lower-case (or (.getScheme uri) "")))
+                   (.getHost uri)
+                   (nil? (.getRawUserInfo uri)))
+          (str uri))))
     (catch Exception _ nil)))
 
 (defn- unsubscribe-anchor?

@@ -22,7 +22,7 @@ Personal values go in `config.local.edn` beside `config.edn`; it is git-ignored 
 
 ## Clean up a copy left behind
 
-When an upload's outcome has `:leftover`, pass its `:path`. Only a snapshot folder this skill made is accepted.
+When an upload's outcome has `:leftover`, pass its `:path`. Only an absolute path named like an upload's snapshot is accepted, for an owner-only folder that holds at most one file. The command checks the shape, not who made the folder, so pass only a path from `:leftover`.
 
 ```bash
 clojure -X:run :command :clean-up :leftover-path '"/path/to/proton-drive/staging/snapshot123"'

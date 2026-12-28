@@ -64,9 +64,12 @@
     (try
       (run-command-with! request settings (drive-cli/drive-cli-effects! cli-settings run-command!))
       (catch clojure.lang.ExceptionInfo refusal
-        (if (= :drive-cli-unavailable (:reason (ex-data refusal)))
-          (assoc (run-command-with! request settings {}) :fallback {:from :drive-cli :reason :drive-cli-unavailable})
-          (throw refusal))))))
+        (let [{:keys [reason leftover]} (ex-data refusal)]
+          (if (= :drive-cli-unavailable reason)
+            (cond-> (assoc (run-command-with! request settings {})
+                           :fallback {:from :drive-cli :reason :drive-cli-unavailable})
+              leftover (assoc :leftover leftover))
+            (throw refusal)))))))
 
 (defn- with-leftover-report!
   "Settings whose uploads report, announce and retry a private copy that stays behind."

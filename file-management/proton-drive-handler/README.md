@@ -71,7 +71,7 @@ cp config.local.example.edn config.local.edn
 
 ### When the private copy can't be deleted
 
-An upload works on an owner-only snapshot, `<runtime-dir>/staging/snapshot*`. If that folder can't be deleted afterwards, the upload still counts, and its outcome names the folder under `:leftover`. With `:cleanup-retry` set, two one-time Hermes cron jobs are created as well: a notice after one minute, and a retry after `:after-minutes`. Both deliver to `:deliver`. They are agent jobs, because the Hermes Inbox takes no script-only jobs.
+An upload works on an owner-only snapshot, `<runtime-dir>/staging/snapshot*`. If that folder can't be deleted afterwards, the upload still counts, and its outcome names the folder under `:leftover`; a failed upload names it in its refusal's data. With `:cleanup-retry` set, two one-time Hermes cron jobs are created as well: a retry after `:after-minutes`, and a notice after one minute that says whether the retry was scheduled. Both deliver to `:deliver`, and both contain the folder's path, never the file's name. They are agent jobs, because the Hermes Inbox takes no script-only jobs.
 
 | Key in `:cleanup-retry` | Default | Meaning |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ An upload works on an owner-only snapshot, `<runtime-dir>/staging/snapshot*`. If
 | `:after-minutes` | `60` | when the retry runs |
 | `:command` | `"hermes"` | the Hermes executable |
 
-`:leftover` then also holds `:retry-at` and `:scheduled`. `:scheduled false` means that at least one job could not be created: run the clean-up command from [command.md](command.md) yourself. Set `:cleanup-retry` only on a host with Hermes; it is off by default.
+`:leftover` then also holds `:scheduled` and `:announced`, one per job, and `:retry-at` once the retry exists. After `:scheduled false`, run the clean-up command from [command.md](command.md) yourself. A folder path with line breaks or control characters is never put into a job. A scheduler that fails never changes the upload's own result. Set `:cleanup-retry` only on a host with Hermes; it is off by default.
 
 ## Usage
 
@@ -123,7 +123,7 @@ From Clojure, inject your own dependencies:
 | Upload skipped or size mismatch | `:upload-unverified` refusal | inspect the remote file; never acknowledge |
 | A file sits where a folder belongs | `:folder-conflict` refusal | rename or move the remote file; nothing is created over it |
 | An upload's private copy not deleted | the normal outcome plus `:leftover` | nothing with `:cleanup-retry` set and `:scheduled true`; otherwise run `:clean-up` |
-| `:clean-up` on another folder, a link, or a folder with more than one file | `:not-a-snapshot` refusal, nothing deleted | check the path |
+| `:clean-up` on another folder, a link, a folder others can read, or one with more than one file | `:not-a-snapshot` refusal, nothing deleted | check the path |
 | `:clean-up` can't delete the copy | `:leftover-not-removed` refusal | check the folder's permissions, then delete it by hand |
 | CLI command past its deadline | `:command-timed-out` refusal | retry later or raise `:timeout-ms` |
 | A command's processes not confirmed stopped | `:cleanup-failed` refusal; the `transfer*` workspaces in `<runtime-dir>/staging` are kept | run `pgrep -g <process-group>` from the refusal; only when it exits with status 1, delete every path in `:workspaces` and retry |

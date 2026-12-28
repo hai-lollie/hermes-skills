@@ -6,7 +6,7 @@
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files LinkOption]
-           [java.nio.file.attribute FileAttribute]))
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 (defn- workspace!
   "A temporary folder holding one local invoice and the settings of an upload."
@@ -30,7 +30,7 @@
   [{:keys [settings local-path]} {:keys [drive schedule!]}]
   (let [jobs (atom [])
         delete-file io/delete-file
-        run! (fn [{:keys [arguments]}] (swap! jobs conj arguments) (schedule!))
+        run! (fn [{:keys [arguments]}] (swap! jobs conj arguments) (schedule! arguments))
         outcome (with-redefs [io/delete-file (fn [file & [silently]]
                                                (if (re-find #"/snapshot\d+" (str file))
                                                  (or silently (throw (java.io.IOException. "synthetic")))
@@ -47,6 +47,11 @@
   []
   (fake-drive/drive-with {"/my-files/Invoices" {:type :folder}}))
 
+(defn- retry?
+  "True for the arguments of the clean-up retry, false for the notice."
+  [arguments]
+  (some? (some #{"--workdir"} arguments)))
+
 (def ^:private scheduled (constantly {:exit 0 :out "Created job: 000000000000" :err ""}))
 
 (defflow a-copy-that-stays-behind-is-announced-and-retried-flow
@@ -57,34 +62,88 @@
                                                                                      :schedule! scheduled}))
               path (flow/return (get-in outcome [:leftover :path]))]
              (match? {:outcome {:action :store :stored {:verified true}
-                                :leftover {:path string? :retry-at string? :scheduled true}}
-                      :still-there? true :jobs-naming-the-folder 2}
-                     {:outcome outcome :still-there? (.isDirectory (io/file path))
+                                :leftover {:path string? :retry-at string? :scheduled true :announced true}}
+                      :still-there? true :absolute? true :jobs-naming-the-folder 2}
+                     {:outcome outcome
+                      :still-there? (.isDirectory (io/file path))
+                      :absolute? (.isAbsolute (io/file path))
                       :jobs-naming-the-folder (count (filter #(str/includes? (nth % 3) path) jobs))})))
 
-(defflow a-failed-upload-still-schedules-its-clean-up-flow
+(defflow a-failed-upload-names-its-leftover-too-flow
   {:init workspace! :cleanup delete-workspace!}
-  (flow/flow "the upload's own refusal is kept, and the copy left behind is still announced and retried"
+  (flow/flow "the upload's own refusal is kept and names the folder, with and without retry settings"
              [state (flow/get-state identity)
               {:keys [outcome jobs]} (flow/invoke #(upload-with-a-stuck-copy!
                                                     state {:drive (fake-drive/drive-with
                                                                    {"/my-files/Invoices" {:type :file :content "x"}})
-                                                           :schedule! scheduled}))]
-             (match? {:reason :folder-conflict :jobs 2}
-                     {:reason (:reason outcome) :jobs (count jobs)})))
+                                                           :schedule! scheduled}))
+              unscheduled (flow/invoke #(upload-with-a-stuck-copy!
+                                         (update state :settings dissoc :cleanup-retry)
+                                         {:drive (fake-drive/drive-with
+                                                  {"/my-files/Invoices" {:type :file :content "x"}})
+                                          :schedule! scheduled}))]
+             (match? {:outcome {:reason :folder-conflict :leftover {:path string? :scheduled true}} :jobs 2
+                      :unscheduled {:reason :folder-conflict :leftover {:path string?}}}
+                     {:outcome outcome :jobs (count jobs) :unscheduled (:outcome unscheduled)})))
+
+(defflow a-copy-that-could-not-be-made-names-its-leftover-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "a local file that can't be read is refused, naming the empty snapshot folder left behind"
+             [state (flow/get-state identity)
+              {:keys [outcome]} (flow/invoke #(upload-with-a-stuck-copy!
+                                               (update state :local-path str ".missing")
+                                               {:drive (empty-drive) :schedule! scheduled}))]
+             (match? {:leftover {:path string? :scheduled true}} outcome)))
+
+(defflow a-fallback-to-the-browser-keeps-the-leftover-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "the browser plan of an upload without a working CLI still names the copy left behind"
+             [state (flow/get-state identity)
+              {:keys [outcome]} (flow/invoke #(with-redefs [fake-drive/fake-drive-runner!
+                                                            (fn [& _] (constantly {:exit 127 :out "" :err ""}))]
+                                                (upload-with-a-stuck-copy! state {:drive (empty-drive)
+                                                                                  :schedule! scheduled})))]
+             (match? {:action :browser-required :fallback {:from :drive-cli} :leftover {:path string? :scheduled true}}
+                     outcome)))
 
 (defflow a-refused-schedule-is-reported-with-the-upload-flow
   {:init workspace! :cleanup delete-workspace!}
-  (flow/flow "a scheduler that fails or can't start never turns a stored file into a failure"
+  (flow/flow "a scheduler that fails, can't start or breaks never turns a stored file into a failure"
              [state (flow/get-state identity)
-              refused (flow/invoke #(upload-with-a-stuck-copy! state {:drive (empty-drive)
-                                                                      :schedule! (constantly {:exit 1 :out "" :err ""})}))
+              refused (flow/invoke #(upload-with-a-stuck-copy!
+                                     state {:drive (empty-drive) :schedule! (constantly {:exit 1 :out "" :err ""})}))
               broken (flow/invoke #(upload-with-a-stuck-copy!
                                     state {:drive (empty-drive)
-                                           :schedule! (fn [] (throw (ex-info "synthetic" {:reason :command-timed-out})))}))]
-             (match? {:refused {:action :store :leftover {:path string? :scheduled false}}
-                      :broken {:action :store :leftover {:path string? :scheduled false}}}
-                     {:refused (:outcome refused) :broken (:outcome broken)})))
+                                           :schedule! (fn [_] (throw (ex-info "synthetic"
+                                                                              {:reason :command-timed-out})))}))
+              error (flow/invoke #(upload-with-a-stuck-copy!
+                                   state {:drive (empty-drive)
+                                          :schedule! (fn [_] (throw (AssertionError. "synthetic")))}))
+              misconfigured (flow/invoke #(upload-with-a-stuck-copy!
+                                           (assoc-in state [:settings :cleanup-retry :after-minutes] "60")
+                                           {:drive (empty-drive) :schedule! scheduled}))
+              unscheduled (flow/return {:action :store :leftover {:path string? :scheduled false :announced false}})]
+             (match? {:refused unscheduled :broken unscheduled :error unscheduled
+                      :misconfigured {:action :store :leftover {:path string? :scheduled false}}}
+                     (update-vals {:refused refused :broken broken :error error :misconfigured misconfigured}
+                                  :outcome))))
+
+(defflow each-job-is-tried-on-its-own-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "a failed retry is announced as such, and a failed notice does not stop the retry"
+             [state (flow/get-state identity)
+              failing (flow/return (fn [fails?]
+                                     (upload-with-a-stuck-copy!
+                                      state {:drive (empty-drive)
+                                             :schedule! #(if (fails? %) {:exit 1 :out "" :err ""} (scheduled))})))
+              no-retry (flow/invoke #(failing retry?))
+              no-notice (flow/invoke #(failing (complement retry?)))]
+             (match? {:no-retry {:scheduled false :announced true} :says-so? true
+                      :no-notice {:scheduled true :announced false} :jobs [2 2]}
+                     {:no-retry (get-in no-retry [:outcome :leftover])
+                      :says-so? (str/includes? (nth (last (:jobs no-retry)) 3) "no retry could be scheduled")
+                      :no-notice (get-in no-notice [:outcome :leftover])
+                      :jobs (mapv (comp count :jobs) [no-retry no-notice])})))
 
 (defflow without-retry-settings-the-copy-is-only-reported-flow
   {:init workspace! :cleanup delete-workspace!}
@@ -120,6 +179,7 @@
   (let [folder (io/file workspace "proton-drive" "staging" name)]
     (.mkdirs folder)
     (doseq [file files] (spit (io/file folder file) "abc"))
+    (Files/setPosixFilePermissions (.toPath folder) (PosixFilePermissions/fromString "rwx------"))
     folder))
 
 (defflow the-clean-up-command-removes-one-snapshot-folder-flow
@@ -138,7 +198,7 @@
 
 (defflow the-clean-up-command-refuses-any-other-folder-flow
   {:init workspace! :cleanup delete-workspace!}
-  (flow/flow "another folder, a link, or a snapshot folder with more than its one file is refused and left alone"
+  (flow/flow "another folder, a link, a shared folder, or one with more than its one file is refused and left alone"
              [workspace (flow/get-state :workspace)
               transfer (flow/invoke #(folder! workspace "transfer1" "invoice.pdf"))
               crowded (flow/invoke #(folder! workspace "snapshot3" "a.pdf" "b.pdf"))
@@ -147,11 +207,15 @@
                                      (Files/createSymbolicLink (.toPath link) (.toPath transfer)
                                                                (make-array FileAttribute 0))
                                      link))
-              refusals (flow/invoke #(mapv (comp :reason clean-up!) [transfer crowded nested linked]))]
-             (match? {:refusals [:not-a-snapshot :not-a-snapshot :not-a-snapshot :not-a-snapshot]
-                      :left [["invoice.pdf"] 2 ["inner"]] :link? true}
+              shared (flow/invoke #(let [folder (folder! workspace "snapshot8" "shared.pdf")]
+                                     (Files/setPosixFilePermissions (.toPath folder)
+                                                                    (PosixFilePermissions/fromString "rwxr-x---"))
+                                     folder))
+              refusals (flow/invoke #(mapv (comp :reason clean-up!) [transfer crowded nested linked shared]))]
+             (match? {:refusals [:not-a-snapshot :not-a-snapshot :not-a-snapshot :not-a-snapshot :not-a-snapshot]
+                      :left [["invoice.pdf"] 2 ["inner"] ["shared.pdf"]] :link? true}
                      {:refusals refusals
-                      :left [(vec (.list transfer)) (count (.list crowded)) (vec (.list nested))]
+                      :left [(vec (.list transfer)) (count (.list crowded)) (vec (.list nested)) (vec (.list shared))]
                       :link? (Files/exists (.toPath linked) (into-array [LinkOption/NOFOLLOW_LINKS]))})))
 
 (defflow a-copy-that-still-cannot-be-deleted-is-refused-flow

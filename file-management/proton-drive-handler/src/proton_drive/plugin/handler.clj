@@ -31,9 +31,20 @@
     (format "%064x" (BigInteger. 1 (.digest digest)))))
 
 (defn- discard-snapshot!
-  "Delete a snapshot's private folder; the report about it when it stays behind."
+  "Delete a snapshot and its folder; the report about it when it stays behind."
   [snapshot-path on-leftover!]
-  (some-> (leftovers/remove-snapshot! (.getParentFile (io/file snapshot-path))) on-leftover!))
+  (let [snapshot (io/file snapshot-path)]
+    (when-let [path (leftovers/remove-snapshot! (.getParentFile snapshot) [snapshot])]
+      (try
+        (on-leftover! path)
+        (catch Throwable _ {:path path :scheduled false})))))
+
+(defn- naming-leftover
+  "The upload's own failure, with the folder left behind added to its data."
+  [failure leftover]
+  (if (and leftover (instance? Exception failure))
+    (ex-info (or (ex-message failure) "The upload failed") (assoc (ex-data failure) :leftover leftover) failure)
+    failure))
 
 (defn- private-snapshot!
   "Copy a local file into an owner-only staging directory; clean up on failure."
@@ -51,8 +62,7 @@
       (Files/copy (.toPath (io/file local-path)) snapshot (make-array StandardCopyOption 0))
       (str snapshot)
       (catch Exception failure
-        (discard-snapshot! (str snapshot) on-leftover!)
-        (throw failure)))))
+        (throw (naming-leftover failure (discard-snapshot! (str snapshot) on-leftover!)))))))
 
 (defn- policy-upload!
   "Fingerprint a snapshot, apply the duplicate policy and store that same snapshot."
@@ -89,13 +99,14 @@
        :local-sha256 (file-sha256! local-path)
        :override override}
       (let [snapshot-path (private-snapshot! local-path staging-dir on-leftover!)
-            leftover (atom nil)
             outcome (try
                       (policy-upload! override effects snapshot-path remote-path folder-path)
-                      (finally (reset! leftover (discard-snapshot! snapshot-path on-leftover!))))]
+                      (catch Throwable failure
+                        (throw (naming-leftover failure (discard-snapshot! snapshot-path on-leftover!)))))
+            leftover (discard-snapshot! snapshot-path on-leftover!)]
         (cond-> outcome
           (= :browser-required (:action outcome)) (assoc :local-path local-path)
-          @leftover (assoc :leftover @leftover))))))
+          leftover (assoc :leftover leftover))))))
 
 (defrecord ProtonDriveHandler [root override staging-dir effects on-leftover!]
   DriveHandler

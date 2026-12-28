@@ -1,7 +1,6 @@
 (ns proton-drive.leftovers-test
   (:require [clojure.string :as str]
-            [clojure.test :refer [deftest is testing]]
-            [matcher-combinators.test :refer [match?]]
+            [clojure.test :refer [deftest is]]
             [proton-drive.logic.leftovers :as leftovers])
   (:import [java.time Instant]))
 
@@ -14,39 +13,45 @@
   [arguments flag]
   (second (drop-while #(not= flag %) arguments)))
 
-(deftest a-leftover-plans-one-notice-now-and-one-retry-later-test
-  (let [{:keys [retry-at jobs]} (leftovers/cleanup-jobs {:deliver "inbox" :after-minutes 60} "/opt/skill" now path)
-        [notice retry] jobs]
+(def ^:private settings {:deliver "inbox" :after-minutes 60})
+
+(deftest the-retry-runs-once-later-in-the-skill-folder-test
+  (let [{:keys [retry-at job]} (leftovers/retry-job settings "/opt/skill" now path)]
     (is (= "2026-12-14T13:00:00Z" retry-at))
-    (testing "both run once, at an exact time, and reach the same place"
-      (is (= [["cron" "create" "2026-12-14T12:01:00Z"] ["cron" "create" "2026-12-14T13:00:00Z"]]
-             (map #(vec (take 3 %)) jobs)))
-      (is (= ["inbox" "inbox"] (map #(option % "--deliver") jobs)))
-      (is (= ["on" "on"] (map #(option % "--catch-up") jobs))))
-    (testing "the notice names the folder and the retry time, and has no folder to work in"
-      (is (every? #(str/includes? (nth notice 3) %) [path "2026-12-14T13:00:00Z"]))
-      (is (nil? (option notice "--workdir"))))
-    (testing "the retry runs the clean-up command in the skill folder"
-      (is (= "/opt/skill" (option retry "--workdir")))
-      (is (str/includes? (nth retry 3)
-                         (str "clojure -X:run :command :clean-up :leftover-path '\"" path "\"'"))))))
+    (is (= ["cron" "create" "2026-12-14T13:00:00Z"] (vec (take 3 job))))
+    (is (= ["inbox" "on" "/opt/skill"] (map #(option job %) ["--deliver" "--catch-up" "--workdir"])))
+    (is (str/includes? (nth job 3) (str "clojure -X:run :command :clean-up :leftover-path '\"" path "\"'")))))
+
+(deftest the-notice-goes-out-at-once-and-says-whether-a-retry-exists-test
+  (let [with-retry (leftovers/notice-job settings now path "2026-12-14T13:00:00Z")
+        without-retry (leftovers/notice-job settings now path nil)]
+    (is (= ["cron" "create" "2026-12-14T12:01:00Z"] (vec (take 3 with-retry)) (vec (take 3 without-retry))))
+    (is (= ["inbox" "on" nil] (map #(option with-retry %) ["--deliver" "--catch-up" "--workdir"])))
+    (is (every? #(str/includes? (nth with-retry 3) %) [path "a retry is scheduled for 2026-12-14T13:00:00Z"]))
+    (is (str/includes? (nth without-retry 3) path))
+    (is (str/includes? (nth without-retry 3) "no retry could be scheduled"))
+    (is (not (str/includes? (nth without-retry 3) "a retry is scheduled")))))
 
 (deftest the-retry-delay-and-target-follow-the-settings-test
-  (is (match? {:retry-at "2026-12-14T12:30:00Z"}
-              (leftovers/cleanup-jobs {:deliver "discord" :after-minutes 30} "/opt/skill" now path)))
-  (is (= ["discord" "discord"]
-         (map #(option % "--deliver")
-              (:jobs (leftovers/cleanup-jobs {:deliver "discord" :after-minutes 30} "/opt/skill" now path))))))
+  (let [{:keys [retry-at job]} (leftovers/retry-job {:deliver "discord" :after-minutes 30} "/opt/skill" now path)]
+    (is (= ["2026-12-14T12:30:00Z" "discord"] [retry-at (option job "--deliver")]))
+    (is (= "discord" (option (leftovers/notice-job {:deliver "discord"} now path nil) "--deliver")))))
 
 (deftest a-quote-in-the-folder-path-stays-inside-the-command-argument-test
-  (let [{:keys [jobs]} (leftovers/cleanup-jobs {:deliver "inbox" :after-minutes 60} "/opt/skill" now
-                                               "/srv/it's \"here\"/staging/snapshot1")]
-    (is (str/includes? (nth (second jobs) 3)
-                       ":leftover-path '\"/srv/it'\\''s \\\"here\\\"/staging/snapshot1\"'"))))
+  (is (str/includes? (-> (leftovers/retry-job settings "/opt/skill" now "/srv/it's \"here\"/staging/snapshot1")
+                         :job
+                         (nth 3))
+                     ":leftover-path '\"/srv/it'\\''s \\\"here\\\"/staging/snapshot1\"'")))
 
-(deftest only-this-skills-own-snapshot-folders-may-be-cleaned-test
+(deftest a-path-with-control-characters-never-enters-a-prompt-test
+  (is (= [true true false false false]
+         (map leftovers/printable? [path "/srv/caf\u00e9 folder/staging/snapshot1" "/srv/a\nb/staging/snapshot1"
+                                    "/srv/a\u202eb/staging/snapshot1" "/srv/a\u2028b/staging/snapshot1"]))))
+
+(deftest only-paths-named-like-an-upload-snapshot-may-be-cleaned-test
   (is (= {"/srv/proton-drive/staging/snapshot123" true
           "/tmp/proton-drive-snapshot456" true
+          "/srv/a\nb/staging/snapshot123" true
           "/srv/proton-drive/staging" false
           "/srv/proton-drive/staging/transfer123" false
           "/srv/proton-drive/staging/snapshot" false
@@ -56,7 +61,7 @@
           "/srv/proton-drive/staging/../staging/snapshot123" false
           "staging/snapshot123" false}
          (into {} (map (juxt identity #(leftovers/snapshot-folder? "/tmp" %)))
-               ["/srv/proton-drive/staging/snapshot123" "/tmp/proton-drive-snapshot456"
+               ["/srv/a\nb/staging/snapshot123" "/srv/proton-drive/staging/snapshot123" "/tmp/proton-drive-snapshot456"
                 "/srv/proton-drive/staging" "/srv/proton-drive/staging/transfer123"
                 "/srv/proton-drive/staging/snapshot" "/srv/proton-drive/staging/snapshot12/more"
                 "/srv/photos/snapshot123" "/srv/proton-drive-snapshot456"

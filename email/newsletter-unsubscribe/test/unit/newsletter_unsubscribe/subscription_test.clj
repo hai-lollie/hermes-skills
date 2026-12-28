@@ -118,3 +118,9 @@
              locales
              {:body (str "Unsubscribe <a href=\"https://example.com/account\">Account details:</a>, "
                          "https://example.com/shop")}))))
+
+(deftest a-link-that-hides-its-host-behind-credentials-is-refused-test
+  (is (nil? (subscription/from-message
+             locales {:headers {"list-unsubscribe" "<https://example.com@leave.example.net/u>"} :body "News updates"})))
+  (is (nil? (subscription/from-message
+             locales {:body "<a href=\"https://user:secret@example.net/u\">Unsubscribe</a>"}))))

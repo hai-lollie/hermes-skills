@@ -4,12 +4,13 @@
            [org.jsoup Jsoup]))
 
 (defn- https-url
-  "Return a normalized HTTPS URL, or nil for unsafe candidates."
+  "Return a normalized HTTPS URL, or nil when it is unsafe or carries credentials."
   [candidate]
   (try
     (let [uri (URI. candidate)]
       (when (and (= "https" (str/lower-case (or (.getScheme uri) "")))
-                 (.getHost uri))
+                 (.getHost uri)
+                 (nil? (.getRawUserInfo uri)))
         (str uri)))
     (catch Exception _ nil)))
 

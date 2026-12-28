@@ -56,3 +56,28 @@
            (:headers (mail/newsletter-message (assoc canonical :headers {"list-unsubscribe" nil
                                                                          "list-id" "<news.example.com>"
                                                                          "precedence" nil})))))))
+
+(deftest header-names-and-values-of-any-shape-become-plain-text-test
+  (let [headers-of (fn [headers] (:headers (mail/newsletter-message (assoc canonical :headers headers))))]
+    (testing "names match in any case, and several values of one header are kept together"
+      (is (= {"list-unsubscribe" "<https://example.com/leave>" "list-id" "<a.example.com>, <b.example.com>"}
+             (headers-of {"List-Unsubscribe" "<https://example.com/leave>"
+                          "LIST-ID" ["<a.example.com>" " " nil "<b.example.com>"]}))))
+    (testing "blank, empty and non-text values are no evidence"
+      (is (= {} (headers-of {"list-unsubscribe" " " "list-id" [] "precedence" 7}))))
+    (testing "headers that are not a map are left out"
+      (is (= [{} {} {}]
+             (map headers-of [nil "list-unsubscribe" [["list-unsubscribe" "<https://example.com/leave>"]]]))))))
+
+(deftest staged-records-become-messages-again-test
+  (testing "field names become keywords, while header names stay text"
+    (is (= {:message-id "one" :from {:name "Example" :email "news@example.com"}
+            :headers {"list-unsubscribe" "<https://example.com/leave>"}}
+           (mail/staged-message {"message-id" "one" "from" {"name" "Example" "email" "news@example.com"}
+                                 "headers" {"list-unsubscribe" "<https://example.com/leave>"}}))))
+  (testing "a sender that is not a map is kept, and missing headers stay missing"
+    (is (= {:from "news@example.com"} (mail/staged-message {"from" "news@example.com"}))))
+  (testing "a subject or body that is not text is left out"
+    (is (= {:message-id "one"} (mail/staged-message {"message-id" "one" "subject" 7 "body" ["News"]}))))
+  (testing "a record that is not a message is an empty one"
+    (is (= [{} {} {}] (map mail/staged-message [nil 7 ["message-id" "one"]])))))

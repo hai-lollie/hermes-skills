@@ -2,7 +2,8 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [newsletter-unsubscribe.logic.mail :as mail])
   (:import [java.nio ByteBuffer]
            [java.nio.channels FileChannel]
            [java.nio.charset StandardCharsets]
@@ -196,14 +197,12 @@
               (.release file-lock))))))))
 
 (defn read-messages!
-  "Read normalized JSON messages in filename order, keeping header names as text."
+  "Read normalized JSON messages in deterministic filename order."
   [messages-directory]
   (let [directory (io/file messages-directory)]
     (if (.exists directory)
       (mapv (fn [message-file]
-              (let [message (json/read-str (slurp message-file) :key-fn keyword)]
-                (cond-> message
-                  (:headers message) (update :headers update-keys name))))
+              (mail/staged-message (json/read-str (slurp message-file))))
             (sort-by #(.getName %)
                      (filter #(and (.isFile %) (.endsWith (.getName %) ".json"))
                              (.listFiles directory))))

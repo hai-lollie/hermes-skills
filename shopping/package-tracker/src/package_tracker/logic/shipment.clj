@@ -84,10 +84,17 @@
   [locales]
   (sort-by (comp boolean progress-statuses :status) (mapcat :status-rules locales)))
 
+(defn- single-spaced
+  "Reduce each run of spaces to one space, and each run with line breaks to one line break."
+  [text]
+  (-> text
+      (str/replace #"[\s\p{Zs}&&[^\r\n]]+" " ")
+      (str/replace #" ?[\r\n][\r\n ]*" "\n")))
+
 (defn- delivery-status
   "Match the first delivery milestone declared with shipment context."
   [locales text]
-  (let [status-text (without-unreached-milestones locales text)
+  (let [status-text (without-unreached-milestones locales (single-spaced text))
         shipment-sentences (if (tracking-code locales status-text)
                              [status-text]
                              (filter (fn [sentence]

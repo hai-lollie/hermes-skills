@@ -481,6 +481,10 @@
                 "Your package was Delivered to DHL."
                 "Your order was successfully delivered to our shipping partner."
                 "Seu pedido foi Entregue ao parceiro logístico."
+                "Order 1001 delivered to the carrier."
+                "Pedido entregue para transportadora."
+                "Seu pedido foi finalmente entregue à transportadora."
+                "Seu pedido acabou de ser entregue à transportadora."
                 "Seu pedido foi entregue à nossa transportadora."
                 "Seu pedido foi entregue ao parceiro logístico."
                 "Seu pedido foi entregue para transportadora."
@@ -581,6 +585,13 @@
                 "Order 1001 December 12 Delivered"
                 "Order 1001 December 12 DELIVERED"
                 "Seu pedido 1001 12/12/2026 Entregue"
+                "Contact us if your package needs attention now that it has been delivered."
+                "Fale conosco se seu pedido tiver problemas agora que foi entregue."
+                "Your package had been delivered."
+                "Your package was safely and securely delivered."
+                "Your package was marked as delivered."
+                "Order 1001: delivered."
+                "Seu pedido 1001: entregue."
                 "Seu pedido foi finalmente entregue."]]
     (is (= :delivered (status-of text)) text)))
 
@@ -615,11 +626,14 @@
                 "SEU PEDIDO SERÁ ENTREGUE AMANHÃ"
                 "SEU PEDIDO SERÁ ENTREGUE HOJE"
                 "If tracking shows Delivered but you haven't received your package, contact us."
+                "If tracking shows \"Delivered\" but you haven't received your package, contact us."
                 "Se aparecer Entregue e você não recebeu seu pedido, entre em contato."
                 "Your package will show \"Delivered\" once it arrives."
                 "Seu pedido será marcado como \"Entregue\" após a entrega."
                 "Your package was not yet successfully delivered."
                 "Your package was never successfully delivered."
+                "Your package could be marked Delivered."
+                "Your package had not been delivered."
                 "Your parcel deserves Excellence, Simply Delivered"
                 "Seu pedido deverá ter sido entregue até amanhã."
                 "Seu pedido tem que ser entregue amanhã."
@@ -632,8 +646,20 @@
 
 (deftest a-parcel-delivered-back-to-its-sender-is-a-return-test
   (doseq [text ["Your parcel was delivered back to the sender."
+                "Your parcel was delivered to the original sender."
+                "Your parcel was out for delivery yesterday and was delivered back to the sender today."
+                "Seu pedido foi entregue para o remetente."
                 "Seu pedido foi entregue ao remetente."]]
     (is (= :return-to-sender (status-of text)) text)))
+
+(deftest delivery-wording-survives-extra-spaces-and-wrapped-lines-test
+  (doseq [[text status] {"Seu pedido não  foi entregue." :delivery-attempt
+                         "Seu pedido não\tfoi entregue." :delivery-attempt
+                         "Código de rastreio: AB123456789BR\nSeu pedido não\nfoi entregue." :delivery-attempt
+                         "Your package has  been delivered." :delivered
+                         "Tracking number: AB123456789CD\nYour package has been \r\n delivered." :delivered
+                         "Tracking number: AB123456789CD\nYour package could not\nbe delivered." :delivery-attempt}]
+    (is (= status (status-of text)) text)))
 
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery

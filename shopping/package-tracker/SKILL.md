@@ -98,7 +98,7 @@ When delivery is confirmed, record it with the `:confirm-delivery` command in [c
  :mail {:reader-config "../../email/email-reader/config.edn"
         :providers []
         :lookback-days 45
-        :max-envelopes 50
+        :max-envelopes 100
         :query-terms ["tracking" "rastreio" "..."]}}
 ```
 

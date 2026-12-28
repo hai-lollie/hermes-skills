@@ -15,7 +15,7 @@
  :mail {:reader-config "../../email/email-reader/config.edn"
         :providers []
         :lookback-days 45
-        :max-envelopes 50
+        :max-envelopes 100
         ;; One plain ASCII word per term: some servers miss phrases and other letters without saying so. The terms
         ;; with accents or Japanese characters are extras for servers that do find them.
         :query-terms ["tracking"

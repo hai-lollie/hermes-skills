@@ -255,7 +255,7 @@
   {:init workspace-state! :cleanup cleanup-workspace!}
   (flow/flow "the shipped search terms list delivery mail that phrases and accented words miss"
              [workspace (flow/get-state :workspace)
-              :let [shipped (config/load-config! "config.edn")
+              :let [shipped (edn/read-string (slurp "config.edn"))
                     provider (proton-mailbox! workspace [["Atualização" "Seu pedido foi entregue."]
                                                          ["Atualização" "Seu pacote está em rota de entrega."]
                                                          ["Actualización" "Tu paquete ha sido entregado."]

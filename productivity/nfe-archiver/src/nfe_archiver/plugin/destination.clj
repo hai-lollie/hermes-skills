@@ -123,7 +123,7 @@
   "Proton Drive through the Drive Handler, unless the caller injects its own effects."
   [{:keys [destination runtime-dir]} options]
   (let [{:keys [root override] :or {override false}} destination
-        proton-drive {:settings (assoc (select-keys destination [:effects-provider :drive-cli :sign-in])
+        proton-drive {:settings (assoc (select-keys destination [:effects-provider :drive-cli :sign-in :cleanup-retry])
                                        :override override
                                        :runtime-dir (str runtime-dir "/proton-drive"))
                       :run-command! (:run-command! options)}]

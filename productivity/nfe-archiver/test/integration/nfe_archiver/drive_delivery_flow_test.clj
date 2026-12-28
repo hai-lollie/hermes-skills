@@ -102,6 +102,32 @@
     (is (not (re-find #"ExampleGadget|00000000000|my-files" output))
         "the command prints only counts, never a destination path")))
 
+(defn- job-recorder!
+  "A stand-in for the Hermes command that writes the start and end of each call to a log."
+  [directory]
+  (let [script (io/file directory "hermes")
+        log (str directory "/jobs.log")]
+    (spit script (str "#!/bin/sh\nfor last; do :; done\nprintf '%s %s %s\\n' \"$1\" \"$2\" \"$last\" >> " log "\n"))
+    (.setExecutable script true)
+    {:command (str script) :log log}))
+
+(deftest a-temporary-copy-left-behind-is-retried-through-the-destination-settings
+  (let [{:keys [settings]} (pending-invoice!)
+        {:keys [command log]} (job-recorder! (:runtime-dir settings))
+        delete-file io/delete-file
+        {:keys [summary]} (with-redefs [io/delete-file (fn [file & [silently]]
+                                                         (if (re-find #"/snapshot\d+" (str file))
+                                                           silently
+                                                           (delete-file file silently)))]
+                            (deliver! (assoc-in settings [:destination :cleanup-retry]
+                                                {:command command :deliver "inbox"})
+                                      (fake-drive-runner (atom {"/my-files" :folder}) (atom []) identity)))
+        jobs (when (.exists (io/file log)) (str/split-lines (slurp log)))]
+    (is (= {:delivered 1 :browser-required 0 :pending 0 :archived 1} summary))
+    (is (= 2 (count jobs)))
+    (is (re-find #"^cron create /.*/proton-drive-handler$" (str (first jobs)))
+        "the retry runs in the Drive skill's folder, not in the archiver's")))
+
 (deftest a-stored-copy-that-differs-is-never-acknowledged
   (let [{:keys [settings local-path]} (pending-invoice!)
         drive (atom {"/my-files" :folder})

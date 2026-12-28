@@ -12,6 +12,10 @@
  :messages-dir "${HERMES_HOME}/package-tracker/messages"
  :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
  :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"
+ :lookup-log "${HERMES_HOME}/package-tracker/lookups.json"
+ ;; Shops that send no shipping mail, by name. Only their orders can be added from an order page, and those stay
+ ;; open until they arrive, whatever their age. Upper and lower case do not matter; the rest must match in full.
+ :no-mail-merchants []
  :mail {:reader-config "../../email/email-reader/config.edn"
         :providers []
         :lookback-days 45

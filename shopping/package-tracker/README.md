@@ -15,10 +15,12 @@ This repository is a **Hermes skill**: a reusable operating procedure plus a Clo
 - Extracts merchant, product name, order, carrier, tracking code, precise delivery status and estimated delivery
 - Deduplicates shipments across providers and repeated runs
 - Alerts once per package, right away, when it is out for delivery
+- Follows orders from shops that send no shipping mail, added from their order page
+- Keeps a log of tracking-page checks and answers whether a result is news
 - Keeps a persistent outbox until the configured delivery adapter confirms each reminder
 - Runs on fixed daily schedules without noisy unchanged reports
 
-It does **not** mark mail as read, change folders, contact carrier websites, infer missing fields or place orders.
+The commands do **not** mark mail as read, change folders, contact carrier websites, infer missing fields or place orders. Hermes opens the tracking pages itself and hands what they show to the commands.
 
 ## Requirements
 
@@ -68,6 +70,21 @@ cp config.local.example.edn config.local.edn
 
 `:mail` also holds the search: `:lookback-days` (45), `:max-envelopes` per provider and sweep (100) and the shipping `:query-terms`. Write each term as one plain ASCII word, or as `subject:word` or `body:word` when the bare word is too common: some servers (Proton Mail through Bridge, for one) miss phrases and words with accents or Japanese characters without reporting it. The shipped Japanese terms therefore find nothing there, and Japanese mail is listed only when it also holds one of the other words. A list in `config.local.edn` replaces the shipped one. Never add keys or passwords to this repository.
 
+### Shops that send no mail
+
+Some marketplaces, Mercado Livre for example, can send no shipping mail. List yours in `config.local.edn`:
+
+```clojure
+{:no-mail-merchants ["Mercado Livre"]}
+```
+
+Each sweep then reads their order pages in the signed-in browser and adds new parcels with `:add-order`. Their parcels stay open until they arrive, whatever their age. The name must match in full, except for upper and lower case:
+
+| With `["Example Market"]` | |
+|---|---|
+| `Example Market`, `EXAMPLE MARKET` | accepted |
+| `Example`, `Example Market BR` | refused |
+
 ### Schedule and runtime paths
 
 `config.edn` also defines fixed local times, locale files, the temporary mail directory, durable state and the tempfile used for atomic writes:
@@ -82,7 +99,8 @@ cp config.local.example.edn config.local.edn
                 "..."]
  :messages-dir "${HERMES_HOME}/package-tracker/messages"
  :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
- :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"}
+ :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"
+ :lookup-log "${HERMES_HOME}/package-tracker/lookups.json"}
 ```
 
 Each time becomes an independent Hermes cron entry. Ask Hermes to install the schedules using `SKILL.md`, or manage them with its cron tools.
@@ -111,9 +129,12 @@ clojure -X:run :command :scan
 clojure -X:run :command :alerts
 clojure -X:run :command :pending
 clojure -X:run :command :deliver
+clojure -X:run :command :open-shipments
 ```
 
-See [command.md](command.md) for configuration overrides, outbox acknowledgement, development commands and an optional Hermes quick command.
+Commands that save take turns through a lock, so two sweeps never overwrite each other.
+
+See [command.md](command.md) for adding orders, recording page checks, corrections, configuration overrides, outbox acknowledgement, development commands and an optional Hermes quick command.
 
 ## Why `logic/` and `plugin/`?
 

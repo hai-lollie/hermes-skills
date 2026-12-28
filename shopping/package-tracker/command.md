@@ -14,6 +14,8 @@ clojure -X:run :command :schedules
 
 The default `:command` is `:scan`.
 
+Commands that save run one at a time. Each waits up to a minute for the one that is running, then is refused with `:tracker-busy` and changes nothing. A refusal names its `:reason`, and `:problems` lists the fields to fix.
+
 ## Fetch mail
 
 ```bash
@@ -76,6 +78,56 @@ Match the exact durable shipment ID first. Use its tracking-code key when one ex
 clojure -X:run :command :confirm-delivery \
   :shipment-id '"order:amazon.com.br:701-0000000-0000001"'
 ```
+
+## Add an order from its page
+
+```bash
+clojure -X:run :command :add-order :merchant '"Example Market"' :order '"1001"' :parcel '"A"' \
+  :product '"Notebook"' :status :order-confirmed :eta '"2027-01-08"' \
+  :page '"https://market.example/orders/1001?parcel=A"'
+```
+
+For shops listed in `:no-mail-merchants` only. Prints `{:shipment-id "order:example market:1001/A" :added? true}`, or `:added? false` when that parcel is already tracked, which changes nothing.
+
+- `:order` and `:parcel` are quoted text. Give the parcel's own ID even when the order has only one, so its key stays the same when a second one appears.
+- `:status` is `:order-confirmed`, `:label-created`, `:shipped`, `:in-transit` or `:delayed`. Add a parcel already out for delivery as `:in-transit`, then run `:confirm-out-for-delivery`, so the user gets its alert.
+- `:eta` is optional. `:page` is the parcel's own https page, opened by every sweep. An optional `:note` of one line says how to read it.
+
+## List the shipments to check
+
+```bash
+clojure -X:run :command :open-shipments
+```
+
+Prints `{:no-mail-merchants [...] :shipments [...]}`. It writes nothing.
+
+## Record a page lookup
+
+```bash
+clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' \
+  :result :found :status :in-transit :eta '"2027-01-08"' :page '"https://carrier.example/track?code=AB123456789CD"'
+clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' :result :failed :reason :blocked
+clojure -X:run :command :ack-lookup :shipment-id '"tracking:AB123456789CD"' :pulse-id '"123"'
+```
+
+The answer says whether the result is news (`:notify?`, `:what`, `:when`) and the `:next` step. Run `:ack-lookup` only after the news was sent. See [references/carrier-lookups.md](references/carrier-lookups.md).
+
+## Correct a status from an official page
+
+```bash
+clojure -X:run :command :correct-status :shipment-id '"tracking:AB123456789CD"' \
+  :status :in-transit :eta '"2027-01-08"' :source :official-carrier
+```
+
+`:source` is `:official-carrier` or `:official-marketplace`. An optional `:product` replaces a wrong product name. The corrected reminder waits in the outbox unless the user already knows that status.
+
+## Remove a shipment
+
+```bash
+clojure -X:run :command :remove-shipment :shipment-id '"tracking:AB123456789CD"'
+```
+
+Drops the shipment, its reminder and its lookups. It does not touch mail or the order itself.
 
 ## Deliver pending reminders
 

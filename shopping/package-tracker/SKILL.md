@@ -22,6 +22,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
 - Require order or parcel context in the same sentence as a delivery-status phrase. Status words alone also describe software releases and automated receipts, so they are not shipment evidence.
 - Allow a labeled tracking code to establish parcel context across line breaks, then accept terse status lines elsewhere in that message. Pin software-announcement and payment-receipt negatives plus a legitimate multiline status with regression tests.
 - Use synthetic order numbers and tracking codes in fixtures. Scan for private identifiers before publishing.
+- Change the tracking state and the lookup log only through the commands in [command.md](command.md), never with a file tool or through `plugin.tracking-store`. Commands that save run one at a time and refuse unusable values; a hand edit skips both. After a refusal, fix the input or report it.
 - `scan` deletes normalized JSON mail only after the state write succeeds. Never delete source email.
 - Never call checkout, purchase or order-cancellation tools.
 
@@ -53,16 +54,15 @@ When the user asks about a specific marketplace order rather than a mail sweep:
 
 ## Track an order that sends no mail
 
-Some marketplaces, Mercado Livre for example, can send no shipping mail, so `:scan` never sees their orders. Treat any other shop the same way when the user has an open order there and a mail search for the shop and order ID finds no shipping mail. Never tell the user that a sweep will find such an order by itself. Add it from the signed-in order page:
+Some marketplaces, Mercado Livre for example, can send no shipping mail, so `:scan` never sees their orders. The config key `:no-mail-merchants` lists the user's. Treat another shop the same way when the user has an open order there and a mail search for the shop and order ID finds no shipping mail: ask the user before adding it to that list in `config.local.edn`. Never tell the user that a sweep will find an order of an unlisted shop by itself.
 
-1. Follow the user's private notes first when they cover that marketplace, for example `shopping-protocol`'s `:skill-steer` file. A rule or helper script there replaces the steps below.
-2. Open the marketplace's order list in the signed-in browser and list its open **parcels**. One order can hold several, each with its own page and date. Always use order plus parcel as the `:order-id` (`<order>/<parcel>`), even while the order has only one parcel, so its key stays the same when a second one appears. Keep each parcel's own URL.
-3. Build the shipment with `:merchant`, `:order-id`, `:product-name`, `:status`, `:status-source :official-marketplace`, `:status-confirmed-at`, `:estimated-delivery` (the last day of a shown range) and `:sent-at`. Set `:sent-at` to now. Keep the product name short and neutral: notifications can show it on a lock screen.
-4. Get its key from `logic.tracking/shipment-identity`. When `:shipments` already has that key, change nothing. Otherwise add `{:shipment ... :fingerprint ... :last-notified-fingerprint ...}` under it through `plugin.tracking-store/save-state!`. Both fingerprints are the same map of the shipment's `:merchant`, `:product-name`, `:order-id`, `:carrier`, `:tracking-code`, `:status` and `:estimated-delivery`, leaving out absent keys, so an order the user already knows about creates no notification. Read, add and save in one command, and never while another sweep or tracker command runs: `save-state!` replaces the whole file, so an older copy would undo the other's changes.
-5. When the lookup log has no entry under the same key, add one with the parcel's page as `tracking_url` and `reported` filled in. Never rewrite an existing entry here: a new `reported` would hide a change the user hasn't been told about. Every sweep opens that page, and it is the parcel's only source of updates.
-6. Re-read the state. Every earlier shipment must be unchanged, and the new parcel must have no pending entry. When a parcel's page later shows its order as cancelled, remove it (see "Remove a false shipment"), because it would otherwise stay open.
+1. Follow the user's private notes first when they cover that marketplace, for example `shopping-protocol`'s `:skill-steer` file.
+2. Open the marketplace's order list in the signed-in browser and list its open **parcels**. One order can hold several, each with its own page and date.
+3. Run `:add-order` once per parcel ([command.md](command.md)). `:eta` is the last day of a shown range. Choose a short product name that is neutral on a lock screen: the command limits its length, not its meaning.
 
-To add new parcels in every sweep, write the marketplace's steps in the private notes and name that file in each sweep job's prompt: a sweep doesn't read another skill's private notes by itself. Edit each job from its own current prompt, because quiet and reporting sweeps differ, then run one job to test it. A lost sign-in hides every update from such a marketplace, so have the sweep tell the user once when it meets a login page, even in a quiet sweep.
+The command refuses an unlisted shop, a missing parcel ID and unusable values. Repeating it for a tracked parcel changes nothing, so run it for every open parcel in every sweep. It creates no notification: `:record-lookup` reports what changes later.
+
+A lost sign-in hides every update from such a marketplace, so have the sweep tell the user once when it meets a login page, even in a quiet sweep. When a page shows the order as cancelled, tell the user and run `:remove-shipment`.
 
 ## Resolve a payment-processor shipment card
 
@@ -75,19 +75,19 @@ When a shipment is known only by a payment sender such as PayPal:
 
 ## Remove a false shipment
 
-1. Match the exact shipment key, then remove it from both `:shipments` and `:pending` through `plugin.tracking-store/save-state!` so the state replacement stays atomic.
-2. Re-read the state and verify the shipment and any pending reminder are gone before reporting cleanup.
-3. When Pulse is available, use [references/pulse-reconciliation.md](references/pulse-reconciliation.md) for feed access. Close only an exact still-open card or brief line, never an already-done card or a whole brief, and verify no open match remains.
+1. Run `:remove-shipment` with the exact shipment ID. It drops the shipment, its reminder and its lookups together.
+2. When Pulse is available, use [references/pulse-reconciliation.md](references/pulse-reconciliation.md) for feed access. Close only an exact still-open card or brief line, never an already-done card or a whole brief, and verify no open match remains.
+
+Mail still inside the lookback window can bring a false shipment back at the next scan: fix the wording rule that produced it, with a regression test.
 
 ## Correct a status contradicted by an official page
 
-When a newer official marketplace or carrier page contradicts the extracted mail status, do not deliver the pending text unchanged.
+When a newer official marketplace or carrier page contradicts the extracted mail status, never deliver the pending text unchanged. `:record-lookup` answers `:next :correct-status` in that case.
 
-1. Match the exact shipment key and preserve the official URL and check time in the lookup log.
-2. If the official page confirms delivery, run `:confirm-delivery` and follow the Pulse reconciliation procedure.
-3. Otherwise replace the shipment and its pending entry atomically through `plugin.tracking-store/save-state!`. Use the official status, ETA and supported product fields, set `:status-source` to `:official-marketplace` or `:official-carrier` to match the page, and set `:status-confirmed-at`. If the official page clears the ETA while older mail still has one, stop and leave the entry pending: the current merge logic would restore that older ETA, so this case needs an explicit cleared-ETA code path rather than a hand edit. Otherwise refresh `:sent-at` to the validation time so older source mail cannot reassert the contradicted status on the next scan. Rebuild the fingerprint and pending `:what`, preserve the pending `:created-at`, and rebuild or remove pending `:when` from the corrected ETA and status using the existing return-status exclusions. Re-read the state before delivery.
-4. Compare the corrected fingerprint with `:last-notified-fingerprint`. When they match, remove the obsolete pending entry without delivering it. When they differ, deliver the corrected pending entry and acknowledge it only after the plugin write succeeds. Close any exact superseded failure-only Pulse item using [references/pulse.md](references/pulse.md).
-5. When mail extraction caused the mismatch, add a sanitized real-mail regression covering the misleading context and the official correction; otherwise every later sweep can recreate the false status.
+1. Run `:correct-status` with what the page shows. It rebuilds the pending reminder, or drops it when the user already knows that status, and older mail cannot bring the wrong status back.
+2. Deliver the corrected pending entry and acknowledge it only after the write succeeds.
+3. It refuses what it cannot do safely. `:use-confirm-delivery` and `:use-confirm-out-for-delivery` name the command to run instead. `:eta-cleared` means the page no longer shows a date that mail gave: leave the entry pending. `:user-confirmed` means the user already confirmed the delivery.
+4. When mail extraction caused the mismatch, add a sanitized real-mail regression covering the misleading context and the official correction; otherwise every later sweep can recreate the false status.
 
 ## Reconcile a confirmed delivery
 
@@ -108,6 +108,8 @@ When delivery is confirmed, record it with the `:confirm-delivery` command in [c
  :messages-dir "${HERMES_HOME}/package-tracker/messages"
  :state-file "${HERMES_HOME}/package-tracker/tracking.edn"
  :tempfile "${HERMES_HOME}/package-tracker/tracking.edn.tmp"
+ :lookup-log "${HERMES_HOME}/package-tracker/lookups.json"
+ :no-mail-merchants []
  :mail {:reader-config "../../email/email-reader/config.edn"
         :providers []
         :lookback-days 45
@@ -119,6 +121,7 @@ When delivery is confirmed, record it with the `:confirm-delivery` command in [c
 - `:alerts` sets when an out-for-delivery alert comes: `:lead-minutes` after the command runs (at least 1), or the end of `:quiet-hours` at night. Remove `:quiet-hours` to alert at any time.
 - `:mail :providers` names provider IDs configured in email-reader. The public default is empty: set them in the gitignored `config.local.edn`, which deep-merges over `config.edn` (`cp config.local.example.edn config.local.edn`).
 - `:reader-config` is relative to this directory. Each sweep searches `date:<lookback-days>d` and any of the `:query-terms`, newest first, up to `:max-envelopes` per provider. Keep each term one plain ASCII word (with `subject:` or `body:` when it is too common): Proton Mail misses phrases and accented words without a gap. When a status gains a new wording, check that a listed word finds it.
+- `:no-mail-merchants` names the shops whose orders come from their order pages, because they send no shipping mail. Without `:lookup-log`, the log stands beside the state file.
 - `plugin.config/load-locales!` reads locale regex and date rules for pure extraction.
 - Keep private overrides, runtime state and temporary mail outside the publishable skill.
 
@@ -135,7 +138,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.
 5. Run the documented `:alerts` command and send each out-for-delivery alert at once, following [references/out-for-delivery.md](references/out-for-delivery.md). The shipping mail is enough evidence for this one status: do not wait for a carrier check.
-6. When the job's prompt or the user's private notes name a marketplace that sends no mail, first add its new parcels (see "Track an order that sends no mail"). Then always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. Validate every other pending entry before delivery. A failed check is recorded with its reason and never changes the shipment's status.
+6. Run `:open-shipments`. For each shop in its `:no-mail-merchants`, first add the open parcels (see "Track an order that sends no mail"), then run it again when any was added. Try an online check for every shipment it lists and log each one with `:record-lookup`, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip one because its mail looks recent.
 7. Choose the delivery plugin for the remaining entries:
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every remaining entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.

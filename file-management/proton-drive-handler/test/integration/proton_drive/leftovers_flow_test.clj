@@ -28,26 +28,36 @@
     (io/delete-file entry true)))
 
 (defn- upload-with-a-stuck-copy!
-  "Upload while the snapshot can't be deleted; the outcome or refusal, and the scheduled jobs."
+  "Upload while the snapshot can't be deleted; the outcome or what was thrown, and the jobs."
   [{:keys [settings local-path]} {:keys [drive schedule!]}]
   (let [jobs (atom [])
         delete-file io/delete-file
         run! (fn [{:keys [arguments]}] (swap! jobs conj arguments) (schedule! arguments))
-        outcome (with-redefs [io/delete-file (fn [file & [silently]]
-                                               (if (re-find #"/snapshot\d+" (str file))
-                                                 (or silently (throw (java.io.IOException. "synthetic")))
-                                                 (delete-file file silently)))]
-                  (try (cli/main! {:command :upload :settings settings :local-path local-path
-                                   :remote-path "invoice.pdf"
-                                   :run-command! (fake-drive/fake-drive-runner! drive (atom []))
-                                   :schedule-command! run!})
-                       (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))]
-    {:outcome outcome :jobs @jobs}))
+        result (with-redefs [io/delete-file (fn [file & [silently]]
+                                              (if (re-find #"/snapshot\d+" (str file))
+                                                (or silently (throw (java.io.IOException. "synthetic")))
+                                                (delete-file file silently)))]
+                 (try {:outcome (cli/main! {:command :upload :settings settings :local-path local-path
+                                            :remote-path "invoice.pdf"
+                                            :run-command! (fake-drive/fake-drive-runner! drive (atom []))
+                                            :schedule-command! run!})}
+                      (catch Throwable thrown {:outcome (ex-data thrown) :thrown thrown})))]
+    (assoc result :jobs @jobs)))
 
 (defn- empty-drive
   "A fake Drive with an empty Invoices folder."
   []
   (fake-drive/drive-with {"/my-files/Invoices" {:type :folder}}))
+
+(defn- folder?
+  "True for the path of an upload's snapshot folder that is still on disk."
+  [path]
+  (boolean (and path (re-find #"/staging/snapshot\d+$" path) (.isDirectory (io/file path)))))
+
+(defn- noted-folders-exist
+  "For each suppressed note of an error, whether the folder it names is still on disk."
+  [^Throwable error]
+  (mapv (comp folder? :path :leftover ex-data) (.getSuppressed error)))
 
 (defn- retry?
   "True for the arguments of the clean-up retry, false for the notice."
@@ -145,28 +155,58 @@
               failure (flow/return (AssertionError. "synthetic"))
               caught (flow/invoke #(try (failure-with-a-stuck-copy! state failure)
                                         (catch AssertionError error error)))]
-             (match? {:same? true :notes [{:leftover {:path string?}}]}
-                     {:same? (identical? failure caught) :notes (mapv ex-data (.getSuppressed ^Throwable caught))})))
+             (match? {:same? true :leftovers-exist [true]}
+                     {:same? (identical? failure caught) :leftovers-exist (noted-folders-exist caught)})))
+
+(defn- failed-fallback!
+  "What an upload throws when the CLI is missing and reading the local file then fails too."
+  [{:keys [local-path] :as state} failure]
+  (let [input-stream io/input-stream]
+    (with-redefs [io/input-stream (fn [source & options]
+                                    (if (= local-path (str source))
+                                      (throw failure)
+                                      (apply input-stream source options)))
+                  fake-drive/fake-drive-runner! (fn [& _] (constantly {:exit 127 :out "" :err ""}))]
+      (:thrown (upload-with-a-stuck-copy! state {:drive (empty-drive) :schedule! scheduled})))))
 
 (defflow a-fallback-that-fails-too-keeps-the-leftover-flow
   {:init workspace! :cleanup delete-workspace!}
-  (flow/flow "when the local file vanishes before the browser plan, the refusal still names the copy left behind"
+  (flow/flow "a browser plan that can't be made keeps its own failure and names the first attempt's copy"
              [state (flow/get-state identity)
-              {:keys [outcome]} (flow/invoke #(with-redefs [fake-drive/fake-drive-runner!
-                                                            (fn [& _]
-                                                              (fn [_]
-                                                                (.delete (io/file (:local-path state)))
-                                                                {:exit 127 :out "" :err ""}))]
-                                                (upload-with-a-stuck-copy! state {:drive (empty-drive)
-                                                                                  :schedule! scheduled})))]
-             (match? {:leftover {:path string? :scheduled true}} outcome)))
+              failure (flow/return (java.io.IOException. "unreadable"))
+              error (flow/return (AssertionError. "synthetic"))
+              refused (flow/invoke #(failed-fallback! state failure))
+              broken (flow/invoke #(failed-fallback! state error))]
+             (match? {:refused {:message "unreadable" :cause? true :leftover-exists? true}
+                      :broken {:same? true :leftovers-exist [true]}}
+                     {:refused {:message (ex-message refused) :cause? (identical? failure (ex-cause refused))
+                                :leftover-exists? (folder? (get-in (ex-data refused) [:leftover :path]))}
+                      :broken {:same? (identical? error broken)
+                               :leftovers-exist (noted-folders-exist broken)}})))
+
+(defflow a-runtime-folder-behind-a-link-is-used-where-it-leads-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "parent steps after a symbolic link go to the link's target, as they do for every other program"
+             [{:keys [workspace] :as state} (flow/get-state identity)
+              {:keys [outcome]} (flow/invoke
+                                 #(let [target (doto (io/file workspace "physical" "child") .mkdirs)
+                                        logical (doto (io/file workspace "logical") .mkdirs)]
+                                    (Files/createSymbolicLink (.toPath (io/file logical "link")) (.toPath target)
+                                                              (make-array FileAttribute 0))
+                                    (upload-with-a-stuck-copy!
+                                     (assoc-in state [:settings :runtime-dir] (str logical "/link/../runtime"))
+                                     {:drive (empty-drive) :schedule! scheduled})))]
+             (match? {:parent (str workspace "/physical/runtime/staging")}
+                     {:parent (.getParent (io/file (get-in outcome [:leftover :path])))})))
 
 (defflow a-runtime-folder-written-with-dots-still-gets-its-clean-up-flow
   {:init workspace! :cleanup delete-workspace!}
   (flow/flow "the reported path is one the clean-up command accepts"
-             [state (flow/get-state identity)
+             [{:keys [workspace] :as state} (flow/get-state identity)
+              _ (flow/invoke #(.mkdirs (io/file workspace "more")))
               {:keys [outcome]} (flow/invoke #(upload-with-a-stuck-copy!
-                                               (update-in state [:settings :runtime-dir] str "/./more/../dots")
+                                               (assoc-in state [:settings :runtime-dir]
+                                                         (str workspace "/./more/../dots"))
                                                {:drive (empty-drive) :schedule! scheduled}))
               cleaned (flow/invoke #(clean-up! (get-in outcome [:leftover :path])))]
              (match? {:action :removed} cleaned)))

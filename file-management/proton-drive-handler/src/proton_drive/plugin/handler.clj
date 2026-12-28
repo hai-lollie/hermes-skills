@@ -5,7 +5,7 @@
             [proton-drive.logic.upload-policy :as upload-policy]
             [proton-drive.plugin.leftovers :as leftovers])
   (:import [java.math BigInteger]
-           [java.nio.file Files StandardCopyOption]
+           [java.nio.file Files LinkOption StandardCopyOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]
            [java.security MessageDigest]))
 
@@ -55,8 +55,9 @@
   (let [owner-only (PosixFilePermissions/fromString "rwx------")
         owner-only-attribute (into-array FileAttribute [(PosixFilePermissions/asFileAttribute owner-only)])
         snapshot-dir (if staging-dir
-                       (let [staging-path (.normalize (.toAbsolutePath (.toPath (io/file staging-dir))))]
-                         (Files/createDirectories staging-path owner-only-attribute)
+                       (let [staging-path (-> (.toPath (io/file staging-dir))
+                                              (Files/createDirectories owner-only-attribute)
+                                              (.toRealPath (make-array LinkOption 0)))]
                          (Files/setPosixFilePermissions staging-path owner-only)
                          (Files/createTempDirectory staging-path "snapshot" owner-only-attribute))
                        (Files/createTempDirectory "proton-drive-snapshot" owner-only-attribute))

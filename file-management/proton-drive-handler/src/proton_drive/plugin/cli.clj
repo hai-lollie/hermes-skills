@@ -68,7 +68,7 @@
           (if (= :drive-cli-unavailable reason)
             (cond-> (assoc (try
                              (run-command-with! request settings {})
-                             (catch Exception failure
+                             (catch Throwable failure
                                (throw (drive/naming-leftover failure leftover))))
                            :fallback {:from :drive-cli :reason :drive-cli-unavailable})
               leftover (assoc :leftover leftover))

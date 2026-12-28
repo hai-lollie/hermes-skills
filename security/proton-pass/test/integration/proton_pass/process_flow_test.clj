@@ -181,13 +181,15 @@
 (defflow a-cleanup-tool-that-hangs-is-killed-flow
   {:init #(child-recording-script! "trap '' TERM; echo $$ > PIDFILE; exec sleep 30")
    :cleanup stop-recorded-child!}
-  (flow/flow "a kill command that never answers leaves cleanup unconfirmed and does not outlive the run"
+  (flow/flow "a kill command that never answers is given up on, leaves cleanup unconfirmed and is killed"
              [hanging-kill (flow/get-state :script)
               pid-file (flow/get-state :pid-file)
+              started (flow/invoke #(System/nanoTime))
               refusal (flow/invoke #(try ((process/command-runner! "true" 5000 {:cleanup-tools {:kill hanging-kill}})
                                           {:arguments [] :environment {}})
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))
+              elapsed-ms (flow/invoke #(/ (- (System/nanoTime) started) 1e6))
               pid (flow/invoke #(recorded-pid pid-file))
               exited? (flow/invoke #(boolean (and pid (exited-within? pid 1000))))]
-             (match? {:refusal {:reason :cleanup-failed} :exited? true}
-                     {:refusal refusal :exited? exited?})))
+             (match? {:refusal {:reason :cleanup-failed} :gave-up-early? true :exited? true}
+                     {:refusal refusal :gave-up-early? (< elapsed-ms 15000) :exited? exited?})))

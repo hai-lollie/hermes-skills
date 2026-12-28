@@ -66,7 +66,10 @@
       (catch clojure.lang.ExceptionInfo refusal
         (let [{:keys [reason leftover]} (ex-data refusal)]
           (if (= :drive-cli-unavailable reason)
-            (cond-> (assoc (run-command-with! request settings {})
+            (cond-> (assoc (try
+                             (run-command-with! request settings {})
+                             (catch Exception failure
+                               (throw (drive/naming-leftover failure leftover))))
                            :fallback {:from :drive-cli :reason :drive-cli-unavailable})
               leftover (assoc :leftover leftover))
             (throw refusal)))))))

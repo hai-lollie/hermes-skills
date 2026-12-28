@@ -4,6 +4,7 @@
             [proton-drive.fake-drive :as fake-drive]
             [proton-drive.plugin.cli :as cli]
             [proton-drive.plugin.handler :as drive]
+            [proton-drive.plugin.leftovers :as leftovers]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
   (:import [java.nio.file Files LinkOption]
@@ -54,6 +55,12 @@
   (some? (some #{"--workdir"} arguments)))
 
 (def ^:private scheduled (constantly {:exit 0 :out "Created job: 000000000000" :err ""}))
+
+(defn- clean-up!
+  "Run the clean-up command on one folder; its outcome or refusal."
+  [path]
+  (try (cli/main! {:command :clean-up :settings {} :leftover-path (str path)})
+       (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))
 
 (defflow a-copy-that-stays-behind-is-announced-and-retried-flow
   {:init workspace! :cleanup delete-workspace!}
@@ -122,10 +129,47 @@
   (flow/flow "naming the leftover adds to a failure and never hides what went wrong"
              [state (flow/get-state identity)
               told (flow/invoke #(failure-with-a-stuck-copy! state (java.io.IOException. "disk full")))
-              silent (flow/invoke #(failure-with-a-stuck-copy! state (java.io.IOException.)))]
+              silent (flow/invoke #(failure-with-a-stuck-copy! state (java.io.IOException.)))
+              detailed (flow/invoke #(failure-with-a-stuck-copy!
+                                      state (ex-info "refused" {:reason :synthetic :size 3})))]
              (match? {:told {:message "disk full" :data {:leftover {:path string?}} :cause? true}
-                      :silent {:message "The upload failed" :data {:leftover {:path string?}} :cause? true}}
-                     {:told told :silent silent})))
+                      :silent {:message "The upload failed" :data {:leftover {:path string?}} :cause? true}
+                      :detailed {:message "refused" :cause? true
+                                 :data {:reason :synthetic :size 3 :leftover {:path string?}}}}
+                     {:told told :silent silent :detailed detailed})))
+
+(defflow an-error-stays-itself-and-names-the-leftover-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "a JVM error is rethrown as it was, carrying the folder left behind as a suppressed note"
+             [state (flow/get-state identity)
+              failure (flow/return (AssertionError. "synthetic"))
+              caught (flow/invoke #(try (failure-with-a-stuck-copy! state failure)
+                                        (catch AssertionError error error)))]
+             (match? {:same? true :notes [{:leftover {:path string?}}]}
+                     {:same? (identical? failure caught) :notes (mapv ex-data (.getSuppressed ^Throwable caught))})))
+
+(defflow a-fallback-that-fails-too-keeps-the-leftover-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "when the local file vanishes before the browser plan, the refusal still names the copy left behind"
+             [state (flow/get-state identity)
+              {:keys [outcome]} (flow/invoke #(with-redefs [fake-drive/fake-drive-runner!
+                                                            (fn [& _]
+                                                              (fn [_]
+                                                                (.delete (io/file (:local-path state)))
+                                                                {:exit 127 :out "" :err ""}))]
+                                                (upload-with-a-stuck-copy! state {:drive (empty-drive)
+                                                                                  :schedule! scheduled})))]
+             (match? {:leftover {:path string? :scheduled true}} outcome)))
+
+(defflow a-runtime-folder-written-with-dots-still-gets-its-clean-up-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "the reported path is one the clean-up command accepts"
+             [state (flow/get-state identity)
+              {:keys [outcome]} (flow/invoke #(upload-with-a-stuck-copy!
+                                               (update-in state [:settings :runtime-dir] str "/./more/../dots")
+                                               {:drive (empty-drive) :schedule! scheduled}))
+              cleaned (flow/invoke #(clean-up! (get-in outcome [:leftover :path])))]
+             (match? {:action :removed} cleaned)))
 
 (defflow a-fallback-to-the-browser-keeps-the-leftover-flow
   {:init workspace! :cleanup delete-workspace!}
@@ -155,10 +199,29 @@
                                            (assoc-in state [:settings :cleanup-retry :after-minutes] "60")
                                            {:drive (empty-drive) :schedule! scheduled}))
               unscheduled (flow/return {:action :store :leftover {:path string? :scheduled false :announced false}})]
-             (match? {:refused unscheduled :broken unscheduled :error unscheduled
-                      :misconfigured {:action :store :leftover {:path string? :scheduled false}}}
-                     (update-vals {:refused refused :broken broken :error error :misconfigured misconfigured}
-                                  :outcome))))
+             (match? {:outcomes {:refused unscheduled :broken unscheduled :error unscheduled
+                                 :misconfigured unscheduled}
+                      :retry-times [nil nil nil nil]}
+                     {:outcomes (update-vals {:refused refused :broken broken :error error
+                                              :misconfigured misconfigured}
+                                             :outcome)
+                      :retry-times (mapv #(get-in % [:outcome :leftover :retry-at])
+                                         [refused broken error misconfigured])})))
+
+(defflow a-deletion-that-breaks-never-replaces-the-upload-result-flow
+  {:init workspace! :cleanup delete-workspace!}
+  (flow/flow "a stored file stays stored, and a failure keeps its own reason, when deleting the copy throws"
+             [state (flow/get-state identity)
+              upload! (flow/return (fn [drive]
+                                     (with-redefs [leftovers/remove-snapshot!
+                                                   (fn [& _] (throw (AssertionError. "synthetic")))]
+                                       (-> (upload-with-a-stuck-copy! state {:drive drive :schedule! scheduled})
+                                           :outcome))))
+              stored (flow/invoke #(upload! (empty-drive)))
+              failed (flow/invoke #(upload! (fake-drive/drive-with {"/my-files/Invoices" {:type :file :content "x"}})))
+              leftover (flow/return {:path #"/staging/snapshot\d+$" :scheduled false :announced false})]
+             (match? {:stored {:action :store :leftover leftover} :failed {:reason :folder-conflict :leftover leftover}}
+                     {:stored stored :failed failed})))
 
 (defflow each-job-is-tried-on-its-own-flow
   {:init workspace! :cleanup delete-workspace!}
@@ -199,12 +262,6 @@
              (match? {:action :store :reported? false :jobs []}
                      {:action (:action outcome) :reported? (contains? outcome :leftover) :jobs @jobs})))
 
-(defn- clean-up!
-  "Run the clean-up command on one folder; its outcome or refusal."
-  [path]
-  (try (cli/main! {:command :clean-up :settings {} :leftover-path (str path)})
-       (catch clojure.lang.ExceptionInfo refusal (ex-data refusal))))
-
 (defn- folder!
   "Create a folder below the workspace holding the given files."
   [workspace name & files]
@@ -220,12 +277,14 @@
              [workspace (flow/get-state :workspace)
               leftover (flow/invoke #(folder! workspace "snapshot1" "invoice.pdf"))
               neighbour (flow/invoke #(folder! workspace "snapshot2" "other.pdf"))
-              emptied (flow/invoke #(clean-up! (folder! workspace "snapshot7")))
+              empty-folder (flow/invoke #(folder! workspace "snapshot7"))
+              emptied (flow/invoke #(clean-up! empty-folder))
               removed (flow/invoke #(clean-up! leftover))
               again (flow/invoke #(clean-up! leftover))]
              (match? {:emptied {:action :removed} :removed {:action :removed} :again {:action :already-gone}
-                      :gone? true :neighbour ["other.pdf"]}
-                     {:emptied emptied :removed removed :again again :gone? (not (.exists leftover))
+                      :left [] :neighbour ["other.pdf"]}
+                     {:emptied emptied :removed removed :again again
+                      :left (filterv #(.exists %) [empty-folder leftover])
                       :neighbour (vec (.list neighbour))})))
 
 (defflow the-clean-up-command-refuses-any-other-folder-flow

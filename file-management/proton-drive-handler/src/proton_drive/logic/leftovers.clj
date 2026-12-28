@@ -53,6 +53,6 @@
             "its private temporary copy, and name the folder. "
             (if retry-at
               (str "Say that a retry is scheduled for " retry-at " (UTC; give it in the user's local time).")
-              "Say that no retry could be scheduled, so the folder needs a clean-up by hand.")
+              "Say that no retry could be scheduled, so the folder still needs this skill's :clean-up command.")
             "\n" (folder-line path))
        "copy left behind" deliver))

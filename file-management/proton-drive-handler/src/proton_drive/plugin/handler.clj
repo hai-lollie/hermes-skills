@@ -33,18 +33,21 @@
 (defn- discard-snapshot!
   "Delete a snapshot and its folder; the report about it when it stays behind."
   [snapshot-path on-leftover!]
-  (let [snapshot (io/file snapshot-path)]
-    (when-let [path (leftovers/remove-snapshot! (.getParentFile snapshot) [snapshot])]
-      (try
-        (on-leftover! path)
-        (catch Throwable _ {:path path :scheduled false})))))
+  (let [snapshot (io/file snapshot-path)
+        folder (.getParentFile snapshot)]
+    (try
+      (some-> (leftovers/remove-snapshot! folder [snapshot]) on-leftover!)
+      (catch Throwable _ {:path (.getAbsolutePath folder) :scheduled false :announced false}))))
 
-(defn- naming-leftover
-  "The upload's own failure, with the folder left behind added to its data."
-  [failure leftover]
-  (if (and leftover (instance? Exception failure))
-    (ex-info (or (ex-message failure) "The upload failed") (assoc (ex-data failure) :leftover leftover) failure)
-    failure))
+(defn naming-leftover
+  "An upload's own failure, naming the folder left behind; an Error gets it as a note."
+  [^Throwable failure leftover]
+  (cond
+    (nil? leftover) failure
+    (instance? Exception failure) (ex-info (or (ex-message failure) "The upload failed")
+                                           (assoc (ex-data failure) :leftover leftover)
+                                           failure)
+    :else (doto failure (.addSuppressed (ex-info "The upload's private copy stays behind" {:leftover leftover})))))
 
 (defn- private-snapshot!
   "Copy a local file into an owner-only staging directory; clean up on failure."
@@ -52,7 +55,7 @@
   (let [owner-only (PosixFilePermissions/fromString "rwx------")
         owner-only-attribute (into-array FileAttribute [(PosixFilePermissions/asFileAttribute owner-only)])
         snapshot-dir (if staging-dir
-                       (let [staging-path (.toPath (io/file staging-dir))]
+                       (let [staging-path (.normalize (.toAbsolutePath (.toPath (io/file staging-dir))))]
                          (Files/createDirectories staging-path owner-only-attribute)
                          (Files/setPosixFilePermissions staging-path owner-only)
                          (Files/createTempDirectory staging-path "snapshot" owner-only-attribute))
@@ -61,7 +64,7 @@
     (try
       (Files/copy (.toPath (io/file local-path)) snapshot (make-array StandardCopyOption 0))
       (str snapshot)
-      (catch Exception failure
+      (catch Throwable failure
         (throw (naming-leftover failure (discard-snapshot! (str snapshot) on-leftover!)))))))
 
 (defn- policy-upload!

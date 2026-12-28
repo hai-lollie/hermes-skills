@@ -37,7 +37,8 @@
   (let [anchor (envelope-identity (peek kept-envelopes))]
     (cond
       (nil? anchor) {:gap :resume-anchor-unavailable}
-      (< 1 (count (filter #(= anchor (envelope-identity %)) listed-envelopes))) {:gap :resume-anchor-ambiguous}
+      (< 1 (count (filter #(= (str anchor) (str (envelope-identity %))) listed-envelopes)))
+      {:gap :resume-anchor-ambiguous}
       :else {:anchor anchor})))
 
 (defn- resume-point

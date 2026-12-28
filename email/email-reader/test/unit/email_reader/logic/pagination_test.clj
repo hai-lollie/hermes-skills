@@ -232,7 +232,10 @@
     (is (= {:page-token "2" :page-complete? true :after-envelope-id nil} (:resume (resumed pages 1)))
         "the repeat lies before the envelope this walk resumed after")
     (is (match? {:gaps [{:gap :envelope-cap-reached} {:gap :resume-anchor-ambiguous}] :resume nil}
-                (resumed (assoc-in pages [nil :envelopes] (envelopes "a" "b" "a" "d")) 1)))))
+                (resumed (assoc-in pages [nil :envelopes] (envelopes "a" "b" "a" "d")) 1)))
+    (is (match? {:gaps [{:gap :envelope-cap-reached} {:gap :resume-anchor-ambiguous}] :resume nil}
+                (pagination/walk (assoc limits :max-envelopes 1) {nil {:envelopes [{:id 1} {:id "1"} {:id "z"}]}}))
+        "a number and its text are one ID, as when resuming")))
 
 (deftest walk-resumes-after-a-numeric-envelope-id-in-either-form-test
   (let [pages {nil {:envelopes [{:id 1} {:id 2} {:id 3}]}}]

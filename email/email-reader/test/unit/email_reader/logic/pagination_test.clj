@@ -1,5 +1,6 @@
 (ns email-reader.logic.pagination-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [email-reader.logic.pagination :as pagination]
             [matcher-combinators.test]))
 
@@ -197,7 +198,7 @@
                                          {nil {:envelopes (envelopes "a") :next-page "2"}
                                           "2" {:envelopes (envelopes "b" "c") :next-page "3"}}))
         resumed (fn [pages] (pagination/walk (merge limits resume) pages))]
-    (is (= {:page-token "2" :page-complete? false :after-envelope-id "c"} resume))
+    (is (= {:page-token "2" :page-complete? false :after-envelope-id "c" :after-message-id nil} resume))
     (is (match? {:envelopes (envelopes "d" "e") :gaps [] :history-exhausted? true}
                 (resumed {"2" {:envelopes (envelopes "b" "c") :next-page "3"}
                           "3" {:envelopes (envelopes "d" "e")}}))
@@ -218,9 +219,9 @@
         run (fn [resume] (pagination/walk (merge (assoc limits :max-pages 1) resume) pages))
         runs (take 4 (rest (iterate (comp run :resume) {})))]
     (is (= [["a" "b"] ["c"] [] ["d"]] (map #(map :id (:envelopes %)) runs)))
-    (is (= [{:page-token nil :page-complete? false :after-envelope-id "b"}
-            {:page-token "2" :page-complete? false :after-envelope-id "c"}
-            {:page-token "4" :page-complete? true :after-envelope-id nil}
+    (is (= [{:page-token nil :page-complete? false :after-envelope-id "b" :after-message-id nil}
+            {:page-token "2" :page-complete? false :after-envelope-id "c" :after-message-id nil}
+            {:page-token "4" :page-complete? true :after-envelope-id nil :after-message-id nil}
             nil]
            (map :resume runs))
         "only a page without envelopes has no last one to remember")
@@ -229,7 +230,8 @@
 (deftest walk-never-anchors-on-an-id-the-listed-page-repeats-test
   (let [pages {nil {:envelopes (envelopes "a" "b" "a") :next-page "2"} "2" {:envelopes (envelopes "c")}}
         resumed (fn [page cap] (pagination/walk (assoc limits :max-envelopes cap :after-envelope-id "b") page))]
-    (is (= {:page-token "2" :page-complete? true :after-envelope-id nil} (:resume (resumed pages 1)))
+    (is (= {:page-token "2" :page-complete? true :after-envelope-id nil :after-message-id nil}
+           (:resume (resumed pages 1)))
         "the repeat lies before the envelope this walk resumed after")
     (is (match? {:gaps [{:gap :envelope-cap-reached} {:gap :resume-anchor-ambiguous}] :resume nil}
                 (resumed (assoc-in pages [nil :envelopes] (envelopes "a" "b" "a" "d")) 1)))
@@ -248,6 +250,21 @@
     (is (match? {:envelopes [{:id "3"}] :gaps []} (resumed [{:id "2"} {:id "3"}]))
         "a listing without Message-IDs can't contradict the number")))
 
+(deftest walk-hands-back-the-listed-message-id-of-its-last-envelope-test
+  (doseq [[a b c] [["<a@example.invalid>" "<b@example.invalid>" "<c@example.invalid>"]
+                   ["a" " b " "c"]
+                   [6 7 8]]
+          :let [pages {nil {:envelopes [{:id "1" :messageId a} {:id "2" :messageId b} {:id "3" :messageId c}]}}
+                started {:after-message-id a :max-envelopes 1}
+                resume (:resume (pagination/walk (merge limits started) pages))]]
+    (is (= {:page-token nil :page-complete? false :after-envelope-id "2" :after-message-id b} resume))
+    (doseq [stored [resume (update resume :after-message-id #(str/trim (str %)))]]
+      (is (match? {:envelopes [{:id "3"}] :gaps [] :history-exhausted? true}
+                  (pagination/walk (merge limits started stored) pages))
+          "merged over the options that started the walk"))
+    (is (= resume (:resume (pagination/stop-before-unreadable (pagination/walk limits pages) limits 2)))
+        "also when the next read fails")))
+
 (deftest walk-resumes-after-a-numeric-envelope-id-in-either-form-test
   (let [pages {nil {:envelopes [{:id 1} {:id 2} {:id 3}]}}]
     (doseq [anchor [2 "2"]]
@@ -265,7 +282,8 @@
     (let [pages {nil {:envelopes (envelopes "a" "b") :next-page "2"}
                  "2" {:envelopes (envelopes "c" "d") :next-page nil}}
           first-walk (pagination/walk (assoc limits :max-envelopes 1 :after-envelope-id "a") pages)]
-      (is (= {:page-token nil :page-complete? false :after-envelope-id "b"} (:resume first-walk)))
+      (is (= {:page-token nil :page-complete? false :after-envelope-id "b" :after-message-id nil}
+             (:resume first-walk)))
       (is (match? {:envelopes (envelopes "c" "d") :gaps [] :history-exhausted? true}
                   (pagination/walk (merge (assoc limits :after-envelope-id "a") (:resume first-walk)) pages)))))
   (testing "a blank provider id falls back to the Message-ID"

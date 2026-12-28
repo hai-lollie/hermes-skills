@@ -29,15 +29,14 @@
 
 (defn advance-cursor
   "Advance a clean chunk, holding a resume envelope when it stopped before a failed read."
-  [cursor messages {:keys [history-exhausted? errors updated-at next-page page-complete? resume-envelope-id]}]
+  [cursor messages {:keys [history-exhausted? errors updated-at next-page page-complete? resume-envelope-id
+                           resume-message-id]}]
   (if (seq errors)
     cursor
     (let [anchor (rfc-anchor messages)
           resume-page (some-> next-page str str/trim not-empty)
           resume-envelope (some-> resume-envelope-id str str/trim not-empty)
-          resume-message (if (seq messages)
-                           (some-> (:message-id (last messages)) str str/trim not-empty)
-                           (:resume-message-id cursor))]
+          resume-message (some-> resume-message-id str str/trim not-empty)]
       (cond-> (assoc (dissoc cursor :resume-envelope-id :resume-message-id :next-page :page-complete?)
                      :processed-count (+ (:processed-count cursor) (count messages))
                      :updated-at updated-at)

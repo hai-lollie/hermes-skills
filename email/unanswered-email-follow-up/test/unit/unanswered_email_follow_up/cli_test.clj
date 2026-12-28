@@ -3117,7 +3117,12 @@
         first-run (backfill-run! mailbox)]
     (is (= {:resume-envelope-id "bare-2" :resume-message-id "<b@example.invalid>"}
            (select-keys (:cursor first-run) [:resume-envelope-id :resume-message-id])))
+    (is (= (:cursor first-run)
+           (do (unreadable! workspace :archive "bare-3")
+               (dissoc (:cursor (backfill-run! mailbox)) :stopped-envelope-id :stuck-read)))
+        "a run that reads nothing keeps both IDs")
     (scripted-mailbox workspace :archive {"1" {:envelopes (numbered "b" "c" "d")}})
+    (.delete (java.io.File. (str workspace "/archive-unreadable-bare-3")))
     (dotimes [_ 4] (backfill-run! mailbox))
     (let [{:keys [cursor]} (backfill-run! mailbox)]
       (is (true? (:complete? cursor)))
@@ -3130,7 +3135,8 @@
                 set)))))
 
 (deftest numeric-or-repeated-envelope-ids-never-stall-a-backfill-test
-  (doseq [[first-page expected chunk-size] [[[{:id 1} {:id 2}] ["1" "2" "3"] 1]
+  (doseq [[first-page expected chunk-size] [[[{:id 1 :messageId 11} {:id 2 :messageId 12}] ["1" "2" "3"] 1]
+                                            [[{:id 1} {:id 2}] ["1" "2" "3"] 1]
                                             [[{:id 1} {:id 2}] ["1" "2" "3"] 2]
                                             [(envelopes "a" "b" "a") ["a" "b" "c"] 2]]]
     (let [mailbox (empty-end-mailbox! "follow-up-odd-ids-test"

@@ -1,5 +1,6 @@
 (ns email-reader.logic.pagination
-  (:require [email-reader.logic.message :as message]))
+  (:require [clojure.string :as str]
+            [email-reader.logic.message :as message]))
 
 (defn- envelope-identity
   "The identity a resume anchor uses: the provider id, else the RFC Message-ID."
@@ -39,7 +40,7 @@
       (nil? anchor) {:gap :resume-anchor-unavailable}
       (< 1 (count (filter #(= (str anchor) (str (envelope-identity %))) listed-envelopes)))
       {:gap :resume-anchor-ambiguous}
-      :else {:anchor anchor})))
+      :else {:anchor {:after-envelope-id anchor :after-message-id (rfc-identity (peek kept-envelopes))}})))
 
 (defn- resume-point
   "Where a later walk continues after a cap, by the last envelope kept when it has an ID."
@@ -47,8 +48,8 @@
   (when (#{:envelope-cap-reached :page-cap-reached} stop)
     (let [{:keys [anchor gap]} (anchor-for kept-page listed-envelopes)]
       (cond
-        anchor {:resume {:page-token page-token :page-complete? false :after-envelope-id anchor}}
-        page-fit? {:resume {:page-token next-page :page-complete? true :after-envelope-id nil}}
+        anchor {:resume (assoc anchor :page-token page-token :page-complete? false)}
+        page-fit? {:resume {:page-token next-page :page-complete? true :after-envelope-id nil :after-message-id nil}}
         :else {:gap gap}))))
 
 (defn- after-anchor
@@ -62,9 +63,11 @@
 (defn- last-read?
   "True for the envelope with the resume ID, unless it lists another Message-ID."
   [{:keys [after-envelope-id after-message-id]} envelope]
-  (and (= (str after-envelope-id) (str (envelope-identity envelope)))
-       (or (nil? after-message-id)
-           (contains? #{nil after-message-id} (rfc-identity envelope)))))
+  (let [listed-id (rfc-identity envelope)]
+    (and (= (str after-envelope-id) (str (envelope-identity envelope)))
+         (or (nil? after-message-id)
+             (nil? listed-id)
+             (= (str/trim (str after-message-id)) (str/trim (str listed-id)))))))
 
 (defn- first-page-envelopes
   "The first page's envelopes after whichever resume anchor the walk was given."
@@ -192,8 +195,7 @@
                         (zero? failed) [[] (start-point limits)]
                         (empty? read-on-page) [read {:page-token failed-page :page-complete? true
                                                      :after-envelope-id nil :after-message-id nil}]
-                        anchor [read {:page-token failed-page :page-complete? false
-                                      :after-envelope-id anchor :after-message-id nil}]
+                        anchor [read (assoc anchor :page-token failed-page :page-complete? false)]
                         :else [[] (start-point limits)])]
     {:envelopes kept
      :gaps (filterv #(listed-gap? listed-pages %) gaps)

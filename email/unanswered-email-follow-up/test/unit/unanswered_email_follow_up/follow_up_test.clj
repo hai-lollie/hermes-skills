@@ -151,6 +151,11 @@
                        (assoc (odd-reply "between" nil) :direction :incoming :in-reply-to "<first@example.invalid>")
                        (assoc request :in-reply-to "<between@example.invalid>")]))
         "through mail named by its second ID")
+    (is (= 1 (waiting [(odd-reply "reply" nil)
+                       (assoc (odd-reply "earlier" "2026-12-02T12:00:00Z")
+                              :direction :incoming :in-reply-to "<reply@example.invalid>")
+                       request]))
+        "earlier mail that shares only one ID is still evidence")
     (is (= 0 (waiting [(odd-reply "old" "2026-12-01T12:00:00Z") request (odd-reply "new" nil)]))
         "one shared ID does not make two messages copies")))
 

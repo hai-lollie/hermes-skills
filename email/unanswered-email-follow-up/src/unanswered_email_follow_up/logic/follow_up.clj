@@ -288,7 +288,7 @@
   (let [request-instant (sent-at request)
         dated (into #{} (comp (filter sent-at) (keep (comp not-empty own-ids))) messages)
         older? (fn [ids]
-                 (some (ids-before request-instant (remove #(some ids (own-ids %)) messages)) ids))]
+                 (some (ids-before request-instant (remove #(= ids (own-ids %)) messages)) ids))]
     (boolean
      (some (fn [message]
              (and (= :outgoing (:direction message))

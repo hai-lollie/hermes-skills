@@ -549,6 +549,7 @@
                               :next-page (get-in collected [:resume :page-token])
                               :page-complete? (get-in collected [:resume :page-complete?])
                               :resume-envelope-id (get-in collected [:resume :after-envelope-id])
+                              :resume-message-id (get-in collected [:resume :after-message-id])
                               :errors (progress-errors collected coverage-errors)
                               :updated-at (current-instant! options)})
                             (remember-stop collected restarting?)

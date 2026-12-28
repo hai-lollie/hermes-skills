@@ -89,6 +89,8 @@
    :page-cap-reached "Provider pagination page cap reached"
    :stop-anchor-missing "Incremental cursor not found within overlap"
    :resume-anchor-missing "Resume anchor not found on its page"
+   :resume-anchor-unavailable "Capped page ends at a message without an ID"
+   :resume-anchor-ambiguous "Capped page ends at a message whose ID repeats"
    :page-token-repeated "Provider pagination cursor repeated"
    :pagination-unsupported "Provider pagination unsupported"
    :envelope-unreadable "Envelope could not be listed"})

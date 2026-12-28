@@ -195,11 +195,6 @@
       continuation (assoc :after-message-id continuation)
       last-read (assoc :until-message-id last-read))))
 
-(defn- rfc-anchorable?
-  "True when a message has the RFC Message-ID and date a cursor anchor needs."
-  [message]
-  (boolean (and (present (:message-id message)) (:sent-at message))))
-
 (defn- skipped-envelopes
   "The envelopes a reading skipped as undecodable, each with the page that listed it."
   [errors]
@@ -439,7 +434,7 @@
                                              :collection-id collection-id :consumed? false
                                              :fetched-at fetched-at}))
         (when persistent?
-          (store/save-state! (:backfill-file options) next-cursor-state))
+          (store/save-state! (:backfill-file options) (assoc next-cursor-state :version 1)))
         (print-edn! {:messages-written @messages-written
                      :errors (mapv #(select-keys % [:provider :error]) coverage-errors)
                      :notes notes
@@ -507,7 +502,6 @@
                                         cursor
                                         (:stuck-read-skip-after-runs options))
             blocking (:errors (mail-content/coverage-notes (:errors collected)))
-            capped? (some #(cap-gaps (:gap %)) blocking)
             anchor-gap? #(= :resume-anchor-missing (:gap %))
             empty-end? (and (present (:next-page cursor))
                             (:history-exhausted? collected)
@@ -516,7 +510,6 @@
             empty-end-restart (when empty-end? (backfill/restart-after-empty-end cursor))
             unexpected-errors (vec (remove #(or (cap-gaps (:gap %)) (and empty-end? (anchor-gap? %)))
                                            blocking))
-            anchor-present? (some rfc-anchorable? (:messages collected))
             token-rejected? (and (present (:next-page cursor))
                                  (some :page-token-rejected? unexpected-errors))
             anchor-lost? (some anchor-gap? unexpected-errors)
@@ -530,9 +523,6 @@
                                  (or token-rejected? anchor-lost? moved? anonymous?) (backfill/restart-backfill cursor)
                                  blank-page-token? (dissoc cursor :next-page :page-complete?)
                                  :else cursor)
-            zero-after-filter? (and capped?
-                                    (empty? (:messages collected))
-                                    (present (get-in collected [:resume :page-token])))
             coverage-errors (cond-> unexpected-errors
                               empty-end-restart
                               (conj {:provider provider-id
@@ -549,18 +539,14 @@
                               (conj {:provider provider-id :error anonymous-stop-error})
                               blank-page-token?
                               (conj {:provider provider-id
-                                     :error "Blank provider page token; recovered at page one"})
-                              (and capped? (not anchor-present?) (not zero-after-filter?))
-                              (conj {:provider provider-id
-                                     :error "Backfill capped chunk cannot advance RFC anchor"}))
+                                     :error "Blank provider page token; recovered at page one"}))
             staged (append-new-messages! options collection-id (:messages collected))
             next-cursor (-> (backfill/advance-cursor
                              cursor-for-advance (:messages collected)
                              {:history-exhausted? (:history-exhausted? collected)
                               :next-page (get-in collected [:resume :page-token])
                               :page-complete? (get-in collected [:resume :page-complete?])
-                              :resume-envelope-id (when (:stopped-at-unreadable? collected)
-                                                    (get-in collected [:resume :after-envelope-id]))
+                              :resume-envelope-id (get-in collected [:resume :after-envelope-id])
                               :errors (progress-errors collected coverage-errors)
                               :updated-at (current-instant! options)})
                             (remember-stop collected restarting?)

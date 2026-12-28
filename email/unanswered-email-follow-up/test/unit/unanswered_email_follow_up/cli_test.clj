@@ -500,13 +500,13 @@
     (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e"
-                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}]}\")" "{page}"]
+                                                                "(println \"{\\\"envelopes\\\":[{\\\"subject\\\":\\\"one\\\"},{\\\"subject\\\":\\\"two\\\"}]}\")" "{page}"]
                                                :read-command ["bb" "-e"
                                                               "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]})
     (cli/main! {:command :backfill :config config-file})
     (is (zero? (get-in (store/read-state! backfill-file)
                        [:cursors cursor-key :processed-count])))
-    (is (some #(str/includes? (:error %) "cannot advance RFC anchor")
+    (is (some #(str/includes? (:error %) "without an ID")
               (get-in (store/read-state! state-file) [:coverage :errors])))))
 
 (deftest capped-backfill-uses-envelope-rfc-id-when-payload-is-blank-test
@@ -529,7 +529,7 @@
     (is (= {:processed-count 1 :last-message-id "<envelope@example.invalid>"}
            (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
                         [:processed-count :last-message-id])))
-    (is (not-any? #(str/includes? (:error %) "cannot advance RFC anchor")
+    (is (not-any? #(str/includes? (:error %) "without an ID")
                   (get-in (store/read-state! (str workspace "/follow-ups.edn"))
                           [:coverage :errors])))))
 
@@ -1611,6 +1611,7 @@
                        " id))) (do (binding [*out* *err*] (println \"read failed\")) (System/exit 1)) "
                        "(println (json/write-str (merge (cond (empty? (str id)) {} "
                        "(.startsWith (str id) \"<\") {:messageId id} "
+                       "(.startsWith (str id) \"bare-\") {:id id} "
                        ":else {:id id :messageId (str \"<\" id \"@example.invalid>\")}) "
                        "{:date \"2026-12-01T00:00:00Z\" :from {:email \"friend@example.invalid\"}})))))")
                   "{message-id}"]})
@@ -3056,6 +3057,41 @@
     (is (= [] errors))
     (is (= {:processed-count 2 :last-message-id "<a@example.invalid>"}
            (select-keys cursor [:processed-count :last-message-id])))))
+
+(defn- bare-envelopes
+  "Synthetic search envelopes that have provider IDs but no RFC Message-IDs, read back alike."
+  [& ids]
+  (mapv (fn [id] {:id (str "bare-" id)}) ids))
+
+(deftest a-page-of-mail-without-message-ids-is-read-to-its-last-message-test
+  (let [mailbox (empty-end-mailbox! "follow-up-bare-page-test"
+                                    {"1" {:envelopes (into (envelopes "a") (bare-envelopes "u" "v" "w" "x"))}}
+                                    2)
+        runs (vec (repeatedly 3 #(backfill-run! mailbox)))]
+    (is (= [[] [] []] (mapv :errors runs)))
+    (is (= [2 4 5] (mapv (comp :processed-count :cursor) runs)) "every run reads on")
+    (is (= [nil nil true] (mapv #(when (:complete? (:cursor %)) true) runs)))
+    (is (= ["a" "bare-u" "bare-v" "bare-w" "bare-x"] (staged-envelope-ids mailbox)))))
+
+(deftest a-chunk-ending-with-a-page-without-message-ids-moves-to-the-next-page-test
+  (let [mailbox (empty-end-mailbox! "follow-up-bare-whole-page-test"
+                                    {"1" {:envelopes (bare-envelopes "u" "v") :nextPage "2"}
+                                     "2" {:envelopes (envelopes "c")}}
+                                    2)
+        first-run (backfill-run! mailbox)
+        second-run (backfill-run! mailbox)]
+    (is (= [[] []] (mapv :errors [first-run second-run])))
+    (is (= {:processed-count 2 :next-page "2" :page-complete? true}
+           (select-keys (:cursor first-run) [:processed-count :next-page :page-complete? :resume-envelope-id])))
+    (is (= [3 true] ((juxt :processed-count :complete?) (:cursor second-run))))
+    (is (= ["bare-u" "bare-v" "c"] (staged-envelope-ids mailbox)))))
+
+(deftest a-fetch-names-the-format-version-of-an-older-cursor-file-test
+  (let [{:keys [backfill-file] :as mailbox}
+        (incremental-mailbox! "follow-up-fetch-version-test" {"1" {:envelopes (envelopes "a")}} {})]
+    (is (not (contains? (store/read-state! backfill-file) :version)))
+    (fetch-at! mailbox "2026-12-15T08:00:00Z")
+    (is (= 1 (:version (store/read-state! backfill-file))))))
 
 (deftest a-restart-never-counts-an-id-less-skip-again-on-another-page-test
   (let [{:keys [workspace config-file] :as mailbox}

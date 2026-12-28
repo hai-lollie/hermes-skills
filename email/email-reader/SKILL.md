@@ -49,11 +49,11 @@ From a skill's Clojure code (the usual path):
                                          :max-envelopes 500 :max-pages 100}))
 ```
 
-`collect!` answers `{:messages [...] :gaps [...] :resume ... :anchor-reached? ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token` and `:after-envelope-id` are option names (`:page-complete?` is informational).
+`collect!` answers `{:messages [...] :gaps [...] :resume ... :anchor-reached? ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token`, `:after-envelope-id` and `:after-message-id` are option names (`:page-complete?` is informational). Merge all three, nil values included, so no earlier position stays behind. A collection capped at the end of a page resumes after that page's last envelope, so its page is listed once more: envelopes that deletions moved onto it are read, and a `:resume-anchor-missing` gap says that the last envelope is no longer on that page (deleted or moved). The page counts towards `:max-pages`, but one more page is always read when nothing was left on it. Only a full page whose last envelope has no unique ID, or a page without envelopes, resumes at the next page's token.
 
 Options for consumers that keep their own cursor (see [command.md](command.md) for details):
 - `:sort` (`:newest-first` or `:oldest-first`). Staged `:mcp` providers keep the order the agent staged, so request that order when staging.
-- `:after-message-id`: resume after an RFC Message-ID on the first page read.
+- `:after-message-id`: resume after an RFC Message-ID on the first page read. Together with `:after-envelope-id` it checks that envelope: one listed with another Message-ID counts as missing, so a renumbered mailbox never resumes at the wrong message.
 - `:until-message-id`: stop before an RFC Message-ID on any page, answering `:anchor-reached? true`. When history ends first, a `:stop-anchor-missing` gap says the anchor is gone (deleted, moved, or outside the query window). Every listed message was still read, so nothing is lost, but some were processed before: deduplicate by Message-ID.
 - A `:search-failed` gap for a given `:page-token` carries `:page-token-rejected? true` when the provider refused the token itself (himalaya's `page-token-invalid` code, or a `:command` provider's output naming a bad page token), so the consumer can restart at page one.
 - A staged `:mcp` provider reads and checks its staged file once, on first use, then answers every page and read from that snapshot.

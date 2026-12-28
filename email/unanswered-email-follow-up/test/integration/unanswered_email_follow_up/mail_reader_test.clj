@@ -66,7 +66,9 @@
             {:provider :archive :phase :read :gap :message-unreadable :envelope-id "broken"
              :error "Mail command failed"}]
            (:errors collected)))
-    (is (= {:page-token "2" :page-complete? false :after-envelope-id "broken"} (:resume collected)))
+    (is (= {:page-token "2" :page-complete? false :after-envelope-id "broken"
+            :after-message-id "<broken@example.invalid>"}
+           (:resume collected)))
     (is (false? (:history-exhausted? collected)))))
 
 (deftest mailbox-mail-stops-before-the-last-processed-message-test

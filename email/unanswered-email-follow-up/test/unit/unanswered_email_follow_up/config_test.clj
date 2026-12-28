@@ -94,6 +94,25 @@
       (finally
         (java.nio.file.Files/deleteIfExists config-file)))))
 
+(deftest day-limits-over-the-maximum-are-refused-by-name-test
+  (let [config-file (java.nio.file.Files/createTempFile
+                     "follow-up-config-days-" ".edn" (make-array java.nio.file.attribute.FileAttribute 0))
+        loaded! (fn [setting days]
+                  (spit (str config-file) (pr-str {setting days}))
+                  (setting (config/load-config! (str config-file))))]
+    (try
+      (doseq [setting [:unanswered-after-days :report-max-age-days]]
+        (is (= 1000000 (loaded! setting 1000000)))
+        (is (nil? (loaded! setting nil)))
+        (doseq [days [1000001 Long/MAX_VALUE]]
+          (is (= {:setting setting :value days}
+                 (try (loaded! setting days) (catch clojure.lang.ExceptionInfo refused (ex-data refused))))
+              (pr-str setting days))))
+      (is (thrown-with-msg? clojure.lang.ExceptionInfo #":unanswered-after-days must be a positive integer"
+                            (loaded! :unanswered-after-days 0)))
+      (finally
+        (java.nio.file.Files/deleteIfExists config-file)))))
+
 (deftest stuck-read-skips-need-a-positive-run-count-or-nil-test
   (let [config-file (java.nio.file.Files/createTempFile
                      "follow-up-config-stuck-" ".edn" (make-array java.nio.file.attribute.FileAttribute 0))]
@@ -184,10 +203,10 @@
 (deftest cron-jobs-load-email-reader-with-this-skill-test
   (is (str/includes? (slurp "SKILL.md") "skills: [\"email-reader\", \"unanswered-email-follow-up\"]")))
 
-(deftest command-doc-explains-safe-page-token-and-within-page-rfc-resume-test
+(deftest command-doc-explains-safe-page-token-and-within-page-resume-test
   (let [command-doc (slurp "command.md")]
     (is (str/includes? command-doc "fully collected"))
-    (is (str/includes? command-doc "within-page RFC"))
+    (is (str/includes? command-doc "envelope ID of the last message read"))
     (is (str/includes? command-doc "provider page token"))
     (is (str/includes? command-doc "blank or invalid page token"))
     (is (str/includes? command-doc "current page token"))

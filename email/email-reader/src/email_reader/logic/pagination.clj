@@ -1,5 +1,6 @@
 (ns email-reader.logic.pagination
-  (:require [email-reader.logic.message :as message]))
+  (:require [clojure.string :as str]
+            [email-reader.logic.message :as message]))
 
 (defn- envelope-identity
   "The identity a resume anchor uses: the provider id, else the RFC Message-ID."
@@ -31,39 +32,54 @@
     capped? :envelope-cap-reached
     (>= pages max-pages) :page-cap-reached))
 
+(defn- same-id?
+  "True for two IDs with the same trimmed text, as a consumer may have stored one."
+  [left right]
+  (= (str/trim (str left)) (str/trim (str right))))
+
 (defn- anchor-for
   "The resume anchor naming the last kept envelope, or the gap explaining why none can."
-  [kept-envelopes page-envelopes]
+  [kept-envelopes listed-envelopes]
   (let [anchor (envelope-identity (peek kept-envelopes))]
     (cond
       (nil? anchor) {:gap :resume-anchor-unavailable}
-      (< 1 (count (filter #(= anchor (envelope-identity %)) page-envelopes))) {:gap :resume-anchor-ambiguous}
-      :else {:anchor anchor})))
+      (< 1 (count (filter #(same-id? anchor (envelope-identity %)) listed-envelopes)))
+      {:gap :resume-anchor-ambiguous}
+      :else {:anchor {:after-envelope-id anchor :after-message-id (rfc-identity (peek kept-envelopes))}})))
 
 (defn- resume-point
-  "Where a later walk continues after a cap and any gap preventing it."
-  [stop page-token next-page page-fit? kept-envelopes page-envelopes]
-  (cond
-    (not (#{:envelope-cap-reached :page-cap-reached} stop)) {}
-    page-fit? {:resume {:page-token next-page :page-complete? true :after-envelope-id nil}}
-    :else (let [{:keys [anchor gap]} (anchor-for kept-envelopes page-envelopes)]
-            (if anchor
-              {:resume {:page-token page-token :page-complete? false :after-envelope-id anchor}}
-              {:gap gap}))))
+  "Where a later walk continues after a cap, by the last envelope kept when it has an ID."
+  [stop page-token next-page page-fit? kept-page listed-envelopes]
+  (when (#{:envelope-cap-reached :page-cap-reached} stop)
+    (let [{:keys [anchor gap]} (anchor-for kept-page listed-envelopes)]
+      (cond
+        anchor {:resume (assoc anchor :page-token page-token :page-complete? false)}
+        page-fit? {:resume {:page-token next-page :page-complete? true :after-envelope-id nil :after-message-id nil}}
+        :else {:gap gap}))))
 
 (defn- after-anchor
   "The envelopes after the anchor, or all of them with a gap when the anchor is gone."
-  [page-envelopes identity-of anchor-key anchor-id]
-  (if (some #(= anchor-id (identity-of %)) page-envelopes)
-    {:envelopes (vec (rest (drop-while #(not= anchor-id (identity-of %)) page-envelopes))) :gaps []}
-    {:envelopes page-envelopes :gaps [{:gap :resume-anchor-missing anchor-key anchor-id}]}))
+  [page-envelopes anchor? anchor-key anchor-id]
+  (let [from-anchor (drop-while (complement anchor?) page-envelopes)]
+    (if (seq from-anchor)
+      {:envelopes (vec (rest from-anchor)) :gaps []}
+      {:envelopes page-envelopes :gaps [{:gap :resume-anchor-missing anchor-key anchor-id}]})))
+
+(defn- last-read?
+  "True for the envelope with the resume ID, unless it lists another Message-ID."
+  [{:keys [after-envelope-id after-message-id]} envelope]
+  (let [listed-id (rfc-identity envelope)]
+    (and (same-id? after-envelope-id (envelope-identity envelope))
+         (or (nil? after-message-id)
+             (nil? listed-id)
+             (same-id? after-message-id listed-id)))))
 
 (defn- first-page-envelopes
   "The first page's envelopes after whichever resume anchor the walk was given."
-  [listed {:keys [after-envelope-id after-message-id]}]
+  [listed {:keys [after-envelope-id after-message-id] :as limits}]
   (cond
-    after-envelope-id (after-anchor listed envelope-identity :envelope-id after-envelope-id)
-    after-message-id (after-anchor listed rfc-identity :message-id after-message-id)
+    after-envelope-id (after-anchor listed #(last-read? limits %) :envelope-id after-envelope-id)
+    after-message-id (after-anchor listed #(= after-message-id (rfc-identity %)) :message-id after-message-id)
     :else {:envelopes listed :gaps []}))
 
 (defn- before-stop
@@ -110,9 +126,8 @@
 
 (defn- stopped
   "The account of a walk stopped by a gap, noting when a capped page cannot be resumed."
-  [kept stop current-token next-page page-fit? page-envelopes]
-  (let [{:keys [resume gap]} (resume-point stop current-token next-page page-fit?
-                                           (:envelopes kept) page-envelopes)]
+  [kept stop current-token next-page page-fit? kept-page listed-envelopes]
+  (let [{:keys [resume gap]} (resume-point stop current-token next-page page-fit? kept-page listed-envelopes)]
     (coverage (update kept :gaps into (cond-> [{:gap stop}] gap (conj {:gap gap})))
               resume
               false)))
@@ -151,9 +166,11 @@
                 kept (-> read-progress
                          (update :envelopes into kept-page)
                          (update :envelope-pages into (repeat (count kept-page) current-token)))
-                stop (page-stop limits read-progress next-page capped? page-fit?)]
+                read-before? (and (seq listed) (empty? resumed-envelopes))
+                stop (page-stop (cond-> limits read-before? (update :max-pages max 2))
+                                read-progress next-page capped? page-fit?)]
             (cond
-              stop (stopped kept stop current-token next-page page-fit? page-envelopes)
+              stop (stopped kept stop current-token next-page page-fit? kept-page listed)
               reached? (assoc (coverage kept nil false) :anchor-reached? true)
               (nil? next-page) (exhausted kept until-message-id)
               :else (recur (-> kept
@@ -183,8 +200,7 @@
                         (zero? failed) [[] (start-point limits)]
                         (empty? read-on-page) [read {:page-token failed-page :page-complete? true
                                                      :after-envelope-id nil :after-message-id nil}]
-                        anchor [read {:page-token failed-page :page-complete? false
-                                      :after-envelope-id anchor :after-message-id nil}]
+                        anchor [read (assoc anchor :page-token failed-page :page-complete? false)]
                         :else [[] (start-point limits)])]
     {:envelopes kept
      :gaps (filterv #(listed-gap? listed-pages %) gaps)

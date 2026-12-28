@@ -257,6 +257,49 @@
          (sort-by :language-score >)
          first)))
 
+(defn- own-ids
+  "The RFC Message-IDs by which reply headers may name a message; usually one."
+  [message]
+  (set (rfc-identities (:message-id message))))
+
+(defn- answered-ids
+  "The Message-IDs a message's reply headers name."
+  [message]
+  (mapcat #(rfc-identities (% message)) [:references :in-reply-to]))
+
+(defn- ids-before
+  "The Message-IDs that mail sent up to an instant answers, directly or through others."
+  [instant messages]
+  (let [answered-by-id (reduce (fn [answered [id message]] (update answered id (fnil into []) (answered-ids message)))
+                               {}
+                               (for [message messages, id (own-ids message)] [id message]))
+        no-later? #(some-> (sent-at %) (.isAfter instant) not)]
+    (loop [pending (into [] (comp (filter no-later?) (mapcat answered-ids)) messages)
+           earlier #{}]
+      (if-let [id (peek pending)]
+        (recur (cond-> (pop pending)
+                 (not (earlier id)) (into (answered-by-id id)))
+               (conj earlier id))
+        earlier))))
+
+(defn- possibly-answered?
+  "True when an own message of unknown or equal time may have come after the request."
+  [request messages]
+  (let [request-instant (sent-at request)
+        dated (into #{} (comp (filter sent-at) (keep (comp not-empty own-ids))) messages)
+        copy? (fn [ids message]
+                (and (= :outgoing (:direction message)) (some ids (own-ids message))))
+        older? (fn [ids]
+                 (some (ids-before request-instant (remove #(copy? ids %) messages)) ids))]
+    (boolean
+     (some (fn [message]
+             (and (= :outgoing (:direction message))
+                  (if-let [message-instant (sent-at message)]
+                    (= message-instant request-instant)
+                    (not (dated (own-ids message))))
+                  (not (older? (own-ids message)))))
+           messages))))
+
 (defn candidates
   "Find threads whose latest decisive message is an unanswered request, oldest first."
   ([locales messages reference-instant]
@@ -272,9 +315,10 @@
                   (let [decisive-messages (remove #(and (= :incoming (:direction %))
                                                         (automated? locales %))
                                                   thread-messages)
-                        latest (last (sort-by sent-at decisive-messages))]
+                        latest (last (sort-by (juxt sent-at #(= :incoming (:direction %))) decisive-messages))]
                     (when (and (= :incoming (:direction latest))
                                (older-than-cutoff? cutoff latest unanswered-after-days)
+                               (not (possibly-answered? latest thread-messages))
                                (or (direct-request? locales (:body latest))
                                    (some #(= :outgoing (:direction %)) thread-messages)))
                       latest))))

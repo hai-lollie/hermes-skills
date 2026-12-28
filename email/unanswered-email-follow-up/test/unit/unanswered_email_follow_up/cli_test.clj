@@ -500,13 +500,13 @@
     (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
                                   :providers [{:id :command-test :type :command :mailbox "All Mail"
                                                :search-command ["bb" "-e"
-                                                                "(println \"{\\\"envelopes\\\":[{\\\"id\\\":\\\"one\\\"},{\\\"id\\\":\\\"two\\\"}]}\")" "{page}"]
+                                                                "(println \"{\\\"envelopes\\\":[{\\\"subject\\\":\\\"one\\\"},{\\\"subject\\\":\\\"two\\\"}]}\")" "{page}"]
                                                :read-command ["bb" "-e"
                                                               "(println \"{\\\"id\\\":\\\"one\\\",\\\"messageId\\\":\\\" \\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")"]}]})
     (cli/main! {:command :backfill :config config-file})
     (is (zero? (get-in (store/read-state! backfill-file)
                        [:cursors cursor-key :processed-count])))
-    (is (some #(str/includes? (:error %) "cannot advance RFC anchor")
+    (is (some #(str/includes? (:error %) "without an ID")
               (get-in (store/read-state! state-file) [:coverage :errors])))))
 
 (deftest capped-backfill-uses-envelope-rfc-id-when-payload-is-blank-test
@@ -529,7 +529,7 @@
     (is (= {:processed-count 1 :last-message-id "<envelope@example.invalid>"}
            (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
                         [:processed-count :last-message-id])))
-    (is (not-any? #(str/includes? (:error %) "cannot advance RFC anchor")
+    (is (not-any? #(str/includes? (:error %) "without an ID")
                   (get-in (store/read-state! (str workspace "/follow-ups.edn"))
                           [:coverage :errors])))))
 
@@ -553,9 +553,9 @@
                                                               "(let [id (first *command-line-args*)] (println (str \"{\\\"id\\\":\\\"\" id \"\\\",\\\"messageId\\\":\\\"<\" id \"@example.invalid>\\\",\\\"date\\\":\\\"2026-12-01T00:00:00Z\\\",\\\"from\\\":{\\\"email\\\":\\\"friend@example.invalid\\\"}}\")))"
                                                               "{message-id}"]}]})
     (cli/main! {:command :backfill :config config-file})
-    (is (= {:processed-count 1 :last-message-id "<one@example.invalid>" :complete? false :next-page "2"}
+    (is (= {:processed-count 1 :last-message-id "<one@example.invalid>" :complete? false :resume-envelope-id "one"}
            (select-keys (get-in (store/read-state! backfill-file) [:cursors cursor-key])
-                        [:processed-count :last-message-id :complete? :next-page])))
+                        [:processed-count :last-message-id :complete? :next-page :resume-envelope-id])))
 
     (cli/main! {:command :backfill :config config-file})
     (is (= {:processed-count 2 :last-message-id "<two@example.invalid>" :complete? true}
@@ -594,8 +594,8 @@
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
       (is (= 3 (:processed-count cursor)))
       (is (= "<three@example.invalid>" (:last-message-id cursor)))
-      (is (= "2" (:next-page cursor)))
-      (is (true? (:page-complete? cursor)))
+      (is (= "three" (:resume-envelope-id cursor)))
+      (is (nil? (:next-page cursor)))
       (is (= ["one" "two" "three"] (mapv :envelope-id (store/read-messages! (collection-directory))))))
     (cli/main! {:command :backfill :config config-file})
     (is (= ["one" "two" "three" "four"]
@@ -634,7 +634,7 @@
     (cli/main! {:command :backfill :config config-file})
     (cli/main! {:command :backfill :config config-file})
     (is (= 3 (get-in (store/read-state! backfill-file) [:cursors cursor-key :processed-count])))
-    (is (= "2" (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))
+    (is (= "3" (get-in (store/read-state! backfill-file) [:cursors cursor-key :resume-envelope-id])))
     (cli/main! {:command :backfill :config config-file})
     (is (= 5 (get-in (store/read-state! backfill-file) [:cursors cursor-key :processed-count])))
     (is (= "2" (get-in (store/read-state! backfill-file) [:cursors cursor-key :next-page])))
@@ -672,7 +672,7 @@
     (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
     (is (= 1 (:processed-count (get-in (store/read-state! backfill-file) [:cursors cursor-key]))))))
 
-(deftest zero-after-filter-page-preserves-rfc-anchor-and-page-progress-test
+(deftest a-page-with-nothing-after-its-anchor-reads-on-to-the-next-page-test
   (let [workspace (fixture/workspace! "follow-up-zero-after-filter-test")
         config-file (str workspace "/config.edn")
         backfill-file (str workspace "/backfill.edn")
@@ -701,12 +701,9 @@
                                                     :next-page "2" :page-complete? false)}})
     (cli/main! {:command :backfill :config config-file})
     (let [cursor (get-in (store/read-state! backfill-file) [:cursors cursor-key])]
-      (is (zero? (:processed-count cursor)))
-      (is (= "<one@example.invalid>" (:last-message-id cursor)))
-      (is (= "3" (:next-page cursor)))
-      (is (true? (:page-complete? cursor))))
-    (cli/main! {:command :backfill :config config-file})
-    (is (true? (get-in (store/read-state! backfill-file) [:cursors cursor-key :complete?])))
+      (is (= 1 (:processed-count cursor)))
+      (is (= "<two@example.invalid>" (:last-message-id cursor)))
+      (is (true? (:complete? cursor))))
     (is (= ["two"] (mapv :envelope-id
                          (store/read-messages! (str workspace "/messages/synthetic-collection")))))))
 
@@ -1611,6 +1608,7 @@
                        " id))) (do (binding [*out* *err*] (println \"read failed\")) (System/exit 1)) "
                        "(println (json/write-str (merge (cond (empty? (str id)) {} "
                        "(.startsWith (str id) \"<\") {:messageId id} "
+                       "(.startsWith (str id) \"bare-\") {:id id} "
                        ":else {:id id :messageId (str \"<\" id \"@example.invalid>\")}) "
                        "{:date \"2026-12-01T00:00:00Z\" :from {:email \"friend@example.invalid\"}})))))")
                   "{message-id}"]})
@@ -1862,25 +1860,17 @@
       (is (= [] errors)))
     (is (= ["one" "two" "three" "shifted"] (staged-envelope-ids mailbox)))))
 
-(deftest chunk-ending-on-the-last-full-page-completes-after-one-extra-pass-test
+(deftest chunk-ending-on-the-last-full-page-completes-on-the-next-run-test
   (let [mailbox (empty-end-mailbox! "follow-up-empty-end-boundary-test"
                                     {"1" {:envelopes (envelopes "one" "two") :nextPage "2"}
                                      "2" {:envelopes []}}
                                     2)
-        runs (vec (repeatedly 6 #(backfill-run! mailbox)))]
-    (is (= [{:next-page "2" :restarted? false :complete? false}
-            {:next-page nil :restarted? true :complete? false}
-            {:next-page "2" :restarted? true :complete? false}
-            {:next-page nil :restarted? false :complete? true}
-            {:next-page nil :restarted? false :complete? true}
-            {:next-page nil :restarted? false :complete? true}]
-           (mapv (fn [{:keys [cursor]}]
-                   {:next-page (:next-page cursor)
-                    :restarted? (true? (:restarted-after-empty-end? cursor))
-                    :complete? (:complete? cursor)})
+        runs (vec (repeatedly 3 #(backfill-run! mailbox)))]
+    (is (= [{:resume-envelope-id "two" :complete? false} {:complete? true} {:complete? true}]
+           (mapv #(select-keys (:cursor %)
+                               [:resume-envelope-id :next-page :restarted-after-empty-end? :complete?])
                  runs)))
-    (is (= 1 (count (filter #(some #{empty-end-note} (:errors %)) runs))))
-    (is (= [] (:errors (peek runs))))
+    (is (= [[] [] []] (mapv :errors runs)))
     (is (= ["one" "two"] (staged-envelope-ids mailbox)))))
 
 (deftest empty-page-after-an-in-page-anchor-restarts-once-like-a-past-the-end-token-test
@@ -1923,10 +1913,7 @@
       (is (= restarted (:cursor anchor-lost)))
       (is (some #{"Backfill anchor missing; restarting at page one"} (:errors anchor-lost))))
     (let [runs (vec (repeatedly 3 #(backfill-run! mailbox)))]
-      (is (= [{:next-page "2" :complete? false} {:next-page nil :complete? true}
-              {:next-page nil :complete? true}]
-             (mapv (fn [{:keys [cursor]}] {:next-page (:next-page cursor) :complete? (:complete? cursor)})
-                   runs)))
+      (is (= [false true true] (mapv (comp :complete? :cursor) runs)))
       (is (not-any? #(some #{empty-end-note} (:errors %)) runs)))))
 
 (deftest scan-accepts-legacy-coverage-only-for-the-adopted-collection-test
@@ -2747,7 +2734,8 @@
       (is (= #{"1" "2"} (set (map #(first (str/split % #" ")) (str/split-lines (slurp (str workspace "/archive-queries.log"))))))
           "two skips never list a third page")
       (is (= ["a" "x" "h"] (staged-envelope-ids mailbox)))
-      (is (= {:complete? false :next-page "3"} (select-keys cursor [:complete? :next-page]))))))
+      (is (= {:complete? false :next-page "2" :resume-envelope-id "h"}
+             (select-keys cursor [:complete? :next-page :resume-envelope-id]))))))
 
 (defn- retry-moved-onto-a-stuck-read!
   "Move a page-top retry's message off its page so the run stops at g, stuck twice."
@@ -3057,15 +3045,145 @@
     (is (= {:processed-count 2 :last-message-id "<a@example.invalid>"}
            (select-keys cursor [:processed-count :last-message-id])))))
 
+(defn- bare-envelopes
+  "Synthetic search envelopes that have provider IDs but no RFC Message-IDs, read back alike."
+  [& ids]
+  (mapv (fn [id] {:id (str "bare-" id)}) ids))
+
+(deftest a-page-of-mail-without-message-ids-is-read-to-its-last-message-test
+  (let [mailbox (empty-end-mailbox! "follow-up-bare-page-test"
+                                    {"1" {:envelopes (into (envelopes "a") (bare-envelopes "u" "v" "w" "x"))}}
+                                    2)
+        runs (vec (repeatedly 3 #(backfill-run! mailbox)))]
+    (is (= [[] [] []] (mapv :errors runs)))
+    (is (= [2 4 5] (mapv (comp :processed-count :cursor) runs)) "every run reads on")
+    (is (= [nil nil true] (mapv #(when (:complete? (:cursor %)) true) runs)))
+    (is (= ["a" "bare-u" "bare-v" "bare-w" "bare-x"] (staged-envelope-ids mailbox)))))
+
+(deftest a-chunk-ending-with-a-page-without-message-ids-moves-on-test
+  (let [mailbox (empty-end-mailbox! "follow-up-bare-whole-page-test"
+                                    {"1" {:envelopes (bare-envelopes "u" "v") :nextPage "2"}
+                                     "2" {:envelopes (envelopes "c")}}
+                                    2)
+        first-run (backfill-run! mailbox)
+        second-run (backfill-run! mailbox)]
+    (is (= [[] []] (mapv :errors [first-run second-run])))
+    (is (= {:processed-count 2 :resume-envelope-id "bare-v"}
+           (select-keys (:cursor first-run) [:processed-count :next-page :page-complete? :resume-envelope-id])))
+    (is (= [3 true] ((juxt :processed-count :complete?) (:cursor second-run))))
+    (is (= ["bare-u" "bare-v" "c"] (staged-envelope-ids mailbox)))))
+
+(deftest mail-deleted-between-runs-never-hides-mail-that-moved-to-a-read-page-test
+  (let [pages {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+               "2" {:envelopes (envelopes "c" "d") :nextPage "3"}
+               "3" {:envelopes (envelopes "e")}}
+        without-a {"1" {:envelopes (envelopes "b" "c") :nextPage "2"}
+                   "2" {:envelopes (envelopes "d" "e")}}
+        without-b {"1" {:envelopes (envelopes "a" "c") :nextPage "2"}
+                   "2" {:envelopes (envelopes "d" "e")}}]
+    (doseq [[pages-after errors] [[without-a []]
+                                  [without-b ["Resume anchor not found on its page"
+                                              "Backfill anchor missing; restarting at page one"]]]]
+      (let [{:keys [workspace] :as mailbox} (empty-end-mailbox! "follow-up-page-shift-test" pages 2)]
+        (backfill-run! mailbox)
+        (scripted-mailbox workspace :archive pages-after)
+        (is (= errors (into [] (comp (mapcat :errors) (distinct)) (repeatedly 5 #(backfill-run! mailbox)))))
+        (is (true? (:complete? (:cursor (backfill-run! mailbox)))))
+        (is (= #{"a" "b" "c" "d" "e"} (set (staged-envelope-ids mailbox))))))))
+
+(deftest mail-deleted-before-any-run-of-a-one-page-budget-stays-found-test
+  (let [pages {"1" {:envelopes (envelopes "a" "b") :nextPage "2"}
+               "2" {:envelopes (envelopes "c" "d") :nextPage "3"}
+               "3" {:envelopes (envelopes "e" "f")}}
+        without-a {"1" {:envelopes (envelopes "b" "c") :nextPage "2"}
+                   "2" {:envelopes (envelopes "d" "e") :nextPage "3"}
+                   "3" {:envelopes (envelopes "f")}}]
+    (doseq [runs-before [1 2]]
+      (let [{:keys [workspace config-file] :as mailbox} (empty-end-mailbox! "follow-up-one-page-shift-test" pages 2)]
+        (spit config-file (pr-str (assoc-in (read-string (slurp config-file)) [:mail :max-pages] 1)))
+        (dotimes [_ runs-before] (backfill-run! mailbox))
+        (scripted-mailbox workspace :archive without-a)
+        (dotimes [_ 8] (backfill-run! mailbox))
+        (is (true? (:complete? (:cursor (backfill-run! mailbox)))))
+        (is (= #{"a" "b" "c" "d" "e" "f"} (set (staged-envelope-ids mailbox))) (str runs-before))))))
+
+(deftest a-mailbox-renumbered-during-its-backfill-loses-no-mail-test
+  (let [numbered (fn [& names]
+                   (map-indexed (fn [index name]
+                                  {:id (str "bare-" (inc index)) :messageId (str "<" name "@example.invalid>")})
+                                names))
+        {:keys [workspace backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-renumbered-test" {"1" {:envelopes (numbered "a" "b" "c" "d")}} 2)
+        first-run (backfill-run! mailbox)]
+    (is (= {:resume-envelope-id "bare-2" :resume-message-id "<b@example.invalid>"}
+           (select-keys (:cursor first-run) [:resume-envelope-id :resume-message-id])))
+    (is (= (:cursor first-run)
+           (do (unreadable! workspace :archive "bare-3")
+               (dissoc (:cursor (backfill-run! mailbox)) :stopped-envelope-id :stuck-read)))
+        "a run that reads nothing keeps both IDs")
+    (scripted-mailbox workspace :archive {"1" {:envelopes (numbered "b" "c" "d")}})
+    (.delete (java.io.File. (str workspace "/archive-unreadable-bare-3")))
+    (dotimes [_ 4] (backfill-run! mailbox))
+    (let [{:keys [cursor]} (backfill-run! mailbox)]
+      (is (true? (:complete? cursor)))
+      (is (not-any? #(contains? cursor %) [:resume-envelope-id :resume-message-id])))
+    (is (= (set (map #(str "<" % "@example.invalid>") ["a" "b" "c" "d"]))
+           (->> (:collection-id (store/read-state! backfill-file))
+                (str workspace "/messages/")
+                store/read-messages!
+                (map :message-id)
+                set)))))
+
+(deftest a-mailbox-renumbered-between-capped-fetches-loses-no-mail-test
+  (let [numbered (fn [& names]
+                   {"1" {:envelopes (map-indexed (fn [index name]
+                                                   {:id (str "bare-" (inc index))
+                                                    :messageId (str "<" name "@example.invalid>")})
+                                                 names)}})
+        {:keys [workspace config-file] :as mailbox}
+        (incremental-mailbox! "follow-up-renumbered-fetch-test" (numbered "a" "b" "c" "d" "old")
+                              {:incremental-last-message-id "<old@example.invalid>"
+                               :incremental-last-sent-at "2026-11-30T00:00:00Z"})
+        pair (juxt :incremental-continuation-envelope-id :incremental-continuation-envelope-message-id)]
+    (spit config-file (pr-str (assoc-in (read-string (slurp config-file)) [:mail :max-envelopes] 2)))
+    (is (= ["bare-2" "<b@example.invalid>"] (pair (:cursor (fetch-at! mailbox "2026-12-05T08:00:00Z")))))
+    (scripted-mailbox workspace :archive (numbered "b" "c" "d" "old"))
+    (is (= [nil nil] (pair (:cursor (fetch-at! mailbox "2026-12-05T09:00:00Z")))) "the pass restarts")
+    (dotimes [_ 2] (fetch-at! mailbox "2026-12-05T10:00:00Z"))
+    (is (= [nil nil] (pair (:cursor (fetch-at! mailbox "2026-12-05T11:00:00Z")))))
+    (is (= (set (map #(str "<" % "@example.invalid>") ["a" "b" "c" "d"]))
+           (set (map :message-id (store/read-messages! (str workspace "/messages/synthetic-collection"))))))))
+
+(deftest numeric-or-repeated-envelope-ids-never-stall-a-backfill-test
+  (doseq [[first-page expected chunk-size] [[[{:id 1 :messageId 11} {:id 2 :messageId 12}] ["1" "2" "3"] 1]
+                                            [[{:id 1} {:id 2}] ["1" "2" "3"] 1]
+                                            [[{:id 1} {:id 2}] ["1" "2" "3"] 2]
+                                            [(envelopes "a" "b" "a") ["a" "b" "c"] 2]]]
+    (let [mailbox (empty-end-mailbox! "follow-up-odd-ids-test"
+                                      {"1" {:envelopes first-page :nextPage "2"}
+                                       "2" {:envelopes (if (= 1 (:id (first first-page))) [{:id 3}] (envelopes "c"))}}
+                                      chunk-size)
+          runs (vec (repeatedly 6 #(backfill-run! mailbox)))]
+      (is (= [] (into [] (mapcat :errors) runs)) (pr-str first-page chunk-size))
+      (is (true? (:complete? (:cursor (peek runs)))))
+      (is (= expected (mapv str (staged-envelope-ids mailbox)))))))
+
+(deftest a-fetch-names-the-format-version-of-an-older-cursor-file-test
+  (let [{:keys [backfill-file] :as mailbox}
+        (incremental-mailbox! "follow-up-fetch-version-test" {"1" {:envelopes (envelopes "a")}} {})]
+    (is (not (contains? (store/read-state! backfill-file) :version)))
+    (fetch-at! mailbox "2026-12-15T08:00:00Z")
+    (is (= 1 (:version (store/read-state! backfill-file))))))
+
 (deftest a-restart-never-counts-an-id-less-skip-again-on-another-page-test
   (let [{:keys [workspace config-file] :as mailbox}
         (empty-end-mailbox! "follow-up-shifted-idless-skip-test"
-                            {"1" {:envelopes (envelopes "one") :errors [{:id nil}] :nextPage "refused"}}
+                            {"1" {:envelopes (envelopes "one") :errors [{:id nil}] :nextPage "2"}}
                             1)
-        before (backfill-chunk! mailbox)
-        refused (backfill-chunk! mailbox)]
+        before (backfill-chunk! mailbox)]
     (is (= [["Undecodable envelopes skipped" 1]] (:notes before)))
-    (is (= ["Mail command failed" "Provider page token failed; falling back to page one"] (:errors refused)))
+    (serve-pages! workspace {"1" {:envelopes (envelopes "zero") :nextPage "2"}})
+    (is (some #{"Backfill anchor missing; restarting at page one"} (:errors (backfill-chunk! mailbox))))
     (set-config! config-file :backfill-chunk-size 200)
     (serve-pages! workspace {"1" {:envelopes (envelopes "zero") :nextPage "2"}
                              "2" {:envelopes (envelopes "one") :errors [{:id nil}]}})

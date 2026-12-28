@@ -478,6 +478,9 @@
                 "Your package has been delivered to our trusted shipping partner."
                 "Your package was delivered to your courier."
                 "Your package was delivered to DHL."
+                "Your package was Delivered to DHL."
+                "Your order was successfully delivered to our shipping partner."
+                "Seu pedido foi Entregue ao parceiro logístico."
                 "Seu pedido foi entregue à nossa transportadora."
                 "Seu pedido foi entregue ao parceiro logístico."
                 "Seu pedido foi entregue para transportadora."
@@ -523,6 +526,7 @@
                 "Your package can not be delivered."
                 "Seu pedido não pode ser entregue."
                 "Seu pedido não pôde ser entregue."
+                "Seu pedido não foi Entregue ao destinatário."
                 "Seu pedido não foi entregue."]]
     (is (= :delivery-attempt (status-of text)) text)))
 
@@ -568,6 +572,15 @@
                 "Your parcel was just delivered."
                 "Your parcel was safely delivered."
                 "Your parcel 1001 Status DELIVERED"
+                "Your package has just been delivered to your front door."
+                "Your order has now been delivered."
+                "Order 1001 status: delivered on December 12."
+                "Pedido 1001 status: entregue em 12/12/2026."
+                "DHL has delivered your shipment."
+                "Our courier delivered your order today."
+                "Order 1001 December 12 Delivered"
+                "Order 1001 December 12 DELIVERED"
+                "Seu pedido 1001 12/12/2026 Entregue"
                 "Seu pedido foi finalmente entregue."]]
     (is (= :delivered (status-of text)) text)))
 
@@ -601,6 +614,12 @@
                 "Seu pedido será muito em breve entregue."
                 "SEU PEDIDO SERÁ ENTREGUE AMANHÃ"
                 "SEU PEDIDO SERÁ ENTREGUE HOJE"
+                "If tracking shows Delivered but you haven't received your package, contact us."
+                "Se aparecer Entregue e você não recebeu seu pedido, entre em contato."
+                "Your package will show \"Delivered\" once it arrives."
+                "Seu pedido será marcado como \"Entregue\" após a entrega."
+                "Your package was not yet successfully delivered."
+                "Your package was never successfully delivered."
                 "Your parcel deserves Excellence, Simply Delivered"
                 "Seu pedido deverá ter sido entregue até amanhã."
                 "Seu pedido tem que ser entregue amanhã."

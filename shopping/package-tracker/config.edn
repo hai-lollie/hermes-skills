@@ -16,7 +16,8 @@
         :providers []
         :lookback-days 45
         :max-envelopes 50
-        ;; One plain ASCII word per term: some servers miss phrases and accented words without saying so.
+        ;; One plain ASCII word per term: some servers miss phrases and other letters without saying so. The terms
+        ;; with accents or Japanese characters are extras for servers that do find them.
         :query-terms ["tracking"
                       "shipped"
                       "shipment"
@@ -26,6 +27,7 @@
                       "subject:delivery"
                       "subject:delivered"
                       "subject:order"
+                      "body:confirmed"
                       "rastreio"
                       "rastreamento"
                       "pedido"
@@ -37,6 +39,7 @@
                       "colis"
                       "commande"
                       "livraison"
+                      "livré"
                       "distribution"
                       "Zustellung"
                       "Zustellfahrzeug"

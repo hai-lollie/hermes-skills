@@ -13,22 +13,23 @@
                                "(?iu)\\bpr[oó]xim[ao] (?:etapa|passo)\\b[^.!?\\r\\n]{0,30}(?:saiu para (?:a )?entrega|em rota de entrega)"
                                "(?iu)\\bdevolu[cç][aã]o\\b[^.!?\\r\\n]{0,30}(?:saiu para (?:a )?entrega|em rota de entrega)"
                                "(?iu)saiu para (?:a )?entrega\\s+ao\\s+vendedor"
-                               "(?iu)(?<!\\p{L})(?:será|seria|(?:vai|deve|deverá|poderá|(?<!não )pode|a|para) ser)\\s+(?:\\p{L}+\\s+)?entregue(?!\\p{L})"
-                               "(?iu)(?<!\\p{L})(?:for|seja)\\s+entregue(?!\\p{L})"
-                               "(?iu)(?<!\\p{L})ainda\\s+não\\s+(?:(?:foi|está)\\s+)?entregue(?!\\p{L})"]
+                               "(?iu)(?<![\\p{L}-])(?:quando|assim que|logo que|depois que|até que|caso|se)[^\\S\\r\\n]+(?:(?:[oa]|seu|sua|este|esta|ele|ela)[^\\S\\r\\n]+(?:[^\\s.!?,:;]+[^\\S\\r\\n]+){0,8})?entregue(?!\\p{L})"
+                               "(?iu)(?<!\\p{L})ainda\\s+não\\s+(?:foi\\s+)?entregue(?!\\p{L})"]
  :status-rules [{:status :damaged-return :patterns ["(?i)\\bpacote\\b[^\\r\\n.]*\\bdanificad[oa]\\b[^\\r\\n.]*\\bdevolvid[oa]\\b"]}
                 {:status :recipient-unavailable :patterns ["(?i)carteiro\\s+não\\s+atendido\\b"]}
-                {:status :delivery-attempt :patterns ["(?iu)não\\s+(?:(?:foi|p[ôo]de\\s+ser)\\s+)?entregue\\b"]}
-                {:status :delivered :patterns ["(?iu)\\bentregue\\b(?!\\s+Chega\\b|\\s+(?:à|a|ao|aos|para\\s+[ao]s?)\\s+(?:transportador|correios|empresa\\s+de\\s))"]}
-                {:status :delivery-attempt :patterns ["(?im)^\\s*tentativa de entrega\\b|não conseguimos entregar"]}
-                {:status :return-to-sender :patterns ["(?i)saiu para (?:a )?entrega\\s+ao\\s+remetente\\b"]}
+                {:status :delivered :patterns ["(?iu)(?<!\\p{L})(?<!não )(?:foi|está|acab(?:a|ou) de ser)\\s+(?:\\p{L}+mente\\s+)?entregue(?!\\p{L})(?!\\s+(?:à|a|aos?|para(?:\\s+[ao]s?)?)\\s+(?:(?:noss|su)[ao]\\s+)?(?:transportador|correios|parceir[ao]\\s+log[ií]stic|remetente|empresa\\s+de\\s+(?:transporte|entrega|log[ií]stica)))"
+                                               "(?iu)(?<!\\p{L})(?:objeto|pedido|pacote|encomenda|remessa|compra)\\s+(?:[#\\w-]*\\d[\\w-]*\\s+)?entregue(?!\\p{L})(?!\\s+(?:chega|amanhã|até)(?!\\p{L}))(?!\\s+(?:à|a|aos?)\\s+(?:transportador|correios|remetente))"
+                                               "(?<!(?iu:como|ser|será|não|for|seja|estiver|sido) )\\b(?:Entregue|ENTREGUE)\\b(?!\\s+(?iu:chega|amanhã|até)(?!\\p{L}))(?!\\s+(?iu:à|a|aos?)\\s+(?iu:transportador|correios|remetente))"]}
+                {:status :delivery-attempt :patterns ["(?im)^\\s*tentativa de entrega\\b|não conseguimos entregar"
+                                                      "(?iu)não\\s+(?:(?:foi|p[ôo]de\\s+ser)\\s+)?entregue\\b"]}
+                {:status :return-to-sender :patterns ["(?i)(?:saiu para (?:a )?entrega|\\bentregue)\\s+ao\\s+remetente\\b"]}
                 {:status :out-for-delivery :patterns ["(?i)(?:saiu para (?:a )?entrega|em rota de entrega)(?![\\s>→·•|/–-]+(?:entregue|finalizad[oa]|conclu[ií]d[oa])\\b)"]}
                 {:status :delayed :patterns ["(?i)\\b(?:atraso|atrasad[oa])\\b"]}
                 {:status :exception :patterns ["(?i)problema na entrega"]}
                 {:status :label-created :patterns ["(?i)etiqueta criada"]}
                 {:status :in-transit :patterns ["(?i)(?:em trânsito|a caminho)"]}
                 {:status :shipped :patterns ["(?i)(?:\\b(?:pedido|pacote|compra)\\b(?:(?!\\bnão\\s+foi\\s+enviad[oa]\\b)(?!\\be-?mail\\s+foi\\s+enviad[oa]\\b)[^\\r\\n]){0,50}\\bfoi enviad[oa]\\b|\\bpedido enviado\\b|\\bremessa\\b[^\\r\\n]{0,50}\\bfoi enviada\\b)"]}
-                {:status :shipped :patterns ["(?iu)\\bentregue\\s+(?:à|a|ao|aos|para\\s+[ao]s?)\\s+(?:transportador|correios|empresa\\s+de\\s)"]}
+                {:status :shipped :patterns ["(?iu)(?<!\\p{L})(?:foi|está)\\s+entregue\\s+(?:à|a|aos?|para(?:\\s+[ao]s?)?)\\s+(?:(?:noss|su)[ao]\\s+)?(?:transportador|correios|parceir[ao]\\s+log[ií]stic|empresa\\s+de\\s+(?:transporte|entrega|log[ií]stica))"]}
                 {:status :order-confirmed :patterns ["(?im)^\\s*(?:o\\s+)?seu pedido\\b[^\\r\\n]*\\bconfirmado\\b|\\bpedido confirmado\\b"]}]
  :delivery-dates [{:pattern "(?i)(?:previsão de entrega|entrega prevista|data de entrega)\\D{0,30}(\\d{1,2}) de ([a-zà-ÿ]+) de (\\d{4})"
                    :date-format "d MMMM uuuu" :locale "pt-BR" :portuguese-word-date true}

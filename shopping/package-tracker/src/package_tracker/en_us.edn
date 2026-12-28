@@ -20,23 +20,24 @@
                                "(?i)\\bnext step\\b[^.!?\\r\\n]{0,30}out for delivery"
                                "(?i)\\breturn (?:package|parcel|shipment|order)\\b[^.!?\\r\\n]{0,20}out for delivery"
                                "(?i)\\bout for delivery (?:alerts|notifications|updates|to all|to the (?:seller|sender|merchant|retailer))\\b"
-                               "(?i)(?<!\\bunable )(?:\\b(?:will|shall|should|may|might|must|would|to|can(?! not))|['’]ll)(?: \\w+)? be (?:\\w+ )?delivered\\b"
-                               "\\b(?i:when|once|until|before|if|as soon as)\\s+(?:[^\\s.!?,:;]+[^\\S\\r\\n]+)?(?:(?!(?i:today|now|because|and|but)\\s|(?:Your|We|The|It)\\s)[^\\s.!?,:;]+[^\\S\\r\\n]+){0,9}(?i:delivered)\\b"
-                               "(?i)(?:\\bnot|n['’]t) (?:yet (?:been )?|been )delivered\\b"
-                               "(?i)\\bsimply delivered\\b"]
+                               "(?i)\\b(?:when|once|until|before|after|if|as soon as)[^\\S\\r\\n]+(?:(?:your|the|this|it|they|an?|all|each|any)[^\\S\\r\\n]+(?:[^\\s.!?,:;]+[^\\S\\r\\n]+){0,9})?delivered\\b"]
  :status-rules [{:status :damaged-return :patterns ["(?i)\\bpackage\\b[^\\r\\n.]*\\bdamaged\\b[^\\r\\n.]*\\breturned\\b"]}
                 {:status :recipient-unavailable :patterns ["(?i)recipient (?:was )?unavailable"]}
-                {:status :delivery-attempt :patterns ["(?i)\\b(?:could ?not|cannot|can not|couldn['’]t|can['’]t|unable to) be delivered\\b|\\b(?:was|were)(?: not|n['’]t) delivered\\b"]}
-                {:status :delivered :patterns ["(?i)\\bdelivered\\b(?!\\s+to (?:the |our |a )?(?:shipping |delivery )?(?:carrier|courier|partner|company)\\b)"]}
-                {:status :delivery-attempt :patterns ["(?i)delivery attempt"]}
+                {:status :delivered :patterns ["(?i)\\b(?:was|were|is|are|we(?: have|['’]ve)?|(?<!\\b(?:will|would|should|could|may|might|must|to) )(?:has|have) been|['’]s been)(?: now| already| just)?(?: \\w+ly)? delivered\\b(?!\\s+(?:back\\s+)?to\\s+(?:(?:the|our|a|your|its)\\s+)?(?:[\\w-]+\\s+)?(?:carrier|courier|sender|(?:shipping|delivery|logistics)\\s+(?:partner|company|provider))\\b|\\s+to\\s+(?:DHL|FedEx|UPS|USPS)\\b)"
+                                               "(?i)(?<!\\bbe )(?<!\\bbeen )(?<!\\bnot )(?<!n['’]t )\\bsuccessfully delivered\\b"
+                                               "(?<!\\b(?i:as|be|been|being|not|yet|never|it|them|get|simply) )\\b(?:Delivered|DELIVERED)\\b(?!\\s+(?i:(?:back\\s+)?to\\s+(?:the\\s+)?(?:carrier|courier|sender))\\b)"
+                                               "(?im)^\\s*(?:(?:your\\s+)?(?:package|parcel|order|shipment)\\s+)?delivered\\b(?!\\s+(?:back\\s+)?to\\s+(?:the\\s+)?(?:carrier|courier|sender)\\b)"]}
+                {:status :delivery-attempt :patterns ["(?i)delivery attempt"
+                                                      "(?i)(?:\\b(?:could not|cannot|can not|unable to)|\\b(?:couldn|can)['’]t) be (?:\\w+ly )?delivered\\b"
+                                                      "(?i)\\b(?:was|were)(?: not|n['’]t)(?: \\w+ly)? delivered\\b"]}
                 {:status :out-for-delivery :patterns ["(?i)(?:out for delivery(?![\\s>→·•|/–-]+deliver(?:ed|y complete)\\b)|vehicle for delivery|with (?:the )?(?:delivery courier|courier for delivery))"]}
-                {:status :return-to-sender :patterns ["(?i)return(?:ing)? to sender"]}
+                {:status :return-to-sender :patterns ["(?i)return(?:ing)? to sender|\\bdelivered\\s+(?:back\\s+)?to\\s+(?:the\\s+)?sender\\b"]}
                 {:status :delayed :patterns ["(?i)\\bdelayed\\b"]}
                 {:status :exception :patterns ["(?i)delivery exception"]}
                 {:status :label-created :patterns ["(?i)shipping label created"]}
                 {:status :in-transit :patterns ["(?i)(?:\\bin transit\\b|on its way|on the way)"]}
                 {:status :shipped :patterns ["(?i)(?:(?<!will be )\\bshipped\\b|being shipped)"
-                                             "(?i)\\bdelivered to (?:the |our |a )?(?:shipping |delivery )?(?:carrier|courier|partner|company)\\b"]}
+                                             "(?i)\\b(?:was|were|is|are|been)\\s+delivered\\s+to\\s+(?:(?:(?:the|our|a|your|its)\\s+)?(?:[\\w-]+\\s+)?(?:carrier|courier|(?:shipping|delivery|logistics)\\s+(?:partner|company|provider))|DHL|FedEx|UPS|USPS)\\b"]}
                 {:status :order-confirmed :patterns ["(?im)^\\s*Order\\b[^\\r\\n]*\\bconfirmed\\b"]}]
  :delivery-dates [{:pattern "(?i)(?:estimated delivery|expected delivery|delivery date|arriving)\\D{0,30}?([A-Za-z]+ \\d{1,2}, \\d{4})"
                    :date-format "MMMM d, uuuu" :locale "en-US"}

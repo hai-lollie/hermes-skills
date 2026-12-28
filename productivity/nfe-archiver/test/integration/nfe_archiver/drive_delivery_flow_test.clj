@@ -103,25 +103,59 @@
         "the command prints only counts, never a destination path")))
 
 (defn- job-recorder!
-  "A stand-in for the Hermes command that writes the start and end of each call to a log."
-  [directory]
+  "A stand-in for the Hermes command that logs each call's start and end, then exits."
+  [directory exit-code]
   (let [script (io/file directory "hermes")
         log (str directory "/jobs.log")]
-    (spit script (str "#!/bin/sh\nfor last; do :; done\nprintf '%s %s %s\\n' \"$1\" \"$2\" \"$last\" >> " log "\n"))
+    (spit script (str "#!/bin/sh\nfor last; do :; done\n"
+                      "printf '%s %s %s\\n' \"$1\" \"$2\" \"$last\" >> " log "\nexit " exit-code "\n"))
     (.setExecutable script true)
     {:command (str script) :log log}))
 
+(defn- deliver-with-a-stuck-copy!
+  "Deliver while the upload's private copy can't be deleted."
+  [settings runner]
+  (let [delete-file io/delete-file]
+    (with-redefs [io/delete-file (fn [file & [silently]]
+                                   (if (re-find #"/snapshot\d+" (str file))
+                                     silently
+                                     (delete-file file silently)))]
+      (deliver! settings runner))))
+
+(defn- leftover-errors
+  "The reasons of a summary's cleanup errors, and whether each named folder is on disk."
+  [summary]
+  (mapv (fn [{:keys [reason workspaces]}]
+          [reason (mapv #(and (re-find #"/staging/snapshot\d+$" %) (.isDirectory (io/file %))) workspaces)])
+        (:cleanup-errors summary)))
+
+(deftest a-copy-left-behind-without-a-retry-is-counted-and-named-only-to-callers
+  (let [counts {:delivered 1 :browser-required 0 :pending 0 :archived 1 :cleanup-failed 1}]
+    (doseq [retry [nil (fn [directory] {:command (:command (job-recorder! directory 1)) :deliver "inbox"})]]
+      (let [{:keys [settings]} (pending-invoice!)
+            {:keys [summary output]} (deliver-with-a-stuck-copy!
+                                      (cond-> settings
+                                        retry (assoc-in [:destination :cleanup-retry] (retry (:runtime-dir settings))))
+                                      (fake-drive-runner (atom {"/my-files" :folder}) (atom []) identity))]
+        (is (= counts (dissoc summary :cleanup-errors)))
+        (is (= [[:copy-left-behind [true]]] (leftover-errors summary)))
+        (is (str/includes? output ":cleanup-failed 1"))
+        (is (not (str/includes? output "snapshot")) "the command never prints a path")))))
+
+(deftest a-failed-upload-reports-its-copy-beside-its-own-reason
+  (let [{:keys [settings]} (pending-invoice!)
+        {:keys [summary]} (deliver-with-a-stuck-copy!
+                           settings (constantly {:exit 2 :out "" :err "network unreachable"}))]
+    (is (= {:delivered 0 :browser-required 0 :pending 1 :archived 0 :needs-review 1 :cleanup-failed 1}
+           (dissoc summary :cleanup-errors)))
+    (is (= [[:copy-left-behind [true]]] (leftover-errors summary)))))
+
 (deftest a-temporary-copy-left-behind-is-retried-through-the-destination-settings
   (let [{:keys [settings]} (pending-invoice!)
-        {:keys [command log]} (job-recorder! (:runtime-dir settings))
-        delete-file io/delete-file
-        {:keys [summary]} (with-redefs [io/delete-file (fn [file & [silently]]
-                                                         (if (re-find #"/snapshot\d+" (str file))
-                                                           silently
-                                                           (delete-file file silently)))]
-                            (deliver! (assoc-in settings [:destination :cleanup-retry]
-                                                {:command command :deliver "inbox"})
-                                      (fake-drive-runner (atom {"/my-files" :folder}) (atom []) identity)))
+        {:keys [command log]} (job-recorder! (:runtime-dir settings) 0)
+        {:keys [summary]} (deliver-with-a-stuck-copy!
+                           (assoc-in settings [:destination :cleanup-retry] {:command command :deliver "inbox"})
+                           (fake-drive-runner (atom {"/my-files" :folder}) (atom []) identity))
         jobs (when (.exists (io/file log)) (str/split-lines (slurp log)))]
     (is (= {:delivered 1 :browser-required 0 :pending 0 :archived 1} summary))
     (is (= 2 (count jobs)))

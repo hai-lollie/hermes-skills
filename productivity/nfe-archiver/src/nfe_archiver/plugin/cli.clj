@@ -435,6 +435,14 @@
             (catch Exception _
               :write-failed)))))))
 
+(defn- with-leftover
+  "An outcome that also reports a private copy left behind without a scheduled retry."
+  [outcome {:keys [leftover]}]
+  (if (and leftover (not (:scheduled leftover)))
+    (update outcome :cleanup-error #(-> (merge {:reason :copy-left-behind} %)
+                                        (update :workspaces (fnil conj []) (:path leftover))))
+    outcome))
+
 (defn- deliver-pending!
   "Deliver pending entries through the configured destination handler."
   [options settings]
@@ -447,20 +455,22 @@
                          (try
                            (let [delivery (destination/upload! handler document)
                                  status (destination/delivery-status delivery)]
-                             (case status
-                               :uploaded (do
-                                           (acknowledge-upload! (assoc options
-                                                                       :fiscal-id (:fiscal-id document)
-                                                                       :delivery (assoc delivery :document document)
-                                                                       :verification-time!
-                                                                       (or (:verification-time! options)
-                                                                           #(str (java.time.OffsetDateTime/now))))
-                                                                settings)
-                                           {:status :delivered})
-                               :browser-required (cond-> {:status :browser-required}
-                                                   (:fallback delivery) (assoc :fallback true))
-                               :ignored {:status :ignored}
-                               {:status :needs-review}))
+                             (with-leftover
+                               (case status
+                                 :uploaded (do
+                                             (acknowledge-upload! (assoc options
+                                                                         :fiscal-id (:fiscal-id document)
+                                                                         :delivery (assoc delivery :document document)
+                                                                         :verification-time!
+                                                                         (or (:verification-time! options)
+                                                                             #(str (java.time.OffsetDateTime/now))))
+                                                                  settings)
+                                             {:status :delivered})
+                                 :browser-required (cond-> {:status :browser-required}
+                                                     (:fallback delivery) (assoc :fallback true))
+                                 :ignored {:status :ignored}
+                                 {:status :needs-review})
+                               delivery))
                            (catch Exception exception
                              (let [archived-document (get-in (store/read-state! (:state-file settings))
                                                              [:archived (:fiscal-id document)])]
@@ -475,16 +485,18 @@
                                       :cleanup-error {:reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)
                                                       :local-path (:local-path document)}}))
                                  (let [reason (or (:reason (ex-data exception)) :delivery-failed)]
-                                   (cond
-                                     (= :drive-cli-unavailable reason) {:status :browser-required
-                                                                        :fallback true}
-                                     (or (= :cleanup-failed reason)
-                                         (:workspaces (ex-data exception)))
-                                     {:status :needs-review
-                                      :cleanup-error (assoc (select-keys (ex-data exception)
-                                                                         [:workspaces :process-group])
-                                                            :reason reason)}
-                                     :else {:status :needs-review :reason reason})))))))
+                                   (with-leftover
+                                     (cond
+                                       (= :drive-cli-unavailable reason) {:status :browser-required
+                                                                          :fallback true}
+                                       (or (= :cleanup-failed reason)
+                                           (:workspaces (ex-data exception)))
+                                       {:status :needs-review
+                                        :cleanup-error (assoc (select-keys (ex-data exception)
+                                                                           [:workspaces :process-group])
+                                                              :reason reason)}
+                                       :else {:status :needs-review :reason reason})
+                                     (ex-data exception))))))))
                        pending)
         plan-error (record-delivery-statuses! settings (map (fn [document outcome]
                                                               [(:fiscal-id document) (:status outcome)])

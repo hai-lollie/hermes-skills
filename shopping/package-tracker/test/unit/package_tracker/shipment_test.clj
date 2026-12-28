@@ -479,6 +479,10 @@
                 "Your package was delivered to your courier."
                 "Your package was delivered to DHL."
                 "Your package was Delivered to DHL."
+                "Your package successfully delivered to the carrier."
+                "Your package got delivered to the carrier."
+                "Your package was safely and securely delivered to DHL."
+                "Your package was marked as delivered to the carrier."
                 "Your order was successfully delivered to our shipping partner."
                 "Seu pedido foi Entregue ao parceiro logístico."
                 "Order 1001 delivered to the carrier."
@@ -531,6 +535,7 @@
                 "Seu pedido não pode ser entregue."
                 "Seu pedido não pôde ser entregue."
                 "Seu pedido não foi Entregue ao destinatário."
+                "Seu pedido não foi entregue. O status do pedido será atualizado para Entregue após a entrega."
                 "Seu pedido não foi entregue."]]
     (is (= :delivery-attempt (status-of text)) text)))
 
@@ -574,6 +579,11 @@
                 "Seu pedido 1001 Status Entregue"
                 "Your package delivered"
                 "Your parcel was just delivered."
+                "Your package got delivered."
+                "The status of your order has been updated to Delivered."
+                "Your package was marked as \"Delivered\"."
+                "O status do seu pedido foi atualizado para Entregue."
+                "Seu pedido foi marcado como \"Entregue\"."
                 "Your parcel was safely delivered."
                 "Your parcel 1001 Status DELIVERED"
                 "Your package has just been delivered to your front door."
@@ -634,6 +644,13 @@
                 "Your package was never successfully delivered."
                 "Your package could be marked Delivered."
                 "Your package status could be set to Delivered."
+                "Your package has not got delivered."
+                "Your package hasn't got delivered."
+                "Your package never got delivered."
+                "O status do seu pedido será atualizado para Entregue após a entrega."
+                "O status do seu pedido aparecerá como Entregue após a entrega."
+                "O status do seu pedido aparecerá como \"Entregue\" após a entrega."
+                "O status do seu pedido vai mudar para \"Entregue\" após a entrega."
                 "Your package had not been delivered."
                 "Your parcel deserves Excellence, Simply Delivered"
                 "Seu pedido deverá ter sido entregue até amanhã."
@@ -651,8 +668,14 @@
                 "Your parcel was out for delivery yesterday and was delivered back to the sender today."
                 "Seu pedido foi entregue para o remetente."
                 "Seu pedido foi entregue ao nosso remetente."
+                "Seu pedido foi entregue para nosso remetente."
+                "Your package got delivered back to the sender."
                 "Seu pedido foi entregue ao remetente."]]
     (is (= :return-to-sender (status-of text)) text)))
+
+(deftest a-possible-return-does-not-hide-a-parcel-out-for-delivery-test
+  (is (= :out-for-delivery
+         (status-of "Your package is out for delivery. If delivery of the package fails, we will return to sender."))))
 
 (deftest delivery-wording-survives-extra-spaces-and-wrapped-lines-test
   (doseq [[text status] {"Seu pedido não  foi entregue." :delivery-attempt

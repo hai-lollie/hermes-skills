@@ -100,8 +100,9 @@
     (->> messages
          (filter identity-of)
          (group-by identity-of)
-         vals
-         (mapv merge-copies))))
+         (mapv (fn [[[kind id] copies]]
+                 (cond-> (merge-copies copies)
+                   (= :rfc kind) (assoc :message-id id)))))))
 
 (defn- canonical-email
   "Normalize sender identity consistently for grouping and campaign IDs."

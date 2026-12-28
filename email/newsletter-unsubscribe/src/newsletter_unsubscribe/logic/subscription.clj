@@ -7,23 +7,22 @@
   "The longest link accepted, the usual limit of web servers."
   8192)
 
-(defn- https-url
-  "Return a normalized HTTPS URL, or nil when it is unsafe, overlong or carries credentials."
+(defn- safe-url
+  "Return a normalized HTTPS URL, or nil when it is unsafe or carries credentials."
   [candidate]
   (try
-    (when (<= (count candidate) longest-url)
-      (let [uri (URI. candidate)]
-        (when (and (= "https" (str/lower-case (or (.getScheme uri) "")))
-                   (.getHost uri)
-                   (nil? (.getRawUserInfo uri)))
-          (str uri))))
+    (let [uri (URI. candidate)]
+      (when (and (= "https" (str/lower-case (or (.getScheme uri) "")))
+                 (.getHost uri)
+                 (nil? (.getRawUserInfo uri)))
+        (str uri)))
     (catch Exception _ nil)))
 
-(defn- overlong-https?
-  "True for an HTTPS link refused for its length, which hides no other link."
+(defn- https-url
+  "Return a safe URL of acceptable length, or nil."
   [candidate]
-  (and (< longest-url (count candidate))
-       (boolean (re-find #"(?i)^https://" candidate))))
+  (when (<= (count candidate) longest-url)
+    (safe-url candidate)))
 
 (defn- unsubscribe-anchor?
   "Check whether an anchor's visible text carries unsubscribe wording."
@@ -39,8 +38,7 @@
         anchors (.select document "a[href]")
         unsafe-anchor? (some (fn [anchor]
                                (and (unsubscribe-anchor? locales anchor)
-                                    (nil? (https-url (.attr anchor "href")))
-                                    (not (overlong-https? (.attr anchor "href")))))
+                                    (nil? (safe-url (.attr anchor "href")))))
                              anchors)]
     (when-not unsafe-anchor?
       (doseq [anchor anchors]

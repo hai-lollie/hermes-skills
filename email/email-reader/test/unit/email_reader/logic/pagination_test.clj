@@ -33,10 +33,10 @@
                 (pagination/walk (assoc limits :max-envelopes 3)
                                  {nil {:envelopes (envelopes "a" "b") :next-page "2"}
                                   "2" {:envelopes (envelopes "c" "d") :next-page "3"}}))))
-  (testing "a cap on a page boundary resumes at the next page"
+  (testing "a cap on a page boundary resumes after that page's last envelope"
     (is (match? {:envelopes (envelopes "a" "b")
                  :gaps [{:gap :envelope-cap-reached}]
-                 :resume {:page-token "2" :page-complete? true}
+                 :resume {:page-token nil :page-complete? false :after-envelope-id "b"}
                  :history-exhausted? false}
                 (pagination/walk (assoc limits :max-envelopes 2)
                                  {nil {:envelopes (envelopes "a" "b") :next-page "2"}}))))
@@ -192,12 +192,46 @@
                 (pagination/walk (assoc limits :max-envelopes 1)
                                  {nil {:envelopes [{:subject "no identity"} {:id "b"}]}})))))
 
+(deftest walk-resumed-on-a-page-boundary-notices-shifted-pages-test
+  (let [resume (:resume (pagination/walk (assoc limits :max-envelopes 3)
+                                         {nil {:envelopes (envelopes "a") :next-page "2"}
+                                          "2" {:envelopes (envelopes "b" "c") :next-page "3"}}))
+        resumed (fn [pages] (pagination/walk (merge limits resume) pages))]
+    (is (= {:page-token "2" :page-complete? false :after-envelope-id "c"} resume))
+    (is (match? {:envelopes (envelopes "d" "e") :gaps [] :history-exhausted? true}
+                (resumed {"2" {:envelopes (envelopes "b" "c") :next-page "3"}
+                          "3" {:envelopes (envelopes "d" "e")}}))
+        "nothing moved")
+    (is (match? {:envelopes (envelopes "d" "e") :gaps [] :history-exhausted? true}
+                (resumed {"2" {:envelopes (envelopes "c" "d") :next-page "3"}
+                          "3" {:envelopes (envelopes "e")}}))
+        "earlier mail was deleted, so d moved to the page already read")
+    (is (match? {:gaps [{:gap :resume-anchor-missing :envelope-id "c"}]}
+                (resumed {"2" {:envelopes (envelopes "e")}}))
+        "the last envelope read is gone or moved, which the consumer can see")))
+
+(deftest walk-resumed-under-a-page-cap-of-one-still-moves-on-test
+  (let [pages {nil {:envelopes (envelopes "a" "b") :next-page "2"}
+               "2" {:envelopes (envelopes "c") :next-page nil}}
+        run (fn [resume] (pagination/walk (merge (assoc limits :max-pages 1) resume) pages))
+        runs (take 3 (rest (iterate (comp run :resume) {})))]
+    (is (= [["a" "b"] [] ["c"]] (map #(map :id (:envelopes %)) runs)))
+    (is (= {:page-token "2" :page-complete? true :after-envelope-id nil} (:resume (second runs)))
+        "a page with nothing left to read resumes at the next one")
+    (is (= [false false true] (map :history-exhausted? runs)))))
+
+(deftest walk-capped-on-a-full-page-without-an-id-resumes-at-the-next-page-test
+  (doseq [page [[{:id "a"} {:subject "no identity"}] [{:id "a"} {:id "a"}]]]
+    (is (match? {:gaps [{:gap :envelope-cap-reached}]
+                 :resume {:page-token "2" :page-complete? true :after-envelope-id nil}}
+                (pagination/walk (assoc limits :max-envelopes 2) {nil {:envelopes page :next-page "2"}})))))
+
 (deftest walk-resume-identity-test
-  (testing "a resume that moves to the next page clears the earlier anchor"
+  (testing "a resume that finishes its page moves the earlier anchor"
     (let [pages {nil {:envelopes (envelopes "a" "b") :next-page "2"}
                  "2" {:envelopes (envelopes "c" "d") :next-page nil}}
           first-walk (pagination/walk (assoc limits :max-envelopes 1 :after-envelope-id "a") pages)]
-      (is (= {:page-token "2" :page-complete? true :after-envelope-id nil} (:resume first-walk)))
+      (is (= {:page-token nil :page-complete? false :after-envelope-id "b"} (:resume first-walk)))
       (is (match? {:envelopes (envelopes "c" "d") :gaps [] :history-exhausted? true}
                   (pagination/walk (merge (assoc limits :after-envelope-id "a") (:resume first-walk)) pages)))))
   (testing "a blank provider id falls back to the Message-ID"
@@ -214,10 +248,10 @@
                                                    {:messageId "<c@example.invalid>"}]}})))))
 
 (deftest walk-page-cap-test
-  (testing "the page cap stops the walk and resumes at the unread page"
+  (testing "the page cap stops the walk and resumes after the last envelope read"
     (is (match? {:envelopes (envelopes "a" "b")
                  :gaps [{:gap :page-cap-reached}]
-                 :resume {:page-token "3" :page-complete? true}
+                 :resume {:page-token "2" :page-complete? false :after-envelope-id "b"}
                  :history-exhausted? false}
                 (pagination/walk (assoc limits :max-pages 2)
                                  {nil {:envelopes (envelopes "a") :next-page "2"}

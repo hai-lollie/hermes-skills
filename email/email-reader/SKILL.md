@@ -49,7 +49,7 @@ From a skill's Clojure code (the usual path):
                                          :max-envelopes 500 :max-pages 100}))
 ```
 
-`collect!` answers `{:messages [...] :gaps [...] :resume ... :anchor-reached? ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token` and `:after-envelope-id` are option names (`:page-complete?` is informational).
+`collect!` answers `{:messages [...] :gaps [...] :resume ... :anchor-reached? ... :history-exhausted? ...}`. To continue a capped collection, merge `:resume` into the next call's options: its `:page-token` and `:after-envelope-id` are option names (`:page-complete?` is informational). A collection capped at the end of a page resumes after that page's last envelope, so its page is listed once more (it counts towards `:max-pages`): envelopes that deletions moved onto it are read, and a `:resume-anchor-missing` gap says that the last envelope itself is gone. Only a page whose last envelope has no unique ID, or with nothing left to read, resumes at the next page's token.
 
 Options for consumers that keep their own cursor (see [command.md](command.md) for details):
 - `:sort` (`:newest-first` or `:oldest-first`). Staged `:mcp` providers keep the order the agent staged, so request that order when staging.

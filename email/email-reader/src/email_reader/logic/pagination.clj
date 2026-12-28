@@ -41,15 +41,14 @@
       :else {:anchor anchor})))
 
 (defn- resume-point
-  "Where a later walk continues after a cap and any gap preventing it."
-  [stop page-token next-page page-fit? kept-envelopes page-envelopes]
-  (cond
-    (not (#{:envelope-cap-reached :page-cap-reached} stop)) {}
-    page-fit? {:resume {:page-token next-page :page-complete? true :after-envelope-id nil}}
-    :else (let [{:keys [anchor gap]} (anchor-for kept-envelopes page-envelopes)]
-            (if anchor
-              {:resume {:page-token page-token :page-complete? false :after-envelope-id anchor}}
-              {:gap gap}))))
+  "Where a later walk continues after a cap, by the last envelope kept when it has an ID."
+  [stop page-token next-page page-fit? kept-page page-envelopes]
+  (when (#{:envelope-cap-reached :page-cap-reached} stop)
+    (let [{:keys [anchor gap]} (anchor-for kept-page page-envelopes)]
+      (cond
+        anchor {:resume {:page-token page-token :page-complete? false :after-envelope-id anchor}}
+        page-fit? {:resume {:page-token next-page :page-complete? true :after-envelope-id nil}}
+        :else {:gap gap}))))
 
 (defn- after-anchor
   "The envelopes after the anchor, or all of them with a gap when the anchor is gone."
@@ -110,9 +109,8 @@
 
 (defn- stopped
   "The account of a walk stopped by a gap, noting when a capped page cannot be resumed."
-  [kept stop current-token next-page page-fit? page-envelopes]
-  (let [{:keys [resume gap]} (resume-point stop current-token next-page page-fit?
-                                           (:envelopes kept) page-envelopes)]
+  [kept stop current-token next-page page-fit? kept-page page-envelopes]
+  (let [{:keys [resume gap]} (resume-point stop current-token next-page page-fit? kept-page page-envelopes)]
     (coverage (update kept :gaps into (cond-> [{:gap stop}] gap (conj {:gap gap})))
               resume
               false)))
@@ -153,7 +151,7 @@
                          (update :envelope-pages into (repeat (count kept-page) current-token)))
                 stop (page-stop limits read-progress next-page capped? page-fit?)]
             (cond
-              stop (stopped kept stop current-token next-page page-fit? page-envelopes)
+              stop (stopped kept stop current-token next-page page-fit? kept-page page-envelopes)
               reached? (assoc (coverage kept nil false) :anchor-reached? true)
               (nil? next-page) (exhausted kept until-message-id)
               :else (recur (-> kept

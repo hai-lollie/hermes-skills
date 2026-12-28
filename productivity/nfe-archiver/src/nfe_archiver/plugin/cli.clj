@@ -11,7 +11,8 @@
             [nfe-archiver.plugin.download :as download]
             [nfe-archiver.plugin.mail-reader :as mail-reader]
             [nfe-archiver.plugin.pdf :as pdf]
-            [nfe-archiver.plugin.state-store :as store])
+            [nfe-archiver.plugin.state-store :as store]
+            [proton-drive.plugin.handler :as drive-handler])
   (:import [java.nio.charset StandardCharsets]
            [java.util UUID]))
 
@@ -443,6 +444,42 @@
                                         (update :workspaces (fnil conj []) (:path leftover))))
     outcome))
 
+(defn- acknowledge-delivery!
+  "Archive one uploaded document; a failure still names a private copy left behind."
+  [options settings document delivery]
+  (try
+    (acknowledge-upload! (assoc options
+                                :fiscal-id (:fiscal-id document)
+                                :delivery (assoc delivery :document document)
+                                :verification-time! (or (:verification-time! options)
+                                                        #(str (java.time.OffsetDateTime/now))))
+                         settings)
+    (catch Exception failure
+      (throw (drive-handler/naming-leftover failure (:leftover delivery))))))
+
+(defn- finish-archived!
+  "Delete the local PDF of a document that is already archived; report when that fails."
+  [document]
+  (try
+    (when (:local-path document)
+      (delete-archived-pdf! (:local-path document) (:sha256 document)))
+    {:status :delivered}
+    (catch Exception failure
+      {:status :delivered
+       :cleanup-error {:reason (or (:reason (ex-data failure)) :cleanup-failed)
+                       :local-path (:local-path document)}})))
+
+(defn- undelivered
+  "The outcome of a delivery that failed with the given data and archived nothing."
+  [{:keys [reason workspaces] :as failure-data}]
+  (cond
+    (= :drive-cli-unavailable reason) {:status :browser-required :fallback true}
+    (or (= :cleanup-failed reason) workspaces)
+    {:status :needs-review
+     :cleanup-error (assoc (select-keys failure-data [:workspaces :process-group])
+                           :reason (or reason :delivery-failed))}
+    :else {:status :needs-review}))
+
 (defn- deliver-pending!
   "Deliver pending entries through the configured destination handler."
   [options settings]
@@ -458,13 +495,7 @@
                              (with-leftover
                                (case status
                                  :uploaded (do
-                                             (acknowledge-upload! (assoc options
-                                                                         :fiscal-id (:fiscal-id document)
-                                                                         :delivery (assoc delivery :document document)
-                                                                         :verification-time!
-                                                                         (or (:verification-time! options)
-                                                                             #(str (java.time.OffsetDateTime/now))))
-                                                                  settings)
+                                             (acknowledge-delivery! options settings document delivery)
                                              {:status :delivered})
                                  :browser-required (cond-> {:status :browser-required}
                                                      (:fallback delivery) (assoc :fallback true))
@@ -474,29 +505,12 @@
                            (catch Exception exception
                              (let [archived-document (get-in (store/read-state! (:state-file settings))
                                                              [:archived (:fiscal-id document)])]
-                               (if (and (= (:sha256 document) (:sha256 archived-document))
-                                        (= (:remote-path document) (:remote-path archived-document)))
-                                 (try
-                                   (when (:local-path document)
-                                     (delete-archived-pdf! (:local-path document) (:sha256 document)))
-                                   {:status :delivered}
-                                   (catch Exception cleanup-exception
-                                     {:status :delivered
-                                      :cleanup-error {:reason (or (:reason (ex-data cleanup-exception)) :cleanup-failed)
-                                                      :local-path (:local-path document)}}))
-                                 (let [reason (or (:reason (ex-data exception)) :delivery-failed)]
-                                   (with-leftover
-                                     (cond
-                                       (= :drive-cli-unavailable reason) {:status :browser-required
-                                                                          :fallback true}
-                                       (or (= :cleanup-failed reason)
-                                           (:workspaces (ex-data exception)))
-                                       {:status :needs-review
-                                        :cleanup-error (assoc (select-keys (ex-data exception)
-                                                                           [:workspaces :process-group])
-                                                              :reason reason)}
-                                       :else {:status :needs-review :reason reason})
-                                     (ex-data exception))))))))
+                               (with-leftover
+                                 (if (and (= (:sha256 document) (:sha256 archived-document))
+                                          (= (:remote-path document) (:remote-path archived-document)))
+                                   (finish-archived! document)
+                                   (undelivered (ex-data exception)))
+                                 (ex-data exception))))))
                        pending)
         plan-error (record-delivery-statuses! settings (map (fn [document outcome]
                                                               [(:fiscal-id document) (:status outcome)])

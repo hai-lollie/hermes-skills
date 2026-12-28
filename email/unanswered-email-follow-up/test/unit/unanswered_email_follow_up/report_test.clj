@@ -233,6 +233,20 @@
       (is (= ["Last year"] (mapv :subject (get-in public [:follow-up :candidates]))))
       (is (= #{} (set (filter #{:hidden-older-count :report-max-age-days} (keys (:follow-up public)))))))))
 
+(deftest fresh-and-carried-over-candidates-are-listed-together-oldest-first-test
+  (let [configured {:complete? true :provider-fingerprint "config-a"}
+        reported (report/record-follow-ups {:coverage configured}
+                                           [(aged-candidate "thread-offset" "Offset" "2026-12-01T03:00:00+05:00")
+                                            (aged-candidate "thread-first" "First" "2026-12-01T00:00:00Z")]
+                                           "2026-12-14T08:00:00Z")
+        partial (report/record-follow-ups (assoc reported :coverage (merge configured partial-coverage))
+                                          [(aged-candidate "thread-fresh" "Fresh" "2026-12-06T00:00:00Z")
+                                           (aged-candidate "thread-early" "Early" "2026-11-20T00:00:00Z")]
+                                          "2026-12-15T08:00:00Z" {:read-evidence #{}})]
+    (is (= ["Early" "Offset" "First" "Fresh"]
+           (mapv :subject (get-in partial [:pending :follow-up :candidates]))
+           (mapv :subject (get-in (report/public-report (:pending partial)) [:follow-up :candidates]))))))
+
 (deftest carried-over-candidates-are-hidden-by-age-too-test
   (let [reported (report/record-follow-ups {:coverage {:complete? true :provider-fingerprint "config-a"}}
                                            [(aged-candidate "thread-old" "Old carried" "2024-06-01T00:00:00Z")

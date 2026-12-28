@@ -69,7 +69,9 @@
 (deftest a-stuck-read-stored-without-its-run-count-counts-from-zero-test
   (let [cursor {:stuck-read {:identity [:envelope "f"]}}]
     (is (false? (backfill/skip-stuck-read? cursor [:envelope "f"] 2)))
-    (is (true? (backfill/skip-stuck-read? cursor [:envelope "f"] 1)))))
+    (is (true? (backfill/skip-stuck-read? cursor [:envelope "f"] 1)))
+    (is (= {:stuck-read {:identity [:envelope "f"] :runs 1}}
+           (backfill/track-stuck-reads {} cursor {:stop [:envelope "f"]})))))
 
 (deftest a-stopped-incremental-read-advances-like-a-capped-page-test
   (let [cursor {:incremental-last-message-id "<last@example.invalid>"}

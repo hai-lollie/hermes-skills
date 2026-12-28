@@ -42,6 +42,13 @@
     (is (= (map #(format "2026-12-%02dT12:00:00Z" %) days)
            (map :latest-sent-at (follow-up/candidates locales messages "2026-12-27T12:00:00Z"))))))
 
+(deftest an-address-that-is-not-text-does-not-stop-the-scan-test
+  (let [odd (assoc (message "odd" nil :incoming "2026-12-01T12:00:00Z" "Could you send the report?")
+                   :subject "Odd recipient" :to [{:email 7} {:email nil} {:email "owner@example.com"}])
+        good (message "good" "thread-good" :incoming "2026-12-02T12:00:00Z" "Could you send the report?")]
+    (is (= ["Odd recipient" "Report question"]
+           (map :subject (follow-up/candidates locales [odd good] "2026-12-14T12:00:00Z"))))))
+
 (deftest a-later-outgoing-reply-clears-the-thread-test
   (let [messages [(message "incoming" "thread-1" :incoming "2026-12-01T12:00:00Z"
                            "Could you send the report?")

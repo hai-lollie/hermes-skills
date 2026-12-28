@@ -2968,9 +2968,13 @@
     (assoc mailboxes :provider-config partly-paged)))
 
 (deftest one-mailbox-without-pages-makes-every-fetch-a-disposable-collection-test
-  (let [{:keys [config-file state-file]} (partly-paged-mailboxes! "follow-up-partly-paged-fetch-test")]
-    (with-out-str (cli/main! {:command :fetch :config config-file}))
-    (is (not= "synthetic-collection" (get-in (store/read-state! state-file) [:coverage :collection-id])))))
+  (let [{:keys [config-file state-file]} (partly-paged-mailboxes! "follow-up-partly-paged-fetch-test")
+        collection-id! (fn []
+                         (with-out-str (cli/main! {:command :fetch :config config-file}))
+                         (get-in (store/read-state! state-file) [:coverage :collection-id]))
+        collection-ids [(collection-id!) (collection-id!)]]
+    (is (every? #(re-find #"\S" (str %)) collection-ids))
+    (is (= 3 (count (distinct (conj collection-ids "synthetic-collection")))))))
 
 (deftest one-mailbox-without-pages-makes-a-scanned-collection-consumed-test
   (let [{:keys [config-file state-file provider-config]} (partly-paged-mailboxes! "follow-up-partly-paged-scan-test")]

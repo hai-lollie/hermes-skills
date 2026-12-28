@@ -83,7 +83,7 @@
   [{:keys [from to cc]}]
   (let [addresses (concat [(:email from)] (map :email to) (map :email cc))]
     (->> addresses
-         (remove str/blank?)
+         (filter #(and (string? %) (not (str/blank? %))))
          (map canonical-email)
          distinct
          sort

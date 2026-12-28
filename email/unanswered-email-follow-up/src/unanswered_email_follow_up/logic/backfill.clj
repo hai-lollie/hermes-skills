@@ -235,7 +235,7 @@
                            vec)
         next-stuck (cond
                      stop {:identity stop
-                           :runs (if (= stop (:identity stuck)) (inc (:runs stuck)) 1)}
+                           :runs (if (= stop (:identity stuck)) (inc (:runs stuck 0)) 1)}
                      (some #{(:identity stuck)} skipped) nil
                      (read? (:identity stuck)) nil
                      :else stuck)

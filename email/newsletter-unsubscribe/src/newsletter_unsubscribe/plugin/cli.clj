@@ -46,19 +46,21 @@
   (store/with-state-lock!
     (:state-file options)
     (fn []
-      (let [messages (store/read-messages! (:messages-dir options))
+      (let [scanned-at (current-instant! options)
+            messages (store/read-messages! (:messages-dir options))
             previous-state (store/read-state! (:state-file options))
             campaigns (newsletter/campaigns
-                       locales messages (current-instant! options)
+                       locales messages scanned-at
                        (select-keys options [:lookback-days :frequency-window-days
                                              :minimum-messages-per-window :excluded-senders
                                              :onboarding-window-days]))
-            state (report/record-campaigns previous-state campaigns (current-instant! options))]
+            state (report/record-campaigns previous-state campaigns scanned-at)]
         (store/save-state! (:state-file options) state)
         (store/delete-messages! (:messages-dir options))
         (print-edn! {:messages-read (count messages)
                      :campaigns (count campaigns)
-                     :pending (count (:pending state))})))))
+                     :pending (count (:pending state))
+                     :waiting (count (:waiting state))})))))
 
 (defn- pending!
   "Print the unacknowledged weekly report from durable state."
@@ -72,7 +74,7 @@
     (:state-file options)
     (fn []
       (let [state (store/read-state! (:state-file options))
-            report-text (get-in state [:pending :weekly :text])]
+            report-text (report/delivery-text state)]
         (when report-text
           (println report-text))))))
 

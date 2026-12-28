@@ -23,6 +23,13 @@
     (is (match? {:url "https://example.com/sair?id=7&origem=email" :source :body}
                 (subscription/from-message [portuguese] message)))))
 
+(deftest one-matching-wording-in-one-locale-is-enough-for-an-unsubscribe-anchor-test
+  (is (match? {:url "https://example.com/leave" :source :body}
+              (subscription/from-message
+               [{:locale "en-US" :unsubscribe-patterns ["(?i)opt out" "(?i)unsubscribe"]}
+                {:locale "pt-BR" :unsubscribe-patterns ["(?i)descadastrar"]}]
+               {:body "<a href=\"https://example.com/leave\">Unsubscribe</a>"}))))
+
 (deftest portuguese-no-longer-receive-wording-only-accepts-https-test
   (let [portuguese (edn/read-string (slurp "src/newsletter_unsubscribe/pt_br.edn"))
         body (fn [url]
@@ -78,6 +85,16 @@
     (is (match? {:url "https://example.com/leave" :source :body}
                 (subscription/from-message locales {:body body})))))
 
+(deftest only-an-unsafe-unsubscribe-anchor-blocks-the-direct-text-link-test
+  (let [direct-text "<p>Unsubscribe: https://example.com/leave</p>"]
+    (is (match? {:url "https://example.com/leave" :source :body}
+                (subscription/from-message
+                 locales
+                 {:body (str "<a href=\"mailto:help@example.com\">Contact us</a>" direct-text)})))
+    (is (nil? (subscription/from-message
+               locales
+               {:body (str "<a href=\"mailto:leave@example.com\">Unsubscribe</a>" direct-text)})))))
+
 (deftest direct-unsubscribe-url-stops-before-trailing-prose-test
   (is (match? {:url "https://example.com/u" :source :body}
               (subscription/from-message
@@ -101,3 +118,9 @@
              locales
              {:body (str "Unsubscribe <a href=\"https://example.com/account\">Account details:</a>, "
                          "https://example.com/shop")}))))
+
+(deftest a-link-that-hides-its-host-behind-credentials-is-refused-test
+  (is (nil? (subscription/from-message
+             locales {:headers {"list-unsubscribe" "<https://example.com@leave.example.net/u>"} :body "News updates"})))
+  (is (nil? (subscription/from-message
+             locales {:body "<a href=\"https://user:secret@example.net/u\">Unsubscribe</a>"}))))

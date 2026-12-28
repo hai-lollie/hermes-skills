@@ -22,14 +22,14 @@ Before proposing or implementing a digest or other batching design, inspect the 
 
 Out-for-delivery alerts are the exception to this section: send them first, unvalidated and with their own `:when`, following [out-for-delivery.md](out-for-delivery.md).
 
-1. Deliver only entries validated during this sweep by an official marketplace or carrier page, or by user confirmation. If validation is blocked, leave the entry pending and unacknowledged and record the lookup privately. Never create a failure-only card.
-2. For each validated `:pending` entry, call `conduit_pulse_add` with `:what`.
-3. Include `:when` for a future estimated delivery. Omit it when the ETA is before today, so Pulse uses its next opportunity instead of a past date.
+1. Deliver only entries validated during this sweep: the ones `:record-lookup` answered with `:send`. If validation is blocked, leave the entry pending and unacknowledged and record the lookup privately. Never create a failure-only card.
+2. For each, call `conduit_pulse_add` with its `:what`.
+3. Pass `:when` only if `:send` has it. The command leaves out a date that is not ahead, so Pulse uses its next opportunity.
 4. After each successful write, acknowledge the outbox entry using the returned Pulse ID and delivery time:
 
    ```bash
    clojure -X:run :command :ack \
-     :shipment-id '"tracking:AB123456789CD"' :pulse-id '"123"' \
+     :shipment-id '"tracking:AB123456789CD"' :news-id '"1a2b3c4d"' :pulse-id '"123"' \
      :comes-at '"Monday 14 December, 09:00"'
    ```
 

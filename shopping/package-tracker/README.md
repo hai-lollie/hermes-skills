@@ -16,7 +16,7 @@ This repository is a **Hermes skill**: a reusable operating procedure plus a Clo
 - Deduplicates shipments across providers and repeated runs
 - Alerts once per package, right away, when it is out for delivery
 - Follows orders from shops that send no shipping mail, added from their order page
-- Keeps a log of tracking-page checks and answers whether a result is news
+- Sends what tracking pages show through the same outbox as mail, so the same news is never told twice
 - Keeps a persistent outbox until the configured delivery adapter confirms each reminder
 - Runs on fixed daily schedules without noisy unchanged reports
 
@@ -134,7 +134,7 @@ clojure -X:run :command :open-shipments
 
 Commands that save take turns through a lock, so two sweeps never overwrite each other.
 
-See [command.md](command.md) for adding orders, recording page checks, corrections, configuration overrides, outbox acknowledgement, development commands and an optional Hermes quick command.
+See [command.md](command.md) for adding orders, recording page checks, configuration overrides, outbox acknowledgement, development commands and an optional Hermes quick command.
 
 ## Why `logic/` and `plugin/`?
 

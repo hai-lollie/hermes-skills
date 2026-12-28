@@ -203,8 +203,7 @@
         both (-> state
                  (assoc-in [:shipments order-id] (assoc (told order) :out-for-delivery-alerted-at read-at))
                  (assoc-in [:shipments mailed-id :out-for-delivery-alerted-at] nil))
-        joined (scan both (update (mail "m-2" "2027-01-02T09:00:00Z" "Order Number: B-1001. Your order has shipped.")
-                                  :body str))]
+        joined (scan both (mail "m-2" "2027-01-02T09:00:00Z" "Order Number: B-1001. Your order has shipped."))]
     (is (= [mailed-id] (keys (:shipments joined))))
     (is (= read-at (get-in joined [:shipments mailed-id :out-for-delivery-alerted-at])))))
 

@@ -60,7 +60,7 @@ Some marketplaces, Mercado Livre for example, can send no shipping mail, so `:sc
 2. Open the marketplace's order list in the signed-in browser and list its open **parcels**. One order can hold several, each with its own page and date.
 3. Run `:add-order` once per parcel ([command.md](command.md)). `:eta` is the last day of a shown range. Choose a short product name that is neutral on a lock screen: the command limits its length, not its meaning.
 
-The command refuses an unlisted shop, a missing parcel ID and unusable values. Repeating it for a tracked parcel changes nothing, so run it for every open parcel in every sweep. It creates no notification: `:record-lookup` reports what changes later.
+The command refuses an unlisted shop, a missing parcel ID and unusable values. Repeating it for a tracked parcel changes nothing, so run it for every open parcel in every sweep. It creates no notification: `:record-lookup` queues what changes later.
 
 A lost sign-in hides every update from such a marketplace, so have the sweep tell the user once when it meets a login page, even in a quiet sweep. When a page shows the order as cancelled, tell the user and run `:remove-shipment`.
 
@@ -82,16 +82,15 @@ Mail still inside the lookback window can bring a false shipment back at the nex
 
 ## Correct a status contradicted by an official page
 
-When a newer official marketplace or carrier page contradicts the extracted mail status, never deliver the pending text unchanged. `:record-lookup` answers `:next :correct-status` in that case.
+`:record-lookup` corrects it. What an official page shows replaces the mailed status, and the waiting reminder is rebuilt, or dropped when the user already heard the same. Older mail cannot bring the wrong status back, with one exception: a delivery or return mail that was sent before the page was read but scanned after it still counts, and the next page check settles it.
 
-1. Run `:correct-status` with what the page shows. It rebuilds the pending reminder, or drops it when the user already knows that status, and older mail cannot bring the wrong status back.
-2. Deliver the corrected pending entry and acknowledge it only after the write succeeds.
-3. It refuses what it cannot do safely. `:use-confirm-delivery` and `:use-confirm-out-for-delivery` name the command to run instead. `:eta-cleared` means the page no longer shows a date that mail gave: leave the entry pending. `:user-confirmed` means the user already confirmed the delivery.
-4. When mail extraction caused the mismatch, add a sanitized real-mail regression covering the misleading context and the official correction; otherwise every later sweep can recreate the false status.
+- When the page shows another product name, pass it as `:product`.
+- It refuses a parcel whose delivery the user confirmed.
+- When mail extraction caused the mismatch, add a sanitized real-mail regression covering the misleading context and the official correction; otherwise other parcels meet the same false status.
 
 ## Reconcile a confirmed delivery
 
-When delivery is confirmed, record it with the `:confirm-delivery` command in [command.md](command.md), using the exact tracking-code shipment key or, when no tracking code exists, the exact merchant-and-order key. An `<order>/<parcel>` key confirms only that parcel. If Conduit Pulse is available, load [references/pulse.md](references/pulse.md) for its conditional reconciliation procedure. Without Conduit, do not attempt Pulse reads, closures or acknowledgements.
+When the user says a parcel arrived, run `:confirm-delivery` ([command.md](command.md)) with the exact tracking-code shipment key or, when no tracking code exists, the exact merchant-and-order key. A delivery read on a page needs no confirmation: `:record-lookup` stores and queues it. An `<order>/<parcel>` key covers only that parcel. In both cases, if Conduit Pulse is available, load [references/pulse.md](references/pulse.md) to close older open cards for that parcel. Without Conduit, do not attempt Pulse reads, closures or acknowledgements.
 
 ## Configuration
 
@@ -138,12 +137,12 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.
 5. Run the documented `:alerts` command and send each out-for-delivery alert at once, following [references/out-for-delivery.md](references/out-for-delivery.md). The shipping mail is enough evidence for this one status: do not wait for a carrier check.
-6. Run `:open-shipments`. For each shop in its `:no-mail-merchants`, first add the open parcels (see "Track an order that sends no mail"), then run it again when any was added. Try an online check for every shipment it lists and log each one with `:record-lookup`, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip one because its mail looks recent.
+6. Run `:open-shipments`. For each shop in its `:no-mail-merchants`, first add the open parcels (see "Track an order that sends no mail"), then run it again when any was added. Try an online check for every shipment it lists and record each one with `:record-lookup`, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip one because its mail looks recent. Its answer holds exactly what to send: mail and page news share one outbox.
 7. Choose the delivery plugin for the remaining entries:
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every remaining entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
-8. Finish `[SILENT]` when nothing changed, nothing failed, no lookup result is new and no out-for-delivery alert used the fallback. Otherwise report only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, drop the routine counts, failed lookups and unchanged lookup results: report only fallback alerts, reminders printed by `:deliver`, changed carrier results that were not sent to Pulse, and mail or command failures.
+8. Finish `[SILENT]` when nothing changed, nothing failed, every reminder was sent through Pulse and no out-for-delivery alert used the fallback. Otherwise report only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, drop the routine counts, failed lookups and unchanged lookup results: report only fallback alerts, reminders printed by `:deliver` or otherwise not sent to Pulse, and mail or command failures.
 
 ## Install or update cron entries
 

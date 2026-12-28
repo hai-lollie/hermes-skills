@@ -394,12 +394,15 @@
 (defn record-page
   "Store what an official page shows, queued only when it is news to the user."
   [state parcel-id page read-at]
-  (let [parcel (get-in state [:shipments (known-shipment-id state parcel-id) :shipment])]
+  (let [shipment-id (known-shipment-id state parcel-id)
+        parcel (get-in state [:shipments shipment-id :shipment])
+        unsent-alert? (and (= :out-for-delivery (:status page))
+                           (contains? (:pending state) shipment-id))]
     (cond
       (= :user-confirmed (:status-source parcel))
       (throw (page/refusal :user-confirmed [[:shipment-id "names a parcel the user already confirmed"]]))
 
-      (unchanged-on-page? parcel page)
+      (and (unchanged-on-page? parcel page) (not unsent-alert?))
       state
 
       :else

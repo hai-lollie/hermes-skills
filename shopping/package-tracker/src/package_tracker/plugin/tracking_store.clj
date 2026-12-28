@@ -2,7 +2,9 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.java.io :as io])
-  (:import [java.nio.file CopyOption Files StandardCopyOption]))
+  (:import [java.nio.channels FileChannel OverlappingFileLockException]
+           [java.nio.file CopyOption Files StandardCopyOption StandardOpenOption]
+           [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
 (defn read-edn!
   "Read one EDN file, returning an empty map when it is absent."
@@ -32,6 +34,60 @@
         (Files/move (.toPath temporary) (.toPath target)
                     (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))
     state))
+
+(defn- owner-only
+  "The attribute that creates a file readable and writable by its owner only."
+  []
+  (into-array FileAttribute [(PosixFilePermissions/asFileAttribute (PosixFilePermissions/fromString "rw-------"))]))
+
+(defn read-lookups!
+  "Read the lookup log with its keys as text; a missing file holds no lookups."
+  [path]
+  (if (.exists (io/file path))
+    (let [log (try (json/read-str (slurp path))
+                   (catch Exception _ nil))]
+      (if (map? log)
+        log
+        (throw (ex-info "The lookup log is damaged. Nothing was changed." {:reason :invalid-lookup-log}))))
+    {}))
+
+(defn save-lookups!
+  "Replace the lookup log atomically with a private, readable JSON file."
+  [path log]
+  (let [target (.getAbsoluteFile (io/file path))
+        folder (.getParentFile target)]
+    (.mkdirs folder)
+    (let [temporary (Files/createTempFile (.toPath folder) "lookups" ".tmp" (owner-only))]
+      (try
+        (spit (.toFile temporary) (with-out-str (json/pprint log :escape-unicode false :escape-slash false)))
+        (Files/move temporary (.toPath target)
+                    (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING StandardCopyOption/ATOMIC_MOVE]))
+        (finally (Files/deleteIfExists temporary))))
+    log))
+
+(def ^:private lock-retry-ms 50)
+
+(defn- exclusive-lock!
+  "Take a channel's exclusive lock before the deadline, or refuse as busy."
+  [^FileChannel channel deadline]
+  (loop []
+    (or (try (.tryLock channel) (catch OverlappingFileLockException _ nil))
+        (if (neg? (- (System/nanoTime) deadline))
+          (do (Thread/sleep (long lock-retry-ms)) (recur))
+          (throw (ex-info "Another tracker command is running. Nothing was changed; try again."
+                          {:reason :tracker-busy}))))))
+
+(defn with-lock!
+  "Run work while holding the state file's lock, waiting at most wait-ms for it."
+  [state-file wait-ms work!]
+  (let [lock-file (.getAbsoluteFile (io/file (str state-file ".lock")))
+        deadline (+ (System/nanoTime) (* wait-ms 1000000))]
+    (.mkdirs (.getParentFile lock-file))
+    (with-open [channel (FileChannel/open (.toPath lock-file)
+                                          #{StandardOpenOption/CREATE StandardOpenOption/WRITE}
+                                          (owner-only))
+                _lock (exclusive-lock! channel deadline)]
+      (work!))))
 
 (defn read-messages!
   "Read normalized JSON messages in deterministic filename order."

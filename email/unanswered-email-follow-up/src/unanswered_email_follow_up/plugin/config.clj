@@ -27,7 +27,7 @@
   [:backfill-chunk-size :incremental-overlap-days])
 
 (def ^:private optional-positive-integer-settings
-  [:report-max-age-days :stuck-read-skip-after-runs :skipped-read-expiry-days])
+  [:unanswered-after-days :report-max-age-days :stuck-read-skip-after-runs :skipped-read-expiry-days])
 
 (defn- validate-positive-integers!
   "Require configured counts to be positive integers; optional ones may also be nil."
@@ -39,6 +39,19 @@
     (when-not (pos-int? value)
       (throw (ex-info (str setting " must be a positive integer")
                       {:setting setting :value value})))))
+
+(def ^:private maximum-days
+  "The largest day limit, about 2,700 years, that date arithmetic always accepts."
+  1000000)
+
+(defn- validate-day-limits!
+  "Refuse day limits too large to subtract from a date."
+  [settings]
+  (doseq [setting [:unanswered-after-days :report-max-age-days]
+          :let [days (get settings setting)]
+          :when (and days (< maximum-days days))]
+    (throw (ex-info (str setting " must be at most " maximum-days)
+                    {:setting setting :value days}))))
 
 (defn- merged
   "Local settings merged into public ones without discarding nested public siblings."
@@ -68,6 +81,7 @@
         settings (merged (edn/read-string (slurp path))
                          (when (.exists local-file) (edn/read-string (slurp local-file))))]
     (validate-positive-integers! settings)
+    (validate-day-limits! settings)
     (cond-> (reduce (fn [expanded setting]
                       (if (contains? expanded setting)
                         (update expanded setting expand-runtime-path!)

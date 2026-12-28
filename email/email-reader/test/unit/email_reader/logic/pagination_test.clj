@@ -250,6 +250,17 @@
     (is (match? {:envelopes [{:id "3"}] :gaps []} (resumed [{:id "2"} {:id "3"}]))
         "a listing without Message-IDs can't contradict the number")))
 
+(deftest walk-resumes-after-a-padded-id-that-was-stored-trimmed-test
+  (doseq [[envelope other] [[{:id "1 "} {:id "2"}] [{:messageId " <a@example.invalid> "} {:id "2"}]]
+          :let [pages {nil {:envelopes [envelope other]}}
+                stored (-> (pagination/walk (assoc limits :max-envelopes 1) pages)
+                           :resume
+                           (update :after-envelope-id str/trim))]]
+    (is (match? {:envelopes [other] :gaps []} (pagination/walk (merge limits stored) pages))))
+  (is (match? {:gaps [{:gap :envelope-cap-reached} {:gap :resume-anchor-ambiguous}]}
+              (pagination/walk (assoc limits :max-envelopes 1) {nil {:envelopes [{:id "1"} {:id "1 "} {:id "2"}]}}))
+      "two IDs that would be stored alike are one ID"))
+
 (deftest walk-hands-back-the-listed-message-id-of-its-last-envelope-test
   (doseq [[a b c] [["<a@example.invalid>" "<b@example.invalid>" "<c@example.invalid>"]
                    ["a" " b " "c"]

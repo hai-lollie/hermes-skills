@@ -3134,6 +3134,26 @@
                 (map :message-id)
                 set)))))
 
+(deftest a-mailbox-renumbered-between-capped-fetches-loses-no-mail-test
+  (let [numbered (fn [& names]
+                   {"1" {:envelopes (map-indexed (fn [index name]
+                                                   {:id (str "bare-" (inc index))
+                                                    :messageId (str "<" name "@example.invalid>")})
+                                                 names)}})
+        {:keys [workspace config-file] :as mailbox}
+        (incremental-mailbox! "follow-up-renumbered-fetch-test" (numbered "a" "b" "c" "d" "old")
+                              {:incremental-last-message-id "<old@example.invalid>"
+                               :incremental-last-sent-at "2026-11-30T00:00:00Z"})
+        pair (juxt :incremental-continuation-envelope-id :incremental-continuation-envelope-message-id)]
+    (spit config-file (pr-str (assoc-in (read-string (slurp config-file)) [:mail :max-envelopes] 2)))
+    (is (= ["bare-2" "<b@example.invalid>"] (pair (:cursor (fetch-at! mailbox "2026-12-05T08:00:00Z")))))
+    (scripted-mailbox workspace :archive (numbered "b" "c" "d" "old"))
+    (is (= [nil nil] (pair (:cursor (fetch-at! mailbox "2026-12-05T09:00:00Z")))) "the pass restarts")
+    (dotimes [_ 2] (fetch-at! mailbox "2026-12-05T10:00:00Z"))
+    (is (= [nil nil] (pair (:cursor (fetch-at! mailbox "2026-12-05T11:00:00Z")))))
+    (is (= (set (map #(str "<" % "@example.invalid>") ["a" "b" "c" "d"]))
+           (set (map :message-id (store/read-messages! (str workspace "/messages/synthetic-collection"))))))))
+
 (deftest numeric-or-repeated-envelope-ids-never-stall-a-backfill-test
   (doseq [[first-page expected chunk-size] [[[{:id 1 :messageId 11} {:id 2 :messageId 12}] ["1" "2" "3"] 1]
                                             [[{:id 1} {:id 2}] ["1" "2" "3"] 1]

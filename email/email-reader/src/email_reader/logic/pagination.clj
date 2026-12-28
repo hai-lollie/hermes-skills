@@ -32,13 +32,18 @@
     capped? :envelope-cap-reached
     (>= pages max-pages) :page-cap-reached))
 
+(defn- same-id?
+  "True for two IDs with the same trimmed text, as a consumer may have stored one."
+  [left right]
+  (= (str/trim (str left)) (str/trim (str right))))
+
 (defn- anchor-for
   "The resume anchor naming the last kept envelope, or the gap explaining why none can."
   [kept-envelopes listed-envelopes]
   (let [anchor (envelope-identity (peek kept-envelopes))]
     (cond
       (nil? anchor) {:gap :resume-anchor-unavailable}
-      (< 1 (count (filter #(= (str anchor) (str (envelope-identity %))) listed-envelopes)))
+      (< 1 (count (filter #(same-id? anchor (envelope-identity %)) listed-envelopes)))
       {:gap :resume-anchor-ambiguous}
       :else {:anchor {:after-envelope-id anchor :after-message-id (rfc-identity (peek kept-envelopes))}})))
 
@@ -64,10 +69,10 @@
   "True for the envelope with the resume ID, unless it lists another Message-ID."
   [{:keys [after-envelope-id after-message-id]} envelope]
   (let [listed-id (rfc-identity envelope)]
-    (and (= (str after-envelope-id) (str (envelope-identity envelope)))
+    (and (same-id? after-envelope-id (envelope-identity envelope))
          (or (nil? after-message-id)
              (nil? listed-id)
-             (= (str/trim (str after-message-id)) (str/trim (str listed-id)))))))
+             (same-id? after-message-id listed-id)))))
 
 (defn- first-page-envelopes
   "The first page's envelopes after whichever resume anchor the walk was given."

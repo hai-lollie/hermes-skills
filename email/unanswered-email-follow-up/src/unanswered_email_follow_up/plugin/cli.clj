@@ -186,8 +186,10 @@
   (let [page-token (present (:next-page cursor))
         unfinished? (not (true? (:page-complete? cursor)))
         after-envelope (when unfinished? (present (:incremental-continuation-envelope-id cursor)))
-        continuation (when (and unfinished? (not after-envelope))
-                       (present (:incremental-continuation-message-id cursor)))
+        continuation (when unfinished?
+                       (present (if after-envelope
+                                  (:incremental-continuation-envelope-message-id cursor)
+                                  (:incremental-continuation-message-id cursor))))
         last-read (present (:incremental-last-message-id cursor))]
     (cond-> (assoc search :stop-at-unreadable? true)
       page-token (assoc :page-token page-token)
@@ -296,6 +298,7 @@
                                       {:next-page (:page-token resume)
                                        :page-complete? (:page-complete? resume)
                                        :after-envelope-id (:after-envelope-id resume)
+                                       :after-message-id (:after-message-id resume)
                                        :stopped? (true? stopped-at-unreadable?)})
         (remember-stop reading (boolean restart?))
         (backfill/record-skipped-envelopes cursor (:skipped reading) (map :envelope-id messages)

@@ -138,7 +138,12 @@
                        (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "other")
                        (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "other")
                        (answering "other" :incoming nil "same-time")]))
-        "nor one that names itself through other mail or its own copy")))
+        "nor one that names itself through other mail or its own copy")
+    (is (= 0 (waiting [(message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z" "Could you check?")
+                       (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "same-time")
+                       (assoc (answering "same-time" :outgoing "2026-12-03T12:00:00Z" "same-time")
+                              :message-id "<same-time@example.invalid> <alias@example.invalid>")]))
+        "nor through a copy with one more ID")))
 
 (deftest every-id-of-an-odd-message-id-header-counts-test
   (let [odd-reply (fn [id sent-at] (message (str "<alias@example.invalid> <" id "@example.invalid>") "thread-1"

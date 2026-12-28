@@ -20,7 +20,7 @@
                 (some #(re-find (re-pattern %) visible-text) unsubscribe-patterns))
               locales))))
 
-(defn- sent-at
+(defn sent-at
   "Read one message's sent timestamp as an instant, or nil when invalid."
   [message]
   (try

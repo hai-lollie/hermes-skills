@@ -165,6 +165,15 @@
     (is (= [["three" "five" "six"]]
            (map #(mapv :message-id (:messages %)) (get-in next-report [:pending :weekly :campaigns]))))))
 
+(deftest waiting-mail-is-ordered-by-instant-across-time-zones-test
+  (let [found (fn [message-id sent-at]
+                [(assoc other-campaign :messages [{:message-id message-id :sent-at sent-at :subject "News"}])])]
+    (is (= {"other@example.com" ["noon-utc" "half-past-one-utc"]}
+           (-> (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+               (report/record-campaigns (found "half-past-one-utc" "2026-12-20T11:30:00-02:00") "2026-12-21T12:00:00Z")
+               (report/record-campaigns (found "noon-utc" "2026-12-20T12:00:00Z") "2026-12-21T13:00:00Z")
+               waiting-messages)))))
+
 (deftest an-unsubscribed-sender-does-not-wait-for-the-next-report-test
   (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
         newer (assoc campaign :messages [{:message-id "four" :sent-at "2026-12-20T12:00:00Z" :subject "Fourth"}])

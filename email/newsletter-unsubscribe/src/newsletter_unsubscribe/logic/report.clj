@@ -91,7 +91,7 @@
         pending? (some? (get-in state [:pending :weekly]))
         fresh (if pending? (without-messages-of found (:campaigns state)) found)
         campaign-map (merge-with (fn [waited newer]
-                                   (update newer :messages #(vec (sort-by :sent-at (concat (:messages waited) %)))))
+                                   (update newer :messages #(vec (sort-by newsletter/sent-at (concat (:messages waited) %)))))
                                  (without-messages-of (:waiting state) fresh)
                                  fresh)
         snapshots (vec (sort-by sender-key (vals campaign-map)))]

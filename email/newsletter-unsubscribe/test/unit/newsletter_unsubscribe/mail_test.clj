@@ -63,6 +63,10 @@
       (is (= {"list-unsubscribe" "<https://example.com/leave>" "list-id" "<a.example.com>, <b.example.com>"}
              (headers-of {"List-Unsubscribe" "<https://example.com/leave>"
                           "LIST-ID" ["<a.example.com>" " " nil "<b.example.com>"]}))))
+    (testing "spellings of one header that differ only in case are kept together"
+      (is (= {"list-unsubscribe" "<https://example.com/leave>, <mailto:leave@example.com>"}
+             (headers-of (array-map "list-unsubscribe" "<https://example.com/leave>"
+                                    "List-Unsubscribe" "<mailto:leave@example.com>")))))
     (testing "blank, empty and non-text values are no evidence"
       (is (= {} (headers-of {"list-unsubscribe" " " "list-id" [] "precedence" 7}))))
     (testing "headers that are not a map are left out"

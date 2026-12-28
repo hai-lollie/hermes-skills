@@ -152,13 +152,18 @@
     (is (= (set (keys (:campaigns next-report))) (set (keys (:waiting rescanned)))))
     (is (not (contains? next-report :waiting)))))
 
-(deftest a-fresh-scan-replaces-what-waited-for-the-same-sender-test
-  (let [next-report (-> (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
-                        (report/record-campaigns [other-campaign] "2026-12-21T12:00:00Z")
+(deftest waiting-mail-joins-newer-mail-of-the-same-sender-test
+  (let [found-later (fn [message-id sent-at]
+                      (assoc other-campaign :messages [{:message-id message-id :sent-at sent-at :subject "Later"}]))
+        waiting (-> (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+                    (report/record-campaigns [other-campaign] "2026-12-15T12:00:00Z")
+                    (report/record-campaigns [(found-later "five" "2026-12-20T12:00:00Z")] "2026-12-21T12:00:00Z"))
+        next-report (-> waiting
                         (report/acknowledge-report "2026-12-14T12:00:00Z" "2026-12-21T13:00:00Z")
-                        (report/record-campaigns [(assoc-in other-campaign [:messages 0 :message-id] "five")]
-                                                 "2026-12-28T12:00:00Z"))]
-    (is (= [["five"]] (map #(mapv :message-id (:messages %)) (get-in next-report [:pending :weekly :campaigns]))))))
+                        (report/record-campaigns [(found-later "six" "2026-12-27T12:00:00Z")] "2026-12-28T12:00:00Z"))]
+    (is (= {"other@example.com" ["three" "five"]} (waiting-messages waiting)))
+    (is (= [["three" "five" "six"]]
+           (map #(mapv :message-id (:messages %)) (get-in next-report [:pending :weekly :campaigns]))))))
 
 (deftest an-unsubscribed-sender-does-not-wait-for-the-next-report-test
   (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
@@ -169,6 +174,7 @@
                         (report/acknowledge-report "2026-12-14T12:00:00Z" "2026-12-21T13:00:00Z")
                         (report/record-campaigns [] "2026-12-28T12:00:00Z"))]
     (is (= {} (waiting-messages (report/record-campaigns (unsubscribe reported) [newer] "2026-12-21T12:00:00Z"))))
+    (is (not (contains? waiting-then-unsubscribed :waiting)))
     (is (not (str/includes? (report/delivery-text waiting-then-unsubscribed) "Found since")))
     (is (= {} (:pending next-report) (:campaigns next-report)))))
 

@@ -18,15 +18,15 @@
        not-empty))
 
 (defn- list-headers
-  "Keep only newsletter headers with text, under their canonical names."
+  "Keep only newsletter headers with text, joining those that share a canonical name."
   [headers]
-  (into {}
-        (keep (fn [[header-name header-value]]
-                (let [canonical (newsletter-headers (str/lower-case header-name))
-                      text (header-text header-value)]
-                  (when (and canonical text)
-                    [canonical text]))))
-        (when (map? headers) headers)))
+  (->> (when (map? headers) headers)
+       (keep (fn [[header-name header-value]]
+               (let [canonical (newsletter-headers (str/lower-case header-name))
+                     text (header-text header-value)]
+                 (when (and canonical text)
+                   {canonical text}))))
+       (reduce (partial merge-with #(str %1 ", " %2)) {})))
 
 (defn- message-body
   "Choose the first nonblank HTML, text, or fallback body in that order."

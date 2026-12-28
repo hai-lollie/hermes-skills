@@ -90,7 +90,10 @@
                    (into {} (map (juxt :campaign-id identity))))
         pending? (some? (get-in state [:pending :weekly]))
         fresh (if pending? (without-messages-of found (:campaigns state)) found)
-        campaign-map (merge (without-messages-of (:waiting state) fresh) fresh)
+        campaign-map (merge-with (fn [waited newer]
+                                   (update newer :messages #(vec (sort-by :sent-at (concat (:messages waited) %)))))
+                                 (without-messages-of (:waiting state) fresh)
+                                 fresh)
         snapshots (vec (sort-by sender-key (vals campaign-map)))]
     (if pending?
       (cond-> state
@@ -129,8 +132,11 @@
                        {:campaign-id campaign-id})))
      (if (= :unsubscribe (get-in state [:resolutions campaign-id :action]))
        state
-       (cond-> (assoc-in state [:resolutions campaign-id]
-                         (cond-> {:action action :resolved-at resolved-at}
-                           (and (= :unsubscribe action) verified-reply?)
-                           (assoc :verification-method :verified-reply)))
-         (and (= :unsubscribe action) (:waiting state)) (update :waiting dissoc campaign-id))))))
+       (let [waiting (cond-> (:waiting state)
+                       (= :unsubscribe action) (dissoc campaign-id))]
+         (cond-> (-> (dissoc state :waiting)
+                     (assoc-in [:resolutions campaign-id]
+                               (cond-> {:action action :resolved-at resolved-at}
+                                 (and (= :unsubscribe action) verified-reply?)
+                                 (assoc :verification-method :verified-reply))))
+           (seq waiting) (assoc :waiting waiting)))))))

@@ -117,6 +117,11 @@
                        (message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z"
                                 "Could you check?")]))
         "other mail from before the request answers it")
+    (is (= 1 (waiting [undated
+                       (assoc (answering "unnamed" :incoming "2026-12-02T12:00:00Z" "undated") :message-id nil)
+                       (message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z"
+                                "Could you check?")]))
+        "also when that mail has no Message-ID")
     (is (= 0 (waiting [undated
                        (message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z"
                                 "Could you check?")

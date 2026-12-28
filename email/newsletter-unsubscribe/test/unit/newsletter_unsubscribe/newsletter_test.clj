@@ -69,6 +69,25 @@
                                 :unsubscribe {:url "https://example.com/leave?id=shared"}}]}]
                   (newsletter/campaigns locales messages "2026-12-14T12:00:00Z"))))))
 
+(deftest conflicting-copies-keep-the-same-subject-in-any-order-test
+  (let [alpha (newsletter-message "shared" "2026-12-12T12:00:00Z" "Alpha")
+        beta (newsletter-message "shared" "2026-12-12T12:00:00Z" "Beta")
+        other (newsletter-message "other" "2026-12-08T12:00:00Z" "Other")]
+    (doseq [messages [[alpha beta other] [beta alpha other]]]
+      (is (match? [{:messages [{:message-id "other"} {:message-id "shared" :subject "Alpha"}]}]
+                  (newsletter/campaigns locales messages "2026-12-14T12:00:00Z"))))))
+
+(deftest fields-missing-from-one-copy-come-from-the-other-test
+  (doseq [missing [nil "  "]
+          sent-at ["2026-12-12T11:00:00Z" "2026-12-12T13:00:00Z"]]
+    (let [complete (newsletter-message "shared" "2026-12-12T12:00:00Z" "Shared")
+          partial-copy (assoc complete :sent-at sent-at :subject missing :from missing)
+          other (newsletter-message "other" "2026-12-08T12:00:00Z" "Other")]
+      (is (match? [{:sender {:name "Example News" :email "news@example.com"}
+                    :messages [{:message-id "other"} {:message-id "shared" :subject "Shared"}]}]
+                  (newsletter/campaigns locales [partial-copy complete other] "2026-12-14T12:00:00Z"))
+          (pr-str missing sent-at)))))
+
 (deftest equal-folder-local-ids-from-different-providers-stay-distinct-test
   (let [gmail (assoc (newsletter-message "unused" "2026-12-08T12:00:00Z" "Gmail")
                      :message-id nil :provider :gmail :mailbox "All Mail" :envelope-id "7")
@@ -144,7 +163,8 @@
 
 (deftest minimum-one-includes-every-newsletter-inside-the-lookback-test
   (let [single (newsletter-message "single" "2026-12-12T12:00:00Z" "Single")]
-    (is (match? [{:messages [{:message-id "single"}]}]
+    (is (match? [{:sender {:name "Example News" :email "news@example.com"}
+                  :messages [{:message-id "single"}]}]
                 (newsletter/campaigns locales [single] "2026-12-14T12:00:00Z"
                                       {:lookback-days 28
                                        :frequency-window-days 7

@@ -20,7 +20,7 @@
                 (some #(re-find (re-pattern %) visible-text) unsubscribe-patterns))
               locales))))
 
-(defn- sent-at
+(defn sent-at
   "Read one message's sent timestamp as an instant, or nil when invalid."
   [message]
   (try
@@ -47,7 +47,7 @@
                    (not (pos? (.compareTo (Duration/between (sent-at earlier) (sent-at later))
                                           frequency-window)))))))))
 
-(defn- message-key
+(defn message-key
   "Separate RFC identity from provider-local envelope identity."
   [message]
   (let [rfc-id (:message-id message)]
@@ -63,7 +63,6 @@
             (cond
               (and (map? existing) (map? incoming)) (merge-with merge-value existing incoming)
               (or (nil? existing) (and (string? existing) (str/blank? existing))) incoming
-              (or (nil? incoming) (and (string? incoming) (str/blank? incoming))) existing
               :else existing))]
     (let [ordered (sort-by pr-str copies)
           merged (reduce (fn [left right] (merge-with merge-value left right)) {} ordered)

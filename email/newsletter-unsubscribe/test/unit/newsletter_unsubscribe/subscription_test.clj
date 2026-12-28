@@ -142,5 +142,7 @@
             locales {:body (str "<p>" (anchor overlong) "</p><p>Unsubscribe: https://example.com/u</p>")}))
         "an overlong anchor does not hide a usable text link")
     (doseq [body [(anchor overlong) (str "Unsubscribe: " overlong)
-                  (str (anchor (str "http" (subs overlong 5))) " Unsubscribe: https://example.com/u")]]
+                  (str (anchor (str "http" (subs (link 8194) 5))) " Unsubscribe: https://example.com/u")
+                  (str (anchor (str "https://user:secret@" (subs (link 8180) 8)))
+                       " Unsubscribe: https://example.com/u")]]
       (is (nil? (subscription/from-message locales {:body body}))))))

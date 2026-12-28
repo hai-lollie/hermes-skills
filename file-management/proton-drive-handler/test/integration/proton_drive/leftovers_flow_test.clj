@@ -124,15 +124,16 @@
 
 (defflow the-clean-up-command-removes-one-snapshot-folder-flow
   {:init workspace! :cleanup delete-workspace!}
-  (flow/flow "a leftover snapshot goes away, one that is already gone is fine, and its neighbours stay"
+  (flow/flow "a leftover snapshot goes away, even an empty one; one already gone is fine, and its neighbours stay"
              [workspace (flow/get-state :workspace)
               leftover (flow/invoke #(folder! workspace "snapshot1" "invoice.pdf"))
               neighbour (flow/invoke #(folder! workspace "snapshot2" "other.pdf"))
+              emptied (flow/invoke #(clean-up! (folder! workspace "snapshot7")))
               removed (flow/invoke #(clean-up! leftover))
               again (flow/invoke #(clean-up! leftover))]
-             (match? {:removed {:action :removed} :again {:action :already-gone}
+             (match? {:emptied {:action :removed} :removed {:action :removed} :again {:action :already-gone}
                       :gone? true :neighbour ["other.pdf"]}
-                     {:removed removed :again again :gone? (not (.exists leftover))
+                     {:emptied emptied :removed removed :again again :gone? (not (.exists leftover))
                       :neighbour (vec (.list neighbour))})))
 
 (defflow the-clean-up-command-refuses-any-other-folder-flow

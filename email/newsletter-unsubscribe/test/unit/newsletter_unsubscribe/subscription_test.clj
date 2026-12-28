@@ -126,7 +126,8 @@
              locales {:body "<a href=\"https://user:secret@example.net/u\">Unsubscribe</a>"}))))
 
 (deftest an-overlong-link-is-refused-and-the-next-one-is-used-test
-  (let [link (fn [length] (let [start "https://example.com/u?t="] (str start (apply str (repeat (- length (count start)) "a")))))
+  (let [start "https://example.com/u?t="
+        link (fn [length] (str start (apply str (repeat (- length (count start)) "a"))))
         longest (link 8192)
         overlong (link 8193)
         header (fn [& links] {:headers {"list-unsubscribe" (apply str (map #(str "<" % ">") links))}})
@@ -136,5 +137,10 @@
            (subscription/from-message locales (header overlong "https://example.com/u"))))
     (is (= {:url "https://example.com/u" :source :body}
            (subscription/from-message locales (assoc (header overlong) :body (anchor "https://example.com/u")))))
-    (doseq [body [(anchor overlong) (str "Unsubscribe: " overlong)]]
+    (is (= {:url "https://example.com/u" :source :body}
+           (subscription/from-message
+            locales {:body (str "<p>" (anchor overlong) "</p><p>Unsubscribe: https://example.com/u</p>")}))
+        "an overlong anchor does not hide a usable text link")
+    (doseq [body [(anchor overlong) (str "Unsubscribe: " overlong)
+                  (str (anchor (str "http" (subs overlong 5))) " Unsubscribe: https://example.com/u")]]
       (is (nil? (subscription/from-message locales {:body body}))))))

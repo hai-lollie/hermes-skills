@@ -9,7 +9,7 @@ A public-safe Hermes skill that finds frequent newsletter senders with Clojure a
 - Extracts HTTPS unsubscribe links of up to 8192 characters from standard headers, HTML anchors and nearby plain text
 - Injects English and Brazilian Portuguese patterns from `en_us.edn` and `pt_br.edn`
 - Skips configured notification senders and bounded onboarding sequences
-- Deduplicates provider copies, also when only one copy has a Message-ID, and skips invalid dates
+- Deduplicates provider copies and skips invalid dates; in one scan, a copy without a Message-ID joins the one at the same envelope with the same sender, date and subject
 - Lists every matched email with its sender and subject
 - Keeps durable campaign and outbox state outside the source tree
 - Suppresses a sender only after a verified unsubscribe is recorded

@@ -74,12 +74,10 @@
 (defn- without-messages-of
   "Campaigns by ID without any message the other campaigns list, whoever its sender is."
   [campaigns-by-id others-by-id]
-  (let [other-messages (mapcat :messages (vals others-by-id))
-        identity-of (newsletter/message-identities (concat other-messages (mapcat :messages (vals campaigns-by-id))))
-        listed (into #{} (map identity-of) other-messages)]
+  (let [listed (into #{} (comp (mapcat :messages) (map newsletter/message-key)) (vals others-by-id))]
     (into {}
           (keep (fn [[id campaign]]
-                  (when-let [messages (seq (remove (comp listed identity-of) (:messages campaign)))]
+                  (when-let [messages (seq (remove (comp listed newsletter/message-key) (:messages campaign)))]
                     [id (assoc campaign :messages (vec messages))])))
           campaigns-by-id)))
 

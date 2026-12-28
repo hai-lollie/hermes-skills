@@ -19,6 +19,12 @@
           (str uri))))
     (catch Exception _ nil)))
 
+(defn- overlong-https?
+  "True for an HTTPS link refused for its length, which hides no other link."
+  [candidate]
+  (and (< longest-url (count candidate))
+       (boolean (re-find #"(?i)^https://" candidate))))
+
 (defn- unsubscribe-anchor?
   "Check whether an anchor's visible text carries unsubscribe wording."
   [locales anchor]
@@ -33,7 +39,8 @@
         anchors (.select document "a[href]")
         unsafe-anchor? (some (fn [anchor]
                                (and (unsubscribe-anchor? locales anchor)
-                                    (nil? (https-url (.attr anchor "href")))))
+                                    (nil? (https-url (.attr anchor "href")))
+                                    (not (overlong-https? (.attr anchor "href")))))
                              anchors)]
     (when-not unsafe-anchor?
       (doseq [anchor anchors]

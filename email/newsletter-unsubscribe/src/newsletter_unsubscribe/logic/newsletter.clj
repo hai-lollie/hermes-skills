@@ -47,29 +47,34 @@
                    (not (pos? (.compareTo (Duration/between (sent-at earlier) (sent-at later))
                                           frequency-window)))))))))
 
-(defn- rfc-id
-  "A message's trimmed RFC Message-ID, or nil when it has none."
-  [{:keys [message-id]}]
-  (when (string? message-id)
-    (not-empty (str/trim message-id))))
+(defn message-key
+  "Separate RFC identity from provider-local envelope identity."
+  [message]
+  (let [rfc-id (:message-id message)]
+    (if (and (string? rfc-id) (not (str/blank? rfc-id)))
+      [:rfc (str/trim rfc-id)]
+      (when (:envelope-id message)
+        [:envelope (:provider message) (:mailbox message) (:envelope-id message)]))))
 
-(defn- envelope-key
-  "A message's place at its provider, or nil without an envelope ID."
-  [{:keys [provider mailbox envelope-id]}]
-  (when envelope-id
-    [:envelope provider mailbox envelope-id]))
+(defn- envelope-evidence
+  "What identifies a stored message besides its Message-ID; nil without an envelope ID."
+  [message]
+  (when (:envelope-id message)
+    ((juxt :provider :mailbox :envelope-id :sent-at :subject (comp :email :from)) message)))
 
-(defn message-identities
-  "A function naming each message by RFC Message-ID, also when only another copy has it."
+(defn- named-by-copies
+  "A message-key that gives an unnamed message the Message-ID of its one matching copy."
   [messages]
-  (let [rfc-ids (->> messages
-                     (filter #(and (envelope-key %) (rfc-id %)))
-                     (reduce #(update %1 (envelope-key %2) (fnil conj #{}) (rfc-id %2)) {}))]
+  (let [named? #(= :rfc (first (message-key %)))
+        copy-keys (->> messages
+                       (filter (every-pred named? envelope-evidence))
+                       (reduce #(update %1 (envelope-evidence %2) (fnil conj #{}) (message-key %2)) {}))]
     (fn [message]
-      (let [envelope (envelope-key message)
-            [known-id & other-ids] (seq (rfc-ids envelope))
-            id (or (rfc-id message) (when-not other-ids known-id))]
-        (if id [:rfc id] envelope)))))
+      (let [[copy-key & other-keys] (when-not (named? message)
+                                      (seq (copy-keys (envelope-evidence message))))]
+        (if (and copy-key (nil? other-keys))
+          copy-key
+          (message-key message))))))
 
 (defn- merge-copies
   "Merge duplicate evidence deterministically without dropping valid fields."
@@ -91,7 +96,7 @@
 (defn- deduplicate-messages
   "Merge copies by RFC or scoped envelope identity in deterministic order."
   [messages]
-  (let [identity-of (message-identities messages)]
+  (let [identity-of (named-by-copies messages)]
     (->> messages
          (filter identity-of)
          (group-by identity-of)

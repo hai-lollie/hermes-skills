@@ -47,18 +47,30 @@
       (is (= ["one" "two"]
              (map :message-id
                   (candidates (conj copies (stored-at (newsletter-message "two" "2026-12-09T12:00:00Z" "Second") "8")))))))
-    (is (= 2 (count (candidates [(assoc named :message-id nil) (assoc named :message-id nil :envelope-id "8")]))))
-    (is (= 2 (count (candidates [(assoc named :message-id nil) (assoc named :mailbox "Archive")]))))))
+    (is (= 2 (count (candidates [(assoc named :message-id nil) (assoc named :message-id nil :envelope-id "8")]))))))
 
-(deftest an-envelope-id-two-messages-shared-never-joins-them-test
-  (let [stored-at (fn [message] (assoc message :provider :mail :mailbox "All Mail" :envelope-id "7"))
-        first-message (stored-at (newsletter-message "one" "2026-12-08T12:00:00Z" "First"))
-        second-message (stored-at (newsletter-message "two" "2026-12-09T12:00:00Z" "Second"))
-        unnamed (assoc first-message :message-id nil)]
-    (is (= #{"one" "two" nil}
-           (set (mapcat #(map :message-id (:messages %))
-                        (newsletter/campaigns locales [first-message second-message unnamed]
-                                              "2026-12-14T12:00:00Z")))))))
+(deftest a-reused-envelope-never-joins-different-messages-test
+  (let [named (assoc (newsletter-message "one" "2026-12-08T12:00:00Z" "First")
+                     :provider :mail :mailbox "All Mail" :envelope-id "7")
+        unnamed (assoc named :message-id nil)
+        found (fn [messages]
+                (->> (newsletter/campaigns locales messages "2026-12-14T12:00:00Z" {:minimum-messages-per-window 1})
+                     (mapcat :messages)
+                     (map (juxt :message-id (comp :email :from) :sent-at :subject))
+                     frequencies))]
+    (doseq [difference [{:provider :other} {:mailbox "Archive"} {:envelope-id "8"} {:envelope-id nil :message-id "two"}
+                        {:from {:name "Other" :email "other@example.com"}} {:sent-at "2026-12-09T12:00:00Z"}
+                        {:subject "Second"}]
+            :let [other (merge unnamed difference)]]
+      (is (= (frequencies [["one" "news@example.com" "2026-12-08T12:00:00Z" "First"]
+                           ((juxt :message-id (comp :email :from) :sent-at :subject) other)])
+             (found [named other]))
+          (pr-str difference)))
+    (is (= {["one" "news@example.com" "2026-12-08T12:00:00Z" "First"] 1
+            ["two" "news@example.com" "2026-12-08T12:00:00Z" "First"] 1
+            [nil "news@example.com" "2026-12-08T12:00:00Z" "First"] 1}
+           (found [named (assoc named :message-id "two") unnamed]))
+        "two Message-IDs leave the unnamed copy on its own")))
 
 (deftest messages-without-valid-dates-are-skipped-test
   (let [undated (assoc (newsletter-message "undated" "2026-12-08T12:00:00Z" "Undated")

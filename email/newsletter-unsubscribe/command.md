@@ -34,7 +34,7 @@ The staged file is deleted after the run, whatever the outcome. Use another conf
 clojure -X:run :command :scan
 ```
 
-The scan reads `messages-dir`, updates `state-file` under an inter-process lock using unique same-directory tempfiles, prints only counts, then removes temporary JSON messages. State writes are fsynced and must support atomic replacement; the skill fails instead of downgrading to a non-atomic move.
+The scan reads `messages-dir`, updates `state-file` under an inter-process lock using unique same-directory tempfiles, prints only counts (`:messages-read`, `:campaigns`, `:pending`, `:waiting`), then removes temporary JSON messages. While a report is unacknowledged, messages it does not list are saved for the next report: `:waiting` counts their senders. State writes are fsynced and must support atomic replacement; the skill fails instead of downgrading to a non-atomic move.
 
 ## Inspect, deliver and acknowledge the report
 
@@ -51,7 +51,7 @@ After all approved actions have succeeded, been recorded with `:resolve` and had
 clojure -X:run :command :ack :report-id '"2026-12-14T12:00:00Z"'
 ```
 
-A user reply in the attached report chat confirms that the report reached them. Do not acknowledge merely because printing succeeded. A stale or missing report ID fails without clearing a newer report. Unacknowledged reports and their campaign snapshots remain unchanged across rescans.
+A user reply in the attached report chat confirms that the report reached them. Do not acknowledge merely because printing succeeded. A stale or missing report ID fails without clearing a newer report. Unacknowledged reports and their campaign snapshots remain unchanged across rescans. Campaigns that wait behind one enter the report of the first scan after its `:ack`.
 
 If an action fails or a Trash batch is partial, keep the report pending while verification or retries continue. When the user chooses retry later, keep the report and its action snapshot pending so the same campaign IDs remain resolvable. Only when the user explicitly confirms abandoning the selection, state that no unverified action will be recorded and use the guarded `:ack` command to release that exact report. Never acknowledge a retry-later selection.
 

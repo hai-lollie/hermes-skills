@@ -34,7 +34,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 3. For every provider in `:awaiting-staging` (an `:mcp` provider), follow steps 1 to 4 of email-reader's [references/mcp-staging.md](../email-reader/references/mcp-staging.md) with the same query and cap, but skip its step 5: instead run this skill's `:fetch` with `:provider` and `:staged-file`, which reads and then deletes the file and adds its messages to the ones already fetched. Treat search hits as candidates only; the scan reads each message.
 4. Run the documented `:scan` command. It removes normalized JSON only after the locked, fsynced atomic state write succeeds; it never deletes source email.
 5. Run `:deliver`. It prints the report without clearing the outbox. Return the report text as the regular cron chat response. Every campaign includes a durable opaque ID and every matched email appears under its sender.
-6. Finish `[SILENT]` when no report or coverage failure exists. Do not run `:ack` merely because printing succeeded, and never perform an action in this scheduled run. An unacknowledged report and its campaign snapshots remain unchanged across later scans.
+6. Finish `[SILENT]` when no report or coverage failure exists. Do not run `:ack` merely because printing succeeded, and never perform an action in this scheduled run. An unacknowledged report and its campaign snapshots remain unchanged across later scans; what those scans find waits for the next report, and `:deliver` adds one line with the number of waiting senders.
 
 ## Answer an approval selection
 

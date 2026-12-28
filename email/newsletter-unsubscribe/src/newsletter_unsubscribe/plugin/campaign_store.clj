@@ -2,7 +2,8 @@
   (:require [clojure.data.json :as json]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
-            [clojure.string :as str])
+            [clojure.string :as str]
+            [newsletter-unsubscribe.logic.mail :as mail])
   (:import [java.nio ByteBuffer]
            [java.nio.channels FileChannel]
            [java.nio.charset StandardCharsets]
@@ -201,7 +202,7 @@
   (let [directory (io/file messages-directory)]
     (if (.exists directory)
       (mapv (fn [message-file]
-              (json/read-str (slurp message-file) :key-fn keyword))
+              (mail/staged-message (json/read-str (slurp message-file))))
             (sort-by #(.getName %)
                      (filter #(and (.isFile %) (.endsWith (.getName %) ".json"))
                              (.listFiles directory))))

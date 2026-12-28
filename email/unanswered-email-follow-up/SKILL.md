@@ -17,7 +17,7 @@ The [`email-reader`](../email-reader/SKILL.md) skill, installed at `email/email-
 
 - Collection is read-only. Never mark seen, move, delete, flag, answer, or send mail.
 - Configure at least one `own-addresses` value in the private `config.local.edn`. Fetch fails closed when it is empty, so sent mail cannot be mistaken for an incoming request. Direction is computed from `own-addresses`, never from message content.
-- Group by native thread ID, RFC references, then normalized subject plus participants. The latest valid message decides whether the thread is answered. The owner's message with a missing or unreadable date, or the same time as the request, counts as the answer unless the request's reply headers name that message.
+- Group by native thread ID, RFC references, then normalized subject plus participants. The latest valid message decides whether the thread is answered. The owner's message with a missing or unreadable date, or the same time as the request, counts as the answer unless a dated copy, or the reply headers of mail sent no later than the request, show that it came first.
 - Include a direct incoming question or request, and include an incoming response to an earlier outgoing message even without a question mark.
 - Exclude newsletters, automated senders, malformed records, future dates, and messages inside the cutoff. `:unanswered-after-days` defaults to `7`.
 - The printed report shows only candidates whose latest message is within `:report-max-age-days` (365 by default; `nil` shows all). When `:hidden-older-count` is positive, mention how many older candidates were left out; they are hidden, not resolved.

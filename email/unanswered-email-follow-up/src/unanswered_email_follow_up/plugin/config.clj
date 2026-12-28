@@ -41,7 +41,7 @@
                       {:setting setting :value value})))))
 
 (def ^:private maximum-days
-  "The largest day limit, about 2,700 years, that date arithmetic always accepts."
+  "The largest day limit accepted, about 2,700 years, far inside what dates can hold."
   1000000)
 
 (defn- validate-day-limits!

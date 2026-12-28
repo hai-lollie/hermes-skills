@@ -257,19 +257,43 @@
          (sort-by :language-score >)
          first)))
 
-(defn- answers?
-  "True when a message's reply headers name an earlier message."
-  [message earlier]
-  (let [earlier-ids (set (rfc-identities (:message-id earlier)))]
-    (boolean (some earlier-ids (mapcat #(rfc-identities (% message)) [:references :in-reply-to])))))
+(defn- answered-ids
+  "The Message-IDs a message's reply headers name."
+  [message]
+  (mapcat #(rfc-identities (% message)) [:references :in-reply-to]))
 
-(defn- possible-reply?
-  "True for the owner's message of unknown or equal time that the request does not answer."
-  [request message]
-  (let [message-instant (sent-at message)]
-    (and (= :outgoing (:direction message))
-         (or (nil? message-instant) (= message-instant (sent-at request)))
-         (not (answers? request message)))))
+(defn- own-id
+  "A message's RFC Message-ID as reply headers name it, or nil."
+  [message]
+  (first (rfc-identities (:message-id message))))
+
+(defn- ids-before
+  "The Message-IDs that mail sent up to an instant answers, directly or through others."
+  [instant messages]
+  (let [answered-by-id (reduce #(update %1 (own-id %2) (fnil into []) (answered-ids %2)) {} messages)
+        no-later? #(some-> (sent-at %) (.isAfter instant) not)]
+    (loop [pending (into [] (comp (filter no-later?) (mapcat answered-ids)) messages)
+           earlier #{}]
+      (if-let [id (peek pending)]
+        (recur (cond-> (pop pending)
+                 (not (earlier id)) (into (answered-by-id id)))
+               (conj earlier id))
+        earlier))))
+
+(defn- possibly-answered?
+  "True when an own message of unknown or equal time may have come after the request."
+  [request messages]
+  (let [request-instant (sent-at request)
+        dated (into #{} (comp (filter sent-at) (keep own-id)) messages)
+        earlier (ids-before request-instant messages)]
+    (boolean
+     (some (fn [message]
+             (and (= :outgoing (:direction message))
+                  (if-let [message-instant (sent-at message)]
+                    (= message-instant request-instant)
+                    (not (dated (own-id message))))
+                  (not (earlier (own-id message)))))
+           messages))))
 
 (defn candidates
   "Find threads whose latest decisive message is an unanswered request, oldest first."
@@ -289,7 +313,7 @@
                         latest (last (sort-by (juxt sent-at #(= :incoming (:direction %))) decisive-messages))]
                     (when (and (= :incoming (:direction latest))
                                (older-than-cutoff? cutoff latest unanswered-after-days)
-                               (not-any? #(possible-reply? latest %) thread-messages)
+                               (not (possibly-answered? latest thread-messages))
                                (or (direct-request? locales (:body latest))
                                    (some #(= :outgoing (:direction %)) thread-messages)))
                       latest))))

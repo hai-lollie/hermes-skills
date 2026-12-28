@@ -92,6 +92,40 @@
                     (message missing-id "thread-1" :outgoing nil "Here it is.")]]
       (is (= [] (follow-up/candidates locales messages "2026-12-14T12:00:00Z")) (pr-str missing-id)))))
 
+(deftest an-undated-copy-of-a-reply-sent-before-the-request-does-not-answer-it-test
+  (let [sent (message "<reply@example.invalid>" "thread-1" :outgoing "2026-12-01T12:00:00Z" "Here it is.")
+        undated-copy (assoc sent :mailbox "Inbox" :sent-at nil :thread-id "thread-1")
+        request (message "<request@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z"
+                         "Could you send the other report?")]
+    (doseq [messages [[sent undated-copy request] [request undated-copy sent]]]
+      (is (= ["Could you send the other report?"]
+             (map :summary (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))))
+
+(deftest an-undated-reply-that-earlier-mail-already-answers-is-older-than-the-request-test
+  (let [undated (message "<undated@example.invalid>" "thread-1" :outgoing nil "Which one?")
+        answering (fn [id direction sent-at earlier-id]
+                    (assoc (message (str "<" id "@example.invalid>") "thread-1" direction sent-at "Could you check?")
+                           :in-reply-to (str "<" earlier-id "@example.invalid>")))
+        chain (map (fn [n]
+                     (answering (str "n" n) :incoming "2026-12-01T12:00:00Z" (if (zero? n) "undated" (str "n" (dec n)))))
+                   (range 50))
+        waiting (fn [messages] (count (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))]
+    (is (= 1 (waiting (concat [undated] chain [(answering "last" :incoming "2026-12-03T12:00:00Z" "n49")])))
+        "the request answers it through other mail")
+    (is (= 1 (waiting [undated
+                       (answering "own" :outgoing "2026-12-02T12:00:00Z" "undated")
+                       (message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z"
+                                "Could you check?")]))
+        "other mail from before the request answers it")
+    (is (= 0 (waiting [undated
+                       (message "<last@example.invalid>" "thread-1" :incoming "2026-12-03T12:00:00Z"
+                                "Could you check?")
+                       (answering "unknown" :incoming nil "undated")]))
+        "undated mail that answers it proves nothing")
+    (is (= 0 (waiting [(assoc undated :in-reply-to "<last@example.invalid>")
+                       (answering "last" :incoming "2026-12-03T12:00:00Z" "last")]))
+        "a message that names itself is no loop")))
+
 (deftest read-evidence-names-each-read-message-and-candidates-carry-their-latest-test
   (let [question (assoc (message "<question@example.invalid>" "thread-1" :incoming "2026-12-01T12:00:00Z"
                                  "Could you send the report?")

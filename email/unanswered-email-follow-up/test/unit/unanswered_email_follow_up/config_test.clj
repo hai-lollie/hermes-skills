@@ -94,7 +94,7 @@
       (finally
         (java.nio.file.Files/deleteIfExists config-file)))))
 
-(deftest day-limits-that-reach-past-the-calendar-are-refused-by-name-test
+(deftest day-limits-over-the-maximum-are-refused-by-name-test
   (let [config-file (java.nio.file.Files/createTempFile
                      "follow-up-config-days-" ".edn" (make-array java.nio.file.attribute.FileAttribute 0))
         loaded! (fn [setting days]

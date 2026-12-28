@@ -51,6 +51,19 @@ When the user asks about a specific marketplace order rather than a mail sweep:
 5. For an Amazon Brazil third-party seller order, open **Problema com o pedido**, then **O pacote não chegou** and **Preciso de mais ajuda** to expose the seller-contact choices. To pursue delivery rather than a refund, select **Solicito uma substituição - o pacote não chegou**. Give the user the deep link and a paste-ready Portuguese message with the order ID, tracking code, latest exception, and an explicit request for reshipment and a new tracking code. Never click **Enviar** unless the user explicitly asks to submit it.
 6. Lead with the latest status, then give the shortest actionable steps. Do not repeat the delivery address or unrelated order contents.
 
+## Track an order that sends no mail
+
+Some marketplaces send no shipping mail, so `:scan` never sees their orders. Never tell the user that a sweep will find such an order by itself. Add it from the signed-in order page:
+
+1. Follow the user's private notes first when they cover that marketplace, for example `shopping-protocol`'s `:skill-steer` file. A rule or helper script there replaces the steps below.
+2. Open the marketplace's order list in the signed-in browser and list its open **parcels**. One order can hold several, each with its own page and date. When it does, use order plus parcel as the `:order-id` (`<order>/<parcel>`), and keep each parcel's own URL.
+3. Build the shipment with `:merchant`, `:order-id`, `:product-name`, `:status`, `:status-source :official-marketplace`, `:status-confirmed-at`, `:estimated-delivery` (the last day of a shown range) and `:sent-at`. Set `:sent-at` to now, because the carrier lookup skips shipments older than the lookback window. Keep the product name short and neutral: notifications can show it on a lock screen.
+4. Get its key from `logic.tracking/shipment-identity`. When `:shipments` already has that key, change nothing. Otherwise add `{:shipment ... :fingerprint ... :last-notified-fingerprint ...}` under it through `plugin.tracking-store/save-state!`. Both fingerprints are the same map of the shipment's `:merchant`, `:product-name`, `:order-id`, `:carrier`, `:tracking-code`, `:status` and `:estimated-delivery`, leaving out absent keys, so an order the user already knows about creates no notification.
+5. Add the lookup-log entry under the same key, with the parcel's page as `tracking_url` and `reported` filled in. Every sweep opens that page, and it is the parcel's only source of updates.
+6. Re-read the state. Every earlier shipment must be unchanged, and the new parcel must have no pending entry.
+
+To add new parcels in every sweep, write the marketplace's steps in the private notes and name that file in each sweep job's prompt: a sweep doesn't read another skill's private notes by itself. Edit each job from its own current prompt, because quiet and reporting sweeps differ, then run one job to test it. A lost sign-in hides every update from such a marketplace, so have the sweep tell the user once when it meets a login page, even in a quiet sweep.
+
 ## Resolve a payment-processor shipment card
 
 When a shipment is known only by a payment sender such as PayPal:
@@ -122,7 +135,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.
 5. Run the documented `:alerts` command and send each out-for-delivery alert at once, following [references/out-for-delivery.md](references/out-for-delivery.md). The shipping mail is enough evidence for this one status: do not wait for a carrier check.
-6. Always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. Validate every other pending entry before delivery. A failed check is recorded with its reason and never changes the shipment's status.
+6. When the job's prompt or the user's private notes name a marketplace that sends no mail, first add its new parcels (see "Track an order that sends no mail"). Then always try an online carrier check for every open shipment, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip it because mail looks recent. Validate every other pending entry before delivery. A failed check is recorded with its reason and never changes the shipment's status.
 7. Choose the delivery plugin for the remaining entries:
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every remaining entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.

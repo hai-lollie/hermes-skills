@@ -83,6 +83,39 @@
     (is (= [] (:errors collected)))
     (is (true? (:anchor-reached? collected)))))
 
+(defn- archive-mailbox!
+  "Resolve a one-page command mailbox listing the given envelopes."
+  [envelopes]
+  (let [listing (pr-str (json/write-str {:envelopes envelopes}))]
+    (first (mail-reader/mail-providers!
+            (reader-mail {:archive {:type :command :mailbox "All Mail"
+                                    :search-command ["bb" "-e" (str "(println " listing ")") "{page}"]
+                                    :read-command read-command}})))))
+
+(deftest only-messages-that-were-read-count-as-read-test
+  (let [collected (mail-reader/mailbox-mail! (archive-mailbox! [{:id "theirs"} {:id "broken"} {:id "mine"}])
+                                             {:query-terms [] :sort :newest-first :max-envelopes 10 :max-pages 5}
+                                             ["owner@example.invalid"])]
+    (is (= [[:envelope "theirs"] [:envelope "mine"]] (:read-identities collected)))))
+
+(deftest a-skipped-message-is-reported-only-when-it-was-listed-test
+  (let [collected (mail-reader/mailbox-mail! (archive-mailbox! [{:id "theirs"} {:id "broken"}])
+                                             {:query-terms [] :sort :newest-first :max-envelopes 10 :max-pages 5}
+                                             ["owner@example.invalid"]
+                                             #{[:envelope "broken"] [:envelope "elsewhere"]})]
+    (is (= ["<theirs@example.invalid>"] (mapv :message-id (:messages collected))))
+    (is (= [] (:errors collected)))
+    (is (= [[:envelope "broken"]] (:skipped-reads collected)))))
+
+(deftest a-blank-message-id-never-names-the-message-a-pass-stopped-at-test
+  (let [collected (mail-reader/mailbox-mail! (archive-mailbox! [{:id "broken" :messageId " "
+                                                                 :message-id "<broken@example.invalid>"}])
+                                             {:query-terms [] :sort :newest-first :max-envelopes 10 :max-pages 5
+                                              :stop-at-unreadable? true}
+                                             ["owner@example.invalid"])]
+    (is (= {:stopped-at-unreadable? true :stop-message-id "<broken@example.invalid>"}
+           (select-keys collected [:stopped-at-unreadable? :stop-message-id])))))
+
 (deftest failing-provider-is-isolated-as-a-redacted-search-error-test
   (let [mail (reader-mail {:archive {:type :command :mailbox "All Mail"
                                      :search-command ["bb" "-e" "(binding [*out* *err*] (println \"bad page token for friend@example.invalid\")) (System/exit 4)"
@@ -105,6 +138,7 @@
     (is (= [] (:messages collected)))
     (is (= [:archive :search :search-failed]
            ((juxt :provider :phase :gap) (first (:errors collected)))))
+    (is (false? (:anchor-reached? collected)))
     (is (false? (:history-exhausted? collected)))))
 
 (deftest staged-mcp-mail-is-read-through-the-reader-and-left-to-the-caller-test

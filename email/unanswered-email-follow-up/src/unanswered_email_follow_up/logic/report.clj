@@ -44,11 +44,15 @@
       (seq (:notes coverage)) (assoc :notes (:notes coverage))
       (seq (:backfill coverage)) (assoc :backfill (:backfill coverage)))))
 
+(defn- latest-instant
+  "When a candidate's latest message was sent, or nil when that is unknown."
+  [{:keys [latest-sent-at]}]
+  (try (Instant/parse latest-sent-at) (catch Exception _ nil)))
+
 (defn- older-than?
   "True when a candidate's latest message is known and older than the cutoff instant."
-  [cutoff {:keys [latest-sent-at]}]
-  (boolean (some-> (try (Instant/parse latest-sent-at) (catch Exception _ nil))
-                   (.isBefore cutoff))))
+  [cutoff candidate]
+  (boolean (some-> (latest-instant candidate) (.isBefore cutoff))))
 
 (defn public-report
   "Redact a pending report for output, hiding candidates older than an optional maximum age."
@@ -68,7 +72,7 @@
      pending)))
 
 (defn- partial-history-candidates
-  "Fresh candidates plus same-configuration earlier ones whose latest message stays unread."
+  "Fresh candidates and same-configuration earlier ones still unread, oldest first."
   [earlier-candidates fresh-snapshots read-evidence fingerprint]
   (let [unread (into []
                      (comp (map snapshot)
@@ -77,7 +81,9 @@
                            (map #(assoc % :carried-over? true)))
                      earlier-candidates)
         held-threads (set (map :thread-id unread))]
-    (into (vec (remove #(contains? held-threads (:thread-id %)) fresh-snapshots)) unread)))
+    (->> (concat (remove #(contains? held-threads (:thread-id %)) fresh-snapshots) unread)
+         (sort-by latest-instant)
+         vec)))
 
 (defn record-follow-ups
   "Refresh complete or partial-history results; preserve candidates across coverage gaps."

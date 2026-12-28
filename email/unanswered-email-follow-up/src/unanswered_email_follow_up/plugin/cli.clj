@@ -227,7 +227,6 @@
            skipped-reads]}]
   (let [stop-id (when stopped-at-unreadable?
                   (some #(when (= :message-unreadable (:gap %)) (:envelope-id %)) errors))
-        stop-message-id (when (and stopped-at-unreadable? (nil? stop-id)) stop-message-id)
         skipped (fn [kind] (keep (fn [[skipped-kind id]] (when (= kind skipped-kind) id)) skipped-reads))]
     {:stopped? (true? stopped-at-unreadable?)
      :stop-id stop-id
@@ -596,7 +595,7 @@
                 (expire-skips (let [stored-state (cursor-state! (:backfill-file options) provider-config)]
                                 (if (= fingerprint (:fingerprint stored-state))
                                   stored-state
-                                  {:version 1 :fingerprint fingerprint
+                                  {:fingerprint fingerprint
                                    :collection-id (str "backfill-" fingerprint)
                                    :cursors {}}))
                               cursor-keys

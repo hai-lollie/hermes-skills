@@ -55,6 +55,24 @@
                                                         :updated-at "2026-12-15T23:30:00Z"})))
     (is (not (contains? (backfill/restart-backfill stopped) :resume-envelope-id)))))
 
+(deftest an-old-page-token-is-dropped-when-no-page-is-left-to-resume-test
+  (let [paged (assoc (backfill/initial-cursor) :next-page "2" :page-complete? true)
+        position (fn [chunk]
+                   (select-keys (backfill/advance-cursor paged [] (assoc chunk :updated-at "2026-12-15T23:00:00Z"))
+                                [:next-page :page-complete?]))]
+    (is (= {} (position {:history-exhausted? true :next-page "3" :page-complete? true}))
+        "exhausted history leaves nothing to resume, even when a page is named")
+    (is (= {} (position {:history-exhausted? false :next-page nil})))
+    (is (= {:next-page "3" :page-complete? false}
+           (position {:history-exhausted? false :next-page "3" :page-complete? false})))))
+
+(deftest a-stuck-read-stored-without-its-run-count-counts-from-zero-test
+  (let [cursor {:stuck-read {:identity [:envelope "f"]}}]
+    (is (false? (backfill/skip-stuck-read? cursor [:envelope "f"] 2)))
+    (is (true? (backfill/skip-stuck-read? cursor [:envelope "f"] 1)))
+    (is (= {:stuck-read {:identity [:envelope "f"] :runs 1}}
+           (backfill/track-stuck-reads {} cursor {:stop [:envelope "f"]})))))
+
 (deftest a-stopped-incremental-read-advances-like-a-capped-page-test
   (let [cursor {:incremental-last-message-id "<last@example.invalid>"}
         messages [{:message-id "<new@example.invalid>" :sent-at "2026-12-15T10:00:00Z"}

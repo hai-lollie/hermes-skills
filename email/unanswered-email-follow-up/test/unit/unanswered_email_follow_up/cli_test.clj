@@ -2942,3 +2942,156 @@
         "the first twin is skipped at once and the second stops, so the message is both stuck and skipped")
     (is (= {:identity twin :runs 1} (:stuck-read (:cursor (backfill-at! mailbox "2027-01-15T00:00:00Z"))))
         "once the skip expires, the old count is forgotten and the stop counts from one")))
+
+(deftest a-refused-configuration-names-its-config-file-test
+  (let [workspace (fixture/workspace! "follow-up-refused-config-test")
+        config-file (str workspace "/config.edn")]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages")
+                               :state-file (str workspace "/follow-ups.edn")}))
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"] :providers []})
+    (is (= {:config config-file}
+           (try
+             (cli/main! {:command :fetch :config config-file})
+             (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))))
+
+(defn- partly-paged-mailboxes!
+  "A page-capable and an MCP mailbox whose stored cursors both finished their backfill."
+  [prefix]
+  (let [{:keys [config-file backfill-file provider-config] :as mailboxes}
+        (empty-end-mailbox! prefix {"1" {:envelopes []}} 200)
+        partly-paged (update provider-config :providers conj {:id :gmail :type :mcp :mailbox "All Mail"})
+        finished (assoc (backfill/initial-cursor) :phase :incremental :complete? true)]
+    (fixture/configure-mail! config-file partly-paged)
+    (store/save-state! backfill-file {:collection-id "synthetic-collection"
+                                      :fingerprint (cli/provider-fingerprint partly-paged)
+                                      :cursors {[:archive "All Mail"] finished [:gmail "All Mail"] finished}})
+    (assoc mailboxes :provider-config partly-paged)))
+
+(deftest one-mailbox-without-pages-makes-every-fetch-a-disposable-collection-test
+  (let [{:keys [config-file state-file]} (partly-paged-mailboxes! "follow-up-partly-paged-fetch-test")
+        collection-id! (fn []
+                         (with-out-str (cli/main! {:command :fetch :config config-file}))
+                         (get-in (store/read-state! state-file) [:coverage :collection-id]))
+        collection-ids [(collection-id!) (collection-id!)]]
+    (is (every? #(re-find #"\S" (str %)) collection-ids))
+    (is (= 3 (count (distinct (conj collection-ids "synthetic-collection")))))))
+
+(deftest one-mailbox-without-pages-makes-a-scanned-collection-consumed-test
+  (let [{:keys [config-file state-file provider-config]} (partly-paged-mailboxes! "follow-up-partly-paged-scan-test")]
+    (store/save-state! state-file {:coverage {:complete? true :errors [] :pending-providers [] :consumed? false
+                                              :provider-fingerprint (cli/provider-fingerprint provider-config)
+                                              :collection-id "synthetic-collection"}})
+    (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-14T08:00:00Z"}))
+    (is (true? (get-in (store/read-state! state-file) [:coverage :consumed?])))))
+
+(deftest one-mailbox-without-pages-refuses-an-explicit-backfill-test
+  (let [{:keys [config-file backfill-file]} (partly-paged-mailboxes! "follow-up-partly-paged-backfill-test")
+        stored (store/read-state! backfill-file)]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"page-capable providers"
+                          (cli/main! {:command :backfill :config config-file})))
+    (is (= stored (store/read-state! backfill-file)))))
+
+(deftest a-failed-message-that-gained-an-envelope-id-is-recognised-on-its-page-test
+  (let [{:keys [workspace] :as mailbox}
+        (empty-end-mailbox! "follow-up-gained-envelope-id-test"
+                            {"1" {:envelopes (envelopes "a") :nextPage "2"}
+                             "2" {:envelopes (rfc-only-envelopes "f")}}
+                            200)
+        _ (unreadable! workspace :archive "<f@example.invalid>")
+        {stopped :cursor} (backfill-run! mailbox)
+        _ (serve-pages! workspace {"1" {:envelopes (envelopes "a") :nextPage "2"}
+                                   "2" {:envelopes (envelopes "g" "f")}})
+        _ (unreadable! workspace :archive "f")
+        {:keys [cursor errors]} (backfill-run! mailbox)]
+    (is (= "<f@example.invalid>" (:stopped-message-id stopped)))
+    (is (= [] errors) "the run tried the same message again, so it has not moved")
+    (is (= {:processed-count 2 :next-page "2" :page-complete? false :resume-envelope-id "g"
+            :stopped-envelope-id "f"}
+           (select-keys cursor [:processed-count :next-page :page-complete? :resume-envelope-id
+                                :stopped-envelope-id :stopped-message-id])))))
+
+(deftest a-fetch-that-dies-while-storing-mail-leaves-incomplete-coverage-test
+  (let [{:keys [config-file state-file]}
+        (incremental-mailbox! "follow-up-interrupted-fetch-test" {"1" {:envelopes (envelopes "new")}} {})]
+    (with-redefs [store/append-messages! (fn [_ _] (throw (java.io.IOException. "synthetic write failure")))]
+      (is (thrown? java.io.IOException (cli/main! {:command :fetch :config config-file}))))
+    (is (= {:complete? false :consumed? false :collection-id "synthetic-collection"
+            :errors [{:provider :collection :error "Collection staging in progress"}]}
+           (select-keys (:coverage (store/read-state! state-file))
+                        [:complete? :consumed? :collection-id :errors])))))
+
+(deftest messages-whose-message-id-is-not-text-are-told-apart-by-envelope-test
+  (let [{:keys [config-file staged-file collection-id]} (staged-mcp-collection! "follow-up-numeric-id-test")
+        listed (mapv (fn [id] {:id id :messageId 7}) ["1" "2"])]
+    (fixture/staged-file! staged-file {:pages [{:envelopes listed}]
+                                       :reads (mapv #(assoc % :date "2026-12-01T00:00:00Z"
+                                                            :from {:email "friend@example.invalid"})
+                                                    listed)})
+    (is (= 2 (:messages-staged
+              (read-string (with-out-str (cli/main! {:command :stage :config config-file :provider-id :gmail
+                                                     :collection-id collection-id :staged-file staged-file}))))))))
+
+(deftest a-backfill-of-finished-history-reports-nothing-new-test
+  (let [{:keys [config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-finished-backfill-test" {"1" {:envelopes (envelopes "a")}} 200)]
+    (seed-cursor! mailbox {:phase :incremental :complete? true})
+    (is (= {:messages-staged 0 :complete? true
+            :backfill [{:provider :archive :processed-count 0 :complete? true}]
+            :providers [{:provider :archive :complete? true :advanced? false :messages-staged 0}]}
+           (select-keys (read-string (with-out-str (cli/main! {:command :backfill :config config-file})))
+                        [:messages-staged :complete? :backfill :providers])))))
+
+(deftest stored-cursors-and-their-status-name-their-format-version-test
+  (let [{:keys [config-file backfill-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-cursor-version-test" {"1" {:envelopes (envelopes "a")}} 200)]
+    (backfill-run! mailbox)
+    (is (= 1 (:version (store/read-state! backfill-file))))
+    (is (= 1 (:version (read-string (with-out-str (cli/main! {:command :backfill-status :config config-file}))))))))
+
+(deftest a-capped-chunk-advances-when-any-message-can-anchor-it-test
+  (let [mailbox (empty-end-mailbox! "follow-up-partly-anchored-chunk-test"
+                                    {"1" {:envelopes (into [id-less-envelope] (envelopes "a" "b"))}}
+                                    2)
+        {:keys [cursor errors]} (backfill-run! mailbox)]
+    (is (= [] errors))
+    (is (= {:processed-count 2 :last-message-id "<a@example.invalid>"}
+           (select-keys cursor [:processed-count :last-message-id])))))
+
+(deftest a-restart-never-counts-an-id-less-skip-again-on-another-page-test
+  (let [{:keys [workspace config-file] :as mailbox}
+        (empty-end-mailbox! "follow-up-shifted-idless-skip-test"
+                            {"1" {:envelopes (envelopes "one") :errors [{:id nil}] :nextPage "refused"}}
+                            1)
+        before (backfill-chunk! mailbox)
+        refused (backfill-chunk! mailbox)]
+    (is (= [["Undecodable envelopes skipped" 1]] (:notes before)))
+    (is (= ["Mail command failed" "Provider page token failed; falling back to page one"] (:errors refused)))
+    (set-config! config-file :backfill-chunk-size 200)
+    (serve-pages! workspace {"1" {:envelopes (envelopes "zero") :nextPage "2"}
+                             "2" {:envelopes (envelopes "one") :errors [{:id nil}]}})
+    (is (= [["Undecodable envelopes skipped" 1]] (:notes (backfill-chunk! mailbox))))))
+
+(deftest a-consumed-persistent-collection-stays-consumed-until-the-next-fetch-test
+  (let [{:keys [config-file state-file provider-config]}
+        (incremental-mailbox! "follow-up-consumed-scan-test" {"1" {:envelopes []}} {})
+        fresh-scan? #(:fresh-collection (read-string (with-out-str (cli/main! {:command :scan :config config-file}))))]
+    (store/save-state! state-file {:coverage {:complete? true :errors [] :pending-providers [] :consumed? true
+                                              :provider-fingerprint (cli/provider-fingerprint provider-config)
+                                              :collection-id "synthetic-collection"}})
+    (is (= [false false] (vec (repeatedly 2 fresh-scan?))))))
+
+(deftest coverage-is-recorded-one-pending-provider-at-a-time-test
+  (let [workspace (fixture/workspace! "follow-up-two-pending-test")
+        config-file (str workspace "/config.edn")
+        state-file (str workspace "/follow-ups.edn")
+        coverage #(select-keys (:coverage (store/read-state! state-file)) [:complete? :pending-providers])]
+    (spit config-file (pr-str {:locale-files [] :messages-dir (str workspace "/messages") :state-file state-file}))
+    (fixture/configure-mail! config-file {:own-addresses ["owner@example.invalid"]
+                                          :providers [{:id :gmail :type :mcp :mailbox "All Mail"}
+                                                      {:id :archive :type :mcp :mailbox "All Mail"}]})
+    (with-out-str (cli/main! {:command :fetch :config config-file}))
+    (doseq [[provider-id expected] [[:gmail {:complete? false :pending-providers [:archive]}]
+                                    [:archive {:complete? true :pending-providers []}]]]
+      (with-out-str (cli/main! {:command :record-coverage :config config-file :provider-id provider-id :errors []
+                                :collection-id (get-in (store/read-state! state-file) [:coverage :collection-id])}))
+      (is (= expected (coverage)) (str provider-id)))))

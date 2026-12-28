@@ -2,7 +2,8 @@
   (:require [clojure.java.io :as io]
             [clojure.string :as str]
             [nfe-archiver.logic.fiscal-document :as fiscal-document]
-            [proton-drive.plugin.cli :as drive])
+            [proton-drive.plugin.cli :as drive]
+            [proton-drive.plugin.handler :as handler])
   (:import [java.nio.file Files]
            [java.nio.file.attribute FileAttribute]))
 
@@ -70,7 +71,10 @@
   (let [queued (assoc-in proton-drive [:settings :override] (true? override))
         outcome (drive-request! queued :upload file-path local-path)]
     (if (and (= :override-disabled (:reason outcome))
-             (= sha256 (remote-sha256! proton-drive file-path)))
+             (= sha256 (try
+                         (remote-sha256! proton-drive file-path)
+                         (catch Exception failure
+                           (throw (handler/naming-leftover failure (:leftover outcome)))))))
       (assoc outcome :reason :checksum-match)
       outcome)))
 
@@ -123,7 +127,7 @@
   "Proton Drive through the Drive Handler, unless the caller injects its own effects."
   [{:keys [destination runtime-dir]} options]
   (let [{:keys [root override] :or {override false}} destination
-        proton-drive {:settings (assoc (select-keys destination [:effects-provider :drive-cli :sign-in])
+        proton-drive {:settings (assoc (select-keys destination [:effects-provider :drive-cli :sign-in :cleanup-retry])
                                        :override override
                                        :runtime-dir (str runtime-dir "/proton-drive"))
                       :run-command! (:run-command! options)}]

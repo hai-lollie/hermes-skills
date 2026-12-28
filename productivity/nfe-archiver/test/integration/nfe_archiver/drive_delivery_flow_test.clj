@@ -7,6 +7,7 @@
             [nfe-archiver.plugin.state-store :as store]
             [nfe-archiver.workspace :as workspace])
   (:import [java.nio.file Files]
+           [java.time Duration Instant]
            [java.util Arrays]))
 
 (def ^:private fiscal-id "00000000000000000000000000000000000000000000")
@@ -101,6 +102,111 @@
     (is (not (.exists (io/file local-path))))
     (is (not (re-find #"ExampleGadget|00000000000|my-files" output))
         "the command prints only counts, never a destination path")))
+
+(defn- job-recorder!
+  "A stand-in for the Hermes command that logs each call's arguments, then exits."
+  [directory exit-code]
+  (let [script (io/file directory "hermes")]
+    (spit script (str "#!/bin/sh\n{ printf '%s\\000' \"$@\"; printf '\\036'; } >> \"$0.log\"\nexit " exit-code "\n"))
+    (.setExecutable script true)
+    {:command (str script) :log (str script ".log")}))
+
+(defn- recorded-jobs
+  "The argument lists a job recorder logged."
+  [log]
+  (when (.exists (io/file log))
+    (mapv #(str/split % #"\u0000") (str/split (slurp log) #"\u001e"))))
+
+(defn- option
+  "The value after one flag of a job's arguments."
+  [arguments flag]
+  (second (drop-while #(not= flag %) arguments)))
+
+(defn- deliver-with-a-stuck-copy!
+  "Deliver while the upload's private copy can't be deleted."
+  [settings runner]
+  (let [delete-file io/delete-file]
+    (with-redefs [io/delete-file (fn [file & [silently]]
+                                   (if (re-find #"/snapshot\d+" (str file))
+                                     silently
+                                     (delete-file file silently)))]
+      (deliver! settings runner))))
+
+(defn- leftover-errors
+  "The reasons of a summary's cleanup errors, and whether each named folder is on disk."
+  [summary]
+  (mapv (fn [{:keys [reason workspaces]}]
+          [reason (mapv #(and (re-find #"/staging/snapshot\d+$" %) (.isDirectory (io/file %))) workspaces)])
+        (:cleanup-errors summary)))
+
+(deftest a-copy-left-behind-without-a-retry-is-counted-and-named-only-to-callers
+  (let [counts {:delivered 1 :browser-required 0 :pending 0 :archived 1 :cleanup-failed 1}]
+    (doseq [retry [nil (fn [directory] {:command (:command (job-recorder! directory 1)) :deliver "inbox"})]]
+      (let [{:keys [settings]} (pending-invoice!)
+            {:keys [summary output]} (deliver-with-a-stuck-copy!
+                                      (cond-> settings
+                                        retry (assoc-in [:destination :cleanup-retry] (retry (:runtime-dir settings))))
+                                      (fake-drive-runner (atom {"/my-files" :folder}) (atom []) identity))]
+        (is (= counts (dissoc summary :cleanup-errors)))
+        (is (= [[:copy-left-behind [true]]] (leftover-errors summary)))
+        (is (str/includes? output ":cleanup-failed 1"))
+        (is (not (str/includes? output "snapshot")) "the command never prints a path")))))
+
+(deftest a-failed-upload-reports-its-copy-beside-its-own-reason
+  (let [{:keys [settings]} (pending-invoice!)
+        {:keys [summary]} (deliver-with-a-stuck-copy!
+                           settings (constantly {:exit 2 :out "" :err "network unreachable"}))]
+    (is (= {:delivered 0 :browser-required 0 :pending 1 :archived 0 :needs-review 1 :cleanup-failed 1}
+           (dissoc summary :cleanup-errors)))
+    (is (= [[:copy-left-behind [true]]] (leftover-errors summary)))))
+
+(deftest a-copy-left-behind-is-reported-whatever-fails-after-the-upload
+  (let [stuck-delivery! (fn [drive stored meddle!]
+                          (let [{:keys [settings local-path]} (pending-invoice!)
+                                runner (fake-drive-runner (atom drive) (atom []) stored)]
+                            (:summary (deliver-with-a-stuck-copy!
+                                       settings
+                                       (fn [{[_ action] :arguments :as request}]
+                                         (or (when (= "download" action) (meddle! local-path))
+                                             (runner request)))))))
+        empty-drive {"/my-files" :folder}]
+    (testing "the stored copy differs, so nothing is acknowledged"
+      (let [summary (stuck-delivery! empty-drive (fn [bytes] (byte-array (reverse bytes))) (constantly nil))]
+        (is (= [1 0 1] ((juxt :needs-review :delivered :cleanup-failed) summary)))
+        (is (= [[:copy-left-behind [true]]] (leftover-errors summary)))))
+    (testing "the checksum of a file that is already there can't be read"
+      (let [summary (stuck-delivery! (assoc empty-drive drive-path (.getBytes "another invoice" "UTF-8")) identity
+                                     (constantly {:exit 2 :out "" :err "network unreachable"}))]
+        (is (= [1 0 1] ((juxt :needs-review :delivered :cleanup-failed) summary)))
+        (is (= [[:copy-left-behind [true]]] (leftover-errors summary)))))
+    (testing "the archived invoice's local file can't be deleted either"
+      (let [{:keys [settings local-path]} (pending-invoice!)
+            save! store/save-state!
+            {:keys [summary]} (with-redefs [store/save-state! (fn [path tempfile state]
+                                                                (save! path tempfile state)
+                                                                (spit local-path "edited by hand"))]
+                                (deliver-with-a-stuck-copy!
+                                 settings (fake-drive-runner (atom empty-drive) (atom []) identity)))]
+        (is (= [nil 1 1] ((juxt :needs-review :delivered :cleanup-failed) summary)))
+        (is (= [[:changed-local-pdf [true]]] (leftover-errors summary)))
+        (is (every? :local-path (:cleanup-errors summary)))))))
+
+(deftest a-temporary-copy-left-behind-is-retried-through-the-destination-settings
+  (let [{:keys [settings]} (pending-invoice!)
+        {:keys [command log]} (job-recorder! (:runtime-dir settings) 0)
+        before (Instant/now)
+        {:keys [summary]} (deliver-with-a-stuck-copy!
+                           (assoc-in settings [:destination :cleanup-retry] {:command command :deliver "inbox"})
+                           (fake-drive-runner (atom {"/my-files" :folder}) (atom []) identity))
+        [retry notice :as jobs] (recorded-jobs log)
+        minutes-until (fn [[_ _ instant]] (.toMinutes (Duration/between before (Instant/parse instant))))]
+    (is (= {:delivered 1 :browser-required 0 :pending 0 :archived 1} summary))
+    (is (= [["cron" "create"] ["cron" "create"]] (map #(take 2 %) jobs)))
+    (is (= ["inbox" "inbox"] (map #(option % "--deliver") jobs)))
+    (is (<= 59 (minutes-until retry) 60))
+    (is (<= 0 (minutes-until notice) 1))
+    (is (re-find #"/proton-drive-handler$" (option retry "--workdir"))
+        "the retry runs in the Drive skill's folder, not in the archiver's")))
 
 (deftest a-stored-copy-that-differs-is-never-acknowledged
   (let [{:keys [settings local-path]} (pending-invoice!)

@@ -29,7 +29,7 @@ Set `{:mail {:mark-read? true}}` to mark mail as read once its documents are ver
 
 ## Destination handlers
 
-The default destination is `{:type :proton-drive :override false}`. It sets no `:root`, so documents go under Proton Drive's root folder, as `<year>/<shopping|health>/<file>.pdf`. To file them under a folder, set `{:destination {:root "Invoices"}}` in `config.local.edn`.
+The default destination is `{:type :proton-drive :override false}`. It sets no `:root`, so documents go under Proton Drive's root folder, as `<year>/<shopping|health>/<file>.pdf`. To file them under a folder, set `{:destination {:root "Invoices"}}` in `config.local.edn`. To be told when an upload can't delete its private temporary copy, and have the clean-up retried, set the Drive Handler's `:cleanup-retry` there too: `{:destination {:cleanup-retry {:deliver "inbox"}}}`. It needs Hermes. When no retry could be scheduled, or the setting is missing, `:deliver` counts the copy under `:cleanup-failed`; look for a `snapshot*` folder in `<runtime-dir>/proton-drive/staging` and remove it with the Drive Handler's `:clean-up` command.
 
 **Upgrading:** earlier versions built in a destination folder and more health terms. Health terms now match whole words, so write a stem with a trailing `*`. File names are now the same for every category; documents already uploaded keep their old names. Before the next `archive` run, set `:destination :root` to the folder that holds your earlier uploads, or new documents land at the drive root. List every health term you need in `:classification :health-terms`.
 

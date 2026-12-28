@@ -470,6 +470,224 @@
                 "Il tuo pacco è stato consegnato al corriere."]]
     (is (not= :delivered (status-of text)) text)))
 
+(deftest a-store-handing-the-parcel-to-its-carrier-has-shipped-it-test
+  (doseq [text ["Seu pedido foi entregue à transportadora."
+                "Seu pacote foi entregue aos Correios."
+                "Your order was delivered to the carrier."
+                "Your package has been delivered to our shipping partner."
+                "Your package has been delivered to our trusted shipping partner."
+                "Your package was delivered to your courier."
+                "Your package was delivered to DHL."
+                "Your package was Delivered to DHL."
+                "Your package successfully delivered to the carrier."
+                "Your package got delivered to the carrier."
+                "Your package was safely and securely delivered to DHL."
+                "Your package was marked as delivered to the carrier."
+                "Your order was successfully delivered to our shipping partner."
+                "Seu pedido foi Entregue ao parceiro logístico."
+                "Order 1001 delivered to the carrier."
+                "Pedido entregue para transportadora."
+                "Seu pedido foi finalmente entregue à transportadora."
+                "Seu pedido acabou de ser entregue à transportadora."
+                "Seu pedido foi entregue à nossa transportadora."
+                "Seu pedido foi entregue ao parceiro logístico."
+                "Seu pedido foi entregue para transportadora."
+                "Seu pedido foi entregue à empresa de transporte."]]
+    (is (= :shipped (status-of text)) text)))
+
+(deftest a-promised-delivery-is-not-a-delivery-test
+  (doseq [text ["Your package will be delivered tomorrow."
+                "Your package will soon be delivered."
+                "Your order is scheduled to be delivered on Friday."
+                "Your package should be successfully delivered today."
+                "Your package will not be delivered today."
+                "Your package has not been delivered yet."
+                "Once your package is delivered, tell us what you think."
+                "We will email you when your package has been delivered."
+                "Seu envio será entregue em breve."
+                "Seu pedido será entregue amanhã."
+                "Good news about your package, it'll be delivered tomorrow."
+                "Your package has not yet been delivered."
+                "Your package is not yet delivered."
+                "Your package can be delivered to a locker."
+                "Seu pedido pode ser entregue na portaria."
+                "Queremos que seu pedido seja entregue logo."
+                "Seu pedido vai ser entregue hoje."
+                "Seu pedido deve ser entregue até sexta."
+                "Seu pedido ainda não foi entregue."
+                "Assim que o pedido for entregue, avalie sua compra."
+                "Avisaremos quando seu pedido for entregue."]]
+    (is (nil? (status-of text)) text)))
+
+(deftest a-courier-slogan-is-not-a-delivery-test
+  (is (nil? (status-of "Tracking number: AB123456789CD\nPayment complete.\nDHL Express - Excellence. Simply delivered."))))
+
+(deftest a-failed-delivery-is-a-delivery-attempt-test
+  (doseq [text ["Your package could not be delivered."
+                "Your package couldn't be delivered today."
+                "Your package was not delivered."
+                "We were unable to have it done: your package cannot be delivered."
+                "Your package was unable to be delivered."
+                "Your package could not be successfully delivered."
+                "Your package wasn't successfully delivered."
+                "Your package was not successfully delivered."
+                "Your package can not be delivered."
+                "Seu pedido não pode ser entregue."
+                "Seu pedido não pôde ser entregue."
+                "Seu pedido não foi Entregue ao destinatário."
+                "Seu pedido não foi entregue. O status do pedido será atualizado para Entregue após a entrega."
+                "Seu pedido não foi entregue."]]
+    (is (= :delivery-attempt (status-of text)) text)))
+
+(deftest a-completed-delivery-survives-the-wording-around-it-test
+  (doseq [text ["Your package was delivered."
+                "Delivered: your package"
+                "Your package has been delivered to the front desk."
+                "Your order was delivered. Your next order will be delivered faster."
+                "Tracking number: AB123456789CD\nDelivered\nDHL Express - Excellence. Simply delivered."
+                "When you have a minute, rate us: your package was delivered."
+                "Contact us if you need help Your package has been delivered"
+                "Check the door when you get home because your package was delivered"
+                "Seu pedido foi entregue."
+                "Pedido Entregue"
+                "Seu pedido foi entregue ao porteiro."
+                "Seu pedido foi entregue. O próximo pedido será entregue em breve."]]
+    (is (= :delivered (status-of text)) text)))
+
+(deftest a-stated-delivery-counts-in-any-letter-case-and-layout-test
+  (doseq [text ["Contact us if you need help your package has been delivered"
+                "Contact us if you need help YOUR PACKAGE HAS BEEN DELIVERED"
+                "Contact us if you need help Ihr Paket ist zugestellt Delivered"
+                "Contact us if you need help Votre colis est livré Delivered"
+                "Order 1001 Status Delivered December 12"
+                "DELIVERED: your package"
+                "Your order's been delivered."
+                "We've delivered your package."
+                "Your package is now delivered."
+                "Package successfully delivered"
+                "Your parcel was successfully delivered."
+                "Your parcel was delivered to the company reception."
+                "Your parcel was delivered to the partner locker."
+                "Your parcel was delivered to your address by courier."
+                "Objeto entregue ao destinatário"
+                "PEDIDO ENTREGUE"
+                "Pedido 1001 entregue"
+                "Seu pedido já foi entregue."
+                "Seu pedido acabou de ser entregue."
+                "Seu pedido foi entregue à empresa de contabilidade."
+                "Situação do pedido Entregue 12/12/2026"
+                "Seu pedido 1001 Status Entregue"
+                "Your package delivered"
+                "Your parcel was just delivered."
+                "Your package got delivered."
+                "The status of your order has been updated to Delivered."
+                "Your package was marked as \"Delivered\"."
+                "O status do seu pedido foi atualizado para Entregue."
+                "Seu pedido foi marcado como \"Entregue\"."
+                "Your parcel was safely delivered."
+                "Your parcel 1001 Status DELIVERED"
+                "Your package has just been delivered to your front door."
+                "Your order has now been delivered."
+                "Order 1001 status: delivered on December 12."
+                "Pedido 1001 status: entregue em 12/12/2026."
+                "DHL has delivered your shipment."
+                "Our courier delivered your order today."
+                "Order 1001 December 12 Delivered"
+                "Order 1001 December 12 DELIVERED"
+                "Seu pedido 1001 12/12/2026 Entregue"
+                "Contact us if your package needs attention now that it has been delivered."
+                "Fale conosco se seu pedido tiver problemas agora que foi entregue."
+                "Your package had been delivered."
+                "Your package was safely and securely delivered."
+                "Your package was marked as delivered."
+                "Order 1001: delivered."
+                "Seu pedido 1001: entregue."
+                "Seu pedido foi finalmente entregue."]]
+    (is (= :delivered (status-of text)) text)))
+
+(deftest a-completed-delivery-wins-over-its-failed-attempts-test
+  (doseq [text ["Your package could not be delivered yesterday. Your package was delivered today."
+                "Your package was delivered. Your previous package was not delivered."
+                "Seu pedido foi entregue. Seu pedido não pôde ser entregue ontem."
+                "Seu pedido não foi entregue ontem. Seu pedido foi entregue hoje."]]
+    (is (= :delivered (status-of text)) text)))
+
+(deftest delivery-wording-that-states-no-delivery-is-not-an-event-test
+  (doseq [text ["Your package could be delivered tomorrow."
+                "Your package will have been delivered by Friday."
+                "Your package should have been delivered by now."
+                "Your package will be safely and securely delivered."
+                "YOUR PACKAGE WILL BE DELIVERED TOMORROW"
+                "Your package will be marked as delivered once it arrives."
+                "Your package will show as Delivered once it arrives."
+                "Your package is being delivered today."
+                "Your package is not delivered."
+                "Your package was never delivered."
+                "Your package has not yet been successfully delivered."
+                "Get your package delivered to a locker."
+                "You can return the package within 30 days after it was delivered."
+                "We will notify you when your package from The Book Shop is delivered."
+                "If your order from The Book Shop was delivered, please leave a review."
+                "If your package could not be delivered, we will try again."
+                "Seu pedido não está entregue."
+                "Seu pedido não havia sido entregue."
+                "Seu pedido ainda não foi totalmente entregue."
+                "Seu pedido será muito em breve entregue."
+                "SEU PEDIDO SERÁ ENTREGUE AMANHÃ"
+                "SEU PEDIDO SERÁ ENTREGUE HOJE"
+                "If tracking shows Delivered but you haven't received your package, contact us."
+                "If tracking shows \"Delivered\" but you haven't received your package, contact us."
+                "Se aparecer Entregue e você não recebeu seu pedido, entre em contato."
+                "Your package will show \"Delivered\" once it arrives."
+                "Seu pedido será marcado como \"Entregue\" após a entrega."
+                "Your package was not yet successfully delivered."
+                "Your package was never successfully delivered."
+                "Your package could be marked Delivered."
+                "Your package status could be set to Delivered."
+                "Your package has not got delivered."
+                "Your package hasn't got delivered."
+                "Your package never got delivered."
+                "O status do seu pedido será atualizado para Entregue após a entrega."
+                "O status do seu pedido aparecerá como Entregue após a entrega."
+                "O status do seu pedido aparecerá como \"Entregue\" após a entrega."
+                "O status do seu pedido vai mudar para \"Entregue\" após a entrega."
+                "Your package had not been delivered."
+                "Your parcel deserves Excellence, Simply Delivered"
+                "Seu pedido deverá ter sido entregue até amanhã."
+                "Seu pedido tem que ser entregue amanhã."
+                "Se o pedido foi entregue, avalie sua compra."
+                "Caso seu pedido tenha sido entregue, avalie sua compra."
+                "Quando seu pedido estiver entregue, enviaremos uma confirmação."
+                "Seu pedido será marcado como entregue após a entrega."
+                "Seu pedido será marcado como Entregue após a entrega."]]
+    (is (nil? (status-of text)) text)))
+
+(deftest a-parcel-delivered-back-to-its-sender-is-a-return-test
+  (doseq [text ["Your parcel was delivered back to the sender."
+                "Your parcel was delivered to the original sender."
+                "Your parcel was out for delivery yesterday and was delivered back to the sender today."
+                "Seu pedido foi entregue para o remetente."
+                "Seu pedido foi entregue ao nosso remetente."
+                "Seu pedido foi entregue para nosso remetente."
+                "Your package got delivered back to the sender."
+                "Seu pedido foi entregue ao remetente."]]
+    (is (= :return-to-sender (status-of text)) text)))
+
+(deftest a-possible-return-does-not-hide-a-parcel-out-for-delivery-test
+  (is (= :out-for-delivery
+         (status-of "Your package is out for delivery. If delivery of the package fails, we will return to sender."))))
+
+(deftest delivery-wording-survives-extra-spaces-and-wrapped-lines-test
+  (doseq [[text status] {"Seu pedido não  foi entregue." :delivery-attempt
+                         "Seu pedido não\tfoi entregue." :delivery-attempt
+                         "Código de rastreio: AB123456789BR\nSeu pedido não foi\nEntregue." :delivery-attempt
+                         "Tracking number: AB123456789CD\nYour package was not\nDelivered." :delivery-attempt
+                         "Código de rastreio: AB123456789BR\nSeu pedido não\nfoi entregue." :delivery-attempt
+                         "Your package has  been delivered." :delivered
+                         "Tracking number: AB123456789CD\nYour package has been \r\n delivered." :delivered
+                         "Tracking number: AB123456789CD\nYour package could not\nbe delivered." :delivery-attempt}]
+    (is (= status (status-of text)) text)))
+
 (deftest invalid-delivery-estimate-is-omitted-test
   (is (nil? (:estimated-delivery
              (shipment/shipment-from-message locales

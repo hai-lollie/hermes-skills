@@ -66,7 +66,7 @@ cp config.local.example.edn config.local.edn
 {:mail {:providers [:gmail :proton]}}
 ```
 
-`:mail` also holds the search: `:lookback-days` (45), `:max-envelopes` per provider and sweep (50) and the shipping `:query-terms`. Never add keys or passwords to this repository.
+`:mail` also holds the search: `:lookback-days` (45), `:max-envelopes` per provider and sweep (100) and the shipping `:query-terms`. Write each term as one plain ASCII word, or as `subject:word` or `body:word` when the bare word is too common: some servers (Proton Mail through Bridge, for one) miss phrases and words with accents or Japanese characters without reporting it. The shipped Japanese terms therefore find nothing there, and Japanese mail is listed only when it also holds one of the other words. A list in `config.local.edn` replaces the shipped one. Never add keys or passwords to this repository.
 
 ### Schedule and runtime paths
 

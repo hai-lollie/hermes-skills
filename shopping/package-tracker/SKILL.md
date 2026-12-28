@@ -17,7 +17,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
 - Do not print message bodies or recipient addresses in chat, cron reports or logs.
 - Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`.
 - Only extract fields supported by message text. Omit unknown product names, dates, codes and carriers.
-- Treat future expectations and marketplace progress labels as non-events: "await the delivery attempt" is not a failed delivery, "will be shipped" is not a shipment, and an upcoming "Saiu para entrega Entregue" timeline is not out for delivery or delivered. "We will tell you when it is out for delivery" is an announcement: each locale lists such phrases under `:anticipated-status-patterns`. Require a separate actual status sentence for the event.
+- Treat future expectations and marketplace progress labels as non-events: "await the delivery attempt" is not a failed delivery, "will be shipped" is not a shipment, and an upcoming "Saiu para entrega Entregue" timeline is not out for delivery or delivered. "We will tell you when it is out for delivery" is an announcement: each locale lists such phrases under `:anticipated-status-patterns`. The same goes for delivery: `:delivered` rules match only wording that states it ("was delivered", "foi entregue", a "Delivered" label), never a bare "delivered" that a promise, a condition or a courier's slogan also holds. "Could not be delivered" is a failed attempt and "delivered to the carrier" only means shipped. Require a separate actual status sentence for the event.
 - Do not turn an estimated-delivery phrase in a marketing newsletter into a shipment unless the same message also contains a shipping status or tracking code.
 - Require order or parcel context in the same sentence as a delivery-status phrase. Status words alone also describe software releases and automated receipts, so they are not shipment evidence.
 - Allow a labeled tracking code to establish parcel context across line breaks, then accept terse status lines elsewhere in that message. Pin software-announcement and payment-receipt negatives plus a legitimate multiline status with regression tests.
@@ -98,14 +98,14 @@ When delivery is confirmed, record it with the `:confirm-delivery` command in [c
  :mail {:reader-config "../../email/email-reader/config.edn"
         :providers []
         :lookback-days 45
-        :max-envelopes 50
+        :max-envelopes 100
         :query-terms ["tracking" "rastreio" "..."]}}
 ```
 
 - Times are unique, strict 24-hour `HH:mm` values.
 - `:alerts` sets when an out-for-delivery alert comes: `:lead-minutes` after the command runs (at least 1), or the end of `:quiet-hours` at night. Remove `:quiet-hours` to alert at any time.
 - `:mail :providers` names provider IDs configured in email-reader. The public default is empty: set them in the gitignored `config.local.edn`, which deep-merges over `config.edn` (`cp config.local.example.edn config.local.edn`).
-- `:reader-config` is relative to this directory. Each sweep searches `date:<lookback-days>d` and any of the `:query-terms`, newest first, up to `:max-envelopes` per provider.
+- `:reader-config` is relative to this directory. Each sweep searches `date:<lookback-days>d` and any of the `:query-terms`, newest first, up to `:max-envelopes` per provider. Keep each term one plain ASCII word (with `subject:` or `body:` when it is too common): Proton Mail misses phrases and accented words without a gap. When a status gains a new wording, check that a listed word finds it.
 - `plugin.config/load-locales!` reads locale regex and date rules for pure extraction.
 - Keep private overrides, runtime state and temporary mail outside the publishable skill.
 
@@ -116,7 +116,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 1. Run the documented `:fetch` command. It reads every configured provider through email-reader, read-only, and writes one normalized JSON file per message into `messages-dir`: provider, mailbox, message ID, sent-at, subject, sender and body only.
 2. Check the printed summary:
    - `:errors` lists providers or messages that could not be read. Report them; never hide one.
-   - `:coverage` notes caps, such as `:envelope-cap-reached` when more than `:max-envelopes` messages matched. They are normal and not failures.
+   - `:coverage` notes caps, such as `:envelope-cap-reached` when more than `:max-envelopes` messages matched. They are normal and not failures, but mail older than the listed messages was not read in this sweep.
    - `:awaiting-staging` lists `:mcp` providers. For each, follow steps 1 to 4 of email-reader's [references/mcp-staging.md](../../email/email-reader/references/mcp-staging.md) with the same query and cap, but skip its step 5: instead run this skill's `:fetch` with `:provider` and `:staged-file`, which reads and then deletes the file.
 3. Search hits are candidates only: IMAP text searches can return unrelated messages, and extraction reads the message itself.
 4. Run the documented `:scan` command.

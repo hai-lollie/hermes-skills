@@ -13,8 +13,8 @@
                                "(?iu)\\bpr[oó]xim[ao] (?:etapa|passo)\\b[^.!?\\r\\n]{0,30}(?:saiu para (?:a )?entrega|em rota de entrega)"
                                "(?iu)\\bdevolu[cç][aã]o\\b[^.!?\\r\\n]{0,30}(?:saiu para (?:a )?entrega|em rota de entrega)"
                                "(?iu)saiu para (?:a )?entrega\\s+ao\\s+vendedor"
-                               "(?iu)(?<!\\p{L})(?:será|serão|seria|(?:vai|vão|deve|devem|deverá|deverão|poderá|poderão|(?<!não )pode|a|para) ser)\\s+(?:\\p{L}+\\s+)?entregues?(?!\\p{L})"
-                               "(?iu)(?<!\\p{L})(?:for|forem|seja|sejam|fosse)\\s+entregues?(?!\\p{L})"
+                               "(?iu)(?<!\\p{L})(?:será|seria|(?:vai|deve|deverá|poderá|(?<!não )pode|a|para) ser)\\s+(?:\\p{L}+\\s+)?entregue(?!\\p{L})"
+                               "(?iu)(?<!\\p{L})(?:for|seja)\\s+entregue(?!\\p{L})"
                                "(?iu)(?<!\\p{L})ainda\\s+não\\s+(?:(?:foi|está)\\s+)?entregue(?!\\p{L})"]
  :status-rules [{:status :damaged-return :patterns ["(?i)\\bpacote\\b[^\\r\\n.]*\\bdanificad[oa]\\b[^\\r\\n.]*\\bdevolvid[oa]\\b"]}
                 {:status :recipient-unavailable :patterns ["(?i)carteiro\\s+não\\s+atendido\\b"]}

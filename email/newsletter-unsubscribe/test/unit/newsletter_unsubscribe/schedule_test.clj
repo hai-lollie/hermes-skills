@@ -21,6 +21,7 @@
     (is (= {:fixed-time fixed-time}
            (try
              (schedule/cron-schedules {:timezone "America/Sao_Paulo" :weekdays [:monday] :times [fixed-time]})
+             :accepted
              (catch clojure.lang.ExceptionInfo refusal
                (ex-data refusal))))
         (pr-str fixed-time))))

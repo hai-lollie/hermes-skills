@@ -2,6 +2,7 @@
   (:require [babashka.process :as process]
             [clojure.edn :as edn]
             [clojure.java.io :as io]
+            [clojure.string :as str]
             [clojure.test :refer [deftest is testing use-fixtures]]
             [newsletter-unsubscribe.logic.report :as report]
             [newsletter-unsubscribe.plugin.campaign-store :as store]
@@ -199,20 +200,60 @@
                                :messages-dir messages-directory :state-file state-file}))
     (is (= "2026-12-14T12:00:00Z"
            (scanned-at! {:at "2026-12-14T12:00:00Z"} "2026-12-12T12:00:00Z")))
-    (is (not (.isBefore (Instant/parse (scanned-at! {} (str (.minusSeconds before 60)))) before)))))
+    (let [scanned-at (Instant/parse (scanned-at! {} (str (.minusSeconds before 60))))]
+      (is (not (.isBefore scanned-at before)))
+      (is (not (.isAfter scanned-at (Instant/now)))))))
 
-(deftest a-newsletter-known-only-by-its-header-is-reported-with-its-link-test
-  (let [directory (workspace/workspace! "newsletter-header-only")
+(defn- scanner!
+  "A workspace with its state file and functions to stage, scan and deliver there."
+  []
+  (let [directory (workspace/workspace! "newsletter-scan")
         config-file (str directory "/config.edn")
         messages-directory (str directory "/messages")
-        state-file (str directory "/campaigns.edn")]
+        run! (fn [command options]
+               (with-out-str (cli/main! (merge {:command command :config config-file} options))))]
     (spit config-file (pr-str {:locale-files [] :minimum-messages-per-window 1
-                               :messages-dir messages-directory :state-file state-file}))
-    (store/write-messages! messages-directory
-                           [{:message-id "one" :sent-at "2026-12-12T12:00:00Z" :subject "News"
-                             :from {:name "Example" :email "news@example.com"}
-                             :headers {"list-unsubscribe" "<https://example.com/leave>"}
-                             :body "Our weekly update"}])
-    (with-out-str (cli/main! {:command :scan :config config-file :at "2026-12-14T12:00:00Z"}))
-    (is (= [{:url "https://example.com/leave" :source :list-unsubscribe}]
-           (->> (store/read-state! state-file) :campaigns vals (mapcat :messages) (map :unsubscribe))))))
+                               :messages-dir messages-directory :state-file (str directory "/campaigns.edn")}))
+    {:run! run!
+     :scan! (fn [at & messages]
+              (store/write-messages! messages-directory messages)
+              (edn/read-string (run! :scan {:at at})))}))
+
+(defn- header-only-message
+  "A message from one sender whose only unsubscribe evidence is the given headers."
+  [email headers]
+  {:message-id (str "message-of-" email) :sent-at "2026-12-12T12:00:00Z" :subject "News"
+   :from {:name "Example" :email email} :headers headers :body "Our weekly update"})
+
+(deftest a-newsletter-known-only-by-its-header-is-reported-with-its-link-test
+  (let [{:keys [run! scan!]} (scanner!)]
+    (scan! "2026-12-14T12:00:00Z"
+           (header-only-message "news@example.com" {"list-unsubscribe" "<https://example.com/leave>"}))
+    (is (str/includes? (run! :deliver {}) "  - 2026-12-12T12:00:00Z | News | https://example.com/leave\n"))))
+
+(deftest one-oddly-shaped-message-does-not-stop-the-scan-test
+  (let [{:keys [run! scan!]} (scanner!)
+        good (header-only-message "news@example.com" {"list-unsubscribe" "<https://example.com/leave>"})]
+    (is (= {:messages-read 8 :campaigns 2 :pending 1 :waiting 0}
+           (scan! "2026-12-14T12:00:00Z"
+                  (header-only-message "pairs@example.com" [["list-unsubscribe" "<https://example.com/pairs>"]])
+                  (header-only-message "text@example.com" "list-unsubscribe")
+                  (header-only-message "blank@example.com" {"list-unsubscribe" " "})
+                  (header-only-message "list@example.com" {"list-unsubscribe" ["<https://example.com/list>"]})
+                  ["not a message"]
+                  (assoc good :message-id "odd-text" :subject 7 :body ["News"] :from nil)
+                  (assoc good :message-id "text-sender" :from "news@example.com")
+                  good)))
+    (is (= ["https://example.com/list" "https://example.com/leave"]
+           (re-seq #"https://\S+" (run! :deliver {}))))))
+
+(deftest newsletters-found-while-a-report-is-pending-reach-the-next-report-test
+  (let [{:keys [run! scan!]} (scanner!)
+        link {"list-unsubscribe" "<https://example.com/leave>"}]
+    (scan! "2026-12-14T12:00:00Z" (header-only-message "first@example.com" link))
+    (is (= {:messages-read 1 :campaigns 1 :pending 1 :waiting 1}
+           (scan! "2026-12-15T12:00:00Z" (header-only-message "second@example.com" link))))
+    (is (str/includes? (run! :deliver {}) "Found since this report: newsletters from 1 sender."))
+    (run! :ack {:report-id "2026-12-14T12:00:00Z"})
+    (is (= {:messages-read 0 :campaigns 0 :pending 1 :waiting 0} (scan! "2026-12-21T12:00:00Z")))
+    (is (str/includes? (run! :deliver {}) "1. Example <second@example.com> (1 emails)"))))

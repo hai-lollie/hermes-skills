@@ -27,19 +27,26 @@
                 ["Example News" "news@example.com" "First subject" "Second subject" "1a" "1b"]))
     (is (not (str/includes? (pr-str state) "Secret body")))))
 
+(def ^:private other-campaign
+  {:sender {:name "Other News" :email "other@example.com"}
+   :messages [{:message-id "three" :sent-at "2026-12-13T12:00:00Z" :subject "Third subject"}]})
+
 (deftest weekly-report-numbers-senders-and-shows-each-link-or-its-absence-test
-  (let [second-campaign {:sender {:name "Other News" :email "other@example.com"}
-                         :messages [{:message-id "three" :sent-at "2026-12-13T12:00:00Z" :subject "Third subject"}]}
-        state (report/record-campaigns {} [campaign second-campaign] "2026-12-14T12:00:00Z")
-        report-lines (str/split-lines (get-in state [:pending :weekly :text]))]
-    (is (= ["1. Example News <news@example.com> (2 emails)"
+  (let [state (report/record-campaigns {} [campaign other-campaign] "2026-12-14T12:00:00Z")]
+    (is (= ["Weekly newsletter candidates"
+            "Report ID: 2026-12-14T12:00:00Z"
+            ""
+            "1. Example News <news@example.com> (2 emails) [ID]"
             "  - 2026-12-08T12:00:00Z | First subject | https://example.com/leave?id=one"
             "  - 2026-12-12T12:00:00Z | Second subject | No verified HTTPS unsubscribe link"
-            "2. Other News <other@example.com> (1 emails)"
-            "  - 2026-12-13T12:00:00Z | Third subject | No verified HTTPS unsubscribe link"]
-           (->> report-lines
-                (filter #(re-find #"^(\d+\. |  - )" %))
-                (mapv #(str/replace % #" \[campaign-[0-9a-f]+\]$" "")))))))
+            ""
+            "2. Other News <other@example.com> (1 emails) [ID]"
+            "  - 2026-12-13T12:00:00Z | Third subject | No verified HTTPS unsubscribe link"
+            ""
+            (str "For each number, choose `a` to unsubscribe or `b` to move all matched emails to Trash. "
+                 "Examples: `1a`, `1b`, or `1a 2b`. No action happens without your explicit reply.")]
+           (mapv #(str/replace % #"\[campaign-[0-9a-f]{64}\]$" "[ID]")
+                 (str/split-lines (report/delivery-text state)))))))
 
 (deftest recorded-state-names-its-format-version-test
   (is (= 1 (:version (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")))))
@@ -120,3 +127,50 @@
            (resolution :unsubscribe {})))
     (is (= {:action :trash :resolved-at "2026-12-14T12:05:00Z"}
            (resolution :trash {:verification-method :verified-reply})))))
+
+(defn- waiting-messages
+  "Message IDs per sender address among the campaigns that wait for the next report."
+  [state]
+  (into {} (map (fn [[_ {:keys [sender messages]}]] [(:email sender) (mapv :message-id messages)])) (:waiting state)))
+
+(deftest newsletters-found-while-a-report-is-pending-wait-for-the-next-one-test
+  (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+        newer (update campaign :messages conj {:message-id "four" :sent-at "2026-12-20T12:00:00Z" :subject "Fourth"})
+        rescanned (report/record-campaigns reported [newer other-campaign] "2026-12-21T12:00:00Z")
+        scanned-again (report/record-campaigns rescanned [newer] "2026-12-28T12:00:00Z")
+        next-report (-> scanned-again
+                        (report/acknowledge-report "2026-12-14T12:00:00Z" "2026-12-28T13:00:00Z")
+                        (report/record-campaigns [] "2027-01-04T12:00:00Z"))]
+    (is (= (dissoc rescanned :waiting) reported))
+    (is (= {"news@example.com" ["four"] "other@example.com" ["three"]}
+           (waiting-messages rescanned) (waiting-messages scanned-again)))
+    (is (str/ends-with? (report/delivery-text rescanned)
+                        "\n\nFound since this report: newsletters from 2 senders. They wait for the next report."))
+    (is (= [["news@example.com" ["four"]] ["other@example.com" ["three"]]]
+           (map (juxt (comp :email :sender) #(mapv :message-id (:messages %)))
+                (get-in next-report [:pending :weekly :campaigns]))))
+    (is (= (set (keys (:campaigns next-report))) (set (keys (:waiting rescanned)))))
+    (is (not (contains? next-report :waiting)))))
+
+(deftest a-fresh-scan-replaces-what-waited-for-the-same-sender-test
+  (let [next-report (-> (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+                        (report/record-campaigns [other-campaign] "2026-12-21T12:00:00Z")
+                        (report/acknowledge-report "2026-12-14T12:00:00Z" "2026-12-21T13:00:00Z")
+                        (report/record-campaigns [(assoc-in other-campaign [:messages 0 :message-id] "five")]
+                                                 "2026-12-28T12:00:00Z"))]
+    (is (= [["five"]] (map #(mapv :message-id (:messages %)) (get-in next-report [:pending :weekly :campaigns]))))))
+
+(deftest an-unsubscribed-sender-does-not-wait-for-the-next-report-test
+  (let [reported (report/record-campaigns {} [campaign] "2026-12-14T12:00:00Z")
+        newer (assoc campaign :messages [{:message-id "four" :sent-at "2026-12-20T12:00:00Z" :subject "Fourth"}])
+        unsubscribe #(report/resolve-campaign % (first (keys (:campaigns %))) :unsubscribe "2026-12-21T12:30:00Z")
+        waiting-then-unsubscribed (-> reported (report/record-campaigns [newer] "2026-12-21T12:00:00Z") unsubscribe)
+        next-report (-> waiting-then-unsubscribed
+                        (report/acknowledge-report "2026-12-14T12:00:00Z" "2026-12-21T13:00:00Z")
+                        (report/record-campaigns [] "2026-12-28T12:00:00Z"))]
+    (is (= {} (waiting-messages (report/record-campaigns (unsubscribe reported) [newer] "2026-12-21T12:00:00Z"))))
+    (is (not (str/includes? (report/delivery-text waiting-then-unsubscribed) "Found since")))
+    (is (= {} (:pending next-report) (:campaigns next-report)))))
+
+(deftest nothing-is-delivered-without-a-pending-report-test
+  (is (nil? (report/delivery-text {}))))

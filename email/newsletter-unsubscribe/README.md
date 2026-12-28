@@ -63,11 +63,11 @@ Mail providers are configured once, in Email Reader. This skill names the ones t
  :state-file "${HERMES_HOME}/newsletter-unsubscribe/campaigns.edn"}
 ```
 
-The default scan looks back 28 days and requires two messages inside a rolling seven-day window. Set `:minimum-messages-per-window` to `1` to list every newsletter inside the lookback, or change either window through a private config override. `:excluded-senders` skips exact canonical sender addresses. `:onboarding-window-days` bounds the onboarding sequence suppressed after a localized Welcome or Get Started subject, without hiding later newsletters from that sender. HTTP-only unsubscribe links remain rejected; the scanner never upgrades a link's scheme.
+The default scan looks back 28 days and requires two messages inside a rolling seven-day window. Set `:minimum-messages-per-window` to `1` to list every newsletter inside the lookback, or change either window through a private config override. `:excluded-senders` skips exact canonical sender addresses. `:onboarding-window-days` bounds the onboarding sequence suppressed after a localized Welcome or Get Started subject, without hiding later newsletters from that sender. HTTP-only unsubscribe links and links with embedded credentials are rejected; the scanner never upgrades a link's scheme.
 
 Use private `*.local.edn` overrides for personal settings. Runtime JSON mail is deleted after a successful state write. Runtime directories and files use owner-only POSIX permissions. Durable state stores no mail bodies, recipients or attachments.
 
-State transitions hold JVM and inter-process locks. Each write fsyncs every byte of a unique same-directory tempfile before an atomic replacement and directory sync; unsupported atomic moves fail without replacing the prior state. Reports and their campaign snapshots remain unchanged across rescans until explicit `:ack` with the matching report ID, never merely because printing succeeded.
+State transitions hold JVM and inter-process locks. Each write fsyncs every byte of a unique same-directory tempfile before an atomic replacement and directory sync; unsupported atomic moves fail without replacing the prior state. Reports and their campaign snapshots remain unchanged across rescans until explicit `:ack` with the matching report ID, never merely because printing succeeded. Newsletters that a rescan finds meanwhile are saved apart and enter the next report.
 
 See [SKILL.md](SKILL.md) for the sweep and cron procedure, [command.md](command.md) for exact commands, and [references/approved-actions.md](references/approved-actions.md) for the approval boundary.
 

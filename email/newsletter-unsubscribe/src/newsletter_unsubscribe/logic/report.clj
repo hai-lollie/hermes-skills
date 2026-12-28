@@ -61,17 +61,47 @@
        "\n\nFor each number, choose `a` to unsubscribe or `b` to move all matched emails to Trash. "
        "Examples: `1a`, `1b`, or `1a 2b`. No action happens without your explicit reply."))
 
+(defn delivery-text
+  "The pending report's text, noting how many senders wait for the next one, or nil."
+  [{:keys [pending waiting]}]
+  (when-let [text (get-in pending [:weekly :text])]
+    (let [senders (count waiting)]
+      (cond-> text
+        (pos? senders) (str "\n\nFound since this report: newsletters from " senders
+                            (if (= 1 senders) " sender. They wait" " senders. They wait") " for the next report.")))))
+
+(defn- message-identity
+  "A message's RFC Message-ID, else its place in the provider's mailbox."
+  [{:keys [message-id provider mailbox envelope-id]}]
+  (if (str/blank? (str message-id))
+    [provider mailbox envelope-id]
+    message-id))
+
+(defn- unreported
+  "Campaigns by ID, keeping only messages the pending report does not list."
+  [state campaigns-by-id]
+  (into {}
+        (keep (fn [[id campaign]]
+                (let [reported (into #{} (map message-identity) (get-in state [:campaigns id :messages]))
+                      messages (into [] (remove (comp reported message-identity)) (:messages campaign))]
+                  (when (seq messages)
+                    [id (assoc campaign :messages messages)]))))
+        campaigns-by-id))
+
 (defn record-campaigns
-  "Preserve an unacknowledged report, or record a new campaign snapshot."
+  "Record a new report; while one is unacknowledged, keep it and let new campaigns wait."
   [state campaigns scanned-at]
-  (if (get-in state [:pending :weekly])
-    state
-    (let [snapshots (->> campaigns
-                         (remove #(= :unsubscribe
-                                     (get-in state [:resolutions (campaign-id %) :action])))
-                         (mapv snapshot))
-          campaign-map (into {} (map (fn [campaign] [(:campaign-id campaign) campaign]) snapshots))]
-      (cond-> (assoc state :version 1 :campaigns campaign-map)
+  (let [found (->> campaigns
+                   (map snapshot)
+                   (remove #(= :unsubscribe (get-in state [:resolutions (:campaign-id %) :action])))
+                   (into {} (map (juxt :campaign-id identity))))
+        campaign-map (merge (:waiting state)
+                            (if (get-in state [:pending :weekly]) (unreported state found) found))
+        snapshots (vec (sort-by sender-key (vals campaign-map)))]
+    (if (get-in state [:pending :weekly])
+      (cond-> state
+        (seq campaign-map) (assoc :waiting campaign-map))
+      (cond-> (assoc (dissoc state :waiting) :version 1 :campaigns campaign-map)
         (seq snapshots) (assoc-in [:pending :weekly]
                                   {:report-id scanned-at
                                    :text (weekly-text scanned-at snapshots)
@@ -105,7 +135,8 @@
                        {:campaign-id campaign-id})))
      (if (= :unsubscribe (get-in state [:resolutions campaign-id :action]))
        state
-       (assoc-in state [:resolutions campaign-id]
-                 (cond-> {:action action :resolved-at resolved-at}
-                   (and (= :unsubscribe action) verified-reply?)
-                   (assoc :verification-method :verified-reply)))))))
+       (cond-> (assoc-in state [:resolutions campaign-id]
+                         (cond-> {:action action :resolved-at resolved-at}
+                           (and (= :unsubscribe action) verified-reply?)
+                           (assoc :verification-method :verified-reply)))
+         (and (= :unsubscribe action) (:waiting state)) (update :waiting dissoc campaign-id))))))

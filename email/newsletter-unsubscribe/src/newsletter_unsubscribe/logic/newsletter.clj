@@ -56,6 +56,26 @@
       (when (:envelope-id message)
         [:envelope (:provider message) (:mailbox message) (:envelope-id message)]))))
 
+(defn- envelope-evidence
+  "What identifies a stored message besides its Message-ID; nil without an envelope ID."
+  [message]
+  (when (:envelope-id message)
+    ((juxt :provider :mailbox :envelope-id :sent-at :subject (comp :email :from)) message)))
+
+(defn- named-by-copies
+  "A message-key that gives an unnamed message the Message-ID of its one matching copy."
+  [messages]
+  (let [named? #(= :rfc (first (message-key %)))
+        copy-keys (->> messages
+                       (filter (every-pred named? envelope-evidence))
+                       (reduce #(update %1 (envelope-evidence %2) (fnil conj #{}) (message-key %2)) {}))]
+    (fn [message]
+      (let [[copy-key & other-keys] (when-not (named? message)
+                                      (seq (copy-keys (envelope-evidence message))))]
+        (if (and copy-key (nil? other-keys))
+          copy-key
+          (message-key message))))))
+
 (defn- merge-copies
   "Merge duplicate evidence deterministically without dropping valid fields."
   [copies]
@@ -76,11 +96,13 @@
 (defn- deduplicate-messages
   "Merge copies by RFC or scoped envelope identity in deterministic order."
   [messages]
-  (->> messages
-       (filter message-key)
-       (group-by message-key)
-       vals
-       (mapv merge-copies)))
+  (let [identity-of (named-by-copies messages)]
+    (->> messages
+         (filter identity-of)
+         (group-by identity-of)
+         (mapv (fn [[[kind id] copies]]
+                 (cond-> (merge-copies copies)
+                   (= :rfc kind) (assoc :message-id id)))))))
 
 (defn- canonical-email
   "Normalize sender identity consistently for grouping and campaign IDs."

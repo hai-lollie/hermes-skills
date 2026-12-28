@@ -185,7 +185,8 @@
              [hanging-kill (flow/get-state :script)
               pid-file (flow/get-state :pid-file)
               started (flow/invoke #(System/nanoTime))
-              refusal (flow/invoke #(try ((process/command-runner! "true" 5000 {:cleanup-tools {:kill hanging-kill}})
+              refusal (flow/invoke #(try ((process/command-runner! "true" 5000 {:cleanup-tools {:kill hanging-kill}
+                                                                                :group-alive?! (constantly true)})
                                           {:arguments [] :environment {}})
                                          (catch clojure.lang.ExceptionInfo e (ex-data e))))
               elapsed-ms (flow/invoke #(/ (- (System/nanoTime) started) 1e6))

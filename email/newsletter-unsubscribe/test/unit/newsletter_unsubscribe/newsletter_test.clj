@@ -48,9 +48,10 @@
              (map :message-id
                   (candidates (conj copies (stored-at (newsletter-message "two" "2026-12-09T12:00:00Z" "Second") "8")))))))
     (is (= ["one"]
-           (->> (newsletter/campaigns locales [(assoc named :body "Unsubscribe Z")
-                                               (assoc named :message-id 1 :body "Unsubscribe A")]
-                                      "2026-12-14T12:00:00Z" {:minimum-messages-per-window 1})
+           (->> [["one" "Unsubscribe Z"] [1 "Unsubscribe A"]]
+                (map (fn [[message-id body]]
+                       (into (array-map :body body) (assoc (dissoc named :body :mailbox) :message-id message-id))))
+                (#(newsletter/campaigns locales % "2026-12-14T12:00:00Z" {:minimum-messages-per-window 1}))
                 (mapcat :messages)
                 (map :message-id)))
         "an ID that is not text gives way to the copy's")

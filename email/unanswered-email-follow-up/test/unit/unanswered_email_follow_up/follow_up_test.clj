@@ -56,6 +56,42 @@
                            "Here is the report.")]]
     (is (empty? (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))))
 
+(deftest a-reply-of-unknown-or-equal-time-clears-the-thread-in-any-order-test
+  (let [request (message "<request@example.invalid>" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                         "Could you send the report?")]
+    (doseq [reply-time [nil "" "last Tuesday" "2026-12-01T12:00:00Z" "2026-12-01T13:00:00+01:00"]
+            :let [reply (message "<reply@example.invalid>" "thread-1" :outgoing reply-time "Here it is.")]
+            messages [[request reply] [reply request]]]
+      (is (= [] (follow-up/candidates locales messages "2026-12-14T12:00:00Z")) (pr-str reply-time)))))
+
+(deftest a-request-that-answers-an-undated-reply-still-needs-an-answer-test
+  (doseq [reply-time [nil "2026-12-02T12:00:00Z"]
+          header [{:references ["<first@example.invalid>" "<reply@example.invalid>"]}
+                  {:in-reply-to "<reply@example.invalid>"}]
+          :let [reply (message "<reply@example.invalid>" "thread-1" :outgoing reply-time "Which one?")
+                follow-up-request (merge (message "<second@example.invalid>" "thread-1" :incoming
+                                                  "2026-12-02T12:00:00Z" "The yearly one.")
+                                         header)]
+          messages [[reply follow-up-request] [follow-up-request reply]]]
+    (is (= ["The yearly one."]
+           (map :summary (follow-up/candidates locales messages "2026-12-14T12:00:00Z")))
+        (pr-str reply-time header))))
+
+(deftest an-undated-incoming-message-never-counts-as-an-answer-test
+  (let [messages [(message "<request@example.invalid>" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                           "Could you send the report?")
+                  (message "<nudge@example.invalid>" "thread-1" :incoming nil "Any news?")]]
+    (is (= ["Could you send the report?"]
+           (map :summary (follow-up/candidates locales messages "2026-12-14T12:00:00Z"))))))
+
+(deftest an-undated-reply-without-a-message-id-still-clears-the-thread-test
+  (doseq [missing-id [nil "" "  "]]
+    (let [messages [(assoc (message "<request@example.invalid>" "thread-1" :incoming "2026-12-01T12:00:00Z"
+                                    "Could you send the report?")
+                           :references ["<first@example.invalid>"])
+                    (message missing-id "thread-1" :outgoing nil "Here it is.")]]
+      (is (= [] (follow-up/candidates locales messages "2026-12-14T12:00:00Z")) (pr-str missing-id)))))
+
 (deftest read-evidence-names-each-read-message-and-candidates-carry-their-latest-test
   (let [question (assoc (message "<question@example.invalid>" "thread-1" :incoming "2026-12-01T12:00:00Z"
                                  "Could you send the report?")

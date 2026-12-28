@@ -257,6 +257,20 @@
          (sort-by :language-score >)
          first)))
 
+(defn- answers?
+  "True when a message's reply headers name an earlier message."
+  [message earlier]
+  (let [earlier-ids (set (rfc-identities (:message-id earlier)))]
+    (boolean (some earlier-ids (mapcat #(rfc-identities (% message)) [:references :in-reply-to])))))
+
+(defn- possible-reply?
+  "True for the owner's message of unknown or equal time that the request does not answer."
+  [request message]
+  (let [message-instant (sent-at message)]
+    (and (= :outgoing (:direction message))
+         (or (nil? message-instant) (= message-instant (sent-at request)))
+         (not (answers? request message)))))
+
 (defn candidates
   "Find threads whose latest decisive message is an unanswered request, oldest first."
   ([locales messages reference-instant]
@@ -272,9 +286,10 @@
                   (let [decisive-messages (remove #(and (= :incoming (:direction %))
                                                         (automated? locales %))
                                                   thread-messages)
-                        latest (last (sort-by sent-at decisive-messages))]
+                        latest (last (sort-by (juxt sent-at #(= :incoming (:direction %))) decisive-messages))]
                     (when (and (= :incoming (:direction latest))
                                (older-than-cutoff? cutoff latest unanswered-after-days)
+                               (not-any? #(possible-reply? latest %) thread-messages)
                                (or (direct-request? locales (:body latest))
                                    (some #(= :outgoing (:direction %)) thread-messages)))
                       latest))))

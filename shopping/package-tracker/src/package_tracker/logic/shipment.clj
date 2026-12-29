@@ -3,8 +3,7 @@
             [tick.core :as t]))
 
 (def ^:private sender-brands
-  {"amiami.com" "AmiAmi"
-   "dhl.com" "DHL"
+  {"dhl.com" "DHL"
    "fedex.com" "FedEx"
    "shipito.com" "Shipito"})
 
@@ -19,7 +18,7 @@
   (str/replace (str (:subject message) "\n" (:body message)) #"\p{Cf}" ""))
 
 (defn- sender-brand
-  "Infer a known merchant or carrier from the sender domain."
+  "Infer a known carrier from the sender domain."
   [message]
   (when-let [sender-domain (some-> message :from :email (str/split #"@") last str/lower-case)]
     (some (fn [[domain brand]]

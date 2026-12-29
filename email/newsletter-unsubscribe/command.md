@@ -10,7 +10,7 @@ Run from the skill directory. `main!` loads `config.edn` and both locale maps be
 clojure -X:run :command :schedules
 ```
 
-The default `:command` is `:scan`.
+The default `:command` is `:scan`. `:schedules` needs `:schedule :timezone` in `config.local.edn`.
 
 ## Fetch mail
 

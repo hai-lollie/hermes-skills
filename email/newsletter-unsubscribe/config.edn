@@ -1,4 +1,4 @@
-{:schedule {:timezone "America/Sao_Paulo"
+{:schedule {:timezone nil
             :weekdays [:monday]
             :times ["09:00"]}
  :lookback-days 28

@@ -1,3 +1,5 @@
 {:mail {:providers [:gmail :proton]}
+ ;; Required: your own zone, as an IANA name.
+ :schedule {:timezone "Europe/Lisbon"}
  ;; Shops that send no shipping mail, for example ["Mercado Livre"]. Each sweep then reads their order pages.
  :no-mail-merchants []}

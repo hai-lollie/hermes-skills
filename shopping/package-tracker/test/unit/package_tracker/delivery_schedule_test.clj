@@ -1,7 +1,8 @@
 (ns package-tracker.delivery-schedule-test
-  (:require [matcher-combinators.test :refer [match?]]
-            [package-tracker.logic.delivery-schedule :as schedule]
-            [clojure.test :refer [deftest is]])
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is]]
+            [matcher-combinators.test :refer [match?]]
+            [package-tracker.logic.delivery-schedule :as schedule])
   (:import [clojure.lang ExceptionInfo]))
 
 (deftest fixed-times-become-independent-cron-schedules-test
@@ -30,3 +31,18 @@
        #"Duplicate delivery time"
        (schedule/cron-schedules
         {:timezone "America/Sao_Paulo" :times ["03:00" "03:00"]}))))
+
+(deftest a-schedule-without-a-usable-timezone-names-the-setting-test
+  (doseq [timezone [nil "" "Mars/Olympus" "-03:00" :utc]]
+    (let [refused (try (schedule/cron-schedules {:timezone timezone :times ["03:00"]})
+                       (catch ExceptionInfo refusal refusal))]
+      (is (match? {:reason :invalid-timezone :problems [[[:schedule :timezone] string?]]} (ex-data refused))
+          (pr-str timezone))
+      (is (re-find #":schedule :timezone\] .+ config\.local\.edn" (ex-message refused))))))
+
+(deftest the-public-config-has-times-but-leaves-the-timezone-to-the-user-test
+  (let [{:keys [schedule]} (edn/read-string (slurp "config.edn"))]
+    (is (nil? (:timezone schedule)))
+    (is (match? (mapv (fn [cron] {:schedule cron :timezone "Europe/Paris"})
+                      ["0 3 * * *" "0 10 * * *" "0 15 * * *" "0 21 * * *"])
+                (schedule/cron-schedules (assoc schedule :timezone "Europe/Paris"))))))

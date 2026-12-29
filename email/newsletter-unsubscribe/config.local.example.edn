@@ -1,1 +1,3 @@
-{:mail {:providers [:gmail :proton]}}
+{:mail {:providers [:gmail :proton]}
+ ;; Required: your own zone, as an IANA name.
+ :schedule {:timezone "Europe/Lisbon"}}

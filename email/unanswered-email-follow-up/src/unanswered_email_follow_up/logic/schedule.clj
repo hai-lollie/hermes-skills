@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.logic.schedule
-  (:require [tick.core :as t]))
+  (:require [tick.core :as t])
+  (:import [java.time ZoneId]))
 
 (def ^:private weekday-numbers
   {:monday 1 :tuesday 2 :wednesday 3 :thursday 4 :friday 5 :saturday 6 :sunday 7})
@@ -22,10 +23,18 @@
      :schedule (format "%d %d * * %d" (t/minute parsed-time) (t/hour parsed-time) weekday-number)
      :timezone timezone}))
 
+(defn- usable-timezone
+  "The configured timezone, refused unless it is a known zone name."
+  [timezone]
+  (when-not (and (string? timezone) (contains? (ZoneId/getAvailableZoneIds) timezone))
+    (throw (ex-info "Set :schedule :timezone to your zone's name, such as Europe/Lisbon, in config.local.edn"
+                    {:reason :invalid-timezone :setting [:schedule :timezone]})))
+  timezone)
+
 (defn cron-schedules
   "Map unique weekday and fixed-time pairs to independent cron schedules."
   [{:keys [weekdays times timezone]}]
   (let [pairs (for [weekday weekdays fixed-time times] [weekday fixed-time])]
     (when (and (seq pairs) (not (apply distinct? pairs)))
       (throw (ex-info "Duplicate delivery schedule" {:weekdays weekdays :times times})))
-    (mapv (fn [[weekday fixed-time]] (cron-schedule weekday fixed-time timezone)) pairs)))
+    (mapv (fn [[weekday fixed-time]] (cron-schedule weekday fixed-time (usable-timezone timezone))) pairs)))

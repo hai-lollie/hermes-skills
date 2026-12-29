@@ -51,7 +51,7 @@ Read [command.md](command.md) before running commands. Run them from the skill d
 
 ## Install or update the cron schedules
 
-1. Run `:schedules`. Read weekdays, times, and timezone from `config.edn`; the default is Monday and Thursday at 08:00 in `America/Sao_Paulo`, not a fixed requirement in the operator text.
+1. Run `:schedules`. It reads weekdays, times and timezone from the config; the default is Monday and Thursday at 08:00. When it is refused with `:invalid-timezone`, ask the user for their timezone and set `:schedule :timezone` in `config.local.edn`: never guess it.
 2. List existing follow-up jobs with `cronjob_manage(action="list")`. Edit matching jobs rather than duplicating them.
 3. Create one enabled job per returned schedule with `skills: ["email-reader", "unanswered-email-follow-up"]` (email-reader must load too, since every read goes through it), the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
 4. Use this prompt:

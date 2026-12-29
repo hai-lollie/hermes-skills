@@ -1,2 +1,4 @@
 {:mail {:providers [:proton :gmail]}
+ ;; Required: your own zone, as an IANA name.
+ :schedule {:timezone "Europe/Lisbon"}
  :own-addresses ["owner@example.invalid"]}

@@ -45,10 +45,12 @@ For another Hermes profile, install under that profile's `$HERMES_HOME` instead.
 
 Mail providers are configured once, in Email Reader. This skill names the ones to read in the `:mail` section of `config.edn`; the public default reads none, so choose yours in the gitignored `config.local.edn` (`cp config.local.example.edn config.local.edn`, then for example `{:mail {:providers [:gmail :proton]}}`). `:mail` also holds the unsubscribe `:query-terms` and `:max-envelopes` per provider and sweep (500). Never add keys or passwords to this repository.
 
-`config.edn` defines the Monday 09:00 schedule in `America/Sao_Paulo`, locale files and runtime paths:
+Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone's IANA name. There is no default: without it, `:schedules` is refused. **Upgrading:** earlier versions shipped a timezone, so set yours before you reinstall the cron jobs. Installed jobs keep their own.
+
+`config.edn` defines the Monday 09:00 schedule, locale files and runtime paths:
 
 ```clojure
-{:schedule {:timezone "America/Sao_Paulo"
+{:schedule {:timezone nil ; required, set yours in config.local.edn
             :weekdays [:monday]
             :times ["09:00"]}
  :lookback-days 28

@@ -20,7 +20,7 @@
 (defn- page-settings
   "The settings that decide which shipments are open and what day it is."
   [{:keys [mail no-mail-merchants timezone]}]
-  {:lookback-days (:lookback-days mail) :no-mail-merchants no-mail-merchants :timezone (or timezone "UTC")})
+  {:lookback-days (:lookback-days mail) :no-mail-merchants no-mail-merchants :timezone timezone})
 
 (defn add-order!
   "Track one parcel read on a signed-in order page of a shop that sends no mail."

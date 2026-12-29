@@ -107,8 +107,8 @@
                                      (:news-id options))
         pulse-response (cond-> {:id (:pulse-id options)}
                          (:comes-at options) (assoc :comes-at (:comes-at options)))
-        next-state (tracking/acknowledge-pulse state (:shipment-id options)
-                                               pulse-response (current-instant! options))]
+        next-state (tracking/acknowledge-pulse state (:shipment-id options) pulse-response
+                                               (current-instant! options) (:timezone options))]
     (store/save-state! (:state-file options) (:tempfile options) next-state)
     (print-edn! {:acknowledged (:shipment-id options) :pending (count (:pending next-state))})))
 
@@ -119,8 +119,8 @@
         delivered-at (current-instant! options)
         next-state (reduce (fn [state reminder]
                              (let [response (delivery/deliver-reminder! plugin reminder)
-                                   next-state (tracking/acknowledge-pulse
-                                               state (:shipment-id reminder) response delivered-at)]
+                                   next-state (tracking/acknowledge-pulse state (:shipment-id reminder) response
+                                                                          delivered-at (:timezone options))]
                                (store/save-state! (:state-file options) (:tempfile options) next-state)
                                next-state))
                            (store/read-state! (:state-file options))
@@ -142,7 +142,7 @@
 
 (def ^:private local-day-commands
   "Commands whose answer depends on the user's local time."
-  #{:alerts :record-lookup})
+  #{:scan :alerts :record-lookup :ack :deliver})
 
 (defn- run-command!
   "Execute one command with its loaded settings and delivery plugin."

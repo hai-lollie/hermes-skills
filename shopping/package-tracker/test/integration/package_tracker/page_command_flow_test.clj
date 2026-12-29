@@ -359,15 +359,17 @@
              [paths (flow/get-state identity)
               :let [track! (fn [command options] (tracker-command! paths command "2027-01-02T12:00:00Z" options))
                     lookup {:shipment-id mailed-id :result :found :status :in-transit :eta "2027-01-08"}
+                    news {:shipment-id mailed-id :news-id "00000000" :pulse-id "1"}
                     refusal {:refused :invalid-timezone :fields [[:schedule :timezone]]}]
               _ (flow/invoke #(spit (:config paths) (pr-str (assoc-in (edn/read-string (slurp (:config paths)))
                                                                       [:schedule :timezone] nil))))
               before (flow/invoke #(files! paths))
               refused (flow/invoke #(mapv (fn [[command options]] (track! command options))
-                                          [[:schedules {}] [:alerts {}] [:record-lookup lookup]]))
+                                          [[:schedules {}] [:scan {}] [:alerts {}] [:record-lookup lookup]
+                                           [:ack news] [:deliver {}]]))
               after (flow/invoke #(files! paths))
               working (flow/invoke #(mapv (fn [[command options]] (:refused (track! command options)))
-                                          [[:pending {}] [:open-shipments {}] [:add-order order] [:scan {}]]))]
-             (match? [refusal refusal refusal] refused)
+                                          [[:pending {}] [:open-shipments {}] [:add-order order]]))]
+             (match? (vec (repeat 6 refusal)) refused)
              (match? before after)
-             (match? [nil nil nil nil] working)))
+             (match? [nil nil nil] working)))

@@ -25,14 +25,19 @@
   [log state shipment-id]
   (apply merge (map log (entry-ids state shipment-id))))
 
+(defn- still-expected?
+  "Whether a shipment had news since a moment, or is due on its day or later."
+  [{:keys [estimated-delivery] :as shipment} moment]
+  (or (t/>= (tracking/sent-at-instant shipment) moment)
+      (<= (compare (subs (str moment) 0 10) (str estimated-delivery)) 0)))
+
 (defn- open?
   "Whether a shipment still needs a page check."
   [state {:keys [lookback-days no-mail-merchants]} now [shipment-id {:keys [shipment]}]]
   (or (contains? (:pending state) shipment-id)
       (and (not (tracking/finished-statuses (:status shipment)))
            (or (some? (order-page/listed-shop no-mail-merchants (:merchant shipment)))
-               (t/>= (tracking/sent-at-instant shipment)
-                     (t/<< (t/instant now) (t/new-duration lookback-days :days)))))))
+               (still-expected? shipment (t/<< (t/instant now) (t/new-duration lookback-days :days)))))))
 
 (defn open-shipments
   "Every shipment a sweep must check, with its saved page, note and source mail."

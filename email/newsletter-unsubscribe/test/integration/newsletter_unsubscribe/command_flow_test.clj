@@ -6,6 +6,7 @@
             [clojure.test :refer [use-fixtures]]
             [newsletter-unsubscribe.plugin.campaign-store :as store]
             [newsletter-unsubscribe.plugin.cli :as cli]
+            [newsletter-unsubscribe.plugin.mail-reader :as mail-reader]
             [newsletter-unsubscribe.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
@@ -106,3 +107,24 @@
     (flow/flow "a sweep with no configured providers is an error, never a silent empty report"
                [summary (flow/invoke #(fetch! {:config config-file}))]
                (match? {:messages-written 0 :errors [{:gap :providers-not-configured}]} summary))))
+
+(defflow only-a-fetch-that-worked-replaces-waiting-mail-flow
+  (let [{:keys [workspace config-file]} (write-workspace! [:command-test])
+        messages-directory (str workspace "/messages")
+        waiting! #(mapv :message-id (store/read-messages! messages-directory))
+        fetch-after-waiting! (fn [fetched]
+                               (store/write-messages! messages-directory [{:message-id "waiting"}])
+                               (with-redefs [mail-reader/fetch-mail! (constantly fetched)]
+                                 (fetch! {:config config-file}))
+                               (waiting!))
+        failed {:gap :search-failed :provider :broken}]
+    (flow/flow "mail fetched but not yet scanned stays when nothing could be read"
+               (match? ["waiting"] (fetch-after-waiting! {:messages [] :errors [failed]}))
+               (match? [] (fetch-after-waiting! {:messages [] :errors []}))
+               (match? ["new"] (fetch-after-waiting! {:messages [{:message-id "new"}] :errors []}))
+               (match? ["new"] (fetch-after-waiting! {:messages [{:message-id "new"}] :errors [failed]}))
+               [unnamed (flow/invoke #(do (spit config-file (pr-str (assoc-in (edn/read-string (slurp config-file))
+                                                                              [:mail :providers] [])))
+                                          (fetch! {:config config-file})))]
+               (match? [{:gap :providers-not-configured}] (:errors unnamed))
+               (match? ["new"] (waiting!)))))

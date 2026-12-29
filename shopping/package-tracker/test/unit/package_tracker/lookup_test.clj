@@ -38,8 +38,14 @@
 (deftest open-shipments-are-the-recent-the-waiting-and-those-without-mail-test
   (doseq [[why shipment open?] [["recent mail" shipped true]
                                 ["the last moment of the window" (assoc shipped :sent-at "2027-01-15T12:00:00Z") true]
-                                ["older mail" (assoc shipped :sent-at "2027-01-15T11:59:59Z") false]
-                                ["mail without a date" (dissoc shipped :sent-at) false]
+                                ["older mail" (assoc shipped :sent-at "2027-01-15T11:59:59Z" :estimated-delivery nil) false]
+                                ["older mail, still expected" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
+                                                                     :estimated-delivery "2027-05-10") true]
+                                ["older mail, expected on the window's first day" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
+                                                                                         :estimated-delivery "2027-01-15") true]
+                                ["older mail, expected before the window" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
+                                                                                 :estimated-delivery "2027-01-14") false]
+                                ["mail without a date" (dissoc shipped :sent-at :estimated-delivery) false]
                                 ["delivered" (assoc shipped :status :delivered) false]
                                 ["returned" (assoc shipped :status :return-to-sender) false]
                                 ["returned damaged" (assoc shipped :status :damaged-return) false]
@@ -194,7 +200,7 @@
         {after-first :state} (check state marked found)
         repeated (check after-first marked found)
         delayed (check after-first marked {:result :found :status :delayed})
-        returned (check (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now) marked found)]
+        returned (check (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now "UTC") marked found)]
     (is (= [false false false]
            (mapv #(contains? (get-in % [:log shipment-id]) "reported") [repeated delayed returned])))
     (is (= in-transit-text (get-in returned [:answer :send :what])))))
@@ -202,7 +208,7 @@
 (deftest news-sent-since-retires-the-mark-of-an-earlier-version-test
   (let [marked {shipment-id {"reported" {"result" "found" "status" "in-transit" "eta" "2027-03-04"}}}
         delayed (check state marked {:result :found :status :delayed})
-        told (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now)]
+        told (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now "UTC")]
     (testing "even when the log that dropped the mark was never saved"
       (is (= in-transit-text (get-in (check told marked found) [:answer :send :what]))))))
 

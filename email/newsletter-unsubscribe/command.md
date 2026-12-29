@@ -18,7 +18,7 @@ The default `:command` is `:scan`. `:schedules` needs `:schedule :timezone` in `
 clojure -X:run :command :fetch
 ```
 
-Reads every provider in `:mail :providers` through email-reader, read-only, and replaces the normalized JSON in `messages-dir`. It prints `:messages-written`, `:errors`, `:coverage` and `:awaiting-staging`, never mail content.
+Reads every provider in `:mail :providers` through email-reader, read-only, and replaces the normalized JSON in `messages-dir`. It prints `:messages-written`, `:errors`, `:coverage` and `:awaiting-staging`, never mail content. A fetch that got no mail and reports errors keeps the mail that still waits for a scan. Any other fetch replaces it, also when it found nothing or when only some providers failed.
 
 An `:mcp` provider listed in `:awaiting-staging` is read from a private file the agent staged (see email-reader's `references/mcp-staging.md`). Its messages are **added** after the files already in `messages-dir`:
 

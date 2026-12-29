@@ -129,7 +129,7 @@
                     tracking-state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
                     acknowledged (tracking/acknowledge-pulse tracking-state shipment-id
                                                              {:id "pulse-legacy-integration" :comes-at "2026-12-15"}
-                                                             "2026-12-12T12:01:00Z")
+                                                             "2026-12-12T12:01:00Z" "UTC")
                     legacy-state {:version 1
                                   :shipments (merge (:shipments order-state) (:shipments acknowledged))
                                   :pending (:pending order-state)}]

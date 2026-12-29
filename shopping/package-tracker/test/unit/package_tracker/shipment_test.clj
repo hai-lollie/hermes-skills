@@ -1,11 +1,11 @@
 (ns package-tracker.shipment-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.test :refer [deftest is testing]]
             [matcher-combinators.test :refer [match?]]
             [package-tracker.plugin.config :as config]
             [package-tracker.logic.shipment :as shipment]))
 
 (def ^:private locales
-  (config/load-locales! (config/load-config! "config.edn")))
+  (config/load-locales! (assoc-in (config/load-config! "config.edn") [:schedule :timezone] "UTC")))
 
 (deftest shipping-notification-identifies-parcel-test
   (let [message {:provider :gmail
@@ -228,6 +228,48 @@
                          "Now Arriving Friday, January 15, 2027\n"
                          "1 item: Example Books\n"
                          "Order # 112-0000000-0000001")}))))
+
+(defn- estimate-in
+  "The delivery date read from one shipping mail by a user in a timezone."
+  [timezone sent-at body]
+  (:estimated-delivery
+   (shipment/shipment-from-message
+    (config/load-locales! (assoc-in (config/load-config! "config.edn") [:schedule :timezone] timezone))
+    {:subject "Shipped" :sent-at sent-at :from {:name "Bookstore"} :body body})))
+
+(deftest today-and-tomorrow-are-the-users-own-days-test
+  (doseq [[timezone today tomorrow] [["America/Sao_Paulo" "2026-12-27" "2026-12-28"]
+                                     ["UTC" "2026-12-28" "2026-12-29"]
+                                     ["Pacific/Auckland" "2026-12-28" "2026-12-29"]]
+          sent-at ["2026-12-28T01:30:00Z" "2026-12-27T22:30:00-03:00"]]
+    (is (= [today tomorrow]
+           [(estimate-in timezone sent-at "Seu pacote foi enviado! Chega hoje")
+            (estimate-in timezone sent-at "Seu pacote foi enviado! Chega amanhã")])
+        (str timezone " " sent-at)))
+  (testing "tomorrow is the next calendar day, also when the clocks change in between"
+    (is (= "2027-03-15" (estimate-in "America/New_York" "2027-03-15T03:30:00Z" "Seu pacote foi enviado! Chega amanhã")))
+    (is (= "2027-03-14" (estimate-in "America/New_York" "2027-03-14T04:30:00Z" "Seu pacote foi enviado! Chega amanhã")))))
+
+(deftest a-date-without-a-year-is-the-one-nearest-to-its-mail-test
+  (doseq [[sent-at shown-date expected] [["2026-12-28T12:00:00Z" "January 5" "2027-01-05"]
+                                         ["2027-01-02T12:00:00Z" "December 30" "2026-12-30"]
+                                         ["2026-12-17T12:00:00Z" "December 22" "2026-12-22"]
+                                         ["2026-12-17T12:00:00Z" "March 10" "2027-03-10"]
+                                         ["2027-01-01T01:30:00Z" "December 31" "2026-12-31"]
+                                         ["2027-12-28T12:00:00Z" "February 29" "2028-02-29"]
+                                         ["2027-02-28T12:00:00Z" "February 29" nil]
+                                         ["2027-08-31T12:00:00Z" "March 1" "2028-03-01"]
+                                         ["2027-08-30T12:00:00Z" "March 1" "2027-03-01"]
+                                         ["2025-12-28T12:00:00Z" "February 29" nil]
+                                         ["2026-12-28T12:00:00Z" "February 31" nil]]]
+    (is (= expected (estimate-in "America/Sao_Paulo" sent-at (str "Your package was shipped! Arriving " shown-date)))
+        (str sent-at " " shown-date)))
+  (testing "a date with its own year keeps it, and a mail without a moment dates nothing by itself"
+    (is (= ["2025-01-05" "2025-01-05" nil nil]
+           (mapv #(estimate-in "UTC" "2027-12-28T12:00:00Z" (str "Your package was shipped! " %))
+                 ["Estimated delivery: January 5, 2025" "Arriving January 5, 2025"
+                  "Estimated delivery: February 29, 2027" "Arriving February 29, 2027"])))
+    (is (= [nil nil] (mapv #(estimate-in "UTC" nil %) ["Your package was shipped! Arriving January 5" "Seu pacote foi enviado! Chega hoje"])))))
 
 (deftest product-names-come-from-shipment-subjects-and-order-summaries-test
   (doseq [[subject body expected-product]

@@ -44,5 +44,5 @@
                 {:status :order-confirmed :patterns ["(?im)^\\s*Order\\b[^\\r\\n]*\\bconfirmed\\b"]}]
  :delivery-dates [{:pattern "(?i)(?:estimated delivery|expected delivery|delivery date|arriving)\\D{0,30}?([A-Za-z]+ \\d{1,2}, \\d{4})"
                    :date-format "MMMM d, uuuu" :locale "en-US"}
-                  {:pattern "(?i)\\bArriving\\s+([A-Za-z]+ \\d{1,2})"
+                  {:pattern "(?i)\\bArriving\\s+([A-Za-z]+ \\d{1,2})(?!\\d|, \\d{4})"
                    :date-format "MMMM d, uuuu" :locale "en-US" :append-reference-year true}]}

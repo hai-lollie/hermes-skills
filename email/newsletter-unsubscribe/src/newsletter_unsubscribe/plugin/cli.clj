@@ -25,8 +25,13 @@
   [value]
   (println (pr-str value)))
 
+(defn- read-nothing?
+  "Whether a fetch failed before it read any mail."
+  [{:keys [messages errors]}]
+  (and (empty? messages) (boolean (seq errors))))
+
 (defn- fetch-mail!
-  "Read mail through email-reader and write normalized runtime mail; staged mail is added."
+  "Write fetched mail for the next scan; staged mail is added, a failed fetch adds none."
   [options]
   (store/with-state-lock!
     (:state-file options)
@@ -34,7 +39,8 @@
       (let [fetched (mail-reader/fetch-mail! (:lookback-days options) (:mail options)
                                              (select-keys options [:provider :staged-file]))
             write-messages! (if (:staged-file options) store/append-messages! store/write-messages!)]
-        (write-messages! (:messages-dir options) (:messages fetched))
+        (when-not (read-nothing? fetched)
+          (write-messages! (:messages-dir options) (:messages fetched)))
         (print-edn! {:messages-written (count (:messages fetched))
                      :errors (:errors fetched)
                      :coverage (:coverage fetched)

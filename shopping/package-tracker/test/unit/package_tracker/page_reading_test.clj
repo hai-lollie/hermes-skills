@@ -7,7 +7,7 @@
 
 (def ^:private later "2027-01-03T12:00:00Z")
 
-(def ^:private locales [(edn/read-string (slurp "src/package_tracker/en_us.edn"))])
+(def ^:private locales [(assoc (edn/read-string (slurp "src/package_tracker/en_us.edn")) :timezone "UTC")])
 
 (def ^:private parcel
   {:merchant "Example Market" :order-id "1001/A" :product-name "Notebook" :status :order-confirmed
@@ -36,7 +36,7 @@
 (defn- sent
   "The state after the waiting reminder reached the user."
   [state]
-  (tracking/acknowledge-pulse state mailed-id {:id "1"} read-at))
+  (tracking/acknowledge-pulse state mailed-id {:id "1"} read-at "UTC"))
 
 (def ^:private state
   (sent (scan {} shipped-mail)))
@@ -304,6 +304,14 @@
         alerts (fn [date]
                  (count (tracking/out-for-delivery-alerts (read-page early {:status :out-for-delivery :eta date}) read-at)))]
     (is (= [0 1] [(alerts "2027-01-03") (alerts "2027-01-02")]))))
+
+(deftest an-undated-alert-counts-for-the-users-own-day-test
+  (let [undated (-> (update-in state [:shipments mailed-id :shipment] dissoc :estimated-delivery)
+                    (read-page {:status :out-for-delivery}))
+        alerted-for (fn [timezone]
+                      (get-in (tracking/acknowledge-pulse undated mailed-id {:id "1"} "2027-01-03T01:30:00Z" timezone)
+                              [:shipments mailed-id :out-for-delivery-alerted-for]))]
+    (is (= ["2027-01-02" "2027-01-03"] (mapv alerted-for ["America/Sao_Paulo" "UTC"])))))
 
 (deftest an-undated-alert-of-an-earlier-version-counts-for-the-day-it-was-sent-test
   (let [earlier (-> (update-in state [:shipments mailed-id :shipment] dissoc :estimated-delivery)

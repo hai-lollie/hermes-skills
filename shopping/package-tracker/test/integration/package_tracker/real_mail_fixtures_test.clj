@@ -8,7 +8,7 @@
             [package-tracker.logic.shipment :as shipment]))
 
 (deftest sanitized-proton-fixtures-cover-brazilian-and-us-stores-test
-  (let [settings (config/load-config! "config.edn")
+  (let [settings (assoc-in (config/load-config! "config.edn") [:schedule :timezone] "UTC")
         locales (config/load-locales! settings)
         provider {:id :proton :mailbox "All Mail"}
         messages (store/read-messages! "test/fixtures/proton")

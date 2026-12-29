@@ -568,8 +568,8 @@
        (mapv #(select-keys % [:shipment-id :what]))))
 
 (defn acknowledge-pulse
-  "Mark a pending shipment fingerprint as accepted by Pulse."
-  [state parcel-id pulse-response acknowledged-at]
+  "Mark a reminder as told; an undated alert counts for the user's own day."
+  [state parcel-id pulse-response acknowledged-at timezone]
   (let [shipment-id (stored-shipment-id state parcel-id)]
     (if-let [pending (get-in state [:pending shipment-id])]
       (cond-> (-> state
@@ -584,6 +584,6 @@
         (update-in [:shipments shipment-id] assoc
                    :out-for-delivery-alerted-at acknowledged-at
                    :out-for-delivery-alerted-for (or (get-in pending [:fingerprint :estimated-delivery])
-                                                     (str (t/date (t/in (t/instant acknowledged-at) "UTC"))))))
+                                                     (str (t/date (t/in (t/instant acknowledged-at) timezone))))))
       (throw (ex-info "No pending Pulse reminder for shipment"
                       {:reason :nothing-pending :problems [[:shipment-id "has no waiting reminder"]]})))))

@@ -31,11 +31,13 @@
                  {:merchant "DHL"
                   :carrier "DHL"
                   :tracking-code "1234567890"
-                  :status nil}
+                  :status nil
+                  :sent-at "2026-01-02T23:30:00+01:00"}
                  {:merchant "FedEx Brasil"
                   :carrier "FedEx"
                   :tracking-code "123456789012"
-                  :status :out-for-delivery}
+                  :status :out-for-delivery
+                  :sent-at "2026-01-02T20:30:00-06:00"}
                  {:merchant "GOFO"
                   :order-id nil
                   :tracking-code "GFUS00000000000000"

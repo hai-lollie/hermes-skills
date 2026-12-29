@@ -12,7 +12,7 @@
                  :mailbox "All Mail"
                  :message-id "message-1"
                  :subject "ExampleHobby: Shipping Notification (100000001)"
-                 :sent-at "2026-11-27T14:42:34+09:00"
+                 :sent-at "2026-01-02T14:30:00+09:00"
                  :from {:email "support@example.invalid"}
                  :body (str "We have confirmed your payment and shipped the following order.\n"
                             "Your parcel's registration number: EM123456789JP\n"
@@ -220,12 +220,12 @@
              {:provider :proton
               :message-id "synthetic-amazon-estimate"
               :subject "Delivery estimate update: Example Books"
-              :sent-at "2026-12-17T23:44:23Z"
+              :sent-at "2026-12-17T12:00:00Z"
               :from {:name "Amazon.com" :email "no-reply@amazon.com"}
               :body (str "Delivery Estimate Update\n"
                          "We have received new release date information related to the order.\n"
                          "Ordered Shipped Out for delivery Delivered\n"
-                         "Now Arriving Thursday, February 18, 2027\n"
+                         "Now Arriving Friday, January 15, 2027\n"
                          "1 item: Example Books\n"
                          "Order # 112-0000000-0000001")}))))
 

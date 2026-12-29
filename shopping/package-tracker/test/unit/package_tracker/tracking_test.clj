@@ -372,7 +372,7 @@
         shipping-update {:provider :proton
                          :message-id "synthetic-yunexpress-upgrade"
                          :subject "Your shipping status has been updated"
-                         :sent-at "2026-12-23T00:03:09Z"
+                         :sent-at "2026-12-23T00:00:00Z"
                          :from {:name "Example Studio" :email "store@example.invalid"}
                          :body "ORDER #1001\nYunExpress tracking number: YT1000000000000000"}
         shipment-id "tracking:YT1000000000000000"

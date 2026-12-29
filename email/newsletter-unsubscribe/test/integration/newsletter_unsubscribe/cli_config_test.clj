@@ -44,17 +44,16 @@
             (with-out-str
               (cli/main! {:command :fetch :config config-file})))))))
 
-(deftest shipped-excluded-notification-senders-reach-scan-test
+(deftest configured-notification-senders-reach-scan-test
   (let [workspace (workspace/workspace! "newsletter-cli-exclusions-test")
         project-directory (System/getProperty "user.dir")
-        shipped-settings (edn/read-string (slurp "config.edn"))
         config-file (str workspace "/config.edn")
         messages-directory (str workspace "/messages")
         state-file (str workspace "/campaigns.edn")
         settings {:locale-files [(str project-directory "/src/newsletter_unsubscribe/en_us.edn")]
                   :messages-dir messages-directory
                   :state-file state-file
-                  :excluded-senders (:excluded-senders shipped-settings)}
+                  :excluded-senders #{"alerts@service.example" "digest@network.example"}}
         message (fn [message-id envelope-id sender-email]
                   {:provider :command-test
                    :mailbox "All Mail"
@@ -65,8 +64,8 @@
                    :from {:name "Synthetic" :email sender-email}
                    :headers {"list-unsubscribe" (str "<https://example.com/leave?id=" message-id ">")}
                    :body "Unsubscribe"})
-        excluded-messages (for [[sender-email prefix] [["messaging-digest-noreply@linkedin.com" "linkedin"]
-                                                       ["noreply-accounts@google.com" "google"]]
+        excluded-messages (for [[sender-email prefix] [["alerts@service.example" "alerts"]
+                                                       ["digest@network.example" "digest"]]
                                 copy ["one" "two"]]
                             (message (str prefix "-" copy) (str prefix "-" copy) sender-email))
         included-messages (for [copy ["one" "two"]]
@@ -78,6 +77,10 @@
            (into #{}
                  (map (comp :email :sender))
                  (vals (:campaigns (store/read-state! state-file))))))))
+
+(deftest the-public-config-leaves-senders-and-mailboxes-to-the-user-test
+  (let [{:keys [excluded-senders mail]} (edn/read-string (slurp "config.edn"))]
+    (is (= [#{} []] [excluded-senders (:providers mail)]))))
 
 (deftest shipped-onboarding-rules-reach-scan-test
   (let [workspace (workspace/workspace! "newsletter-cli-onboarding-test")

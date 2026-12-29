@@ -56,8 +56,7 @@ Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone'
  :lookback-days 28
  :frequency-window-days 7
  :minimum-messages-per-window 2
- :excluded-senders #{"messaging-digest-noreply@linkedin.com"
-                     "noreply-accounts@google.com"}
+ :excluded-senders #{}
  :onboarding-window-days 14
  :locale-files ["src/newsletter_unsubscribe/en_us.edn"
                 "src/newsletter_unsubscribe/pt_br.edn"]
@@ -65,7 +64,7 @@ Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone'
  :state-file "${HERMES_HOME}/newsletter-unsubscribe/campaigns.edn"}
 ```
 
-The default scan looks back 28 days and requires two messages inside a rolling seven-day window. Set `:minimum-messages-per-window` to `1` to list every newsletter inside the lookback, or change either window through a private config override. `:excluded-senders` skips exact canonical sender addresses. `:onboarding-window-days` bounds the onboarding sequence suppressed after a localized Welcome or Get Started subject, without hiding later newsletters from that sender. HTTP-only unsubscribe links and links with embedded credentials are rejected; the scanner never upgrades a link's scheme.
+The default scan looks back 28 days and requires two messages inside a rolling seven-day window. Set `:minimum-messages-per-window` to `1` to list every newsletter inside the lookback, or change either window through a private config override. `:excluded-senders` skips exact canonical sender addresses, such as account alerts that carry unsubscribe wording. It is empty by default: name yours in `config.local.edn`. **Upgrading:** earlier versions skipped two senders by default, so add the ones you want skipped. `:onboarding-window-days` bounds the onboarding sequence suppressed after a localized Welcome or Get Started subject, without hiding later newsletters from that sender. HTTP-only unsubscribe links and links with embedded credentials are rejected; the scanner never upgrades a link's scheme.
 
 Use private `*.local.edn` overrides for personal settings. Runtime JSON mail is deleted after a successful state write. Runtime directories and files use owner-only POSIX permissions. Durable state stores no mail bodies, recipients or attachments.
 

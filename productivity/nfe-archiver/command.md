@@ -14,6 +14,8 @@ Use an explicit configuration:
 clojure -X:run :command :archive :config '"/absolute/path/to/config.edn"'
 ```
 
+`:mail :providers` must name at least one mailbox in `config.local.edn`. Without one, `:archive` is refused with `:no-mail-providers` before anything is saved, and so is every command while `:mail :mark-read?` is on.
+
 This command only reads the mailbox, unless `:mail :mark-read?` is on: then every command finishes by marking fully archived mail as read. It writes downloaded PDFs beneath `runtime-dir`, updates `state-file` through `tempfile`, and writes `plan-file`.
 
 ## Deliver pending documents

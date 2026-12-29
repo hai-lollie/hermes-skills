@@ -577,6 +577,14 @@
         (println (pr-str counts)))
       counts)))
 
+(defn- refuse-unnamed-mailboxes!
+  "Refuse, before anything is saved, a command that needs mail when no mailbox is named."
+  [{:keys [command mail-providers]} {:keys [mail]}]
+  (when (and (or (= :archive command) (:mark-read? mail))
+             (empty? (or mail-providers (:providers mail))))
+    (throw (ex-info "Set :mail :providers to the email-reader providers to read, in config.local.edn"
+                    {:reason :no-mail-providers :setting [:mail :providers]}))))
+
 (defn main!
   "Run a command, then mark read whatever mail is now fully saved."
   [{:keys [command] :as options}]
@@ -586,6 +594,7 @@
                    :deliver deliver-pending!
                    :ack acknowledge-upload!
                    :reminded remind-recorded!
-                   (throw (ex-info "Unknown command. Use archive, deliver, ack or reminded." {:command command})))
-        summary (command! options settings)]
-    (merge summary (mark-saved-mail! options settings))))
+                   (throw (ex-info "Unknown command. Use archive, deliver, ack or reminded." {:command command})))]
+    (refuse-unnamed-mailboxes! options settings)
+    (let [summary (command! options settings)]
+      (merge summary (mark-saved-mail! options settings)))))

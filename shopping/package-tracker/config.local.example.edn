@@ -1,1 +1,3 @@
-{:mail {:providers [:gmail :proton]}}
+{:mail {:providers [:gmail :proton]}
+ ;; Shops that send no shipping mail, for example ["Mercado Livre"]. Each sweep then reads their order pages.
+ :no-mail-merchants []}

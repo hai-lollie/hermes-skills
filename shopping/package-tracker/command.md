@@ -14,6 +14,8 @@ clojure -X:run :command :schedules
 
 The default `:command` is `:scan`.
 
+Commands that save run one at a time. Each waits up to a minute for the one that is running, then is refused with `:tracker-busy` and changes nothing. A refusal names its `:reason`, and `:problems` lists the fields or settings to fix.
+
 ## Fetch mail
 
 ```bash
@@ -60,13 +62,13 @@ clojure -X:run :command :alerts
 
 Prints the unsent out-for-delivery alerts whose evidence is less than a day old, each with its `:shipment-id`, `:what` and the local `:when` to send it. Nothing is written until `:ack`.
 
-## Confirm a carrier page showing out for delivery
+## Confirm out for delivery without a page
 
 ```bash
 clojure -X:run :command :confirm-out-for-delivery :shipment-id '"tracking:AB123456789CD"'
 ```
 
-Records the status with `:status-source :official-carrier` and prints how many alerts wait. A package that was already alerted, or is delivered or returning, gains no alert. Mail sent before the page was read cannot undo the status, except a delivery or return the tracker had not seen yet. Newer mail replaces it.
+For a carrier's message or call that the user passes on. A page is recorded with `:record-lookup` instead, which keeps its date. Prints how many alerts wait. A package that was already alerted, or is delivered or returning, gains no alert. Mail sent before this moment cannot undo the status, except a delivery or return the tracker had not seen yet. Newer mail replaces it.
 
 ## Confirm a user-reported delivery
 
@@ -76,6 +78,46 @@ Match the exact durable shipment ID first. Use its tracking-code key when one ex
 clojure -X:run :command :confirm-delivery \
   :shipment-id '"order:amazon.com.br:701-0000000-0000001"'
 ```
+
+## Add an order from its page
+
+```bash
+clojure -X:run :command :add-order :merchant '"Example Market"' :order '"1001"' :parcel '"A"' \
+  :product '"Notebook"' :status :order-confirmed :eta '"2027-01-08"' \
+  :page '"https://market.example/orders/1001?parcel=A"'
+```
+
+For shops listed in `:no-mail-merchants` only. Prints `{:shipment-id "order:example market:1001/A" :added? true}`, or `:added? false` when that parcel is already tracked, which changes nothing.
+
+- `:order` and `:parcel` are quoted text. Give the parcel's own ID even when the order has only one, so its key stays the same when a second one appears.
+- `:status` is `:order-confirmed`, `:label-created`, `:shipped`, `:in-transit` or `:delayed`. Add a parcel already out for delivery as `:in-transit`, then record its page with `:record-lookup`, so the user gets its alert.
+- `:eta` is optional. `:page` is the parcel's own https page, opened by every sweep. An optional `:note` of one line says how to read it.
+
+## List the shipments to check
+
+```bash
+clojure -X:run :command :open-shipments
+```
+
+Prints `{:no-mail-merchants [...] :shipments [...]}`. It writes nothing.
+
+## Record a page lookup
+
+```bash
+clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' \
+  :result :found :status :in-transit :eta '"2027-01-08"' :page '"https://carrier.example/track?code=AB123456789CD"'
+clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' :result :failed :reason :blocked
+```
+
+A found lookup replaces the stored status, date and, with `:product`, the product name. News joins the outbox. The answer holds what to do: `:send` with the text, date and `:news-id` of the waiting reminder, `:next :alerts` for a parcel out for delivery, or `:waiting? true` when a failed check leaves a reminder unvalidated. See [references/carrier-lookups.md](references/carrier-lookups.md).
+
+## Remove a shipment
+
+```bash
+clojure -X:run :command :remove-shipment :shipment-id '"tracking:AB123456789CD"'
+```
+
+Drops the shipment, its reminder and its lookups. It does not touch mail or the order itself.
 
 ## Deliver pending reminders
 
@@ -89,7 +131,11 @@ For the fallback cron procedure, read `references/scheduler-chat.md`. For Condui
 
 ## Acknowledge a delivered reminder
 
-The `:ack` command marks an outbox entry as delivered. For Conduit Pulse response fields, read `references/pulse.md` only when the Conduit plugin is present.
+```bash
+clojure -X:run :command :ack :shipment-id '"tracking:AB123456789CD"' :news-id '"1a2b3c4d"' :pulse-id '"123"'
+```
+
+Marks an outbox entry as told. `:scan`, `:pending`, `:alerts` and `:record-lookup` print the `:news-id` beside each text. It is refused with `:news-changed` when the entry holds other news by now, so a late acknowledgement never hides an unsent update. `:deliver` acknowledges by itself. For Conduit Pulse response fields, read `references/pulse.md` only when the Conduit plugin is present.
 
 ## Development commands
 

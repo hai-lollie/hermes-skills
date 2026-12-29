@@ -39,6 +39,14 @@
     (is (= {:lead-minutes 2 :quiet-hours nil}
            (:alerts (config/load-config! (str directory "/config.edn")))))))
 
+(deftest the-lookup-log-follows-its-setting-or-stays-where-it-was-documented-test
+  (let [home (or (System/getenv "HERMES_HOME") (str (System/getenv "HOME") "/.hermes"))
+        lookup-log (fn [settings]
+                     (let [directory (config-directory! (merge (runtime-paths "/srv/tracker") settings) nil)]
+                       (:lookup-log (config/load-config! (str directory "/config.edn")))))]
+    (is (= (str home "/package-tracker/lookups.json") (lookup-log {})))
+    (is (= (str (System/getenv "HOME") "/logs/pages.json") (lookup-log {:lookup-log "${HOME}/logs/pages.json"})))))
+
 (defn- messages-dir-in-environment
   "The :messages-dir that load-config! resolves in a separate bb process with this environment."
   [config-file environment]

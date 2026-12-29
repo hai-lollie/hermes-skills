@@ -33,16 +33,19 @@
     path
     (str (.normalize (.toPath (io/file (config-directory config-file) path))))))
 
+(def ^:private documented-lookup-log "${HERMES_HOME}/package-tracker/lookups.json")
+
 (defn load-config!
   "Read config.edn with its config.local.edn override and resolve its runtime paths."
   [path]
   (let [local-file (io/file (config-directory path) "config.local.edn")
-        settings (merged (edn/read-string (slurp path))
-                         (when (.exists local-file) (edn/read-string (slurp local-file))))]
+        settings (merge {:lookup-log documented-lookup-log}
+                        (merged (edn/read-string (slurp path))
+                                (when (.exists local-file) (edn/read-string (slurp local-file)))))]
     (cond-> (reduce (fn [expanded setting]
                       (update expanded setting expand-runtime-path!))
                     settings
-                    [:messages-dir :state-file :tempfile])
+                    [:messages-dir :state-file :tempfile :lookup-log])
       (get-in settings [:mail :reader-config])
       (update-in [:mail :reader-config] #(beside-config path (expand-runtime-path! %))))))
 

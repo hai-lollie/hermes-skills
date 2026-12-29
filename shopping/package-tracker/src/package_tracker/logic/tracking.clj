@@ -1,5 +1,6 @@
 (ns package-tracker.logic.tracking
   (:require [clojure.string :as str]
+            [package-tracker.logic.page :as page]
             [package-tracker.logic.shipment :as shipment]
             [tick.core :as t])
   (:import [java.nio.charset StandardCharsets]
@@ -9,7 +10,7 @@
 (def ^:private shipment-fields
   [:merchant :product-name :order-id :carrier :tracking-code :status :estimated-delivery])
 
-(def ^:private status-labels
+(def status-labels
   {:delivered "Delivered"
    :delivery-attempt "Delivery attempted"
    :recipient-unavailable "Delivery attempted, recipient unavailable"
@@ -106,7 +107,7 @@
                    matches)]
     (mapv first selected)))
 
-(defn- sent-at-instant
+(defn sent-at-instant
   "Convert a parcel's sent-at value to an instant or the epoch."
   [parcel]
   (if-let [sent-at (:sent-at parcel)]
@@ -116,13 +117,14 @@
         epoch))
     epoch))
 
-(def ^:private finished-statuses
+(def finished-statuses
   #{:delivered :damaged-return :return-to-sender})
 
 (defn- finished-behind-page?
   "Whether mail unseen when a carrier page was read already shows the parcel finished."
   [parcel page]
   (boolean (and (:mail-known-until page)
+                (nil? (:status-source parcel))
                 (finished-statuses (:status parcel))
                 (t/> (sent-at-instant parcel) (t/instant (:mail-known-until page))))))
 
@@ -132,25 +134,42 @@
 (def ^:private status-evidence
   (into [:status :status-sent-at] status-provenance))
 
+(defn- settles?
+  "Whether a parcel's delivery holds against another record of it."
+  [parcel other]
+  (and (= :delivered (:status parcel))
+       (or (= :user-confirmed (:status-source parcel))
+           (and (= :official-page (:status-source parcel))
+                (nil? (:status-source other))))))
+
+(defn- evidence-instant
+  "When a parcel's record last held: when it was sent, or a later confirmation."
+  [parcel]
+  (t/max (sent-at-instant parcel)
+         (sent-at-instant {:sent-at (:status-confirmed-at parcel)})))
+
 (defn- latest-parcel
-  "Merge parcel evidence without overriding a user-confirmed delivery."
+  "Merge parcel evidence without letting mail reopen a confirmed delivery."
   [existing incoming]
-  (let [[earlier later] (sort-by sent-at-instant [existing incoming])
-        superseded (if (and (:status later) (not (:status-source later)))
-                     (apply dissoc earlier status-provenance)
-                     earlier)
-        by-recency (merge-with (fn [earlier-value later-value] (or later-value earlier-value)) superseded later)
+  (let [[earlier later] (sort-by evidence-instant [existing incoming])
+        last-sent (:sent-at (last (sort-by sent-at-instant [existing incoming])))
+        outdated (concat (when (and (:status later) (not (:status-source later))) status-provenance)
+                         (when (:estimated-delivery later) [:date-withdrawn?]))
+        by-recency (cond-> (merge-with (fn [earlier-value later-value] (or later-value earlier-value))
+                                       (apply dissoc earlier outdated)
+                                       later)
+                     last-sent (assoc :sent-at last-sent)
+                     (:date-withdrawn? later) (assoc :estimated-delivery nil))
         merged (if (finished-behind-page? earlier later)
                  (merge (apply dissoc by-recency status-evidence)
                         (select-keys earlier status-evidence))
                  by-recency)
-        confirmed (some #(when (and (= :delivered (:status %))
-                                    (= :user-confirmed (:status-source %)))
-                           %)
-                        [existing incoming])]
+        confirmed (cond
+                    (settles? existing incoming) existing
+                    (settles? incoming existing) incoming)]
     (if confirmed
       (assoc merged :status :delivered :estimated-delivery nil
-             :status-source :user-confirmed
+             :status-source (:status-source confirmed)
              :status-confirmed-at (:status-confirmed-at confirmed))
       merged)))
 
@@ -164,13 +183,13 @@
       (str (subs product-name 0 (dec pulse-product-name-limit)) "…")
       product-name)))
 
-(defn- pending-delivery-date
+(defn pending-delivery-date
   "Return an estimate only while the current parcel can still arrive."
   [{:keys [estimated-delivery status]}]
   (when (and estimated-delivery (not (finished-statuses status)))
     estimated-delivery))
 
-(defn- pulse-text
+(defn pulse-text
   "Shape one shipment into a Pulse reminder of at most 300 characters."
   [{:keys [merchant product-name order-id carrier tracking-code status] :as parcel}]
   (let [parcel-owner (str (or merchant "Package") (when order-id (str " order " order-id)))
@@ -212,11 +231,52 @@
                                                   :before-alerts))
     entry))
 
+(defn- out-for-delivery?
+  "Whether a pending reminder announces a parcel out for delivery."
+  [reminder]
+  (= :out-for-delivery (get-in reminder [:fingerprint :status])))
+
+(defn- told
+  "What a fingerprint tells the user: its fields with a value, and no date once finished."
+  [{:keys [status] :as fingerprint}]
+  (into {}
+        (remove (fn [[field value]]
+                  (or (nil? value)
+                      (and (= :estimated-delivery field) (finished-statuses status)))))
+        fingerprint))
+
+(defn- same-news?
+  "Whether two fingerprints tell the user the same."
+  [fingerprint other]
+  (= (told fingerprint) (told other)))
+
+(defn- alerted-day
+  "The day the last alert was about: the one it named, else the day it was sent."
+  [{:keys [out-for-delivery-alerted-at out-for-delivery-alerted-for last-notified-fingerprint]}]
+  (or out-for-delivery-alerted-for
+      (:estimated-delivery last-notified-fingerprint)
+      (when (page/iso-instant? out-for-delivery-alerted-at)
+        (str (t/date (t/in (t/instant out-for-delivery-alerted-at) "UTC"))))))
+
+(defn- moved-day?
+  "Whether a delivery date differs from the one the last alert was about."
+  [entry delivery-date]
+  (let [alerted-for (alerted-day entry)]
+    (boolean (and (:out-for-delivery-alerted-at entry) alerted-for delivery-date (not= delivery-date alerted-for)))))
+
 (defn- already-alerted?
-  "Whether this parcel was already announced as out for delivery."
-  [entry parcel]
-  (boolean (and (= :out-for-delivery (:status parcel))
-                (:out-for-delivery-alerted-at entry))))
+  "Whether this parcel's day out for delivery was already announced."
+  [entry {:keys [status status-source estimated-delivery]}]
+  (boolean (and (= :out-for-delivery status)
+                (:out-for-delivery-alerted-at entry)
+                (not (and (= :official-page status-source)
+                          (moved-day? entry estimated-delivery))))))
+
+(defn- unsent-day?
+  "Whether a waiting alert is about another day than the last one sent."
+  [entry reminder]
+  (and (out-for-delivery? reminder)
+       (moved-day? entry (get-in reminder [:fingerprint :estimated-delivery]))))
 
 (defn- latest-acknowledgement
   "Choose the most recently acknowledged shipment entry."
@@ -230,7 +290,7 @@
   "Consolidate parcel evidence while retaining its acknowledgement history."
   [entries latest fingerprint]
   (let [acknowledged (latest-acknowledgement entries)
-        last-notified (if (some #(= fingerprint (:last-notified-fingerprint %)) entries)
+        last-notified (if (some #(same-news? fingerprint (:last-notified-fingerprint %)) entries)
                         fingerprint
                         (:last-notified-fingerprint acknowledged))
         consumed-messages (into #{} (remove nil?)
@@ -248,6 +308,17 @@
   (if pending
     (assoc-in state [:pending parcel-id] (assoc pending :shipment-id parcel-id))
     (update state :pending dissoc parcel-id)))
+
+(defn- keep-alert-silent
+  "Record a repeated day out; only a page takes back an unsent alert for another day."
+  [state parcel-id fingerprint reminders {:keys [status-source]}]
+  (let [entry (get-in state [:shipments parcel-id])
+        unsent (when-not (= :official-page status-source)
+                 (first (filter #(unsent-day? entry %) reminders)))]
+    (if unsent
+      (retain-pending-reminder state parcel-id unsent)
+      (assoc-in state [:shipments parcel-id :last-notified-fingerprint]
+                (assoc fingerprint :estimated-delivery (alerted-day entry))))))
 
 (defn- record-parcel
   "Merge one parcel and enqueue only meaningful notification changes."
@@ -271,7 +342,7 @@
                                 (sort-by #(or (:created-at %) "")))
         pending (first pending-candidates)
         current-pending (->> pending-candidates
-                             (filter #(= fingerprint (:fingerprint %)))
+                             (filter #(same-news? fingerprint (:fingerprint %)))
                              first)
         next-state (as-> state tracking-state
                      (update tracking-state :shipments #(apply dissoc % matching-ids))
@@ -279,9 +350,9 @@
                      (assoc-in tracking-state [:shipments parcel-id] merged-entry))]
     (cond
       (already-alerted? merged-entry latest)
-      (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint] fingerprint)
+      (keep-alert-silent next-state parcel-id fingerprint pending-candidates parcel)
 
-      (= fingerprint last-notified)
+      (same-news? fingerprint last-notified)
       (retain-pending-reminder next-state parcel-id current-pending)
 
       (and (= :delivered (:status latest))
@@ -319,53 +390,167 @@
                 shipment-id))
             (sort-by first (:shipments state)))))
 
+(defn known-shipment-id
+  "The current ID behind a shipment ID or one of its former IDs, refused when unknown."
+  [state parcel-id]
+  (or (stored-shipment-id state parcel-id)
+      (throw (ex-info "No shipment matches the supplied ID"
+                      {:reason :unknown-shipment :problems [[:shipment-id "matches no tracked shipment"]]}))))
+
+(defn add-parcel
+  "Track a parcel the user already knows about, leaving one already tracked untouched."
+  [state parcel]
+  (let [parcel-id (shipment-identity parcel)
+        fingerprint (select-keys parcel shipment-fields)]
+    (if (stored-shipment-id state parcel-id)
+      state
+      (-> (assoc state :version 1)
+          (assoc-in [:shipments parcel-id] {:shipment parcel
+                                            :fingerprint fingerprint
+                                            :last-notified-fingerprint fingerprint})))))
+
+(defn remove-parcel
+  "Stop tracking one parcel and drop its reminder."
+  [state parcel-id]
+  (let [shipment-id (known-shipment-id state parcel-id)]
+    (-> state
+        (update :shipments dissoc shipment-id)
+        (update :pending dissoc shipment-id))))
+
+(def ^:private date-withdrawing-statuses
+  #{:delayed :exception :delivery-attempt :recipient-unavailable})
+
+(defn- confirmed-on-page
+  "A stored parcel whose status its official page confirmed, with the mail known by then."
+  [parcel source read-at]
+  (assoc parcel
+         :status-source source
+         :status-confirmed-at read-at
+         :mail-known-until (or (:mail-known-until parcel) (str (sent-at-instant parcel)))))
+
+(defn- withdraws-date?
+  "Whether a newly read status ends the date the user knows."
+  [parcel {:keys [status eta]}]
+  (or (finished-statuses status)
+      (and (nil? eta)
+           (date-withdrawing-statuses status)
+           (not= status (:status parcel)))))
+
+(defn- without-date
+  "A parcel whose known delivery date no longer holds."
+  [parcel]
+  (assoc parcel :estimated-delivery nil :date-withdrawn? true))
+
+(defn- read-on-page
+  "A stored parcel with what its official page showed at one moment."
+  [parcel {:keys [status source eta product] :as page} read-at]
+  (cond-> (assoc (confirmed-on-page parcel source read-at)
+                 :status status
+                 :status-sent-at read-at
+                 :sent-at read-at)
+    product (assoc :product-name product)
+    eta (-> (assoc :estimated-delivery eta) (dissoc :date-withdrawn?))
+    (withdraws-date? parcel page) without-date))
+
+(defn- unchanged-on-page?
+  "Whether a page shows the stored status and no other date or product name."
+  [parcel {:keys [status eta product]}]
+  (and (= status (:status parcel))
+       (or (nil? eta) (= eta (:estimated-delivery parcel)))
+       (or (nil? product) (= product (:product-name parcel)))))
+
+(defn- page-source
+  "The source a reading counts as: after an alert, only a page naming its day is news."
+  [entry {:keys [status eta]}]
+  (if (and (= :out-for-delivery status)
+           (nil? eta)
+           (:out-for-delivery-alerted-at entry))
+    :official-carrier
+    :official-page))
+
+(defn record-page
+  "Store what an official page shows, queued only when it is news to the user."
+  [state parcel-id {:keys [status eta] :as page} read-at]
+  (let [shipment-id (known-shipment-id state parcel-id)
+        {:keys [shipment] :as entry} (with-alert-marker (get-in state [:shipments shipment-id]))
+        source (page-source entry page)
+        alert-due? (and (= :out-for-delivery status)
+                        (or (contains? (:pending state) shipment-id)
+                            (moved-day? entry eta)))]
+    (cond
+      (= :user-confirmed (:status-source shipment))
+      (throw (page/refusal :user-confirmed [[:shipment-id "names a parcel the user already confirmed"]]))
+
+      (or alert-due? (not (unchanged-on-page? shipment page)))
+      (record-parcel state (read-on-page shipment (assoc page :source source) read-at) read-at)
+
+      :else
+      (assoc-in state [:shipments shipment-id :shipment]
+                (cond-> (confirmed-on-page shipment source read-at)
+                  (finished-statuses status) without-date)))))
+
+(defn already-heard
+  "Drop a shipment's reminder because an earlier version told the user the same."
+  [state shipment-id]
+  (if-let [reminder (get-in state [:pending shipment-id])]
+    (-> state
+        (update-in [:shipments shipment-id] assoc
+                   :last-notified-fingerprint (:fingerprint reminder)
+                   :reported-mark-settled? true)
+        (update :pending dissoc shipment-id))
+    state))
+
+(defn- news-id
+  "A short code for one waiting reminder: what it tells and since when it waits."
+  [{:keys [fingerprint created-at]}]
+  (subs (identity-hash (pr-str [created-at (into (sorted-map) (told fingerprint))])) 0 8))
+
+(defn reminder
+  "A shipment's waiting reminder with the code of its news, or nil."
+  [state shipment-id]
+  (when-let [waiting (get-in state [:pending shipment-id])]
+    (assoc waiting :news-id (news-id waiting))))
+
+(defn holding-news
+  "Return the state while a reminder still holds the news that was sent, else refuse."
+  [state parcel-id sent-news-id]
+  (let [waiting (reminder state (known-shipment-id state parcel-id))]
+    (cond
+      (nil? waiting)
+      (throw (page/refusal :nothing-pending [[:shipment-id "has no waiting reminder"]]))
+
+      (not= sent-news-id (:news-id waiting))
+      (throw (page/refusal :news-changed [[:news-id (str "must be the code printed with the text that was sent; "
+                                                         "the reminder may hold newer news")]]))
+
+      :else
+      state)))
+
 (defn confirm-delivery
   "Record a user-confirmed delivery and suppress its obsolete reminder."
   [state parcel-id confirmed-at]
-  (let [shipment-id (stored-shipment-id state parcel-id)
-        existing (get-in state [:shipments shipment-id])]
-    (when-not existing
-      (throw (ex-info "No shipment matches the supplied ID" {:shipment-id parcel-id})))
-    (let [confirmed (assoc (:shipment existing)
-                           :status :delivered
-                           :estimated-delivery nil
-                           :status-source :user-confirmed
-                           :status-confirmed-at confirmed-at)
-          fingerprint (select-keys confirmed shipment-fields)]
-      (-> state
-          (assoc-in [:shipments shipment-id :shipment] confirmed)
-          (assoc-in [:shipments shipment-id :fingerprint] fingerprint)
-          (assoc-in [:shipments shipment-id :last-notified-fingerprint] fingerprint)
-          (update :pending dissoc shipment-id)))))
+  (let [shipment-id (known-shipment-id state parcel-id)
+        confirmed (assoc (get-in state [:shipments shipment-id :shipment])
+                         :status :delivered
+                         :estimated-delivery nil
+                         :status-source :user-confirmed
+                         :status-confirmed-at confirmed-at)
+        fingerprint (select-keys confirmed shipment-fields)]
+    (-> state
+        (assoc-in [:shipments shipment-id :shipment] confirmed)
+        (assoc-in [:shipments shipment-id :fingerprint] fingerprint)
+        (assoc-in [:shipments shipment-id :last-notified-fingerprint] fingerprint)
+        (update :pending dissoc shipment-id))))
 
 (defn confirm-out-for-delivery
   "Record a carrier page showing the parcel out for delivery, alerting only once."
   [state parcel-id confirmed-at]
-  (let [shipment-id (stored-shipment-id state parcel-id)
-        existing (get-in state [:shipments shipment-id :shipment])]
-    (cond
-      (nil? existing)
-      (throw (ex-info "No shipment matches the supplied ID" {:shipment-id parcel-id}))
-
-      (finished-statuses (:status existing))
+  (let [parcel (get-in state [:shipments (known-shipment-id state parcel-id) :shipment])]
+    (if (finished-statuses (:status parcel))
       state
-
-      :else
       (record-parcel state
-                     (assoc existing
-                            :status :out-for-delivery
-                            :status-source :official-carrier
-                            :status-confirmed-at confirmed-at
-                            :status-sent-at confirmed-at
-                            :mail-known-until (or (:mail-known-until existing)
-                                                  (str (sent-at-instant existing)))
-                            :sent-at confirmed-at)
+                     (read-on-page parcel {:status :out-for-delivery :source :official-carrier} confirmed-at)
                      confirmed-at))))
-
-(defn- out-for-delivery?
-  "Whether a pending reminder announces a parcel out for delivery."
-  [reminder]
-  (= :out-for-delivery (get-in reminder [:fingerprint :status])))
 
 (defn- fresh-evidence?
   "Whether the parcel's current status was mailed or confirmed within the last day."
@@ -389,10 +574,16 @@
     (if-let [pending (get-in state [:pending shipment-id])]
       (cond-> (-> state
                   (update-in [:shipments shipment-id] with-alert-marker)
-                  (assoc-in [:shipments shipment-id :last-notified-fingerprint] (:fingerprint pending))
+                  (update-in [:shipments shipment-id] assoc
+                             :last-notified-fingerprint (:fingerprint pending)
+                             :reported-mark-settled? true)
                   (assoc-in [:shipments shipment-id :last-pulse]
                             (assoc pulse-response :acknowledged-at acknowledged-at))
                   (update :pending dissoc shipment-id))
         (out-for-delivery? pending)
-        (assoc-in [:shipments shipment-id :out-for-delivery-alerted-at] acknowledged-at))
-      (throw (ex-info "No pending Pulse reminder for shipment" {:shipment-id parcel-id})))))
+        (update-in [:shipments shipment-id] assoc
+                   :out-for-delivery-alerted-at acknowledged-at
+                   :out-for-delivery-alerted-for (or (get-in pending [:fingerprint :estimated-delivery])
+                                                     (str (t/date (t/in (t/instant acknowledged-at) "UTC"))))))
+      (throw (ex-info "No pending Pulse reminder for shipment"
+                      {:reason :nothing-pending :problems [[:shipment-id "has no waiting reminder"]]})))))

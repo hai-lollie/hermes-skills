@@ -213,6 +213,12 @@
       (is (nil? (waiting (scan (read-page heard {:status :delivery-attempt :eta "2027-01-03"})
                                (mail "m-6" "2027-01-03T09:00:00Z" "Your order is out for delivery."))))))))
 
+(deftest an-alert-sent-early-counts-for-the-day-it-named-test
+  (let [early (sent (read-page state {:status :out-for-delivery :eta "2027-01-03"}))
+        alerts (fn [date]
+                 (count (tracking/out-for-delivery-alerts (read-page early {:status :out-for-delivery :eta date}) read-at)))]
+    (is (= [0 1] [(alerts "2027-01-03") (alerts "2027-01-02")]))))
+
 (deftest an-undated-alert-of-an-earlier-version-counts-for-the-day-it-was-sent-test
   (let [earlier (-> (update-in state [:shipments mailed-id :shipment] dissoc :estimated-delivery)
                     (read-page {:status :out-for-delivery})

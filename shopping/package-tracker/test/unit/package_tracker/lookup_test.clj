@@ -1,6 +1,7 @@
 (ns package-tracker.lookup-test
   (:require [clojure.test :refer [deftest is testing]]
-            [package-tracker.logic.lookup :as lookup]))
+            [package-tracker.logic.lookup :as lookup]
+            [package-tracker.logic.tracking :as tracking]))
 
 (def ^:private now "2027-03-01T12:00:00Z")
 
@@ -187,6 +188,14 @@
     (testing "a check without a reminder leaves it for the next one"
       (is (true? (mark? (check state (log "in-transit" nil) {:result :failed :reason :blocked}))))
       (is (true? (mark? (check state (log "shipped" "2027-03-06") {:result :found :status :shipped})))))))
+
+(deftest a-mark-still-in-the-log-after-an-interruption-is-retired-without-effect-test
+  (let [marked {shipment-id {"reported" {"result" "found" "status" "in-transit" "eta" "2027-03-04"}}}
+        {after-first :state} (check state marked found)
+        delayed (check after-first marked {:result :found :status :delayed})
+        returned (check (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now) marked found)]
+    (is (= [false false] (mapv #(contains? (get-in % [:log shipment-id]) "reported") [delayed returned])))
+    (is (= in-transit-text (get-in returned [:answer :send :what])))))
 
 (deftest a-new-parcel-starts-with-its-page-test
   (let [parcel-id "order:example market:1001/A"

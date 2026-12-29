@@ -1,8 +1,8 @@
 # Marketplace Search Techniques
 
 Use these patterns after identifying the target and its aliases. Keep the
-product type in every generic query so results do not drift into fabric scarves,
-kitchen towels, napkins, or toilet rolls.
+product type in every generic query so results do not drift into neighbouring
+categories.
 
 ## Query fan-out
 
@@ -10,20 +10,22 @@ Combine brand aliases with product and commerce terms:
 
 - Brand: official English name, spaced and unspaced transliteration, native
   script, and any documented alternative brand name.
-- Product: `lenço de papel`, `lenço facial`, `soft pack`, `papel tissue`.
-- Features: `sem perfume`, `200 folhas`, `200 tiragens`, `4 camadas`,
-  `5 camadas`, `resistente`, `alta absorção`.
-- Commerce: `atacado`, `caixa`, `kit`, `revenda`, `pacote`, `comprar`.
-- Origin: `China`, `importado`, `País de origem`.
+- Product: every name shops in that country use for it, formal and colloquial.
+- Features: size, count, material and the user's own feature words.
+- Commerce: the local words for wholesale, box, kit, resale, pack and buy (in
+  Portuguese `atacado`, `caixa`, `kit`, `revenda`, `pacote`, `comprar`).
+- Origin: the country and the local words for imported and country of origin
+  (`importado`, `País de origem`).
 
-Exclude irrelevant categories when needed, for example `-toalha -guardanapo`
-for facial tissues. Treat exclusion operators as backend-dependent.
+Exclude irrelevant categories when needed, for example `-capa -suporte` when
+searching for a device and not its accessories. Treat exclusion operators as
+backend-dependent.
 
 ## Amazon Brazil
 
 Search `https://www.amazon.com.br/s?k=<encoded query>` in `browser_exec` and
 extract cards from `[data-component-type="s-search-result"]`. Open the
-canonical `/dp/<ASIN>` page for origin, scent, sheet count, pack quantity,
+canonical `/dp/<ASIN>` page for origin, variant, count, pack quantity,
 seller, price, and reviews. Check reviews when the title's arithmetic conflicts
 with the specifications, and report the inconsistency rather than choosing the
 larger marketing number.
@@ -38,24 +40,29 @@ page for the details it actually displays; do not imply that the product page
 was read when only the storefront was accessible.
 
 Mercado Livre can return a reCAPTCHA wall to `web_extract` and an error page
-to the headless browser. When both fail, say it was not checked instead of
-retrying in loops.
+to the headless browser. A wall stops the check: follow SKILL.md, Safety, and do
+not switch browsers to get past it. After plain error pages only, one other
+allowed browser may be tried (SKILL.md, Procedure, step 2). Otherwise say it
+was not checked.
 
 In `browser_exec`, `lista.mercadolivre.com.br/<slug>` works; read cards from
 `li.ui-search-layout__item, .poly-card` (cards with `Internacional` ship from
-abroad). Product pages show the model code (for example `EM-TH108-CJ-PK`),
+abroad). Product pages show the model code (for example `AB-100-XY`),
 seller, stock, `Envio da China/dos EUA` and `Custos estimados de importação`.
 To set a delivery postcode without login: click `Enviar para ...`, then
 `Escolha outra localização`, fill `Busque cidade, bairro ou endereço`, pick
 the suggestion and `Confirmar`; the shown CEP may be a nearby geocoded one.
+Type the user's street or postcode there only when config
+`:privacy :type-postcode-in-calculators?` allows it, else a sample place in
+the same city.
 Logged-out prices may include a first-purchase free-shipping perk that does
 not apply to the user's account. ML login can hit `Você alcançou o limite de
 tentativas` after one vault fill: stop and report instead of retrying.
 
-## Amazon.com to Brazil
+## Amazon.com to another country
 
 Open the location popover (`#nav-global-location-popover-link`), set
-`#GLUXCountryList` to Brazil, then click the visible popover `Done` button
+`#GLUXCountryList` to the delivery country, then click the visible popover `Done` button
 (an `a-autoid-*` id). Product pages then state `This item cannot be shipped
 to your selected delivery location` when international shipping is blocked.
 
@@ -68,17 +75,16 @@ exactly `Calcular frete`, wait about 6 s, and read the freight price and
 `Receba até` date from the body text; the CEP then persists for the session.
 Always read the seller badges (`Entrega os produtos com atraso`, `Não oferece
 um bom atendimento`) and the description's real dimensions: titles often omit
-the depth and variants differ (for example 120x60 versus 120x80). Get a
-neighbourhood-representative CEP from ViaCEP
-(`viacep.com.br/ws/SP/Sao%20Paulo/<street>/json/`) and label it as a sample,
-not the user's address.
+a dimension, and variants of one product differ in size. Get a
+sample CEP for the city from ViaCEP, never with the user's own street
+(`viacep.com.br/ws/<state>/<city>/<street>/json/`), and label it as a sample.
 
 ## Same product, other shops
 
 Small Brazilian furniture shops resell factory lines under their own titles.
-Search the manufacturer reference code from the page (for example `"1068-M"`)
+Search the manufacturer reference code from the page (for example `"0000-X"`)
 to find the maker's catalogue and other resellers; compare price, warranty and
-production lead time, which can differ by weeks for the identical table.
+production lead time, which can differ by weeks for the identical item.
 
 ## WAF-protected small shops
 
@@ -88,20 +94,19 @@ similar return HTTP 401 to the headless browser's default user agent. Run
 acceptLanguage='pt-BR')` in the session before `goto_url`; plain `curl -A
 <desktop UA>` also returns the full HTML for static specs and variant SKUs.
 
-## Furniture style matching
+## Style matching
 
 Run `vision_analyze` on the user's reference piece before searching, and on
 each shortlisted product image. Correct a style label kindly when the photo
-contradicts it (for example folk-painted decals called rococo), because the
-search terms depend on it.
+contradicts it, because the search terms depend on it.
 
 ## Shopify shops
 
 Shopify stores often split colour variants into separate products with
 unrelated titles. From an open product page, run in-page
 `fetch('/search/suggest.json?q=<model>&resources[type]=product')` and then
-`fetch('<product path>.js')` to read each SKU (for example `-PK` pink,
-`-BLWH` blue-white) and availability. Plain curl may return 429.
+`fetch('<product path>.js')` to read each SKU (its suffix often
+encodes the colour) and availability. Plain curl may return 429.
 
 ## Retailer trackers
 
@@ -131,15 +136,15 @@ saved sessions.
 
 ## Shopee Brazil
 
-Use `site:shopee.com.br` searches for exact titles, brand aliases, ply, and
-sheet claims. Category or list pages can reveal a price range across several
+Use `site:shopee.com.br` searches for exact titles, brand aliases and count
+claims. Category or list pages can reveal a price range across several
 sellers. When a full page is unavailable without login, use snippets only for
 their literal title and price and mark origin, stock, and detailed specifications
 as unverified.
 
 ## Temu Brazil
 
-Regional household-paper category pages can expose direct product links and
+Regional category pages can expose direct product links and
 displayed prices through `web_extract`. Recover the product URL from the
 markdown rather than linking only the category when possible. Recheck dynamic
 prices before finalizing and use approximate wording if they change between

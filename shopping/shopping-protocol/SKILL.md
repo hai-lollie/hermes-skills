@@ -6,7 +6,7 @@ author: Hermes Agent
 license: MIT
 metadata:
   hermes:
-    tags: [Shopping, Research, Brazil, Marketplaces, Safety]
+    tags: [Shopping, Research, Marketplaces, Safety]
     category: shopping
     related_skills: [proton-pass, grounded-citations, package-tracker]
 ---
@@ -65,7 +65,7 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
 - Finding a branded product from a photo, name or description
 - Searching Amazon, Mercado Livre, Shopee, Temu, eBay or smaller resellers
 - Comparing local alternatives, inexpensive imports and wholesale suppliers
-- Checking whether a product is available in Brazil or can be delivered there
+- Checking whether a product is sold in the user's country or can be delivered there
 
 ## Standing preferences
 
@@ -77,13 +77,14 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
   caveats.
 - Distinguish **exact match**, **same brand but different variant** and
   **similar product**. Never present a similar item as the photographed one.
-- Separate **sold in Brazil**, **sold overseas** and **delivery to Brazil
-  confirmed**. An overseas retail listing is not proof of a Brazilian resale
-  supply route.
+- Separate **sold in the user's country**, **sold overseas** and **delivery to
+  the user's country confirmed**. The country is that of the delivery address
+  chosen for this task; ask when it is missing or unclear. An overseas retail
+  listing is not proof that a local seller can supply the item.
 - Confirm the desired fulfilment route before researching forwarders, customs
-  or resale rules. When wording mixes a Brazilian destination with an overseas
-  seller, distinguish **domestic Brazilian stock** from **importing into
-  Brazil**; they require different searches and cost advice.
+  or resale rules. When wording mixes a local destination with an overseas
+  seller, distinguish **domestic stock** from **importing**; they require
+  different searches and cost advice.
 - Label findings with the check time. Prices, coupons, stock and delivery
   estimates are dynamic. A regional product page that is out of stock is only
   a lead, never evidence of a purchasable domestic offer.
@@ -155,8 +156,8 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
 ## Procedure
 
 1. **Identify the target before searching.** Read the image or description for
-   brand, native-script name, product type, size, pulls or sheets, ply, scent,
-   material, embossing and packaging. Use `vision_analyze` for small text and
+   brand, native-script name, product type, size, count, material, colour,
+   variant and packaging. Use `vision_analyze` for small text and
    do not invent obscured details. For a photo containing several products,
    crop and visually search each target separately, then confirm candidate
    models against manufacturer images and specifications. Follow
@@ -166,25 +167,29 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    first (acrylic signs, overlays). Open `amazon.com/shop/<handle>` and their
    bio links; match other visible items to confirm the list, then compare the
    candidate's official photo key by key. Treat reverse-image hits (Bing, Lens)
-   as leads only: they have returned a wrong keyboard and mouse before.
+   as leads only: they can return a different model that looks alike.
 2. **Prefer an official store MCP**, then search the user's named channels
    directly. Search each named marketplace with the brand, transliteration,
    native-script name and generic product terms before concluding that no local
    seller exists. Reuse exact identifiers across regional storefronts: for
-   Amazon, open `https://www.amazon.com.br/dp/<ASIN>` directly when a global
-   listing supplies the ASIN (Amazon Standard Identification Number), because
+   Amazon, open `/dp/<ASIN>` on the storefront of the user's country (such as
+   `https://www.amazon.com.br/dp/<ASIN>`) when a global listing supplies the
+   ASIN (Amazon Standard Identification Number), because
    search indexing can miss a regional page. Check its stock status separately
-   from its existence.
-3. **Broaden deliberately.** Search the open web in Portuguese, English and the
-   product's native language. Add wholesale terms, variant names and feature
+   from its existence. When a shop shows only plain error pages in one browser,
+   try one other browser the user allows before leaving it out: a shop can
+   refuse one and serve the other. Ask before leaving a remote browser the user
+   chose. A CAPTCHA, account check or rate limit is no reason to switch: the
+   rules under Safety apply. If it still fails, name it as not compared.
+3. **Broaden deliberately.** Search the open web in the user's language, English
+   and the product's native language. Add wholesale terms, variant names and feature
    terms. Move to the manufacturer or distributor when local retail stock is
    absent or the user needs regular resale inventory. For a domestic purchase,
    consult the manufacturer's authorized-reseller directory and offer a restock
    or preorder inquiry containing the exact model code, rather than drifting
    into an unrequested import plan.
-4. **Verify the product page.** Check seller, brand, variant, actual sheet or
-   pull count, ply, scent, country of origin, pack quantity, price, stock and
-   delivery region. A search snippet supports only the text visible in it;
+4. **Verify the product page.** Check seller, brand, variant, actual count or
+   size, country of origin, pack quantity, price, stock and delivery region. A search snippet supports only the text visible in it;
    extract the page for load-bearing details.
 5. **Pix and card prices.** Brazilian shops often show one price for Pix and
    another for credit card (1x, without interest) or instalments. Record both,
@@ -192,15 +197,15 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    states the card (1x) total and the Pix total separately, with shipping and
    import taxes. Never quote a Pix price as the card price.
 6. **Check alternatives against the same features.** For inexpensive imports,
-   verify origin before calling an item Chinese. Say **origin not verified**
+   verify origin before naming a country. Say **origin not verified**
    when only the product style or seller name suggests it.
 7. **Normalize cost with the command.** Use `price-total` with
    `:units-per-pack` for the price per unit; never compare a multi-pack's total
    directly with a single pack.
-8. **Apply the sheet-count gate.** Treat pulls, physical sheets and ply or
-   layers as different quantities. Marketing such as "1600" may count layers
-   rather than tissues. Flag inconsistent listing arithmetic and ask the seller
-   when the actual count remains unclear.
+8. **Check what a count counts.** Pieces, layers, doses and packs are different
+   quantities, and a large number in a title may count the smallest of them.
+   Flag inconsistent listing arithmetic and ask the seller when the actual
+   count remains unclear.
 9. **Report a ranked shortlist.** Lead with the closest verified option, then
    named alternatives, then generic or less-verified leads. State precisely
    what was not found and which names and channels were checked. Use
@@ -268,6 +273,13 @@ then official stores, then sellers `rank-sellers` puts first.
    On `:same-address? false`, tell the user which fields failed
    (`:mismatches`) and do not go on until the page shows the configured
    address; never change the configured address to make the check pass.
+   Then finish the page: invoice name, card and instalments all chosen and
+   shown, because a missing choice can make the final button open another panel
+   instead of placing the approved order. Never click that button to reveal a
+   panel. When the card cannot be selected without its security code, ask the
+   user to finish that step in the browser: you never fill the code before the
+   approval. Read the finished page again and repeat `price-total` and
+   `monthly-spend` when the total changed.
 5. **Reserve the budget.** Right before asking for approval, once the cap
    check passed, choose a purchase id for the order (the shop's order number
    when it already has one, else an id you make up, such as the site and the
@@ -344,6 +356,13 @@ true` Hermes browses a copy of that profile. Check the session at
 `https://myaccount.mercadolivre.com.br/purchases/list`; if it shows a login
 page, ask the user to sign in again there, or browse logged out. The copy holds
 every site the user is signed in to, so open only the sites the task needs.
+When the user asked for a remote browser and `sign-in-route` returns
+`:proton-pass`, follow `proton-pass`'s "Filling on a remote browser" for the
+sign-in, warning included. It fills the identifier and a stored authenticator
+code; the user completes any other check in the browser themselves. On any
+other route, ask the user to sign in there. `fill-card-code` has no remote option: when a remote checkout asks
+for the security code, stop and let the user enter it, and never call
+`proton-pass`'s own card command in its place.
 
 ## After an approved purchase
 
@@ -370,6 +389,11 @@ every site the user is signed in to, so open only the sites the task needs.
   `:invalid-ledger` or `:ledger-not-a-file`, tell the user the ledger file
   needs their attention (a damaged entry, or two entries with one purchase id)
   and record nothing elsewhere.
+- Report the purchase at once, and say how its delivery is followed. Call it
+  tracked only after a `package-tracker` command has shown it. Until then say
+  that configured sweeps may find its shipping mail, without promising it. For
+  a shop that sends none, follow `package-tracker`, "Track an order that sends
+  no mail", and any rule in the `:skill-steer` file.
 - When the order fails or the payment is declined before an order exists, run
   `release-budget` with the purchase id, so the reservation stops holding the
   user's budget.

@@ -9,8 +9,8 @@
 - An `I am human` image or puzzle CAPTCHA is a user-only security step: ask the user to solve it in the host's visible browser, and never bypass it. Only a plain clickable check box of a bot check (such as Cloudflare's) may be clicked, as SKILL.md, Safety, describes.
 
 ## Book selection
-- Search books with `https://www.amazon.com/s?k=artificial+intelligence&i=stripbooks&s=review-rank`.
-- Extract each result's ASIN, title, star rating, rating count, displayed format and price. Open the product page to verify Language: English, exact edition, format, condition, seller, stock and delivery.
+- Search books with `https://www.amazon.com/s?k=<encoded topic>&i=stripbooks&s=review-rank`.
+- Extract each result's ASIN, title, star rating, rating count, displayed format and price. Open the product page to verify the requested language, exact edition, format, condition, seller, stock and delivery.
 - Review-rank mixes formats and off-topic titles. For an unspecified format, choose an edition whose full checkout flow can obey the review-page checkpoint.
 - Kindle pages can expose only `Buy now with 1-Click`, which is a final purchase action, not a checkout-review step. Do not click it during legwork. Prefer an eligible print edition when the protocol requires a review page.
 - When a higher-rated edition exceeds the cap or cannot reach a review page, describe the substitute as the best eligible print candidate, not the best-reviewed book overall, so the ranking tradeoff stays explicit.

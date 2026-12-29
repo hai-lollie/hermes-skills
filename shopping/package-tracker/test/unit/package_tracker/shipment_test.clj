@@ -257,7 +257,11 @@
                                          ["2026-12-17T12:00:00Z" "March 10" "2027-03-10"]
                                          ["2027-01-01T01:30:00Z" "December 31" "2026-12-31"]
                                          ["2027-12-28T12:00:00Z" "February 29" "2028-02-29"]
-                                         ["2026-12-28T12:00:00Z" "Someday 5" nil]]]
+                                         ["2027-02-28T12:00:00Z" "February 29" nil]
+                                         ["2027-08-31T12:00:00Z" "March 1" "2028-03-01"]
+                                         ["2027-08-30T12:00:00Z" "March 1" "2027-03-01"]
+                                         ["2025-12-28T12:00:00Z" "February 29" nil]
+                                         ["2026-12-28T12:00:00Z" "February 31" nil]]]
     (is (= expected (estimate-in "America/Sao_Paulo" sent-at (str "Your package was shipped! Arriving " shown-date)))
         (str sent-at " " shown-date)))
   (testing "a date with its own year keeps it, and a mail without a moment dates nothing by itself"

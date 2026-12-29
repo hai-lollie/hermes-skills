@@ -117,30 +117,39 @@
         nil))))
 
 (defn- printed-date
-  "The date a text names in its locale's format, or nil when it names none."
+  "The real calendar date a text names in its locale's format, or nil."
   [date-text {:keys [date-format locale]}]
   (try
-    (t/parse-date date-text (t/formatter date-format (java.util.Locale/forLanguageTag locale)))
+    (t/parse-date date-text (-> (t/formatter date-format (java.util.Locale/forLanguageTag locale))
+                                (.withResolverStyle java.time.format.ResolverStyle/STRICT)))
     (catch Exception _
       nil)))
+
+(def ^:private half-a-year
+  "The most days between a mail and a date it prints without a year."
+  183)
 
 (defn- nearest-date
   "The date closest to the day its mail was sent, for a text without a year."
   [date-text rule sent-day]
   (let [sent-year (t/int (t/year sent-day))
-        dates (keep #(printed-date (str date-text ", " %) rule) [(dec sent-year) sent-year (inc sent-year)])]
+        distance #(abs (t/between sent-day % :days))
+        dates (->> [(dec sent-year) sent-year (inc sent-year)]
+                   (keep #(printed-date (str date-text ", " %) rule))
+                   (filter #(<= (distance %) half-a-year)))]
     (when (seq dates)
-      (apply min-key #(abs (t/between sent-day % :days)) dates))))
+      (apply min-key distance dates))))
 
 (defn- matched-date
   "The date one match of a delivery rule names, relative to the day its mail was sent."
-  [match {:keys [relative-days append-reference-year numeric-date portuguese-word-date] :as rule} sent-day]
+  [[_ & [date-text :as date-parts]]
+   {:keys [relative-days append-reference-year numeric-date portuguese-word-date] :as rule} sent-day]
   (cond
     relative-days (when sent-day (t/>> sent-day (t/new-period relative-days :days)))
-    append-reference-year (when sent-day (nearest-date (second match) rule sent-day))
-    numeric-date (printed-date (str/join "/" (rest match)) rule)
-    portuguese-word-date (printed-date (str/join " " (rest match)) rule)
-    :else (printed-date (second match) rule)))
+    append-reference-year (when sent-day (nearest-date date-text rule sent-day))
+    numeric-date (printed-date (str/join "/" date-parts) rule)
+    portuguese-word-date (printed-date (str/join " " date-parts) rule)
+    :else (printed-date date-text rule)))
 
 (defn- estimated-delivery
   "The delivery date a mail names, counting days in the user's own timezone."

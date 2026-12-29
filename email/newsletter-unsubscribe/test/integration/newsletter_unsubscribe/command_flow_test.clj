@@ -6,6 +6,7 @@
             [clojure.test :refer [use-fixtures]]
             [newsletter-unsubscribe.plugin.campaign-store :as store]
             [newsletter-unsubscribe.plugin.cli :as cli]
+            [newsletter-unsubscribe.plugin.mail-reader :as mail-reader]
             [newsletter-unsubscribe.workspace :as workspace]
             [state-flow.api :as flow :refer [defflow]]
             [state-flow.assertions.matcher-combinators :refer [match?]])
@@ -107,17 +108,23 @@
                [summary (flow/invoke #(fetch! {:config config-file}))]
                (match? {:messages-written 0 :errors [{:gap :providers-not-configured}]} summary))))
 
-(defflow waiting-mail-survives-a-fetch-that-read-nothing-flow
+(defflow only-a-fetch-that-worked-replaces-waiting-mail-flow
   (let [{:keys [workspace config-file]} (write-workspace! [:command-test])
         messages-directory (str workspace "/messages")
-        fetch-with! (fn [providers]
-                      (spit config-file (pr-str (assoc-in (edn/read-string (slurp config-file)) [:mail :providers] providers)))
-                      (assoc (fetch! {:config config-file})
-                             :waiting (mapv :message-id (store/read-messages! messages-directory))))]
-    (flow/flow "mail fetched but not yet scanned is only replaced by a fetch that worked"
-               [worked (flow/invoke #(fetch-with! [:command-test]))
-                unnamed (flow/invoke #(fetch-with! []))
-                replaced (flow/invoke #(fetch-with! [:command-test]))]
-               (match? {:messages-written 2 :errors [] :waiting [string? string?]} worked)
-               (match? {:messages-written 0 :errors [{:gap :providers-not-configured}] :waiting (:waiting worked)} unnamed)
-               (match? worked replaced))))
+        waiting! #(mapv :message-id (store/read-messages! messages-directory))
+        fetch-after-waiting! (fn [fetched]
+                               (store/write-messages! messages-directory [{:message-id "waiting"}])
+                               (with-redefs [mail-reader/fetch-mail! (constantly fetched)]
+                                 (fetch! {:config config-file}))
+                               (waiting!))
+        failed {:gap :search-failed :provider :broken}]
+    (flow/flow "mail fetched but not yet scanned stays when nothing could be read"
+               (match? ["waiting"] (fetch-after-waiting! {:messages [] :errors [failed]}))
+               (match? [] (fetch-after-waiting! {:messages [] :errors []}))
+               (match? ["new"] (fetch-after-waiting! {:messages [{:message-id "new"}] :errors []}))
+               (match? ["new"] (fetch-after-waiting! {:messages [{:message-id "new"}] :errors [failed]}))
+               [unnamed (flow/invoke #(do (spit config-file (pr-str (assoc-in (edn/read-string (slurp config-file))
+                                                                              [:mail :providers] [])))
+                                          (fetch! {:config config-file})))]
+               (match? [{:gap :providers-not-configured}] (:errors unnamed))
+               (match? ["new"] (waiting!)))))

@@ -38,8 +38,14 @@
 (deftest open-shipments-are-the-recent-the-waiting-and-those-without-mail-test
   (doseq [[why shipment open?] [["recent mail" shipped true]
                                 ["the last moment of the window" (assoc shipped :sent-at "2027-01-15T12:00:00Z") true]
-                                ["older mail" (assoc shipped :sent-at "2027-01-15T11:59:59Z") false]
-                                ["mail without a date" (dissoc shipped :sent-at) false]
+                                ["older mail" (assoc shipped :sent-at "2027-01-15T11:59:59Z" :estimated-delivery nil) false]
+                                ["older mail, still expected" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
+                                                                     :estimated-delivery "2027-05-10") true]
+                                ["older mail, expected inside the window" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
+                                                                                 :estimated-delivery "2027-01-16") true]
+                                ["older mail, expected before the window" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
+                                                                                 :estimated-delivery "2027-01-14") false]
+                                ["mail without a date" (dissoc shipped :sent-at :estimated-delivery) false]
                                 ["delivered" (assoc shipped :status :delivered) false]
                                 ["returned" (assoc shipped :status :return-to-sender) false]
                                 ["returned damaged" (assoc shipped :status :damaged-return) false]

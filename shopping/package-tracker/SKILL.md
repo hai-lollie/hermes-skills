@@ -69,9 +69,10 @@ A lost sign-in hides every update from such a marketplace, so have the sweep tel
 A sweep reads only the newest `:max-envelopes` matches, so an order whose last mail is weeks old (a pre-order, a long delay) can be open and untracked. When the user names or shows such an order:
 
 1. Find its mail through email-reader, read-only: search the shop's sender over a longer period and match the order ID or title locally. Mail often shortens a title, so try its first words too. A screenshot usually lacks the order ID: take it from the mail, or ask.
-2. Put only that message, normalized as `:fetch` writes it, into its own private folder, and run `:scan` with `:messages-dir` pointing there. Don't raise the cap for a whole sweep instead: old mail then returns as dozens of finished parcels that look open.
-3. Record what the order page or the user's screenshot shows with `:record-lookup`: status, date and the full product name. It replaces the shortened name and any missing date.
-4. Rehearse both commands on a copy of the state files first, and check that exactly one shipment is added and no other changes. News the user reported themselves is acknowledged in the chat, not sent again.
+2. Put only that message, normalized as `:fetch` writes it, into its own private folder, and run `:scan` with `:messages-dir` pointing there. The scan deletes the file afterwards. Don't raise the cap for a whole sweep instead: old mail then returns as dozens of finished parcels that look open.
+3. Record what the order page or the user's screenshot shows with `:record-lookup`: status, date and, as `:product`, a short name that is neutral on a lock screen. The date matters: a parcel stays in the sweeps while its expected date is ahead. Without one it leaves them `:lookback-days` after its last news, so tell the user.
+4. Rehearse both commands first with a `:config` of their own, whose `:state-file`, `:tempfile`, `:lookup-log` and `:messages-dir` point to copies, and check that exactly one shipment is added and no other changes.
+5. The news now waits in the outbox. When the user reported it themselves, tell them it is tracked and run `:ack` with the printed `:news-id` and `:pulse-id '"chat"'`, or the next sweep sends it again.
 
 A screenshot of the signed-in order page is also good evidence for a tracked parcel whose page is `blocked` for the agent: record it as `:found`.
 

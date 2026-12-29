@@ -10,7 +10,7 @@ The agent finds and reads the pages. The commands decide which shipments are ope
 clojure -X:run :command :open-shipments
 ```
 
-Check every shipment it prints. It lists each one with a waiting reminder (`:waiting? true`), whatever its status or age, and each unfinished one that was mailed within `:mail :lookback-days` or belongs to a shop in `:no-mail-merchants`. Such a shop's page is the only source of updates, so age never closes its parcels.
+Check every shipment it prints. It lists each one with a waiting reminder (`:waiting? true`), whatever its status or age, and each unfinished one that was mailed within `:mail :lookback-days`, is still expected (its delivery date is ahead or within those days) or belongs to a shop in `:no-mail-merchants`. Such a shop's page is the only source of updates, so age never closes its parcels.
 
 Shipments without a tracking code still count: an order ID plus an official link from the mail can be enough. `:note` says how to read that parcel's page.
 

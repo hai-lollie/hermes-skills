@@ -197,6 +197,13 @@
     (is (= [false false] (mapv #(contains? (get-in % [:log shipment-id]) "reported") [delayed returned])))
     (is (= in-transit-text (get-in returned [:answer :send :what])))))
 
+(deftest news-sent-since-retires-the-mark-of-an-earlier-version-test
+  (let [marked {shipment-id {"reported" {"result" "found" "status" "in-transit" "eta" "2027-03-04"}}}
+        delayed (check state marked {:result :found :status :delayed})
+        told (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now)]
+    (testing "even when the log that dropped the mark was never saved"
+      (is (= in-transit-text (get-in (check told marked found) [:answer :send :what]))))))
+
 (deftest a-new-parcel-starts-with-its-page-test
   (let [parcel-id "order:example market:1001/A"
         parcel {:merchant "Example Market" :order-id "1001/A" :status :order-confirmed :estimated-delivery "2027-03-09"}

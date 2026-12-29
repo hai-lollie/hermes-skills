@@ -63,6 +63,11 @@
   (doseq [status [:order-confirmed :label-created :shipped :in-transit :delayed]]
     (is (= status (:status (order-page/order-parcel shops (assoc page-order :status status) read-at))))))
 
+(deftest a-parcel-out-for-delivery-is-pointed-at-its-page-check-test
+  (let [refused (try (order-page/order-parcel shops (assoc page-order :status :out-for-delivery) read-at)
+                     (catch clojure.lang.ExceptionInfo refused refused))]
+    (is (re-find #"as :in-transit, then run :record-lookup" (ex-message refused)))))
+
 (deftest a-shop-is-listed-whatever-its-case-or-outer-spaces-test
   (is (= "Example Market" (order-page/listed-shop shops " EXAMPLE market")))
   (is (nil? (order-page/listed-shop shops "Example")))

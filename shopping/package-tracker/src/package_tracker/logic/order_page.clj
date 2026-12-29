@@ -39,7 +39,7 @@
      [:product (str "must be a short name of at most " product-limit " characters")])
    (when-not (addable-statuses status)
      [:status (str "must be one of " (str/join ", " (sort addable-statuses))
-                   "; add a parcel out for delivery as :in-transit, then run :confirm-out-for-delivery")])
+                   "; add a parcel out for delivery as :in-transit, then run :record-lookup")])
    (when-not (or (nil? eta) (page/iso-date? eta))
      [:eta "must be a date such as 2027-01-31, or left out"])
    (when-not (page/link? page #{"https"})

@@ -99,18 +99,71 @@
     (is (= {:what "Bookstore: In transit. Tracking: AB123456789CD. Estimated delivery: 2027-01-06." :when "2027-01-06"}
            (waiting read)))))
 
-(deftest a-page-that-shows-nothing-new-changes-nothing-test
-  (is (= state (read-page state {:status :shipped :eta "2027-01-05"})))
+(defn- news
+  "A state without the moment and source of the mailed parcel's last confirmation."
+  [state]
+  (update-in state [:shipments mailed-id :shipment] dissoc :status-source :status-confirmed-at :mail-known-until))
+
+(deftest a-page-that-shows-nothing-new-is-no-news-test
+  (is (= (news state) (news (read-page state {:status :shipped :eta "2027-01-05"}))))
   (testing "a page without a date does not take the mailed one away"
-    (is (= state (read-page state {:status :shipped}))))
+    (is (= (news state) (news (read-page state {:status :shipped})))))
   (testing "a reminder the page confirms keeps waiting, unchanged"
     (let [unsent (scan {} shipped-mail)]
       (is (some? (waiting unsent)))
-      (is (= unsent (read-page unsent {:status :shipped :eta "2027-01-05"})))))
+      (is (= (news unsent) (news (read-page unsent {:status :shipped :eta "2027-01-05"}))))))
   (testing "a new date or product name alone is a change"
     (is (= "2027-01-07" (:when (waiting (read-page state {:status :shipped :eta "2027-01-07"})))))
     (is (= "Bookstore: Atlas. Shipped. Tracking: AB123456789CD. Estimated delivery: 2027-01-05."
            (:what (waiting (read-page state {:status :shipped :product "Atlas"})))))))
+
+(deftest a-page-that-confirms-the-mail-outranks-mail-sent-before-it-test
+  (let [confirmed (read-page state {:status :shipped} later)
+        delay-mail (fn [message-id sent-at] (mail message-id sent-at "Your order is delayed."))
+        stored (fn [state] (get-in state [:shipments mailed-id :shipment]))
+        scanned (scan confirmed (delay-mail "m-2" "2027-01-02T09:00:00Z"))]
+    (is (= [:shipped nil] [(:status (stored scanned)) (waiting scanned)]))
+    (testing "also when an earlier page had confirmed it before"
+      (let [twice (read-page (read-page state {:status :shipped}) {:status :shipped} later)]
+        (is (nil? (waiting (scan twice (delay-mail "m-2" "2027-01-03T09:00:00Z")))))))
+    (testing "without that page, or sent after it, the same mail is news"
+      (is (some? (waiting (scan state (delay-mail "m-2" "2027-01-02T09:00:00Z")))))
+      (is (some? (waiting (scan confirmed (delay-mail "m-3" "2027-01-04T09:00:00Z"))))))
+    (testing "a delivery mailed before the page but scanned after it still counts"
+      (is (= :delivered (:status (stored (scan confirmed (mail "m-4" "2027-01-02T09:00:00Z"
+                                                               "Your order was delivered.")))))))
+    (testing "a confirmation does not make old mail recent, so the parcel still ages out"
+      (is (= "2027-01-01T09:00:00Z" (:sent-at (stored confirmed)))))))
+
+(deftest a-page-without-a-date-does-not-alert-for-a-day-only-mail-named-test
+  (let [heard (sent (read-page state {:status :out-for-delivery :eta "2027-01-02"}))
+        mailed (scan heard (mail "m-5" "2027-01-03T09:00:00Z"
+                                 "Your order is out for delivery. Estimated delivery: January 4, 2027"))
+        undated (read-page mailed {:status :out-for-delivery} later)]
+    (is (= "2027-01-04" (get-in mailed [:shipments mailed-id :shipment :estimated-delivery])))
+    (is (= [nil nil] [(waiting undated) (waiting (scan undated shipped-mail))]))
+    (is (some? (waiting (read-page undated {:status :out-for-delivery :eta "2027-01-04"} later))))))
+
+(deftest a-page-that-takes-a-day-back-drops-its-unsent-alert-test
+  (let [heard (sent (read-page state {:status :out-for-delivery :eta "2027-01-02"}))
+        moved (read-page heard {:status :out-for-delivery :eta "2027-01-03"})
+        taken-back (read-page moved {:status :out-for-delivery :eta "2027-01-02"} later)]
+    (is (some? (waiting moved)))
+    (is (nil? (waiting taken-back)))
+    (is (= (waiting moved) (waiting (read-page taken-back {:status :out-for-delivery :eta "2027-01-03"} later))))))
+
+(deftest a-product-name-alone-does-not-withdraw-a-date-test
+  (let [delayed (scan state (mail "m-2" "2027-01-02T09:00:00Z"
+                                  "Your order is delayed. Estimated delivery: January 8, 2027"))
+        named (read-page delayed {:status :delayed :product "Atlas"})]
+    (is (= "2027-01-08" (:when (waiting delayed)) (:when (waiting named))))
+    (is (re-find #"Atlas" (:what (waiting named))))))
+
+(deftest a-finished-parcel-keeps-no-delivery-date-test
+  (let [added (tracking/add-parcel state (assoc parcel :status-source :official-marketplace))]
+    (doseq [status [:delivered :return-to-sender :damaged-return]
+            :let [finished (tracking/record-page added parcel-id {:status status :eta "2027-01-08"} later)]]
+      (is (= [status nil] ((juxt :status :estimated-delivery) (get-in finished [:shipments parcel-id :shipment])))))))
 
 (deftest news-from-a-page-is-not-repeated-by-mail-that-says-the-same-test
   (let [heard (sent (read-page state {:status :in-transit}))]
@@ -181,7 +234,7 @@
         heard (sent (out state "2027-01-02"))]
     (is (= ["Bookstore: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2027-01-02."]
            (alerts (out state "2027-01-02"))))
-    (is (= heard (read-page heard {:status :out-for-delivery :eta "2027-01-02"} later)))
+    (is (= (news heard) (news (read-page heard {:status :out-for-delivery :eta "2027-01-02"} later))))
     (testing "a second round alerts again only with a new date, also when the failed attempt already named it"
       (let [missed (fn [date] (sent (read-page heard {:status :delivery-attempt :eta date})))]
         (is (= [] (alerts (out (missed "2027-01-02") "2027-01-02"))))
@@ -256,8 +309,8 @@
 
 (deftest a-named-parcel-is-unchanged-by-a-page-without-a-name-test
   (let [named (sent (read-page state {:status :shipped :product "Atlas"}))]
-    (is (= named (read-page named {:status :shipped} later)))
-    (is (= named (read-page named {:status :shipped :product "Atlas"} later)))))
+    (is (= (news named) (news (read-page named {:status :shipped} later))))
+    (is (= (news named) (news (read-page named {:status :shipped :product "Atlas"} later))))))
 
 (deftest a-page-revives-an-unsent-alert-whose-mail-grew-old-test
   (let [mailed-out (scan {} (mail "m-9" "2027-01-01T09:00:00Z" "Your order is out for delivery."))

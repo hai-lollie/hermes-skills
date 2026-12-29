@@ -102,9 +102,9 @@
   [state shipment-id entry reading now]
   (let [next-state (tracking/record-page state shipment-id reading now)
         reminder (tracking/reminder next-state shipment-id)
-        used? (get-in state [:shipments shipment-id :reported-mark-used?])]
+        settled? (get-in state [:shipments shipment-id :reported-mark-settled?])]
     (cond
-      used? {:state next-state :entry (dissoc entry "reported")}
+      settled? {:state next-state :entry (dissoc entry "reported")}
       (nil? reminder) {:state next-state :entry entry}
       (reported-before? entry reminder) {:state (tracking/already-heard next-state shipment-id)
                                          :entry (dissoc entry "reported")}

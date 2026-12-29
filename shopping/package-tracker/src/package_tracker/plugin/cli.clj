@@ -43,10 +43,13 @@
   (store/with-lock! (:state-file options) (:lock-wait-ms options) work!))
 
 (defn- fetch-mail!
-  "Read mail through email-reader and write normalized runtime mail."
-  [options]
-  (let [fetched (mail-reader/fetch-mail! (:mail options) (select-keys options [:provider :staged-file]))]
-    (with-lock! options #(store/write-messages! (:messages-dir options) (:messages fetched)))
+  "Write fetched mail for the next scan; a staged file is only consumed under the lock."
+  [{:keys [staged-file] :as options}]
+  (let [read! #(mail-reader/fetch-mail! (:mail options) (select-keys options [:provider :staged-file]))
+        searched (when-not staged-file (read!))
+        fetched (with-lock! options #(let [fetched (or searched (read!))]
+                                       (store/write-messages! (:messages-dir options) (:messages fetched))
+                                       fetched))]
     (print-edn! {:messages-written (count (:messages fetched))
                  :errors (:errors fetched)
                  :coverage (:coverage fetched)

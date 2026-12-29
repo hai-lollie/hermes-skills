@@ -310,6 +310,28 @@
              (match? {:messages-written 1 :errors [] :awaiting-staging []} (:summary staged-run))
              (match? false (flow/invoke #(.exists (io/file staged))))))
 
+(defflow staged-mail-survives-a-busy-tracker-flow
+  {:init workspace-state! :cleanup cleanup-workspace!}
+  (flow/flow "a fetch refused as busy leaves the staged file, so the same fetch works afterwards"
+             [workspace (flow/get-state :workspace)
+              :let [config-file (write-workspace! workspace {:assistant {:type :mcp :mailbox "All Mail"}} [:assistant])
+                    staged (str workspace "/assistant.staged.json")
+                    fetch-staged! #(fetch! {:config config-file :provider :assistant :staged-file staged
+                                            :lock-wait-ms 60})]
+              _ (flow/invoke #(do (spit staged (json/write-str
+                                                {:pages [(json/read-str (slurp "test/fixtures/command-search.json"))]
+                                                 :reads [(json/read-str (slurp "test/fixtures/command-message.json"))]}))
+                                  (Files/setPosixFilePermissions (.toPath (io/file staged))
+                                                                 (PosixFilePermissions/fromString "rw-------"))))
+              busy (flow/invoke #(store/with-lock! (str workspace "/tracking.edn") 1000
+                                   (fn [] (try (fetch-staged!)
+                                               (catch clojure.lang.ExceptionInfo refused (:reason (ex-data refused)))))))
+              kept? (flow/invoke #(.exists (io/file staged)))
+              retried (flow/invoke fetch-staged!)]
+             (match? :tracker-busy busy)
+             (match? true kept?)
+             (match? {:messages-written 1 :errors []} (:summary retried))))
+
 (defflow fetch-without-providers-is-an-error-flow
   {:init workspace-state! :cleanup cleanup-workspace!}
   (flow/flow "a sweep with no configured providers reports it instead of finishing silently"

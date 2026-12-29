@@ -66,6 +66,14 @@ Open the location popover (`#nav-global-location-popover-link`), set
 (an `a-autoid-*` id). Product pages then state `This item cannot be shipped
 to your selected delivery location` when international shipping is blocked.
 
+## A shop's own search
+
+Find the shop's search form and submit the encoded query to its address (often
+`/busca?q=<encoded>` in Brazil) in `browser_exec`. Then collect the product
+links whose card text holds a price: `a[href]` elements containing `R$`, or the
+local currency. Check both on the page first, because routes and selectors
+differ between shops.
+
 ## Freight and sample postcodes
 
 On product pages, fill the postcode field (often `input[placeholder="Informe o

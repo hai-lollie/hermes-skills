@@ -26,9 +26,9 @@
 
 (deftest the-public-config-has-times-but-leaves-the-timezone-to-the-user-test
   (let [{:keys [schedule]} (edn/read-string (slurp "config.edn"))]
-    (is (= :invalid-timezone (try (schedule/cron-schedules schedule)
-                                  (catch clojure.lang.ExceptionInfo refusal (:reason (ex-data refusal))))))
-    (is (= ["0 9 * * 1"] (mapv :schedule (schedule/cron-schedules (assoc schedule :timezone "Europe/Paris")))))))
+    (is (nil? (:timezone schedule)))
+    (is (match? [{:schedule "0 9 * * 1" :timezone "Europe/Paris"}]
+                (schedule/cron-schedules (assoc schedule :timezone "Europe/Paris"))))))
 
 (deftest delivery-times-outside-strict-hh-mm-are-refused-test
   (doseq [fixed-time ["9:00" "24:00" "09:60" "09:00:00" 900 nil]]

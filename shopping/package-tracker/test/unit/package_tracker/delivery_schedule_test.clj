@@ -42,7 +42,7 @@
 
 (deftest the-public-config-has-times-but-leaves-the-timezone-to-the-user-test
   (let [{:keys [schedule]} (edn/read-string (slurp "config.edn"))]
-    (is (= :invalid-timezone (try (schedule/cron-schedules schedule)
-                                  (catch ExceptionInfo refusal (:reason (ex-data refusal))))))
-    (is (= ["0 3 * * *" "0 10 * * *" "0 15 * * *" "0 21 * * *"]
-           (mapv :schedule (schedule/cron-schedules (assoc schedule :timezone "Europe/Paris")))))))
+    (is (nil? (:timezone schedule)))
+    (is (match? (mapv (fn [cron] {:schedule cron :timezone "Europe/Paris"})
+                      ["0 3 * * *" "0 10 * * *" "0 15 * * *" "0 21 * * *"])
+                (schedule/cron-schedules (assoc schedule :timezone "Europe/Paris"))))))

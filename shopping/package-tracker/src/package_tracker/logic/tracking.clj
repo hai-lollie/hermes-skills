@@ -152,11 +152,13 @@
   "Merge parcel evidence without letting mail reopen a confirmed delivery."
   [existing incoming]
   (let [[earlier later] (sort-by evidence-instant [existing incoming])
+        last-sent (:sent-at (last (sort-by sent-at-instant [existing incoming])))
         outdated (concat (when (and (:status later) (not (:status-source later))) status-provenance)
                          (when (:estimated-delivery later) [:date-withdrawn?]))
         by-recency (cond-> (merge-with (fn [earlier-value later-value] (or later-value earlier-value))
                                        (apply dissoc earlier outdated)
                                        later)
+                     last-sent (assoc :sent-at last-sent)
                      (:date-withdrawn? later) (assoc :estimated-delivery nil))
         merged (if (finished-behind-page? earlier later)
                  (merge (apply dissoc by-recency status-evidence)
@@ -316,8 +318,7 @@
     (if unsent
       (retain-pending-reminder state parcel-id unsent)
       (assoc-in state [:shipments parcel-id :last-notified-fingerprint]
-                (assoc fingerprint :estimated-delivery
-                       (get-in entry [:last-notified-fingerprint :estimated-delivery]))))))
+                (assoc fingerprint :estimated-delivery (alerted-day entry))))))
 
 (defn- record-parcel
   "Merge one parcel and enqueue only meaningful notification changes."
@@ -435,6 +436,11 @@
            (date-withdrawing-statuses status)
            (not= status (:status parcel)))))
 
+(defn- without-date
+  "A parcel whose known delivery date no longer holds."
+  [parcel]
+  (assoc parcel :estimated-delivery nil :date-withdrawn? true))
+
 (defn- read-on-page
   "A stored parcel with what its official page showed at one moment."
   [parcel {:keys [status source eta product] :as page} read-at]
@@ -444,7 +450,7 @@
                  :sent-at read-at)
     product (assoc :product-name product)
     eta (-> (assoc :estimated-delivery eta) (dissoc :date-withdrawn?))
-    (withdraws-date? parcel page) (assoc :estimated-delivery nil :date-withdrawn? true)))
+    (withdraws-date? parcel page) without-date))
 
 (defn- unchanged-on-page?
   "Whether a page shows the stored status and no other date or product name."
@@ -453,30 +459,35 @@
        (or (nil? eta) (= eta (:estimated-delivery parcel)))
        (or (nil? product) (= product (:product-name parcel)))))
 
+(defn- page-source
+  "The source a reading counts as: only a page that names its day can alert again."
+  [{:keys [shipment] :as entry} {:keys [status eta]}]
+  (if (and (= :out-for-delivery status)
+           (nil? eta)
+           (moved-day? entry (:estimated-delivery shipment)))
+    :official-carrier
+    :official-page))
+
 (defn record-page
   "Store what an official page shows, queued only when it is news to the user."
   [state parcel-id {:keys [status eta] :as page} read-at]
   (let [shipment-id (known-shipment-id state parcel-id)
         {:keys [shipment] :as entry} (get-in state [:shipments shipment-id])
-        out? (= :out-for-delivery status)
-        alert-due? (and out?
+        source (page-source entry page)
+        alert-due? (and (= :out-for-delivery status)
                         (or (contains? (:pending state) shipment-id)
-                            (moved-day? entry eta)))
-        only-mail-named-day? (and out? (moved-day? entry (:estimated-delivery shipment)))
-        unconfirmed-delivery? (and (= :delivered status)
-                                   (not= :official-page (:status-source shipment)))]
+                            (moved-day? entry eta)))]
     (cond
       (= :user-confirmed (:status-source shipment))
       (throw (page/refusal :user-confirmed [[:shipment-id "names a parcel the user already confirmed"]]))
 
-      (or (not (unchanged-on-page? shipment page)) alert-due? unconfirmed-delivery?)
-      (record-parcel state (read-on-page shipment (assoc page :source :official-page) read-at) read-at)
-
-      only-mail-named-day?
-      state
+      (or alert-due? (not (unchanged-on-page? shipment page)))
+      (record-parcel state (read-on-page shipment (assoc page :source source) read-at) read-at)
 
       :else
-      (update-in state [:shipments shipment-id :shipment] confirmed-on-page :official-page read-at))))
+      (assoc-in state [:shipments shipment-id :shipment]
+                (cond-> (confirmed-on-page shipment source read-at)
+                  (finished-statuses status) without-date)))))
 
 (defn already-heard
   "Drop a shipment's reminder because an earlier version told the user the same."

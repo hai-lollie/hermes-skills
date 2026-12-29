@@ -12,7 +12,7 @@ Run from the skill directory. `main!` loads `config.edn` and the locale maps bef
 clojure -X:run :command :schedules
 ```
 
-The default `:command` is `:scan`. `:schedules`, `:alerts` and `:record-lookup` need `:schedule :timezone` in `config.local.edn` and are refused with `:invalid-timezone` without it.
+The default `:command` is `:scan`. `:schedules`, `:scan`, `:alerts`, `:record-lookup`, `:ack` and `:deliver` need `:schedule :timezone` in `config.local.edn` and are refused with `:invalid-timezone` without it.
 
 Commands that save run one at a time. Each waits up to a minute for the one that is running, then is refused with `:tracker-busy` and changes nothing. A refusal names its `:reason`, and `:problems` lists the fields or settings to fix.
 

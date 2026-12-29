@@ -38,4 +38,4 @@
                   {:pattern "(?i)(?:previsão de entrega|entrega prevista|data de entrega|até)\\D{0,30}(\\d{1,2})/(\\d{1,2})/(\\d{4})"
                    :date-format "dd/MM/uuuu" :locale "pt-BR" :numeric-date true}
                   {:pattern "(?i)\\bChega hoje\\b" :relative-days 0}
-                  {:pattern "(?i)\\bChega amanhã\\b" :relative-days 1}]}
+                  {:pattern "(?i)\\bChega amanhã(?!\\p{L})" :relative-days 1}]}

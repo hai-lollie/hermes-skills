@@ -106,3 +106,18 @@
     (flow/flow "a sweep with no configured providers is an error, never a silent empty report"
                [summary (flow/invoke #(fetch! {:config config-file}))]
                (match? {:messages-written 0 :errors [{:gap :providers-not-configured}]} summary))))
+
+(defflow waiting-mail-survives-a-fetch-that-read-nothing-flow
+  (let [{:keys [workspace config-file]} (write-workspace! [:command-test])
+        messages-directory (str workspace "/messages")
+        fetch-with! (fn [providers]
+                      (spit config-file (pr-str (assoc-in (edn/read-string (slurp config-file)) [:mail :providers] providers)))
+                      (assoc (fetch! {:config config-file})
+                             :waiting (mapv :message-id (store/read-messages! messages-directory))))]
+    (flow/flow "mail fetched but not yet scanned is only replaced by a fetch that worked"
+               [worked (flow/invoke #(fetch-with! [:command-test]))
+                unnamed (flow/invoke #(fetch-with! []))
+                replaced (flow/invoke #(fetch-with! [:command-test]))]
+               (match? {:messages-written 2 :errors [] :waiting [string? string?]} worked)
+               (match? {:messages-written 0 :errors [{:gap :providers-not-configured}] :waiting (:waiting worked)} unnamed)
+               (match? worked replaced))))

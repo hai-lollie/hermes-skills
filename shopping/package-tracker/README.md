@@ -87,7 +87,7 @@ Each sweep then reads their order pages in the signed-in browser and adds new pa
 
 ### Schedule and runtime paths
 
-Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone's IANA name. There is no default: without it, `:schedules`, `:alerts` and `:record-lookup` are refused, because they depend on your local day.
+Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone's IANA name. There is no default: without it, `:schedules`, `:scan`, `:alerts`, `:record-lookup`, `:ack` and `:deliver` are refused, because they depend on your local day.
 
 **Upgrading:** earlier versions shipped a timezone, so set yours before the next sweep.
 

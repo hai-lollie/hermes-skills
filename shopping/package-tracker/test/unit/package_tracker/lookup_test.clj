@@ -194,7 +194,7 @@
         {after-first :state} (check state marked found)
         repeated (check after-first marked found)
         delayed (check after-first marked {:result :found :status :delayed})
-        returned (check (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now) marked found)]
+        returned (check (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now "UTC") marked found)]
     (is (= [false false false]
            (mapv #(contains? (get-in % [:log shipment-id]) "reported") [repeated delayed returned])))
     (is (= in-transit-text (get-in returned [:answer :send :what])))))
@@ -202,7 +202,7 @@
 (deftest news-sent-since-retires-the-mark-of-an-earlier-version-test
   (let [marked {shipment-id {"reported" {"result" "found" "status" "in-transit" "eta" "2027-03-04"}}}
         delayed (check state marked {:result :found :status :delayed})
-        told (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now)]
+        told (tracking/acknowledge-pulse (:state delayed) shipment-id {:id "1"} now "UTC")]
     (testing "even when the log that dropped the mark was never saved"
       (is (= in-transit-text (get-in (check told marked found) [:answer :send :what]))))))
 

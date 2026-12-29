@@ -6,7 +6,7 @@
             [package-tracker.logic.tracking :as tracking]))
 
 (def ^:private locales
-  (config/load-locales! (config/load-config! "config.edn")))
+  (config/load-locales! (assoc-in (config/load-config! "config.edn") [:schedule :timezone] "UTC")))
 
 (def ^:private shipped-message
   {:provider :gmail
@@ -58,7 +58,7 @@
         scanned (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
         acknowledged (tracking/acknowledge-pulse scanned shipment-id
                                                  {:id "pulse-1" :comes-at "2026-12-15"}
-                                                 "2026-12-12T12:01:00Z")
+                                                 "2026-12-12T12:01:00Z" "UTC")
         unchanged (tracking/record-messages locales acknowledged [shipped-message] "2026-12-12T15:00:00Z")
         delivered-message (assoc shipped-message
                                  :message-id "message-2"
@@ -134,7 +134,7 @@
         consolidated (tracking/record-messages locales order-state [shipped-message] "2026-12-12T15:00:00Z")
         acknowledged (tracking/acknowledge-pulse consolidated order-id
                                                  {:id "pulse-alias-1" :comes-at "2026-12-15"}
-                                                 "2026-12-12T15:01:00Z")
+                                                 "2026-12-12T15:01:00Z" "UTC")
         confirmed (tracking/confirm-delivery acknowledged order-id "2026-12-15T09:00:00Z")]
     (is (empty? (:pending acknowledged)))
     (is (= "pulse-alias-1" (get-in acknowledged [:shipments shipment-id :last-pulse :id])))
@@ -176,7 +176,7 @@
         tracking-state (tracking/record-messages locales {} [shipped-message] "2026-12-12T12:00:00Z")
         acknowledged (tracking/acknowledge-pulse tracking-state shipment-id
                                                  {:id "pulse-legacy-1" :comes-at "2026-12-15"}
-                                                 "2026-12-12T12:01:00Z")
+                                                 "2026-12-12T12:01:00Z" "UTC")
         legacy-state {:version 1
                       :shipments (merge (:shipments order-state) (:shipments acknowledged))
                       :pending (:pending order-state)}
@@ -434,7 +434,7 @@
 (deftest a-package-is-alerted-out-for-delivery-only-once-test
   (let [shipment-id "tracking:AB123456789CD"
         alerted (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
-                                            shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                                            shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z" "UTC")
         attempted (scanned alerted "2026-12-15T21:00:00Z"
                            (assoc out-for-delivery-message
                                   :message-id "message-attempt"
@@ -462,7 +462,7 @@
                               :subject "Atualização do rastreio AB000000000BR"
                               :body "Houve uma atualização em seu rastreio AB000000000BR. Objeto saiu para entrega")
         alerted (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" update-message)
-                                            "tracking:AB000000000BR" {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                                            "tracking:AB000000000BR" {:id "pulse-1"} "2026-12-15T13:01:00Z" "UTC")
         repeated (scanned alerted "2026-12-18T13:00:00Z"
                           (assoc update-message :message-id "message-update-2" :sent-at "2026-12-18T11:00:00Z"))]
     (is (= 1 (count (:shipments repeated))))
@@ -472,7 +472,7 @@
   (let [order-only (assoc out-for-delivery-message
                           :body "Your package is out for delivery. Order Number: B-1001")
         alerted (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" order-only)
-                                            "order:bookstore:B-1001" {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                                            "order:bookstore:B-1001" {:id "pulse-1"} "2026-12-15T13:01:00Z" "UTC")
         consolidated (scanned alerted "2026-12-15T15:00:00Z"
                               (assoc out-for-delivery-message :message-id "message-with-code"))]
     (is (= ["tracking:AB123456789CD"] (keys (:shipments consolidated))))
@@ -483,7 +483,7 @@
                              :message-id "message-second-parcel"
                              :body "Your package is out for delivery. Tracking number: EF123456789GH. Order Number: B-1001")
         alerted (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
-                                            "tracking:AB123456789CD" {:id "pulse-1"} "2026-12-15T13:01:00Z")]
+                                            "tracking:AB123456789CD" {:id "pulse-1"} "2026-12-15T13:01:00Z" "UTC")]
     (is (match? [{:shipment-id "tracking:EF123456789GH"}]
                 (tracking/out-for-delivery-alerts (scanned alerted "2026-12-15T15:00:00Z" second-parcel)
                                                   "2026-12-15T15:00:00Z")))))
@@ -491,9 +491,9 @@
 (deftest a-carrier-page-raises-the-same-single-alert-test
   (let [shipment-id "tracking:AB123456789CD"
         shipped (tracking/acknowledge-pulse (scanned {} "2026-12-12T12:00:00Z" shipped-message)
-                                            shipment-id {:id "pulse-1"} "2026-12-12T12:01:00Z")
+                                            shipment-id {:id "pulse-1"} "2026-12-12T12:01:00Z" "UTC")
         confirmed (tracking/confirm-out-for-delivery shipped shipment-id "2026-12-15T13:00:00Z")
-        alerted (tracking/acknowledge-pulse confirmed shipment-id {:id "pulse-2"} "2026-12-15T13:01:00Z")]
+        alerted (tracking/acknowledge-pulse confirmed shipment-id {:id "pulse-2"} "2026-12-15T13:01:00Z" "UTC")]
     (is (match? {:status :out-for-delivery
                  :status-source :official-carrier
                  :status-confirmed-at "2026-12-15T13:00:00Z"}
@@ -538,7 +538,7 @@
 (deftest a-package-notified-before-alerts-existed-is-not-alerted-again-test
   (let [shipment-id "tracking:AB123456789CD"
         legacy (-> (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
-                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z" "UTC")
                    (update-in [:shipments shipment-id] dissoc :out-for-delivery-alerted-at)
                    (assoc-in [:shipments shipment-id :last-notified-fingerprint :order-id] nil))]
     (is (empty? (:pending (scanned legacy "2026-12-15T15:00:00Z" out-for-delivery-message))))))
@@ -569,10 +569,10 @@
         attempt (update-message "message-attempt" "2026-12-15T20:00:00Z" "Delivery attempt for your package.")
         second-round (update-message "message-second-round" "2026-12-16T11:00:00Z" "Your package is out for delivery.")
         legacy (-> (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
-                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z" "UTC")
                    (update-in [:shipments shipment-id] dissoc :out-for-delivery-alerted-at))
         acknowledge-attempt (fn [state]
-                              (tracking/acknowledge-pulse state shipment-id {:id "pulse-2"} "2026-12-15T21:01:00Z"))
+                              (tracking/acknowledge-pulse state shipment-id {:id "pulse-2"} "2026-12-15T21:01:00Z" "UTC"))
         attempted (scanned legacy "2026-12-15T21:00:00Z" attempt)
         pending-before-upgrade (update-in attempted [:shipments shipment-id] dissoc :out-for-delivery-alerted-at)]
     (doseq [state [attempted pending-before-upgrade]]
@@ -713,9 +713,9 @@
 (deftest consolidation-keeps-the-latest-pulse-acknowledgement-test
   (let [acknowledged (-> (scanned {} "2026-12-12T10:00:00Z" tracking-only-message order-only-message)
                          (tracking/acknowledge-pulse "tracking:AB123456789CD" {:id "pulse-tracking"}
-                                                     "2026-12-12T10:01:00Z")
+                                                     "2026-12-12T10:01:00Z" "UTC")
                          (tracking/acknowledge-pulse "order:bookstore:B-1001" {:id "pulse-order"}
-                                                     "2026-12-12T11:01:00Z"))
+                                                     "2026-12-12T11:01:00Z" "UTC"))
         consolidated (scanned acknowledged "2026-12-13T12:00:00Z" linking-message)]
     (is (= ["tracking:AB123456789CD"] (keys (:shipments consolidated))))
     (is (match? {:id "pulse-order" :acknowledged-at "2026-12-12T11:01:00Z"}
@@ -732,7 +732,7 @@
 (deftest a-legacy-out-for-delivery-notice-is-marked-alerted-at-its-acknowledgement-test
   (let [shipment-id "tracking:AB123456789CD"
         legacy (-> (tracking/acknowledge-pulse (scanned {} "2026-12-15T13:00:00Z" out-for-delivery-message)
-                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z")
+                                               shipment-id {:id "pulse-1"} "2026-12-15T13:01:00Z" "UTC")
                    (update-in [:shipments shipment-id] dissoc :out-for-delivery-alerted-at))
         rescanned (scanned legacy "2026-12-15T15:00:00Z" out-for-delivery-message)]
     (is (= "2026-12-15T13:01:00Z"

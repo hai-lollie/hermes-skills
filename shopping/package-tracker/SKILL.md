@@ -64,6 +64,17 @@ The command refuses an unlisted shop, a missing parcel ID and unusable values. R
 
 A lost sign-in hides every update from such a marketplace, so have the sweep tell the user once when it meets a login page, even in a quiet sweep. When a page shows the order as cancelled, tell the user and run `:remove-shipment`.
 
+## Track a mailed order the sweeps missed
+
+A sweep reads only the newest `:max-envelopes` matches, so an order whose last mail is weeks old (a pre-order, a long delay) can be open and untracked. When the user names or shows such an order:
+
+1. Find its mail through email-reader, read-only: search the shop's sender over a longer period and match the order ID or title locally. Mail often shortens a title, so try its first words too. A screenshot usually lacks the order ID: take it from the mail, or ask.
+2. Put only that message, normalized as `:fetch` writes it, into its own private folder, and run `:scan` with `:messages-dir` pointing there. Don't raise the cap for a whole sweep instead: old mail then returns as dozens of finished parcels that look open.
+3. Record what the order page or the user's screenshot shows with `:record-lookup`: status, date and the full product name. It replaces the shortened name and any missing date.
+4. Rehearse both commands on a copy of the state files first, and check that exactly one shipment is added and no other changes. News the user reported themselves is acknowledged in the chat, not sent again.
+
+A screenshot of the signed-in order page is also good evidence for a tracked parcel whose page is `blocked` for the agent: record it as `:found`.
+
 ## Resolve a payment-processor shipment card
 
 When a shipment is known only by a payment sender such as PayPal:

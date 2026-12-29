@@ -116,49 +116,44 @@
       (catch Exception _
         nil))))
 
-(defn- iso-date
-  "Parse one locale-formatted date and return its ISO representation."
-  [date-text rule reference-instant]
-  (when (or (not (:append-reference-year rule)) reference-instant)
-    (let [complete-text (if (:append-reference-year rule)
-                          (str date-text ", " (t/year (t/in reference-instant "UTC")))
-                          date-text)
-          formatter (t/formatter (:date-format rule)
-                                 (java.util.Locale/forLanguageTag (:locale rule)))]
-      (try
-        (str (t/parse-date complete-text formatter))
-        (catch Exception _
-          nil)))))
+(defn- printed-date
+  "The date a text names in its locale's format, or nil when it names none."
+  [date-text {:keys [date-format locale]}]
+  (try
+    (t/parse-date date-text (t/formatter date-format (java.util.Locale/forLanguageTag locale)))
+    (catch Exception _
+      nil)))
 
-(defn- relative-iso-date
-  "Resolve a relative delivery phrase against the message sent instant."
-  [rule reference-instant]
-  (when reference-instant
-    (-> reference-instant
-        (t/>> (t/new-duration (:relative-days rule) :days))
-        (t/in "UTC")
-        t/date
-        str)))
+(defn- nearest-date
+  "The date closest to the day its mail was sent, for a text without a year."
+  [date-text rule sent-day]
+  (let [sent-year (t/int (t/year sent-day))
+        dates (keep #(printed-date (str date-text ", " %) rule) [(dec sent-year) sent-year (inc sent-year)])]
+    (when (seq dates)
+      (apply min-key #(abs (t/between sent-day % :days)) dates))))
 
 (defn- matched-date
-  "Convert one regex match according to its locale date rule."
-  [rule match reference-instant]
+  "The date one match of a delivery rule names, relative to the day its mail was sent."
+  [match {:keys [relative-days append-reference-year numeric-date portuguese-word-date] :as rule} sent-day]
   (cond
-    (:relative-days rule) (relative-iso-date rule reference-instant)
-    (:numeric-date rule) (iso-date (str (second match) "/" (nth match 2) "/" (nth match 3))
-                                   rule reference-instant)
-    (:portuguese-word-date rule) (iso-date (str (second match) " " (nth match 2) " " (nth match 3))
-                                           rule reference-instant)
-    :else (iso-date (second match) rule reference-instant)))
+    relative-days (when sent-day (t/>> sent-day (t/new-period relative-days :days)))
+    append-reference-year (when sent-day (nearest-date (second match) rule sent-day))
+    numeric-date (printed-date (str/join "/" (rest match)) rule)
+    portuguese-word-date (printed-date (str/join " " (rest match)) rule)
+    :else (printed-date (second match) rule)))
 
 (defn- estimated-delivery
-  "Extract an absolute or sent-at-relative estimated delivery date."
+  "The delivery date a mail names, counting days in the user's own timezone."
   [locales text message]
-  (let [reference-instant (message-instant message)]
-    (some (fn [rule]
-            (when-let [match (re-find (re-pattern (:pattern rule)) text)]
-              (matched-date rule match reference-instant)))
-          (mapcat :delivery-dates locales))))
+  (let [sent-at (message-instant message)]
+    (some (fn [{:keys [timezone delivery-dates]}]
+            (let [sent-day (some-> sent-at (t/in timezone) t/date)]
+              (some (fn [rule]
+                      (some-> (re-find (re-pattern (:pattern rule)) text)
+                              (matched-date rule sent-day)
+                              str))
+                    delivery-dates)))
+          locales)))
 
 (defn shipment-from-message
   "Build a shipment only from evidence found with injected locale rules."

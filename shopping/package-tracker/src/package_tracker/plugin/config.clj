@@ -50,6 +50,6 @@
       (update-in [:mail :reader-config] #(beside-config path (expand-runtime-path! %))))))
 
 (defn load-locales!
-  "Read every locale rule map declared by the supplied configuration."
-  [settings]
-  (mapv #(edn/read-string (slurp %)) (:locale-files settings)))
+  "Read every declared locale rule map, each with the user's timezone."
+  [{:keys [locale-files schedule]}]
+  (mapv #(assoc (edn/read-string (slurp %)) :timezone (:timezone schedule)) locale-files))

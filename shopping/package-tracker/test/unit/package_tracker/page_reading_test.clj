@@ -201,6 +201,30 @@
         (is (= [] (alerts (out earlier "2027-01-02"))))
         (is (= [second-round] (alerts (out earlier "2027-01-03"))))))))
 
+(deftest an-unsent-alert-keeps-the-day-its-page-named-test
+  (let [heard (sent (read-page state {:status :out-for-delivery :eta "2027-01-02"}))
+        alerts (fn [state] (mapv :what (tracking/out-for-delivery-alerts state read-at)))
+        other-day (mail "m-5" "2027-01-03T09:00:00Z"
+                        "Your order is out for delivery. Estimated delivery: January 4, 2027")
+        unsent (scan (read-page heard {:status :out-for-delivery :eta "2027-01-03"}) other-day)]
+    (is (= ["Bookstore: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2027-01-03."]
+           (alerts unsent) (alerts (scan unsent shipped-mail))))
+    (testing "another waiting reminder is not an alert, and gives way to the parcel's newer status"
+      (is (nil? (waiting (scan (read-page heard {:status :delivery-attempt :eta "2027-01-03"})
+                               (mail "m-6" "2027-01-03T09:00:00Z" "Your order is out for delivery."))))))))
+
+(deftest an-undated-alert-of-an-earlier-version-counts-for-the-day-it-was-sent-test
+  (let [earlier (-> (update-in state [:shipments mailed-id :shipment] dissoc :estimated-delivery)
+                    (read-page {:status :out-for-delivery})
+                    sent
+                    (update-in [:shipments mailed-id] dissoc :out-for-delivery-alerted-for))
+        alerts (fn [state date]
+                 (count (tracking/out-for-delivery-alerts (read-page state {:status :out-for-delivery :eta date}) read-at)))]
+    (is (= [0 1] [(alerts earlier "2027-01-02") (alerts earlier "2027-01-03")]))
+    (testing "an alert whose moment is unknown counts for every day"
+      (is (= 0 (alerts (assoc-in earlier [:shipments mailed-id :out-for-delivery-alerted-at] :before-alerts)
+                       "2027-01-03"))))))
+
 (deftest a-page-confirms-a-mailed-delivery-without-telling-it-again-test
   (let [mailed-delivery (sent (scan state (mail "m-6" "2027-01-02T09:00:00Z" "Your order was delivered.")))
         confirmed (read-page mailed-delivery {:status :delivered})]

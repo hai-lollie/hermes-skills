@@ -242,11 +242,19 @@
   [fingerprint other]
   (= (told fingerprint) (told other)))
 
+(defn- alerted-day
+  "The day the last alert was about: the one it named, else the day it was sent."
+  [{:keys [out-for-delivery-alerted-at out-for-delivery-alerted-for last-notified-fingerprint]}]
+  (or out-for-delivery-alerted-for
+      (:estimated-delivery last-notified-fingerprint)
+      (when (page/iso-instant? out-for-delivery-alerted-at)
+        (str (t/date (t/in (t/instant out-for-delivery-alerted-at) "UTC"))))))
+
 (defn- moved-day?
   "Whether a delivery date differs from the one the last alert was about."
-  [{:keys [out-for-delivery-alerted-at out-for-delivery-alerted-for last-notified-fingerprint]} delivery-date]
-  (let [alerted-for (or out-for-delivery-alerted-for (:estimated-delivery last-notified-fingerprint))]
-    (boolean (and out-for-delivery-alerted-at alerted-for delivery-date (not= delivery-date alerted-for)))))
+  [entry delivery-date]
+  (let [alerted-for (alerted-day entry)]
+    (boolean (and (:out-for-delivery-alerted-at entry) alerted-for delivery-date (not= delivery-date alerted-for)))))
 
 (defn- already-alerted?
   "Whether this parcel's day out for delivery was already announced."
@@ -293,6 +301,16 @@
     (assoc-in state [:pending parcel-id] (assoc pending :shipment-id parcel-id))
     (update state :pending dissoc parcel-id)))
 
+(defn- keep-alert-silent
+  "Record a repeated day out, keeping an unsent alert its page raised for another day."
+  [state parcel-id fingerprint reminders]
+  (let [entry (get-in state [:shipments parcel-id])]
+    (if-let [unsent (first (filter #(unsent-day? entry %) reminders))]
+      (retain-pending-reminder state parcel-id unsent)
+      (assoc-in state [:shipments parcel-id :last-notified-fingerprint]
+                (assoc fingerprint :estimated-delivery
+                       (get-in entry [:last-notified-fingerprint :estimated-delivery]))))))
+
 (defn- record-parcel
   "Merge one parcel and enqueue only meaningful notification changes."
   [state parcel scanned-at]
@@ -322,10 +340,8 @@
                      (update tracking-state :pending #(apply dissoc % matching-ids))
                      (assoc-in tracking-state [:shipments parcel-id] merged-entry))]
     (cond
-      (and (already-alerted? merged-entry latest)
-           (not-any? #(unsent-day? merged-entry %) pending-candidates))
-      (assoc-in next-state [:shipments parcel-id :last-notified-fingerprint]
-                (assoc fingerprint :estimated-delivery (:estimated-delivery last-notified)))
+      (already-alerted? merged-entry latest)
+      (keep-alert-silent next-state parcel-id fingerprint pending-candidates)
 
       (same-news? fingerprint last-notified)
       (retain-pending-reminder next-state parcel-id current-pending)
@@ -438,11 +454,13 @@
       (record-parcel state (read-on-page shipment (assoc page :source :official-page) read-at) read-at))))
 
 (defn already-heard
-  "Drop a shipment's reminder because the user was told the same before."
+  "Drop a shipment's reminder because an earlier version told the user the same."
   [state shipment-id]
   (if-let [reminder (get-in state [:pending shipment-id])]
     (-> state
-        (assoc-in [:shipments shipment-id :last-notified-fingerprint] (:fingerprint reminder))
+        (update-in [:shipments shipment-id] assoc
+                   :last-notified-fingerprint (:fingerprint reminder)
+                   :reported-mark-used? true)
         (update :pending dissoc shipment-id))
     state))
 

@@ -98,11 +98,13 @@
        (= (:estimated-delivery fingerprint) (get reported "eta"))))
 
 (defn- with-page
-  "The state and entry after a page was read, settling what an earlier version told."
+  "The state and entry after a page was read, using an earlier version's mark only once."
   [state shipment-id entry reading now]
   (let [next-state (tracking/record-page state shipment-id reading now)
-        reminder (tracking/reminder next-state shipment-id)]
+        reminder (tracking/reminder next-state shipment-id)
+        used? (get-in state [:shipments shipment-id :reported-mark-used?])]
     (cond
+      used? {:state next-state :entry (dissoc entry "reported")}
       (nil? reminder) {:state next-state :entry entry}
       (reported-before? entry reminder) {:state (tracking/already-heard next-state shipment-id)
                                          :entry (dissoc entry "reported")}

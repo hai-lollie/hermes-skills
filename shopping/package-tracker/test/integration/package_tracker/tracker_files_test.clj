@@ -49,18 +49,21 @@
       (spit state-file damaged)
       (is (= :invalid-state (refusal #(store/read-state! state-file))) damaged)
       (is (= damaged (slurp state-file))))
-    (testing "a state without reminders or shipments is whole"
-      (spit state-file "{:version 1}\n")
-      (is (= {:version 1} (store/read-state! state-file))))))
+    (testing "a state without reminders or shipments is whole, also when they are saved as nil"
+      (doseq [state [{:version 1} {:version 1 :shipments {} :pending nil} {:version 1 :shipments nil}]]
+        (spit state-file (str (pr-str state) "\n"))
+        (is (= state (store/read-state! state-file)))))))
 
 (deftest a-refused-file-is-named-by-its-setting-test
   (let [directory (workspace/workspace! "package-tracker-state")
-        fields (fn [file read!]
-                 (spit (str directory file) "[]")
-                 (try (read! (str directory file))
-                      (catch clojure.lang.ExceptionInfo refused (mapv first (:problems (ex-data refused))))))]
-    (is (= [:state-file] (fields "/tracking.edn" store/read-state!)))
-    (is (= [:lookup-log] (fields "/lookups.json" store/read-lookups!)))))
+        fields (fn [path read!]
+                 (try (read! path)
+                      (catch clojure.lang.ExceptionInfo refused (mapv first (:problems (ex-data refused))))))
+        damaged-file (str directory "/damaged")]
+    (spit damaged-file "[]")
+    (doseq [path [damaged-file directory]]
+      (is (= [:state-file] (fields path store/read-state!)) path)
+      (is (= [:lookup-log] (fields path store/read-lookups!)) path))))
 
 (deftest the-state-becomes-and-stays-private-test
   (let [directory (workspace/workspace! "package-tracker-state")

@@ -9,11 +9,11 @@
 (defn- whole-value!
   "The one value a file holds, or nil when it cannot be read or holds anything else."
   [path read-next!]
-  (with-open [reader (java.io.PushbackReader. (io/reader path) 64)]
-    (try (let [value (read-next! reader)]
+  (try (with-open [reader (java.io.PushbackReader. (io/reader path) 64)]
+         (let [value (read-next! reader)]
            (when (= ::end (read-next! reader))
-             value))
-         (catch Exception _ nil))))
+             value)))
+       (catch Exception _ nil)))
 
 (defn- maps?
   "Whether a value is a map whose every value is a map."
@@ -27,11 +27,11 @@
            {:reason reason :problems [[setting "names a damaged file"]]}))
 
 (defn- whole-state?
-  "Whether a value is tracking state with well-formed shipments and reminders."
-  [value]
+  "Whether a value is tracking state with well-formed shipments and reminders, if any."
+  [{:keys [shipments pending] :as value}]
   (and (map? value)
-       (maps? (:shipments value {}))
-       (maps? (:pending value {}))))
+       (maps? (or shipments {}))
+       (maps? (or pending {}))))
 
 (defn read-state!
   "Read durable tracking state; a missing file is a new tracker, a damaged one is refused."

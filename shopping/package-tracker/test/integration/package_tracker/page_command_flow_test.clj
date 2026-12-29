@@ -204,6 +204,39 @@
              (match? {:removed mailed-id :shipments 0 :pending 0} repeated)
              (match? true (= {} (store/read-lookups! (:lookup-log paths))))))
 
+(defflow every-state-a-command-saves-can-be-read-by-the-next-flow
+  {:init tracker! :cleanup cleanup!}
+  (flow/flow "a tracker emptied by its own commands keeps working"
+             [paths (flow/get-state identity)
+              :let [track! (fn [command options] (tracker-command! paths command "2027-01-02T12:00:00Z" options))]
+              _ (flow/invoke #(io/delete-file (:state-file paths)))
+              outcomes (flow/invoke #(mapv (fn [[command options]] (:refused (track! command options)))
+                                           [[:scan {}] [:pending {}] [:add-order order] [:remove-shipment {:shipment-id parcel-id}]
+                                            [:pending {}] [:scan {}] [:add-order order]
+                                            [:confirm-delivery {:shipment-id parcel-id}] [:pending {}] [:scan {}]
+                                            [:open-shipments {}]]))]
+             (match? (vec (repeat 11 nil)) outcomes)))
+
+(defflow a-mark-of-an-earlier-version-is-used-once-even-after-an-interruption-flow
+  {:init tracker! :cleanup cleanup!}
+  (flow/flow "running the interrupted check again retires the mark, so the same status later is news"
+             [paths (flow/get-state identity)
+              :let [track! (fn [command options]
+                             (tracker-command! paths command "2027-01-02T12:00:00Z" (assoc options :shipment-id mailed-id)))
+                    read! (fn [status] (track! :record-lookup {:result :found :status status}))
+                    marked {mailed-id {"reported" {"result" "found" "status" "in-transit" "eta" nil}}}]
+              _ (flow/invoke #(store/save-lookups! (:lookup-log paths) marked))
+              first-read (flow/invoke #(read! :in-transit))
+              _ (flow/invoke #(store/save-lookups! (:lookup-log paths) marked))
+              repeated (flow/invoke #(read! :in-transit))
+              log (flow/invoke #(store/read-lookups! (:lookup-log paths)))
+              delayed (flow/invoke #(read! :delayed))
+              _ (flow/invoke #(track! :ack {:news-id (get-in delayed [:send :news-id])}))
+              returned (flow/invoke #(read! :in-transit))]
+             (match? [false false] (mapv #(contains? % :send) [first-read repeated]))
+             (match? false (contains? (get log mailed-id) "reported"))
+             (match? {:send {:what "Bookstore order B-1001: In transit. Tracking: AB123456789CD."}} returned)))
+
 (defflow a-parcel-known-by-another-id-is-not-added-twice-flow
   {:init tracker! :cleanup cleanup!}
   (flow/flow "adding it again under its first ID changes neither file"

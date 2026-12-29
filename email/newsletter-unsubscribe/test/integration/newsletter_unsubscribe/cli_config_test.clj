@@ -101,14 +101,14 @@
                    :from {:name "Synthetic" :email sender-email}
                    :headers {"list-unsubscribe" (str "<https://example.com/leave?id=" message-id ">")}
                    :body "Unsubscribe. Descadastrar."})
-        messages [(message "welcome" "Bem-vindo à Avenue." "2026-12-02T12:00:00Z"
-                           "avenue@example.com")
-                  (message "next" "Agora você é um cidadão global" "2026-12-03T12:00:00Z"
-                           "avenue@example.com")
-                  (message "start" "Get Copilot started in your Org" "2026-12-02T12:00:00Z"
-                           "github@example.com")
+        messages [(message "welcome" "Bem-vindo à Loja Exemplo." "2026-12-02T12:00:00Z"
+                           "loja@example.com")
+                  (message "next" "Agora você faz parte do clube" "2026-12-03T12:00:00Z"
+                           "loja@example.com")
+                  (message "start" "Get Example App started in your Org" "2026-12-02T12:00:00Z"
+                           "app@example.com")
                   (message "tips" "Some tips for success with onboarding" "2026-12-07T12:00:00Z"
-                           "github@example.com")]]
+                           "app@example.com")]]
     (spit config-file (pr-str settings))
     (store/write-messages! messages-directory messages)
     (cli/main! {:command :scan :config config-file :at "2026-12-14T12:00:00Z"})

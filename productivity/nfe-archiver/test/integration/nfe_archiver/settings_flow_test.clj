@@ -2,7 +2,7 @@
   (:require [clojure.edn :as edn]
             [clojure.java.io :as io]
             [clojure.string :as str]
-            [clojure.test :refer [deftest is]]
+            [clojure.test :refer [deftest is testing]]
             [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.workspace :as workspace])
   (:import [java.lang ProcessBuilder$Redirect]
@@ -32,17 +32,30 @@
                                    {:naming nil})]
     (is (nil? (:naming (load-settings! config-path))))))
 
-(deftest archiving-without-a-named-mailbox-is-refused-test
+(deftest a-command-that-needs-a-mailbox-is-refused-before-it-saves-test
   (let [public-mail (:mail (edn/read-string (slurp "config.edn")))
-        refusal (fn [mail]
-                  (let [config-path (config-files! {:mail public-mail
-                                                    :runtime-dir (workspace/workspace! "nfe-runtime")} {:mail mail})]
-                    (try (cli/main! {:command :archive :config config-path})
-                         (catch clojure.lang.ExceptionInfo refused refused))))]
-    (doseq [mail [{} {:providers nil} {:providers []}]
-            :let [refused (refusal mail)]]
-      (is (= {:reason :no-mail-providers :setting [:mail :providers]} (ex-data refused)) (pr-str mail))
-      (is (re-find #":mail :providers .+ config\.local\.edn" (ex-message refused))))))
+        refusal (fn [command mail options]
+                  (let [runtime (workspace/workspace! "nfe-runtime")
+                        state-file (str runtime "/archive.edn")
+                        config-path (config-files! {:mail public-mail :runtime-dir runtime :state-file state-file
+                                                    :tempfile (str state-file ".tmp") :plan-file (str runtime "/pending.edn")}
+                                                   {:mail mail})]
+                    [(try (cli/main! (merge {:command command :config config-path :fiscal-id "1"} options))
+                          (catch clojure.lang.ExceptionInfo refused refused))
+                     (vec (.list (io/file runtime)))]))]
+    (doseq [[command mail options] [[:archive {} {}]
+                                    [:archive {:providers nil} {}]
+                                    [:archive {:providers [:shop-mail]} {:mail-providers []}]
+                                    [:deliver {:mark-read? true} {}]
+                                    [:ack {:mark-read? true} {}]
+                                    [:reminded {:mark-read? true} {}]]
+            :let [[refused files] (refusal command mail options)]]
+      (is (= {:reason :no-mail-providers :setting [:mail :providers]} (ex-data refused)) (pr-str command mail))
+      (is (re-find #":mail :providers .+ config\.local\.edn" (str (ex-message refused))))
+      (is (= [] files)))
+    (testing "a command that reads no mail needs no mailbox"
+      (is (= {:delivered 0 :browser-required 0 :pending 0 :archived 0}
+             (first (refusal :deliver {} {:verified-at "2027-01-02T12:00:00Z"})))))))
 
 (deftest runtime-paths-expand-the-hermes-home-of-the-environment-test
   (let [home (workspace/workspace! "nfe-home")

@@ -9,11 +9,8 @@
   #{:envelope-cap-reached :page-cap-reached})
 
 (defn configured-providers!
-  "The email-reader providers named in the mail settings, refused when none is named."
+  "The email-reader providers named in the mail settings, as descriptor and implementation."
   [{:keys [reader-config providers]}]
-  (when (empty? providers)
-    (throw (ex-info "Set :mail :providers to the email-reader providers to read, in config.local.edn"
-                    {:reason :no-mail-providers :setting [:mail :providers]})))
   (let [reader (reader-config/settings! reader-config)]
     (mapv #(reader-config/configured-provider reader %) providers)))
 

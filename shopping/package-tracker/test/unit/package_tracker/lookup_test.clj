@@ -41,8 +41,8 @@
                                 ["older mail" (assoc shipped :sent-at "2027-01-15T11:59:59Z" :estimated-delivery nil) false]
                                 ["older mail, still expected" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
                                                                      :estimated-delivery "2027-05-10") true]
-                                ["older mail, expected inside the window" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
-                                                                                 :estimated-delivery "2027-01-16") true]
+                                ["older mail, expected on the window's first day" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
+                                                                                         :estimated-delivery "2027-01-15") true]
                                 ["older mail, expected before the window" (assoc shipped :sent-at "2026-10-01T00:00:00Z"
                                                                                  :estimated-delivery "2027-01-14") false]
                                 ["mail without a date" (dissoc shipped :sent-at :estimated-delivery) false]

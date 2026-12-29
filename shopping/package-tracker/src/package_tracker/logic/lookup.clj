@@ -26,10 +26,10 @@
   (apply merge (map log (entry-ids state shipment-id))))
 
 (defn- still-expected?
-  "Whether a shipment had news, or is due, since a moment."
+  "Whether a shipment had news since a moment, or is due on its day or later."
   [{:keys [estimated-delivery] :as shipment} moment]
   (or (t/>= (tracking/sent-at-instant shipment) moment)
-      (pos? (compare (str estimated-delivery) (str moment)))))
+      (<= (compare (subs (str moment) 0 10) (str estimated-delivery)) 0)))
 
 (defn- open?
   "Whether a shipment still needs a page check."

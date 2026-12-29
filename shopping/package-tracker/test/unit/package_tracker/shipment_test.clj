@@ -265,7 +265,10 @@
     (is (= expected (estimate-in "America/Sao_Paulo" sent-at (str "Your package was shipped! Arriving " shown-date)))
         (str sent-at " " shown-date)))
   (testing "a date with its own year keeps it, and a mail without a moment dates nothing by itself"
-    (is (= "2025-01-05" (estimate-in "UTC" "2026-12-28T12:00:00Z" "Your package was shipped! Estimated delivery: January 5, 2025")))
+    (is (= ["2025-01-05" "2025-01-05" nil nil]
+           (mapv #(estimate-in "UTC" "2027-12-28T12:00:00Z" (str "Your package was shipped! " %))
+                 ["Estimated delivery: January 5, 2025" "Arriving January 5, 2025"
+                  "Estimated delivery: February 29, 2027" "Arriving February 29, 2027"])))
     (is (= [nil nil] (mapv #(estimate-in "UTC" nil %) ["Your package was shipped! Arriving January 5" "Seu pacote foi enviado! Chega hoje"])))))
 
 (deftest product-names-come-from-shipment-subjects-and-order-summaries-test

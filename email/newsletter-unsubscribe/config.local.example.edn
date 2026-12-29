@@ -1,3 +1,1 @@
-{:mail {:providers [:gmail :proton]}
- ;; Notification senders to skip, as exact addresses.
- :excluded-senders #{"alerts@service.example"}}
+{:mail {:providers [:gmail :proton]}}

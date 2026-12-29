@@ -1,6 +1,6 @@
 {:mail {:reader-config "../../email/email-reader/config.edn"
         :mark-read? false
-        :providers [:proton]
+        :providers []
         :max-envelopes 5000
         :queries ["from:nfe" "from:danfe" "from:nota"
                   "subject:nfe" "subject:danfe" "subject:nota" "body:nfe" "body:danfe"]

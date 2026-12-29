@@ -1,8 +1,9 @@
 (ns nfe-archiver.settings-flow-test
-  (:require [clojure.java.io :as io]
+  (:require [clojure.edn :as edn]
+            [clojure.java.io :as io]
             [clojure.string :as str]
             [clojure.test :refer [deftest is]]
-            [nfe-archiver.plugin.cli]
+            [nfe-archiver.plugin.cli :as cli]
             [nfe-archiver.workspace :as workspace])
   (:import [java.lang ProcessBuilder$Redirect]
            [java.util.concurrent TimeUnit]))
@@ -30,6 +31,18 @@
   (let [config-path (config-files! {:naming {:issuer-names {"00000000000100" "ExampleIssuer"}}}
                                    {:naming nil})]
     (is (nil? (:naming (load-settings! config-path))))))
+
+(deftest archiving-without-a-named-mailbox-is-refused-test
+  (let [public-mail (:mail (edn/read-string (slurp "config.edn")))
+        refusal (fn [mail]
+                  (let [config-path (config-files! {:mail public-mail
+                                                    :runtime-dir (workspace/workspace! "nfe-runtime")} {:mail mail})]
+                    (try (cli/main! {:command :archive :config config-path})
+                         (catch clojure.lang.ExceptionInfo refused refused))))]
+    (doseq [mail [{} {:providers nil} {:providers []}]
+            :let [refused (refusal mail)]]
+      (is (= {:reason :no-mail-providers :setting [:mail :providers]} (ex-data refused)) (pr-str mail))
+      (is (re-find #":mail :providers .+ config\.local\.edn" (ex-message refused))))))
 
 (deftest runtime-paths-expand-the-hermes-home-of-the-environment-test
   (let [home (workspace/workspace! "nfe-home")

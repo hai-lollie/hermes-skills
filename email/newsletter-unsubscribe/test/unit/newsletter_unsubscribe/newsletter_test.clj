@@ -152,8 +152,7 @@
                 (newsletter/campaigns locales [spaced uppercase] "2026-12-14T12:00:00Z")))))
 
 (deftest configured-notification-senders-are-excluded-test
-  (doseq [sender-email ["messaging-digest-noreply@linkedin.com"
-                        "noreply-accounts@google.com"]]
+  (doseq [sender-email ["alerts@service.example" "digest@network.example"]]
     (let [messages [(assoc-in (newsletter-message "one" "2026-12-08T12:00:00Z" "First")
                               [:from :email] sender-email)
                     (assoc-in (newsletter-message "two" "2026-12-12T12:00:00Z" "Second")

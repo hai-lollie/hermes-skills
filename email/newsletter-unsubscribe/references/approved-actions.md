@@ -18,13 +18,15 @@ Use this procedure only after an explicit selection in the weekly report chat. T
 4. Require visible confirmation or another verifiable success signal. A page load alone is not proof of unsubscription.
 5. Only after success, record `:resolve` with `:action :unsubscribe`. Report failures honestly and leave the campaign eligible for a later report.
 
-### Run the link: curl first, browser for clicks
+### Requests, pages and what counts as proof
 
-- Fetch a link that looks like one-click (`one-click-unsubscribe`, `unsubscribeUser`, tracking `/u/` paths) with curl before opening a browser. A 204 or 304 answer aborts browser navigation (`ERR_ABORTED`, a stale or `about:blank` tab), which looks like a tool failure and proves nothing.
-- When GET answers 404 or 405 on such an endpoint, send the same URL as `POST` with the form body `List-Unsubscribe=One-Click`. One-click unsubscribing is defined as a POST ([RFC 8058](https://www.rfc-editor.org/rfc/rfc8058)), so the GET route often does not exist.
-- A 2xx answer to that POST is the verifiable signal step 4 asks for, even with an empty body, but report it as accepted. Say confirmed only when a page states it. A 2xx answer to a GET is only a page load.
-- After clicking a button in the browser, read the rendered page again for an explicit success sentence. On a preference centre, the unsubscribe-all link may only open the form: when it offers one clear "unsubscribe from all" choice, select it, submit, then check the confirmation. Several lists to choose from still mean stop and ask.
-- Report the scope the confirmation names: one list, one notification type, or all mail from the sender. A link from a promotional email may leave the same sender's other newsletters active.
+These notes help with steps 2 to 5 and never widen the approval.
+
+- **One-click links are a POST.** Only when the original message carries the header `List-Unsubscribe-Post: List-Unsubscribe=One-Click`, send its `List-Unsubscribe` HTTPS URL as `POST` with that same text as the form body ([RFC 8058](https://www.rfc-editor.org/rfc/rfc8058)). The scan does not keep that header, so look it up read-only and print nothing else from the message. A URL's name or a 404 answer to GET does not make a link one-click: never POST to a guess.
+- **Evidence.** A 2xx answer to such a POST is a success signal even with an empty body: report it as accepted by the sender, and say confirmed only when a page states it. A 2xx answer to a GET is only a page load. Anything else is unverified: record nothing and say so.
+- **Empty answers.** A 204 or 304 answer aborts browser navigation (`ERR_ABORTED`, a stale or `about:blank` tab). That looks like a tool failure and proves nothing.
+- **Forms.** After a click, read the rendered page again for an explicit success sentence. An "unsubscribe from all" form that reaches beyond the selected subscription needs its own explicit approval before you submit it, even when it is the only choice.
+- **Scope.** Report what the confirmation names: one list, one notification type or all mail from the sender. `:resolve` with `:unsubscribe` hides the whole sender from later reports, so when only one of its lists was removed, tell the user and ask before recording it.
 - Never bypass a TLS certificate error, and never rewrite a dead link into a guessed one.
 
 ## Proton reply fallback
@@ -46,8 +48,11 @@ If no verified HTTPS link exists, prepare a reply to the original newsletter sen
 
 ### himalaya recipe for a Trash batch
 
-- Resolve source folders by listing them and matching Message-IDs locally, not with multi-sender OR searches: a filter that silently matches the wrong set would move unapproved mail. Run `himalaya mailbox list --account A --json`, then `himalaya envelope list --account A --mailbox F --page-size 200 --json`, following `nextPage` with `--page-token`. The envelopes carry `messageId`, `subject`, `date` and `flags`, so one fresh listing per folder gives the folder-local UID and the revalidation of step 1.
+One way to carry out the steps above; every one of them still applies.
+
+- List folders with `himalaya mailbox list --account A --json`, and each source folder with `himalaya envelope list --account A --mailbox F --page-size 200 --json`, following every `nextPage` with `--page-token`. The listing holds recipient addresses and unrelated mail: read it inside a script and print only the approved messages' results.
+- Match locally on provider, sender, a Message-ID that is not blank and occurs once, date, and subject, with whitespace and control characters in both subjects reduced to single spaces. Multi-sender OR searches can silently match the wrong set. A blank or repeated Message-ID stays paused.
 - Skip virtual folders (All Mail, Starred, and `Labels/*` on Proton Bridge): moving from an aggregate or label view does not trash the source message.
-- Match on Message-ID plus subject and date, ignoring whitespace around the subject: providers normalize it, and an exact comparison would pause an identical message.
-- Move one batch per real folder: `himalaya message move --account A --from F --to Trash --json <uid...>`. Exit code 3 with an `errors` array means a partial batch: keep the entries that succeeded and check the rest again before a retry.
+- Move one batch per real folder: `himalaya message move --account A --from F --to Trash --json <uid...>`.
+- Exit code 3 or a filled `errors` array, on a listing as well as a move, means the result is partial: a partial listing cannot prove that a message is gone.
 - Verify by listing every source folder (no approved Message-ID left) and Trash (each one present with the same subject and date), never by counts.

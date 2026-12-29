@@ -40,8 +40,8 @@ page for the details it actually displays; do not imply that the product page
 was read when only the storefront was accessible.
 
 Mercado Livre can return a reCAPTCHA wall to `web_extract` and an error page
-to the headless browser. When both fail, say it was not checked instead of
-retrying in loops.
+to the headless browser. When both fail, follow SKILL.md, Procedure, step 2:
+one other allowed browser at most, then say it was not checked.
 
 In `browser_exec`, `lista.mercadolivre.com.br/<slug>` works; read cards from
 `li.ui-search-layout__item, .poly-card` (cards with `Internacional` ship from
@@ -50,6 +50,9 @@ seller, stock, `Envio da China/dos EUA` and `Custos estimados de importação`.
 To set a delivery postcode without login: click `Enviar para ...`, then
 `Escolha outra localização`, fill `Busque cidade, bairro ou endereço`, pick
 the suggestion and `Confirmar`; the shown CEP may be a nearby geocoded one.
+Type the user's street or postcode there only when config
+`:privacy :type-postcode-in-calculators?` allows it, else a sample place in
+the same city.
 Logged-out prices may include a first-purchase free-shipping perk that does
 not apply to the user's account. ML login can hit `Você alcançou o limite de
 tentativas` after one vault fill: stop and report instead of retrying.
@@ -71,9 +74,8 @@ exactly `Calcular frete`, wait about 6 s, and read the freight price and
 Always read the seller badges (`Entrega os produtos com atraso`, `Não oferece
 um bom atendimento`) and the description's real dimensions: titles often omit
 a dimension, and variants of one product differ in size. Get a
-neighbourhood-representative CEP from ViaCEP
-(`viacep.com.br/ws/<state>/<city>/<street>/json/`) and label it as a sample,
-not the user's address.
+sample CEP for the city from ViaCEP, never with the user's own street
+(`viacep.com.br/ws/<state>/<city>/<street>/json/`), and label it as a sample.
 
 ## Same product, other shops
 

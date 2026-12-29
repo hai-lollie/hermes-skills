@@ -23,7 +23,7 @@ Compute the duplicate decision before invoking storage. `override false` ends as
 
 Only accept Drive's overwrite confirmation when the policy returned `store`. Never accept it from filename similarity alone. The live duplicate-upload dialog offers `Replace existing folder or file`, `Keep both`, and `Skip file`: choose `Skip file` for `override false`; choose replacement only for different checksum content under `override true`. If the alert appears during rename, cancel it instead.
 
-Live rehearsal confirmed that an existing health document stayed untouched, a duplicate test copy was removed, and different synthetic content was replaced only after checksum comparison. The downloaded replacement and local file had identical SHA-256 fingerprints.
+Rehearse a change to this behavior with synthetic documents: existing content stays untouched under `override false`, equal checksums are skipped, and different content is replaced only under `override true`, after which the downloaded replacement must have the local file's SHA-256.
 
 ## Verification
 

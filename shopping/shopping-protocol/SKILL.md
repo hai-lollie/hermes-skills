@@ -78,9 +78,9 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
 - Distinguish **exact match**, **same brand but different variant** and
   **similar product**. Never present a similar item as the photographed one.
 - Separate **sold in the user's country**, **sold overseas** and **delivery to
-  the user's country confirmed**. The country is the one in
-  `:delivery-addresses`, or ask. An overseas retail listing is not proof that
-  a local seller can supply the item.
+  the user's country confirmed**. The country is that of the delivery address
+  chosen for this task; ask when it is missing or unclear. An overseas retail
+  listing is not proof that a local seller can supply the item.
 - Confirm the desired fulfilment route before researching forwarders, customs
   or resale rules. When wording mixes a local destination with an overseas
   seller, distinguish **domestic stock** from **importing**; they require
@@ -172,13 +172,15 @@ file holds the judgement. Exact invocations are in [command.md](command.md).
    directly. Search each named marketplace with the brand, transliteration,
    native-script name and generic product terms before concluding that no local
    seller exists. Reuse exact identifiers across regional storefronts: for
-   Amazon, open `https://www.amazon.com.br/dp/<ASIN>` directly when a global
-   listing supplies the ASIN (Amazon Standard Identification Number), because
+   Amazon, open `/dp/<ASIN>` on the storefront of the user's country (such as
+   `https://www.amazon.com.br/dp/<ASIN>`) when a global listing supplies the
+   ASIN (Amazon Standard Identification Number), because
    search indexing can miss a regional page. Check its stock status separately
-   from its existence. When an allowlisted shop shows only error pages in one
-   browser (a remote one, for example), open it in the user's local browser
-   before leaving it out of the comparison: a shop can refuse one browser and
-   serve the other. If it still fails, name it as not compared.
+   from its existence. When a shop shows only plain error pages in one browser,
+   try one other browser the user allows before leaving it out: a shop can
+   refuse one and serve the other. Ask before leaving a remote browser the user
+   chose. A CAPTCHA, account check or rate limit is no reason to switch: the
+   rules under Safety apply. If it still fails, name it as not compared.
 3. **Broaden deliberately.** Search the open web in the user's language, English
    and the product's native language. Add wholesale terms, variant names and feature
    terms. Move to the manufacturer or distributor when local retail stock is
@@ -292,7 +294,10 @@ then official stores, then sellers `rank-sellers` puts first.
    and run `release-budget` when the order will not go ahead.
 6. Finish the review page first: invoice name, card and instalments all chosen
    and shown, because a missing choice can make the final button open another
-   panel instead of placing the approved order.
+   panel instead of placing the approved order. Never click that button to
+   reveal a panel. When the card cannot be selected without its security code,
+   ask the user to finish that step in the browser, then read the review page
+   again: the code is never filled before the approval.
    Then ask for approval of that exact order: item (with part number, or edition and
    format), quantity, seller, item price, shipping, total, arrival date,
    delivery address, card's last four digits, name on the invoice,
@@ -350,9 +355,12 @@ true` Hermes browses a copy of that profile. Check the session at
 `https://myaccount.mercadolivre.com.br/purchases/list`; if it shows a login
 page, ask the user to sign in again there, or browse logged out. The copy holds
 every site the user is signed in to, so open only the sites the task needs.
-When the user asked for a remote browser that `proton-pass` lists under
-`:remote-browser :hosts`, sign in there instead: the user solves the human
-check, and `proton-pass` fills the identifier and the one-time code.
+When the user asked for a remote browser, follow `proton-pass`'s "Filling on a
+remote browser" for the sign-in, warning included. It fills the identifier and
+a stored authenticator code; the user completes any other check in the browser
+themselves. `fill-card-code` has no remote option: when a remote checkout asks
+for the security code, stop and let the user enter it, and never call
+`proton-pass`'s own card command in its place.
 
 ## After an approved purchase
 
@@ -379,10 +387,11 @@ check, and `proton-pass` fills the identifier and the one-time code.
   `:invalid-ledger` or `:ledger-not-a-file`, tell the user the ledger file
   needs their attention (a damaged entry, or two entries with one purchase id)
   and record nothing elsewhere.
-- Put the order on the delivery watch before reporting. Never promise that
-  `package-tracker` will find it by mail unless the shop is known to send
-  shipping mail. For a shop that sends none, follow `package-tracker`, "Track
-  an order that sends no mail", and any rule in the `:skill-steer` file.
+- Report the purchase at once, and say how its delivery is tracked. A shop that
+  sends shipping mail is found by `package-tracker`'s next sweeps, not yet by
+  this order. For a shop that sends none, follow `package-tracker`, "Track an
+  order that sends no mail", and any rule in the `:skill-steer` file. Never say
+  the order is tracked before a command has shown it.
 - When the order fails or the payment is declined before an order exists, run
   `release-budget` with the purchase id, so the reservation stops holding the
   user's budget.

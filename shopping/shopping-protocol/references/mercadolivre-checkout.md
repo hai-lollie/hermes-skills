@@ -63,8 +63,8 @@ date and cost, payment method, billing data and total.
 5. A saved card can still ask for `Código de segurança`, in an iframe served by
    `mercadopago.com`. Fill it from Proton Pass with this skill's
    `fill-card-code` command (see `command.md`). It prints only the outcome, and
-   refuses when the saved card ends in other digits or the field is not inside
-   a Mercado Livre page. If it refuses, the user can finish in the Mercado
+   refuses before the approval, when the saved card ends in other digits or
+   when the field is not inside a Mercado Livre page. If it refuses, the user can finish in the Mercado
    Livre app, where the cart is already filled.
 6. `Continuar` returns to the review page. Confirm card, `1x` and total there.
 

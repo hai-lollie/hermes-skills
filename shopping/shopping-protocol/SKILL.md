@@ -356,10 +356,11 @@ true` Hermes browses a copy of that profile. Check the session at
 `https://myaccount.mercadolivre.com.br/purchases/list`; if it shows a login
 page, ask the user to sign in again there, or browse logged out. The copy holds
 every site the user is signed in to, so open only the sites the task needs.
-When the user asked for a remote browser, follow `proton-pass`'s "Filling on a
-remote browser" for the sign-in, warning included. It fills the identifier and
-a stored authenticator code; the user completes any other check in the browser
-themselves. `fill-card-code` has no remote option: when a remote checkout asks
+When the user asked for a remote browser and `sign-in-route` returns
+`:proton-pass`, follow `proton-pass`'s "Filling on a remote browser" for the
+sign-in, warning included. It fills the identifier and a stored authenticator
+code; the user completes any other check in the browser themselves. On any
+other route, ask the user to sign in there. `fill-card-code` has no remote option: when a remote checkout asks
 for the security code, stop and let the user enter it, and never call
 `proton-pass`'s own card command in its place.
 

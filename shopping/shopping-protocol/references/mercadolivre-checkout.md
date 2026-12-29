@@ -14,9 +14,9 @@ rules are in SKILL.md, "Buying on request".
    page's one-unit figures can differ.
 3. Open `https://www.mercadolivre.com.br/gz/cart/v2`. Older items can sit there
    unselected. Leave them, and confirm that only the requested items are checked
-   and that `Continuar (N)` and the subtotal match them. In a script, click
-   `Continuar (N)` only on that match, so a changed cart or a login page stops
-   the script.
+   and that each one's quantity, `Continuar (N)` and the subtotal match the
+   request. In a script, click `Continuar (N)` only on that match, so a changed
+   cart or a login page stops the script.
 4. A redirect to `/login/identification` or `/gz/account-verification` means
    the session was signed out. Sign in again, then re-read the cart and the
    whole review page; nothing read before the sign-out counts as final.

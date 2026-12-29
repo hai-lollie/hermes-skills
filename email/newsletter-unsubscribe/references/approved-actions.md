@@ -18,6 +18,15 @@ Use this procedure only after an explicit selection in the weekly report chat. T
 4. Require visible confirmation or another verifiable success signal. A page load alone is not proof of unsubscription.
 5. Only after success, record `:resolve` with `:action :unsubscribe`. Report failures honestly and leave the campaign eligible for a later report.
 
+### Run the link: curl first, browser for clicks
+
+- Fetch a link that looks like one-click (`one-click-unsubscribe`, `unsubscribeUser`, tracking `/u/` paths) with curl before opening a browser. A 204 or 304 answer aborts browser navigation (`ERR_ABORTED`, a stale or `about:blank` tab), which looks like a tool failure and proves nothing.
+- When GET answers 404 or 405 on such an endpoint, send the same URL as `POST` with the form body `List-Unsubscribe=One-Click`. One-click unsubscribing is defined as a POST ([RFC 8058](https://www.rfc-editor.org/rfc/rfc8058)), so the GET route often does not exist.
+- A 2xx answer to that POST is the verifiable signal step 4 asks for, even with an empty body, but report it as accepted. Say confirmed only when a page states it. A 2xx answer to a GET is only a page load.
+- After clicking a button in the browser, read the rendered page again for an explicit success sentence. On a preference centre, the unsubscribe-all link may only open the form: when it offers one clear "unsubscribe from all" choice, select it, submit, then check the confirmation. Several lists to choose from still mean stop and ask.
+- Report the scope the confirmation names: one list, one notification type, or all mail from the sender. A link from a promotional email may leave the same sender's other newsletters active.
+- Never bypass a TLS certificate error, and never rewrite a dead link into a guessed one.
+
 ## Proton reply fallback
 
 Proton's official spam guidance says that when no unsubscribe link is available, you can try responding to the email with the word "unsubscribe": [How to avoid receiving spam in Proton Mail](https://proton.me/support/avoid-spam). Proton also documents its built-in unsubscribe routine and Mailing lists view: [How to unsubscribe from newsletters](https://proton.me/support/auto-unsubscribe) and [Managing newsletters in Proton Mail](https://proton.me/support/mail-newsletters-view).
@@ -34,3 +43,11 @@ If no verified HTTPS link exists, prepare a reply to the original newsletter sen
 6. On retry, before steps 1 to 3, search the approved message's own provider for the sender in Trash, read-only. A message already in Trash counts as satisfied only when its RFC Message-ID is not blank and equals the one in the report snapshot, its provider, subject and date agree with the snapshot, it is the only match, and a read-only check of the message's source folder no longer finds that Message-ID. Check the real folder, not an aggregate view, which may still show trashed copies; if the source folder is unknown, the message is not satisfied. Envelope IDs change when a message moves, so do not match on them. Do not move satisfied messages again or pause them under step 3. Run steps 1 to 5 for the rest, including every message with a blank Message-ID or an ambiguous match; if step 3 cannot revalidate one, it stays paused and the batch stays partial. Preserve the previous run's results before retrying, so partial progress remains auditable.
 7. Only after the complete approved batch succeeds, record the campaign with `:resolve` using `:action :trash`. Do not record a campaign-level resolution for a partial batch; report successful, failed and skipped identities separately instead.
 8. After every selected action has been verified and recorded, report each result in the chat first, then run `:ack` with the exact report ID printed at the top of the retained report. If the chat does not deliver messages sent before the end of a turn (Hermes with `display.interim_assistant_messages: false`), send the results as the turn's final response, leave the report pending, and run `:ack` in the next turn, once the user has replied.
+
+### himalaya recipe for a Trash batch
+
+- Resolve source folders by listing them and matching Message-IDs locally, not with multi-sender OR searches: a filter that silently matches the wrong set would move unapproved mail. Run `himalaya mailbox list --account A --json`, then `himalaya envelope list --account A --mailbox F --page-size 200 --json`, following `nextPage` with `--page-token`. The envelopes carry `messageId`, `subject`, `date` and `flags`, so one fresh listing per folder gives the folder-local UID and the revalidation of step 1.
+- Skip virtual folders (All Mail, Starred, and `Labels/*` on Proton Bridge): moving from an aggregate or label view does not trash the source message.
+- Match on Message-ID plus subject and date, ignoring whitespace around the subject: providers normalize it, and an exact comparison would pause an identical message.
+- Move one batch per real folder: `himalaya message move --account A --from F --to Trash --json <uid...>`. Exit code 3 with an `errors` array means a partial batch: keep the entries that succeeded and check the rest again before a retry.
+- Verify by listing every source folder (no approved Message-ID left) and Trash (each one present with the same subject and date), never by counts.

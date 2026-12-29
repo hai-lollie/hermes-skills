@@ -41,16 +41,16 @@ It supplies candidate names, not proof of an exact match.
 4. Search the candidate model plus the observed colour, layout and feature
    terms. Compare manufacturer and retailer images before naming it to the user.
 5. Search each object independently. A crop containing several items can make
-   the visual engine identify a calculator, wrist rest or decoration instead of
-   the requested keyboard or mouse.
+   the visual engine identify a neighbouring accessory or decoration instead of
+   the requested object.
 
 ## Confidence and reporting
 
 - Call a result **exact match** only when visible markings or a distinctive
   combination of layout, colours and features agree with the product images.
 - Call it a **strong visual match** when the family and design agree but the
-  screenshot cannot establish the regional variant, switch, generation or
-  connectivity. Link the appropriate local variant without calling it proven.
+  screenshot cannot establish the regional variant, generation or
+  configuration. Link the appropriate local variant without calling it proven.
 - Call it a **similar product** when only the silhouette or aesthetic agrees.
   Say which detail remains uncertain and offer the current version separately
   from the photographed generation.

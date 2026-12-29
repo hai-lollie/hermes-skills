@@ -14,7 +14,7 @@ clojure -X:run :command :schedules
 
 The default `:command` is `:scan`.
 
-Commands that save run one at a time. Each waits up to a minute for the one that is running, then is refused with `:tracker-busy` and changes nothing. A refusal names its `:reason`, and `:problems` lists the fields to fix.
+Commands that save run one at a time. Each waits up to a minute for the one that is running, then is refused with `:tracker-busy` and changes nothing. A refusal names its `:reason`, and `:problems` lists the fields or settings to fix.
 
 ## Fetch mail
 

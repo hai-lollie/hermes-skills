@@ -26,11 +26,11 @@
   "Track one parcel read on a signed-in order page of a shop that sends no mail."
   [{:keys [no-mail-merchants] :as settings} order now]
   (let [parcel (order-page/order-parcel no-mail-merchants order now)
-        parcel-id (tracking/shipment-identity parcel)
         {:keys [state log] :as before} (saved! settings)
-        next-state (tracking/add-parcel state parcel)]
-    (save! settings before {:state next-state :log (lookup/start-log log parcel-id parcel order now)})
-    {:shipment-id parcel-id :added? (not= state next-state)}))
+        next-state (tracking/add-parcel state parcel)
+        shipment-id (tracking/known-shipment-id next-state (tracking/shipment-identity parcel))]
+    (save! settings before {:state next-state :log (lookup/start-log log next-state shipment-id order now)})
+    {:shipment-id shipment-id :added? (not= state next-state)}))
 
 (defn open-shipments!
   "The shops to read by hand and every shipment whose page needs a check."
@@ -49,11 +49,13 @@
     answer))
 
 (defn remove-shipment!
-  "Stop tracking one shipment and forget its reminder and lookups."
+  "Forget one shipment's lookups, then stop tracking it and drop its reminder."
   [settings {:keys [shipment-id]}]
   (let [{:keys [state log] :as before} (saved! settings)
-        next-state (tracking/remove-parcel state shipment-id)]
-    (save! settings before {:state next-state :log (lookup/forget log state shipment-id)})
+        next-state (tracking/remove-parcel state shipment-id)
+        forgotten {:state state :log (lookup/forget log state shipment-id)}]
+    (save! settings before forgotten)
+    (save! settings forgotten (assoc forgotten :state next-state))
     {:removed (tracking/known-shipment-id state shipment-id)
      :shipments (count (:shipments next-state))
      :pending (count (:pending next-state))}))

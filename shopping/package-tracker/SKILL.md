@@ -120,7 +120,7 @@ When the user says a parcel arrived, run `:confirm-delivery` ([command.md](comma
 - `:alerts` sets when an out-for-delivery alert comes: `:lead-minutes` after the command runs (at least 1), or the end of `:quiet-hours` at night. Remove `:quiet-hours` to alert at any time.
 - `:mail :providers` names provider IDs configured in email-reader. The public default is empty: set them in the gitignored `config.local.edn`, which deep-merges over `config.edn` (`cp config.local.example.edn config.local.edn`).
 - `:reader-config` is relative to this directory. Each sweep searches `date:<lookback-days>d` and any of the `:query-terms`, newest first, up to `:max-envelopes` per provider. Keep each term one plain ASCII word (with `subject:` or `body:` when it is too common): Proton Mail misses phrases and accented words without a gap. When a status gains a new wording, check that a listed word finds it.
-- `:no-mail-merchants` names the shops whose orders come from their order pages, because they send no shipping mail. Without `:lookup-log`, the log stands beside the state file.
+- `:no-mail-merchants` names the shops whose orders come from their order pages, because they send no shipping mail. Without `:lookup-log`, the log is `${HERMES_HOME}/package-tracker/lookups.json`, wherever the state file is.
 - `plugin.config/load-locales!` reads locale regex and date rules for pure extraction.
 - Keep private overrides, runtime state and temporary mail outside the publishable skill.
 

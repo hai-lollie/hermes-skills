@@ -172,22 +172,62 @@
   (is (= {:what "Bookstore: Returning to sender. Tracking: AB123456789CD."}
          (waiting (read-page state {:status :return-to-sender})))))
 
-(deftest a-page-out-for-delivery-alerts-once-with-the-page-date-test
+(deftest a-page-out-for-delivery-alerts-once-per-day-it-names-test
   (let [alerts (fn [state] (mapv :what (tracking/out-for-delivery-alerts state read-at)))
-        heard (sent (read-page state {:status :out-for-delivery :eta "2027-01-02"}))]
+        out (fn [state date] (read-page state {:status :out-for-delivery :eta date}))
+        second-round "Bookstore: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2027-01-03."
+        moved-mail (mail "m-5" "2027-01-02T10:00:00Z"
+                         "Your order is out for delivery. Estimated delivery: January 3, 2027")
+        heard (sent (out state "2027-01-02"))]
     (is (= ["Bookstore: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2027-01-02."]
-           (alerts (read-page state {:status :out-for-delivery :eta "2027-01-02"}))))
+           (alerts (out state "2027-01-02"))))
     (is (= heard (read-page heard {:status :out-for-delivery :eta "2027-01-02"} later)))
-    (testing "a second round alerts again only with a new date"
-      (let [missed (read-page heard {:status :delivery-attempt :eta "2027-01-02"})]
-        (is (= [] (alerts (read-page missed {:status :out-for-delivery :eta "2027-01-02"}))))
-        (is (= ["Bookstore: Out for delivery. Tracking: AB123456789CD. Estimated delivery: 2027-01-03."]
-               (alerts (read-page missed {:status :out-for-delivery :eta "2027-01-03"}))
-               (alerts (read-page heard {:status :out-for-delivery :eta "2027-01-03"}))))))
-    (testing "a date moved by mail stays silent"
-      (is (= [] (alerts (tracking/confirm-out-for-delivery
-                         (assoc-in heard [:shipments mailed-id :shipment :estimated-delivery] "2027-01-04")
-                         mailed-id later)))))))
+    (testing "a second round alerts again only with a new date, also when the failed attempt already named it"
+      (let [missed (fn [date] (sent (read-page heard {:status :delivery-attempt :eta date})))]
+        (is (= [] (alerts (out (missed "2027-01-02") "2027-01-02"))))
+        (is (= [second-round] (alerts (out heard "2027-01-03")) (alerts (out (missed "2027-01-03") "2027-01-03"))))))
+    (testing "mail with a new date stays silent, but neither hides nor delays the page's alert"
+      (is (= [] (alerts (scan heard moved-mail))))
+      (is (= [second-round] (alerts (scan (out heard "2027-01-03") moved-mail))))
+      (is (= [second-round] (alerts (out (scan heard moved-mail) "2027-01-03")))))
+    (testing "an alert without a date counts for the day it was sent"
+      (let [undated (-> (update-in state [:shipments mailed-id :shipment] dissoc :estimated-delivery)
+                        (read-page {:status :out-for-delivery})
+                        sent)]
+        (is (= [] (alerts (out undated "2027-01-02"))))
+        (is (= [second-round] (alerts (out undated "2027-01-03"))))))
+    (testing "an alert sent by an earlier version counts for the date it named"
+      (let [earlier (update-in heard [:shipments mailed-id] dissoc :out-for-delivery-alerted-for)]
+        (is (= [] (alerts (out earlier "2027-01-02"))))
+        (is (= [second-round] (alerts (out earlier "2027-01-03"))))))))
+
+(deftest a-page-confirms-a-mailed-delivery-without-telling-it-again-test
+  (let [mailed-delivery (sent (scan state (mail "m-6" "2027-01-02T09:00:00Z" "Your order was delivered.")))
+        confirmed (read-page mailed-delivery {:status :delivered})]
+    (is (= :delivered (get-in mailed-delivery [:shipments mailed-id :shipment :status])))
+    (is (nil? (waiting confirmed)))
+    (is (= [:delivered nil]
+           (let [reopened (scan confirmed (mail "m-7" "2027-01-03T09:00:00Z" "Your order is in transit."))]
+             [(get-in reopened [:shipments mailed-id :shipment :status]) (waiting reopened)])))))
+
+(deftest mail-newer-than-a-page-is-news-test
+  (let [heard (sent (read-page state {:status :in-transit}))
+        newer (scan heard (mail "m-8" "2027-01-03T09:00:00Z" "Your order is delayed."))]
+    (is (re-find #"Delivery delayed" (:what (waiting newer))))
+    (is (nil? (get-in newer [:shipments mailed-id :shipment :status-source])))))
+
+(deftest an-old-code-cannot-acknowledge-the-same-news-when-it-returns-test
+  (let [first-time (read-page state {:status :in-transit})
+        between (-> (sent first-time) (read-page {:status :delayed}) sent)
+        returned (read-page between {:status :in-transit :eta "2027-01-05"} later)]
+    (is (= (waiting first-time) (waiting returned)))
+    (is (= [:news-changed [:news-id]]
+           (refusal #(tracking/holding-news returned mailed-id (:news-id (tracking/reminder first-time mailed-id))))))))
+
+(deftest a-named-parcel-is-unchanged-by-a-page-without-a-name-test
+  (let [named (sent (read-page state {:status :shipped :product "Atlas"}))]
+    (is (= named (read-page named {:status :shipped} later)))
+    (is (= named (read-page named {:status :shipped :product "Atlas"} later)))))
 
 (deftest a-page-revives-an-unsent-alert-whose-mail-grew-old-test
   (let [mailed-out (scan {} (mail "m-9" "2027-01-01T09:00:00Z" "Your order is out for delivery."))

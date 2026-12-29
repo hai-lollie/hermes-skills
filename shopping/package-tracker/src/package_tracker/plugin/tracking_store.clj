@@ -6,21 +6,42 @@
            [java.nio.file CopyOption Files StandardCopyOption StandardOpenOption]
            [java.nio.file.attribute FileAttribute PosixFilePermissions]))
 
-(defn read-edn!
-  "Read one EDN file, returning an empty map when it is absent."
-  [path]
-  (if (.exists (io/file path))
-    (edn/read-string (slurp path))
-    {}))
+(defn- whole-value!
+  "The one value a file holds, or nil when it cannot be read or holds anything else."
+  [path read-next!]
+  (with-open [reader (java.io.PushbackReader. (io/reader path) 64)]
+    (try (let [value (read-next! reader)]
+           (when (= ::end (read-next! reader))
+             value))
+         (catch Exception _ nil))))
+
+(defn- maps?
+  "Whether a value is a map whose every value is a map."
+  [value]
+  (and (map? value) (every? map? (vals value))))
+
+(defn- damaged
+  "The refusal for a saved file that cannot be used as it is."
+  [reason setting]
+  (ex-info (str "The file in " setting " is damaged and was left as it is.")
+           {:reason reason :problems [[setting "names a damaged file"]]}))
+
+(defn- whole-state?
+  "Whether a value is tracking state with well-formed shipments and reminders."
+  [value]
+  (and (map? value)
+       (maps? (:shipments value {}))
+       (maps? (:pending value {}))))
 
 (defn read-state!
   "Read durable tracking state; a missing file is a new tracker, a damaged one is refused."
   [path]
-  (let [state (try (read-edn! path)
-                   (catch RuntimeException _ nil))]
-    (if (map? state)
-      state
-      (throw (ex-info "The tracking state is damaged and was left as it is." {:reason :invalid-state})))))
+  (if (.exists (io/file path))
+    (let [state (whole-value! path #(edn/read {:eof ::end} %))]
+      (if (whole-state? state)
+        state
+        (throw (damaged :invalid-state :state-file))))
+    {}))
 
 (defn- owner-only
   "The attribute that creates a file readable and writable by its owner only."
@@ -46,23 +67,14 @@
                     (into-array CopyOption [StandardCopyOption/REPLACE_EXISTING]))))
     state))
 
-(defn- whole-json!
-  "The one JSON value a file holds, or nil when it holds anything else."
-  [path]
-  (with-open [reader (java.io.PushbackReader. (io/reader path) 64)]
-    (try (let [value (json/read reader)]
-           (when (= ::end (json/read reader :eof-error? false :eof-value ::end))
-             value))
-         (catch Exception _ nil))))
-
 (defn read-lookups!
   "Read the lookup log with its keys as text; a missing file holds no lookups."
   [path]
   (if (.exists (io/file path))
-    (let [log (whole-json! path)]
-      (if (and (map? log) (every? map? (vals log)))
+    (let [log (whole-value! path #(json/read % :eof-error? false :eof-value ::end))]
+      (if (maps? log)
         log
-        (throw (ex-info "The lookup log is damaged and was left as it is." {:reason :invalid-lookup-log}))))
+        (throw (damaged :invalid-lookup-log :lookup-log))))
     {}))
 
 (defn save-lookups!

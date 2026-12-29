@@ -167,32 +167,41 @@
 
 (deftest a-result-reported-by-an-earlier-version-is-not-told-again-test
   (let [log (fn [status eta] {shipment-id {"reported" {"result" "found" "status" status "eta" eta}}})
-        send? (fn [log reading] (contains? (:answer (check state log reading)) :send))]
+        send? (fn [log reading] (contains? (:answer (check state log reading)) :send))
+        mark? (fn [{:keys [log]}] (contains? (get log shipment-id) "reported"))]
     (is (false? (send? (log "in-transit" "2027-03-04") found)))
-    (is (false? (send? (log "in-transit" "2027-03-04") (dissoc found :eta))))
     (is (true? (send? (log "in-transit" "2027-03-03") found)))
     (is (true? (send? (log "shipped" "2027-03-04") found)))
-    (testing "that old mark is used once, then the shared history counts"
-      (let [{:keys [state log]} (check state (log "in-transit" "2027-03-04") found)]
-        (is (not (contains? (get log shipment-id) "reported")))
+    (testing "nothing it did not tell is dropped: a withdrawn date, or a newer date that came by mail"
+      (is (true? (send? (log "delayed" "2027-03-05") {:result :found :status :delayed})))
+      (let [mailed (-> state
+                       (update-in [:shipments shipment-id :shipment] assoc :status :in-transit :estimated-delivery "2027-03-09")
+                       (assoc-in [:pending shipment-id] {:shipment-id shipment-id :what "In transit"
+                                                         :fingerprint {:status :in-transit :estimated-delivery "2027-03-09"}}))]
+        (is (contains? (:answer (check mailed (log "in-transit" "2027-03-05") (dissoc found :eta))) :send))))
+    (testing "the old mark is used for the first reminder only, then the shared history counts"
+      (let [{:keys [state log] :as first-check} (check state (log "in-transit" "2027-03-04") found)]
+        (is (false? (mark? first-check)))
         (is (not (contains? (:answer (check state log found)) :send)))
         (is (contains? (:answer (check state log (assoc found :eta "2027-03-06"))) :send))))
-    (testing "a failed check leaves it for the next one"
-      (is (contains? (get (:log (check state (log "in-transit" nil) {:result :failed :reason :blocked})) shipment-id)
-                     "reported")))))
+    (testing "a check without a reminder leaves it for the next one"
+      (is (true? (mark? (check state (log "in-transit" nil) {:result :failed :reason :blocked}))))
+      (is (true? (mark? (check state (log "shipped" "2027-03-06") {:result :found :status :shipped})))))))
 
 (deftest a-new-parcel-starts-with-its-page-test
   (let [parcel-id "order:example market:1001/A"
         parcel {:merchant "Example Market" :order-id "1001/A" :status :order-confirmed :estimated-delivery "2027-03-09"}
         order {:page "https://market.example/orders/1001?parcel=A" :note "Read the headline"}
-        started (lookup/start-log {} parcel-id parcel order now)]
+        added {:shipments {parcel-id {:shipment parcel}}}
+        started (lookup/start-log {} added parcel-id order now)]
     (is (= {parcel-id {"result" "found" "status" "order-confirmed" "eta" "2027-03-09" "checked_at" now
                        "tracking_url" (:page order) "note" "Read the headline"}}
            started))
-    (is (not (contains? (get (lookup/start-log {} parcel-id parcel (dissoc order :note) now) parcel-id) "note")))
-    (testing "an entry that exists is never rewritten"
-      (is (= started (lookup/start-log started parcel-id (assoc parcel :status :in-transit) order
-                                       "2027-03-02T12:00:00Z"))))))
+    (is (not (contains? (get (lookup/start-log {} added parcel-id (dissoc order :note) now) parcel-id) "note")))
+    (testing "an entry that exists is never rewritten, whichever ID it stands under"
+      (is (= started (lookup/start-log started added parcel-id (assoc order :note "Other") "2027-03-02T12:00:00Z")))
+      (let [renamed {:shipments {"tracking:ZZ" {:shipment parcel :shipment-aliases #{parcel-id}}}}]
+        (is (= started (lookup/start-log started renamed "tracking:ZZ" order now)))))))
 
 (deftest forgetting-a-shipment-drops-its-lookups-under-every-id-test
   (let [renamed (assoc-in state [:shipments shipment-id :shipment-aliases] #{"order:bookstore:B-1001"})]

@@ -51,7 +51,7 @@ clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' :
 ```
 
 - `:found` means the page returned events for this shipment. Give the status those events state, and `:eta`, `:event-at` and `:carrier` only when the page shows them.
-- Without `:eta`, the date the user knows stays. A delay, an exception or a failed attempt withdraws it, unless the page gives a new one.
+- Without `:eta`, the known date stays. When the status changes to a delay, an exception or a failed attempt, that date is withdrawn, unless the page gives a new one.
 - `:failed` needs a `:reason`: `:no-tracking-link`, `:captcha`, `:blocked`, `:page-error`, `:browser-unavailable` or `:no-events`. It never changes the shipment or a saved link.
 - Values that cannot be right are refused by field, and nothing is saved.
 

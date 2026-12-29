@@ -41,7 +41,7 @@ Use one route per package, never both. If neither route works, do not acknowledg
 
 ## Once per package
 
-`:ack` stores `:out-for-delivery-alerted-at` on the shipment. A second delivery round, a later email with a corrected product name, and an order that gains its tracking code do not alert again. The one exception is a tracking page that shows another delivery date. Parcels of one order with different tracking codes are different packages, so each has its own alert. Later statuses such as a failed attempt or a delivery still go through the ordinary outbox.
+`:ack` stores `:out-for-delivery-alerted-at` on the shipment. A second delivery round, a later email with a corrected product name, and an order that gains its tracking code do not alert again. The one exception is a tracking page that names another day than the alert did. Parcels of one order with different tracking codes are different packages, so each has its own alert. Later statuses such as a failed attempt or a delivery still go through the ordinary outbox.
 
 Known limits:
 

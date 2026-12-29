@@ -168,24 +168,70 @@
 
 (defflow an-interrupted-command-is-repaired-by-running-it-again-flow
   {:init tracker! :cleanup cleanup!}
-  (flow/flow "when only the state was saved, the same command completes the log and loses no news"
+  (flow/flow "when only its first file was saved, the same command completes the other and loses no news"
              [paths (flow/get-state identity)
               :let [track! (fn [command options] (tracker-command! paths command "2027-01-02T12:00:00Z" options))
                     lookup {:shipment-id mailed-id :result :found :status :in-transit :page "https://carrier.example/1"}
-                    interrupted! (fn [command options]
-                                   (let [log (:lookup-log paths)
-                                         before (when (.exists (io/file log)) (slurp log))
+                    interrupted! (fn [unsaved command options]
+                                   (let [file (unsaved paths)
+                                         before (when (.exists (io/file file)) (slurp file))
                                          complete (track! command options)
-                                         after (slurp log)]
-                                     (if before (spit log before) (io/delete-file log))
+                                         after (files! paths)]
+                                     (if before (spit file before) (io/delete-file file))
                                      {:complete complete :repeated (track! command options)
-                                      :repaired? (= after (slurp log))}))]
-              added (flow/invoke #(interrupted! :add-order order))
-              read (flow/invoke #(interrupted! :record-lookup lookup))]
+                                      :repaired? (= after (files! paths))}))]
+              added (flow/invoke #(interrupted! :lookup-log :add-order order))
+              read (flow/invoke #(interrupted! :lookup-log :record-lookup lookup))
+              removed (flow/invoke #(interrupted! :state-file :remove-shipment {:shipment-id former-id}))]
              (match? {:complete {:added? true} :repeated {:added? false} :repaired? true} added)
              (match? {:repaired? true} read)
              (match? (:complete read) (:repeated read))
-             (match? string? (get-in read [:repeated :send :news-id]))))
+             (match? string? (get-in read [:repeated :send :news-id]))
+             (match? {:complete {:removed mailed-id} :repeated {:removed mailed-id} :repaired? true} removed)))
+
+(defflow a-removal-whose-log-cannot-be-saved-can-be-run-again-flow
+  {:init tracker! :cleanup cleanup!}
+  (flow/flow "the shipment stays known until its lookups are gone, so the second run finishes the job"
+             [paths (flow/get-state identity)
+              :let [remove! #(tracker-command! paths :remove-shipment "2027-01-02T12:00:00Z" {:shipment-id former-id})
+                    lookup {:shipment-id mailed-id :result :failed :reason :blocked}]
+              _ (flow/invoke #(tracker-command! paths :record-lookup "2027-01-02T12:00:00Z" lookup))
+              failed (flow/invoke #(with-redefs [store/save-lookups! (fn [_ _]
+                                                                       (throw (ex-info "disk full" {:reason :disk-full})))]
+                                     (remove!)))
+              repeated (flow/invoke remove!)]
+             (match? {:refused :disk-full} failed)
+             (match? {:removed mailed-id :shipments 0 :pending 0} repeated)
+             (match? true (= {} (store/read-lookups! (:lookup-log paths))))))
+
+(defflow a-parcel-known-by-another-id-is-not-added-twice-flow
+  {:init tracker! :cleanup cleanup!}
+  (flow/flow "adding it again under its first ID changes neither file"
+             [paths (flow/get-state identity)
+              :let [track! (fn [command options] (tracker-command! paths command "2027-01-02T12:00:00Z" options))
+                    renamed-id "tracking:ZZ000000000ZZ"]
+              _ (flow/invoke #(track! :add-order order))
+              _ (flow/invoke #(let [state (store/read-state! (:state-file paths))
+                                    entry (assoc (get-in state [:shipments parcel-id]) :shipment-aliases #{parcel-id})]
+                                (store/save-state! (:state-file paths) (str (:state-file paths) ".tmp")
+                                                   (update state :shipments
+                                                           (fn [shipments] (-> (dissoc shipments parcel-id)
+                                                                               (assoc renamed-id entry)))))))
+              _ (flow/invoke #(track! :record-lookup {:shipment-id renamed-id :result :failed :reason :blocked}))
+              before (flow/invoke #(files! paths))
+              repeated (flow/invoke #(track! :add-order order))
+              after (flow/invoke #(files! paths))]
+             (match? {:shipment-id renamed-id :added? false} repeated)
+             (match? before after)))
+
+(defflow a-date-is-ahead-by-the-users-own-clock-flow
+  {:init tracker! :cleanup cleanup!}
+  (flow/flow "late in the evening, tomorrow is still ahead although it already began in UTC"
+             [paths (flow/get-state identity)
+              answer (flow/invoke #(tracker-command! paths :record-lookup "2027-01-09T01:00:00Z"
+                                                     {:shipment-id mailed-id :result :found :status :in-transit
+                                                      :eta "2027-01-09"}))]
+             (match? {:send {:when "2027-01-09"}} answer)))
 
 (defflow an-older-sender-cannot-acknowledge-newer-news-flow
   {:init tracker! :cleanup cleanup!}

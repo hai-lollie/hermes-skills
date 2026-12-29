@@ -44,10 +44,23 @@
 (deftest a-damaged-state-is-refused-and-left-alone-test
   (let [state-file (str (workspace/workspace! "package-tracker-state") "/tracking.edn")]
     (is (= {} (store/read-state! state-file)))
-    (doseq [damaged ["" "{:version 1" "[]" "nil"]]
+    (doseq [damaged ["" "{:version 1" "[]" "nil" "(1)" "{:version 1} trailing" "{:version 1} {:version 1}"
+                     "{:shipments []}" "{:pending []}" "{:shipments {\"tracking:A\" []}}" "{:pending {\"tracking:A\" 1}}"]]
       (spit state-file damaged)
       (is (= :invalid-state (refusal #(store/read-state! state-file))) damaged)
-      (is (= damaged (slurp state-file))))))
+      (is (= damaged (slurp state-file))))
+    (testing "a state without reminders or shipments is whole"
+      (spit state-file "{:version 1}\n")
+      (is (= {:version 1} (store/read-state! state-file))))))
+
+(deftest a-refused-file-is-named-by-its-setting-test
+  (let [directory (workspace/workspace! "package-tracker-state")
+        fields (fn [file read!]
+                 (spit (str directory file) "[]")
+                 (try (read! (str directory file))
+                      (catch clojure.lang.ExceptionInfo refused (mapv first (:problems (ex-data refused))))))]
+    (is (= [:state-file] (fields "/tracking.edn" store/read-state!)))
+    (is (= [:lookup-log] (fields "/lookups.json" store/read-lookups!)))))
 
 (deftest the-state-becomes-and-stays-private-test
   (let [directory (workspace/workspace! "package-tracker-state")

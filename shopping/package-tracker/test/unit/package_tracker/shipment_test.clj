@@ -11,14 +11,14 @@
   (let [message {:provider :gmail
                  :mailbox "All Mail"
                  :message-id "message-1"
-                 :subject "AmiAmi: Shipping Notification (100000001)"
-                 :sent-at "2026-11-27T14:42:34+09:00"
-                 :from {:email "e_support@amiami.com"}
+                 :subject "ExampleHobby: Shipping Notification (100000001)"
+                 :sent-at "2026-01-02T14:30:00+09:00"
+                 :from {:email "support@example.invalid"}
                  :body (str "We have confirmed your payment and shipped the following order.\n"
                             "Your parcel's registration number: EM123456789JP\n"
                             "Order Number: 100000001\n"
                             "Shipping method: EMS\n")}]
-    (is (match? {:merchant "AmiAmi"
+    (is (match? {:merchant "ExampleHobby"
                  :order-id "100000001"
                  :carrier "EMS"
                  :tracking-code "EM123456789JP"
@@ -27,18 +27,18 @@
                 (shipment/shipment-from-message locales message)))))
 
 (deftest confirmed-order-is-a-pre-shipment-update-test
-  (is (match? {:merchant "By Coquette"
+  (is (match? {:merchant "Example Studio"
                :order-id "1001"
                :status :order-confirmed}
               (shipment/shipment-from-message locales
                                               {:provider :proton
                                                :message-id "confirmed-order"
                                                :subject "Order #1001 confirmed"
-                                               :from {:name "By Coquette"}
+                                               :from {:name "Example Studio"}
                                                :body "Thank you for your order!"}))))
 
 (deftest shipping-update-identifies-yunexpress-without-inventing-status-test
-  (is (match? {:merchant "By Coquette"
+  (is (match? {:merchant "Example Studio"
                :order-id "1001"
                :carrier "YunExpress"
                :tracking-code "YT1000000000000000"
@@ -48,7 +48,7 @@
                {:provider :proton
                 :message-id "synthetic-yunexpress-shipping-update"
                 :subject "Your shipping status has been updated"
-                :from {:name "By Coquette" :email "store@example.invalid"}
+                :from {:name "Example Studio" :email "store@example.invalid"}
                 :body (str "ORDER #1001\n"
                            "The following items have been updated with new shipping information.\n"
                            "View your order\n"
@@ -93,14 +93,14 @@
   (is (nil? (shipment/shipment-from-message locales
                                             {:provider :gmail
                                              :message-id "message-2"
-                                             :subject "AmiAmi: Payment Acknowledgment (100000001)"
+                                             :subject "ExampleHobby: Payment Acknowledgment (100000001)"
                                              :body "We have confirmed your payment. Order Number: 100000001"}))))
 
 (deftest future-shipping-payment-request-is-not-a-shipment-test
   (is (nil? (shipment/shipment-from-message locales
                                             {:provider :gmail
                                              :message-id "synthetic-payment-request"
-                                             :subject "AmiAmi: Payment Request (100000001)"
+                                             :subject "ExampleHobby: Payment Request (100000001)"
                                              :body (str "Your order will be shipped upon payment confirmation. "
                                                         "Order Number: 100000001. Shipping method: EMS")}))))
 
@@ -130,9 +130,9 @@
 (deftest software-release-announcement-is-not-a-shipment-test
   (is (nil? (shipment/shipment-from-message locales
                                             {:provider :proton
-                                             :message-id "linear-announcement"
-                                             :subject "Introducing the new Linear"
-                                             :from {:name "Karri Saarinen" :email "karri@updates.linear.app"}
+                                             :message-id "synthetic-software-announcement"
+                                             :subject "Introducing the new Example App"
+                                             :from {:name "Example Founder" :email "news@example.invalid"}
                                              :body "A new generation of agents has shipped code for you. Read the new features."}))))
 
 (deftest portuguese-delivery-attempt-uses-sender-as-merchant-test
@@ -177,10 +177,10 @@
              locales
              {:provider :proton
               :message-id "synthetic-marketing-release"
-              :subject "The Classical Heroine Story Begins"
-              :from {:name "axes femme from JAPAN" :email "news@example.test"}
+              :subject "The Example Collection Begins"
+              :from {:name "Example Shop from JAPAN" :email "news@example.test"}
               :body (str "Make a wish and mark your calendar for December 12, 12:00PM JST. "
-                         "A frilly jumper skirt and ribbon headdress are arriving soon. "
+                         "A new desk lamp and matching shelf are arriving soon. "
                          "December 12, 2026 at 12:00 PM JST. Set your reminder now.")}))))
 
 (deftest english-and-portuguese-delivery-milestones-are-normalized-test
@@ -220,12 +220,12 @@
              {:provider :proton
               :message-id "synthetic-amazon-estimate"
               :subject "Delivery estimate update: Example Books"
-              :sent-at "2026-12-17T23:44:23Z"
+              :sent-at "2026-12-17T12:00:00Z"
               :from {:name "Amazon.com" :email "no-reply@amazon.com"}
               :body (str "Delivery Estimate Update\n"
                          "We have received new release date information related to the order.\n"
                          "Ordered Shipped Out for delivery Delivered\n"
-                         "Now Arriving Thursday, February 18, 2027\n"
+                         "Now Arriving Friday, January 15, 2027\n"
                          "1 item: Example Books\n"
                          "Order # 112-0000000-0000001")}))))
 

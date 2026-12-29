@@ -459,7 +459,7 @@ price adjustment), keep watching until it has posted:
 ## References
 
 - [references/marketplace-search.md](references/marketplace-search.md): direct-search patterns, canonical product links, trackers and privacy.
-- [references/br-store-platforms.md](references/br-store-platforms.md): Brazilian shop platforms (Tray, Shopify, Magazord, Vnda, Westwing).
+- [references/br-store-platforms.md](references/br-store-platforms.md): Brazilian shop platforms (Tray, Shopify, Magazord, Vnda, Salesforce).
 - [references/visual-product-matching.md](references/visual-product-matching.md): visual search and confidence labels.
 
 ## Never

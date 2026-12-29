@@ -152,7 +152,7 @@ Here, `plugin/` means **Clojure side-effect adapters inside this skill**, not a 
 
 ## Real-mail fixtures with privacy
 
-The Proton fixture set contains fourteen sanitized examples derived from real shipping messages, including Amazon BR/US, axes femme, By Coquette, Cafellow, DHL, FedEx, GOFO, JetPens, Melhor Rastreio, PETKIT, Popbox and Shipito.
+The Proton fixture set holds fourteen shipping mails with the shape of real ones. Shops, products, dates and codes are invented; only carriers, parcel services and Amazon keep their names, because the parser recognises them or their wording.
 
 Fixtures preserve useful mail shapes while replacing message IDs, order numbers, tracking codes, products and recipient details with synthetic values. Runtime mail and tracking state stay outside the repository. See `references/fixtures.md` for the collection procedure.
 

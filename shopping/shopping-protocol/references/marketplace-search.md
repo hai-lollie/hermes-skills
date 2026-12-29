@@ -66,22 +66,28 @@ Open the location popover (`#nav-global-location-popover-link`), set
 (an `a-autoid-*` id). Product pages then state `This item cannot be shipped
 to your selected delivery location` when international shipping is blocked.
 
-## MadeiraMadeira (furniture)
+## A shop's own search
 
-Search `https://www.madeiramadeira.com.br/busca?q=<encoded>` in `browser_exec`
-and extract cards with `a[href*=".html"]` whose text contains `R$`. On product
-pages, fill `input[placeholder="Informe o CEP"]`, click the button whose text is
-exactly `Calcular frete`, wait about 6 s, and read the freight price and
-`Receba até` date from the body text; the CEP then persists for the session.
-Always read the seller badges (`Entrega os produtos com atraso`, `Não oferece
-um bom atendimento`) and the description's real dimensions: titles often omit
-a dimension, and variants of one product differ in size. Get a
-sample CEP for the city from ViaCEP, never with the user's own street
+Find the shop's search form and submit the encoded query to its address (often
+`/busca?q=<encoded>` in Brazil) in `browser_exec`. Then collect the product
+links whose card text holds a price: `a[href]` elements containing `R$`, or the
+local currency. Check both on the page first, because routes and selectors
+differ between shops.
+
+## Freight and sample postcodes
+
+On product pages, fill the postcode field (often `input[placeholder="Informe o
+CEP"]` in Brazil), click the button whose text is exactly `Calcular frete`,
+wait about 6 s, and read the freight price and the delivery date from the body
+text; the postcode then usually persists for the session. Always read the
+seller badges and the description's real dimensions: titles often omit a
+dimension, and variants of one product differ in size. Get a sample CEP for
+the city from ViaCEP, never with the user's own street
 (`viacep.com.br/ws/<state>/<city>/<street>/json/`), and label it as a sample.
 
 ## Same product, other shops
 
-Small Brazilian furniture shops resell factory lines under their own titles.
+Small shops often resell factory lines under their own titles.
 Search the manufacturer reference code from the page (for example `"0000-X"`)
 to find the maker's catalogue and other resellers; compare price, warranty and
 production lead time, which can differ by weeks for the identical item.

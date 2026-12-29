@@ -1,0 +1,1 @@
+{"id":"fixture-shop-us-confirmed","messageId":"fixture-shop-us-confirmed@example.invalid","date":"2026-01-02T12:00:00Z","from":[{"email":"store@example.invalid","name":"Example Studio"}],"subject":"Order #1001 confirmed","text":null,"html":"<h1>Thank you for your order!</h1><p>Order #1001 confirmed</p><p>We will send another message when your order ships.</p>"}

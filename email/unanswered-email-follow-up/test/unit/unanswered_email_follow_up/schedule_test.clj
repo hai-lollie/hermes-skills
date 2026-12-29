@@ -1,5 +1,6 @@
 (ns unanswered-email-follow-up.schedule-test
-  (:require [clojure.test :refer [deftest is]]
+  (:require [clojure.edn :as edn]
+            [clojure.test :refer [deftest is]]
             [matcher-combinators.test :refer [match?]]
             [unanswered-email-follow-up.logic.schedule :as schedule]))
 
@@ -16,6 +17,20 @@
                              {:weekdays [:monday] :times []}
                              {:weekdays [] :times ["08:00"]}]]
     (is (= [] (schedule/cron-schedules delivery-schedule)))))
+
+(deftest a-schedule-without-a-usable-timezone-names-the-setting-test
+  (doseq [timezone [nil "" "Mars/Olympus" "-03:00" :utc]]
+    (let [refused (try (schedule/cron-schedules {:timezone timezone :weekdays [:monday] :times ["08:00"]})
+                       (catch clojure.lang.ExceptionInfo refusal refusal))]
+      (is (= {:reason :invalid-timezone :setting [:schedule :timezone]} (ex-data refused)) (pr-str timezone))
+      (is (re-find #":schedule :timezone .+ config\.local\.edn" (ex-message refused))))))
+
+(deftest the-public-config-has-times-but-leaves-the-timezone-to-the-user-test
+  (let [{:keys [schedule]} (edn/read-string (slurp "config.edn"))]
+    (is (= :invalid-timezone (try (schedule/cron-schedules schedule)
+                                  (catch clojure.lang.ExceptionInfo refusal (:reason (ex-data refusal))))))
+    (is (= ["0 8 * * 1" "0 8 * * 4"]
+           (mapv :schedule (schedule/cron-schedules (assoc schedule :timezone "Europe/Paris")))))))
 
 (deftest delivery-times-that-are-not-strict-hours-and-minutes-are-refused-test
   (doseq [fixed-time [nil 8 "" "8:00" "24:00" "08:60" "08:00:00"]]

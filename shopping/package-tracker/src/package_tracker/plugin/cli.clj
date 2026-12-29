@@ -140,6 +140,10 @@
 (def ^:private saving-commands
   #{:scan :confirm-delivery :confirm-out-for-delivery :ack :deliver :add-order :record-lookup :remove-shipment})
 
+(def ^:private local-day-commands
+  "Commands whose answer depends on the user's local time."
+  #{:alerts :record-lookup})
+
 (defn- run-command!
   "Execute one command with its loaded settings and delivery plugin."
   [{:keys [command] :as options} settings runtime plugin]
@@ -173,6 +177,8 @@
                             (select-keys options [:pulse-add! :scheduler-publish!]))
         plugin (or (:delivery-plugin options) (selection/delivery-plugin dependencies))
         work! #(run-command! options settings runtime plugin)]
+    (when (local-day-commands command)
+      (schedule/usable-timezone (:timezone runtime)))
     (if (saving-commands command)
       (with-lock! runtime work!)
       (work!))))

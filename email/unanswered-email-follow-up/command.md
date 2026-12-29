@@ -10,7 +10,7 @@ Run from the skill directory. The [email-reader](../email-reader/SKILL.md) skill
 clojure -X:run :command :schedules
 ```
 
-The default `:command` is `:scan`. Every command accepts `:config '"/path/to/config.edn"'` to use another config file; its sibling `config.local.edn` is merged in the same way.
+The default `:command` is `:scan`. `:schedules` needs `:schedule :timezone` in `config.local.edn`. Every command accepts `:config '"/path/to/config.edn"'` to use another config file; its sibling `config.local.edn` is merged in the same way.
 
 ## Fetch
 

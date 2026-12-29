@@ -1,5 +1,7 @@
 (ns package-tracker.logic.delivery-schedule
-  (:require [tick.core :as t]))
+  (:require [package-tracker.logic.page :as page]
+            [tick.core :as t])
+  (:import [java.time ZoneId]))
 
 (defn- local-time
   "Validate a strict HH:mm value and return its tick time."
@@ -16,10 +18,20 @@
      :schedule (format "%d %d * * *" (t/minute local-time) (t/hour local-time))
      :timezone timezone}))
 
+(defn usable-timezone
+  "The configured timezone, refused unless it is a known zone name."
+  [timezone]
+  (when-not (and (string? timezone) (contains? (ZoneId/getAvailableZoneIds) timezone))
+    (throw (page/refusal :invalid-timezone
+                         [[[:schedule :timezone]
+                           "must be your zone's name, such as Europe/Lisbon, in config.local.edn"]])))
+  timezone)
+
 (defn cron-schedules
   "Map unique fixed delivery times to independent cron schedules."
   [delivery-schedule]
-  (let [fixed-times (:times delivery-schedule)]
+  (let [fixed-times (:times delivery-schedule)
+        timezone (usable-timezone (:timezone delivery-schedule))]
     (when-not (apply distinct? fixed-times)
       (throw (ex-info "Duplicate delivery time" {:times fixed-times})))
-    (mapv #(cron-schedule % (:timezone delivery-schedule)) fixed-times)))
+    (mapv #(cron-schedule % timezone) fixed-times)))

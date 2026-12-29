@@ -11,7 +11,7 @@ A public-safe Hermes skill that finds older unanswered email threads with Clojur
 - Produces a subject, one-line summary, and language-matching reply suggestion
 - Backfills the whole mailbox history in resumable chunks, then fetches only newer mail
 - Keeps bounded plain-text drafting context and durable report state outside the source tree
-- Supports Monday and Thursday 08:00 schedules in `America/Sao_Paulo`
+- Supports Monday and Thursday 08:00 schedules in your timezone
 - Stays silent when there are no matches
 
 It does **not** send replies, mark seen, move mail, delete mail, or change flags.
@@ -58,13 +58,14 @@ chmod 600 config.local.edn
 
 - Set `own-addresses` to every identity used for sending mail. Fetch fails closed when the list is empty or blank, so sent mail cannot be mistaken for an incoming request.
 - `:mail :providers` lists Email Reader provider IDs, in reading order. An empty list, an ID Email Reader does not configure, an unknown provider type, and duplicate provider IDs are all rejected so staging and coverage remain unambiguous. Which accounts to read (for example Proton only, or Proton plus Gmail) is a configuration choice.
+- Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone's IANA name. There is no default: without it, `:schedules` is refused. **Upgrading:** earlier versions shipped a timezone, so set yours before you reinstall the cron jobs. Installed jobs keep their own.
 - Review query terms, lookback, envelope and page budgets, schedule, cutoff, locale paths, backfill chunk size, and incremental overlap. If you move locale files, update their paths too.
 - Never commit private overrides, owner addresses, real cursor files, message bodies, or runtime state.
 
 `config.edn` defines the public defaults:
 
 ```clojure
-{:schedule {:timezone "America/Sao_Paulo"
+{:schedule {:timezone nil ; required, set yours in config.local.edn
             :weekdays [:monday :thursday]
             :times ["08:00"]}
  :unanswered-after-days 7

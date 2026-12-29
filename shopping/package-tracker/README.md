@@ -87,10 +87,14 @@ Each sweep then reads their order pages in the signed-in browser and adds new pa
 
 ### Schedule and runtime paths
 
+Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone's IANA name. There is no default: without it, `:schedules`, `:alerts` and `:record-lookup` are refused, because they depend on your local day.
+
+**Upgrading:** earlier versions shipped a timezone, so set yours before the next sweep.
+
 `config.edn` also defines fixed local times, locale files, the temporary mail directory, durable state and the tempfile used for atomic writes:
 
 ```clojure
-{:schedule {:timezone "America/Sao_Paulo"
+{:schedule {:timezone nil ; required, set yours in config.local.edn
             :times ["03:00" "10:00" "15:00" "21:00"]}
  :alerts {:lead-minutes 2
           :quiet-hours {:from "22:00" :to "07:30"}}

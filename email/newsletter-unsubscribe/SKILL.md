@@ -42,7 +42,7 @@ When the user replies in the attached report chat, their reply confirms delivery
 
 ## Install or update the weekly cron
 
-1. Run the documented `:schedules` command.
+1. Run the documented `:schedules` command. When it is refused with `:invalid-timezone`, ask the user for their timezone and set `:schedule :timezone` in `config.local.edn`: never guess it.
 2. List existing newsletter jobs with `cronjob_manage(action="list")`. Edit matching jobs rather than duplicating them.
 3. Create exactly one enabled job per returned schedule with `skills: ["email-reader", "newsletter-unsubscribe"]`, the returned expression and timezone, `catch_up: false`, `deliver: "origin"`, `failure_deliver: "inbox"`, `attach_to_session: true`, and `wrap_response: "off"`.
 4. Use this prompt:

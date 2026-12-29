@@ -97,7 +97,7 @@ When the user says a parcel arrived, run `:confirm-delivery` ([command.md](comma
 `config.edn` owns the schedule, locale files, runtime paths and mail search:
 
 ```clojure
-{:schedule {:timezone "America/Sao_Paulo"
+{:schedule {:timezone nil ; required, set yours in config.local.edn
             :times ["03:00" "10:00" "15:00" "21:00"]}
  :alerts {:lead-minutes 2
           :quiet-hours {:from "22:00" :to "07:30"}}
@@ -146,7 +146,7 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 
 ## Install or update cron entries
 
-1. Run the documented `:schedules` command.
+1. Run the documented `:schedules` command. When it is refused with `:invalid-timezone`, ask the user for their timezone and set `:schedule :timezone` in `config.local.edn`: never guess it.
 2. List existing package-tracker jobs with `cronjob_manage(action="list")`.
 3. Create exactly one enabled job per returned time. Edit existing jobs rather than duplicating them.
 4. Use `skills: ["email-reader", "package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "inbox"`, `failure_deliver: "inbox"`, and this prompt. `deliver: "local"` would hide a fallback alert. On create, also name `enabled_toolsets` (at least `web`, `browser`, `terminal`, `file` and `skills`, plus `conduit` when that plugin is installed): a new job that only messages the user otherwise gets read-only tools and cannot run the sweep commands:

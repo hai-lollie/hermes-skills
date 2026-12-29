@@ -352,3 +352,22 @@
               _ (flow/invoke #(run! deref (mapv (fn [parcel] (future (add! parcel))) parcels)))]
              (match? true (= (conj ids mailed-id) (set (keys (:shipments (store/read-state! (:state-file paths)))))))
              (match? true (= ids (set (keys (store/read-lookups! (:lookup-log paths))))))))
+
+(defflow a-tracker-without-a-timezone-never-guesses-the-users-day-flow
+  {:init tracker! :cleanup cleanup!}
+  (flow/flow "commands that need local time are refused before they save; the others still work"
+             [paths (flow/get-state identity)
+              :let [track! (fn [command options] (tracker-command! paths command "2027-01-02T12:00:00Z" options))
+                    lookup {:shipment-id mailed-id :result :found :status :in-transit :eta "2027-01-08"}
+                    refusal {:refused :invalid-timezone :fields [[:schedule :timezone]]}]
+              _ (flow/invoke #(spit (:config paths) (pr-str (assoc-in (edn/read-string (slurp (:config paths)))
+                                                                      [:schedule :timezone] nil))))
+              before (flow/invoke #(files! paths))
+              refused (flow/invoke #(mapv (fn [[command options]] (track! command options))
+                                          [[:schedules {}] [:alerts {}] [:record-lookup lookup]]))
+              after (flow/invoke #(files! paths))
+              working (flow/invoke #(mapv (fn [[command options]] (:refused (track! command options)))
+                                          [[:pending {}] [:open-shipments {}] [:add-order order] [:scan {}]]))]
+             (match? [refusal refusal refusal] refused)
+             (match? before after)
+             (match? [nil nil nil nil] working)))

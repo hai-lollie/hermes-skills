@@ -460,11 +460,11 @@
        (or (nil? product) (= product (:product-name parcel)))))
 
 (defn- page-source
-  "The source a reading counts as: only a page that names its day can alert again."
-  [{:keys [shipment] :as entry} {:keys [status eta]}]
+  "The source a reading counts as: after an alert, only a page naming its day is news."
+  [entry {:keys [status eta]}]
   (if (and (= :out-for-delivery status)
            (nil? eta)
-           (moved-day? entry (:estimated-delivery shipment)))
+           (:out-for-delivery-alerted-at entry))
     :official-carrier
     :official-page))
 
@@ -472,7 +472,7 @@
   "Store what an official page shows, queued only when it is news to the user."
   [state parcel-id {:keys [status eta] :as page} read-at]
   (let [shipment-id (known-shipment-id state parcel-id)
-        {:keys [shipment] :as entry} (get-in state [:shipments shipment-id])
+        {:keys [shipment] :as entry} (with-alert-marker (get-in state [:shipments shipment-id]))
         source (page-source entry page)
         alert-due? (and (= :out-for-delivery status)
                         (or (contains? (:pending state) shipment-id)

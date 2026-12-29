@@ -151,11 +151,25 @@
       (is (= [nil nil] [(waiting undated) (waiting (scan undated shipped-mail))]) why)
       (is (some? (waiting (read-page undated (assoc out :eta "2027-01-04") later))) (str why ", then a page does")))
     (testing "nor does it take back an unsent alert for a day a page named"
-      (let [moved (read-page heard (assoc out :eta "2027-01-03"))]
-        (is (= (waiting moved) (waiting (read-page moved out later))))))
+      (let [moved (read-page heard (assoc out :eta "2027-01-03"))
+            mailed-back (scan moved (mail "m-7" "2027-01-03T09:00:00Z"
+                                          "Your order is out for delivery. Estimated delivery: January 2, 2027"))]
+        (is (some? (waiting moved)))
+        (doseq [before [moved mailed-back]
+                page [out (assoc out :product "Atlas")]]
+          (is (= "2027-01-03" (:when (waiting (read-page before page later))))))))
     (testing "but its confirmation is kept, so older mail cannot replace the status"
       (is (nil? (waiting (scan (read-page mailed-out out "2027-01-03T11:00:00Z")
                                (mail "m-6" "2027-01-03T10:00:00Z" "Your order is delayed."))))))))
+
+(deftest a-page-without-a-date-respects-an-alert-of-an-earlier-version-test
+  (let [heard (-> (sent (read-page state {:status :out-for-delivery :eta "2027-01-02"}))
+                  (update-in [:shipments mailed-id] dissoc :out-for-delivery-alerted-at :out-for-delivery-alerted-for)
+                  (scan (mail "m-5" "2027-01-03T09:00:00Z"
+                              "Your order is out for delivery. Estimated delivery: January 4, 2027"))
+                  (update-in [:shipments mailed-id] dissoc :out-for-delivery-alerted-at))
+        undated (read-page heard {:status :out-for-delivery} later)]
+    (is (= [nil nil] [(waiting undated) (waiting (scan undated shipped-mail))]))))
 
 (deftest a-page-that-takes-a-day-back-drops-its-unsent-alert-test
   (let [heard (sent (read-page state {:status :out-for-delivery :eta "2027-01-02"}))

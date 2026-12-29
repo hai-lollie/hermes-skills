@@ -273,6 +273,13 @@ then official stores, then sellers `rank-sellers` puts first.
    On `:same-address? false`, tell the user which fields failed
    (`:mismatches`) and do not go on until the page shows the configured
    address; never change the configured address to make the check pass.
+   Then finish the page: invoice name, card and instalments all chosen and
+   shown, because a missing choice can make the final button open another panel
+   instead of placing the approved order. Never click that button to reveal a
+   panel. When the card cannot be selected without its security code, ask the
+   user to finish that step in the browser: you never fill the code before the
+   approval. Read the finished page again and repeat `price-total` and
+   `monthly-spend` when the total changed.
 5. **Reserve the budget.** Right before asking for approval, once the cap
    check passed, choose a purchase id for the order (the shop's order number
    when it already has one, else an id you make up, such as the site and the
@@ -292,13 +299,7 @@ then official stores, then sellers `rank-sellers` puts first.
    `:currency-mismatch` with `:reservation-kept? true` and its unchanged
    `:expires-at`: stop, tell the user,
    and run `release-budget` when the order will not go ahead.
-6. Finish the review page first: invoice name, card and instalments all chosen
-   and shown, because a missing choice can make the final button open another
-   panel instead of placing the approved order. Never click that button to
-   reveal a panel. When the card cannot be selected without its security code,
-   ask the user to finish that step in the browser, then read the review page
-   again: the code is never filled before the approval.
-   Then ask for approval of that exact order: item (with part number, or edition and
+6. Ask for approval of that exact order: item (with part number, or edition and
    format), quantity, seller, item price, shipping, total, arrival date,
    delivery address, card's last four digits, name on the invoice,
    instalments, currency, payment method and the site. Ask through the user's
@@ -387,11 +388,11 @@ for the security code, stop and let the user enter it, and never call
   `:invalid-ledger` or `:ledger-not-a-file`, tell the user the ledger file
   needs their attention (a damaged entry, or two entries with one purchase id)
   and record nothing elsewhere.
-- Report the purchase at once, and say how its delivery is tracked. A shop that
-  sends shipping mail is found by `package-tracker`'s next sweeps, not yet by
-  this order. For a shop that sends none, follow `package-tracker`, "Track an
-  order that sends no mail", and any rule in the `:skill-steer` file. Never say
-  the order is tracked before a command has shown it.
+- Report the purchase at once, and say how its delivery is followed. Call it
+  tracked only after a `package-tracker` command has shown it. Until then say
+  that configured sweeps may find its shipping mail, without promising it. For
+  a shop that sends none, follow `package-tracker`, "Track an order that sends
+  no mail", and any rule in the `:skill-steer` file.
 - When the order fails or the payment is declined before an order exists, run
   `release-budget` with the purchase id, so the reservation stops holding the
   user's budget.

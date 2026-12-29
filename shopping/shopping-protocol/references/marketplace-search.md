@@ -40,8 +40,10 @@ page for the details it actually displays; do not imply that the product page
 was read when only the storefront was accessible.
 
 Mercado Livre can return a reCAPTCHA wall to `web_extract` and an error page
-to the headless browser. When both fail, follow SKILL.md, Procedure, step 2:
-one other allowed browser at most, then say it was not checked.
+to the headless browser. A wall stops the check: follow SKILL.md, Safety, and do
+not switch browsers to get past it. After plain error pages only, one other
+allowed browser may be tried (SKILL.md, Procedure, step 2). Otherwise say it
+was not checked.
 
 In `browser_exec`, `lista.mercadolivre.com.br/<slug>` works; read cards from
 `li.ui-search-layout__item, .poly-card` (cards with `Internacional` ship from

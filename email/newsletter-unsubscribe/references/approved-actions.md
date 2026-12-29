@@ -51,7 +51,7 @@ If no verified HTTPS link exists, prepare a reply to the original newsletter sen
 One way to carry out the steps above; every one of them still applies.
 
 - List folders with `himalaya mailbox list --account A --json`, and each source folder with `himalaya envelope list --account A --mailbox F --page-size 200 --json`, following every `nextPage` with `--page-token`. The listing holds recipient addresses and unrelated mail: read it inside a script and print only the approved messages' results.
-- Match locally on provider, sender, a Message-ID that is not blank and occurs once, date, and subject, with whitespace and control characters in both subjects reduced to single spaces. Multi-sender OR searches can silently match the wrong set. A blank or repeated Message-ID stays paused.
+- Match locally on provider, sender, a Message-ID that is not blank and occurs once, date and subject. The report cleaned its subjects, so clean the fresh one the same way first: replace every control or formatting character (Unicode `Cc` and `Cf`) with a space, reduce runs of whitespace to one space, and trim. Multi-sender OR searches can silently match the wrong set. A blank or repeated Message-ID stays paused.
 - Skip virtual folders (All Mail, Starred, and `Labels/*` on Proton Bridge): moving from an aggregate or label view does not trash the source message.
 - Move one batch per real folder: `himalaya message move --account A --from F --to Trash --json <uid...>`.
 - Exit code 3 or a filled `errors` array, on a listing as well as a move, means the result is partial: a partial listing cannot prove that a message is gone.

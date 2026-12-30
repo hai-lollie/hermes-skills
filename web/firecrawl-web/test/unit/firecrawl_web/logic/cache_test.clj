@@ -60,7 +60,7 @@
          (map cache/described?
               [nil 5 {} {:kind :poem :saved-at (str noon) :bytes 1}
                {:kind :page :saved-at "2026-13-45T99:00:00Z" :bytes 1}
-                                {:kind :page :saved-at (str noon)}]))))
+               {:kind :page :saved-at (str noon)}]))))
 
 (deftest a-copy-expires-by-its-kind-or-its-site
   (let [expired-after (fn [entry]
@@ -76,7 +76,7 @@
   (let [manuals
         [{:id "site" :kind :manual :about "https://a.example/"}
          {:id "docs" :kind :manual :about "https://a.example/docs"}
-                 {:id "other" :kind :manual :about "https://b.example/"}
+         {:id "other" :kind :manual :about "https://b.example/"}
          {:id "page" :kind :page :about "https://a.example/docs"}]
         ids #(cache/manual-ids manuals % nil)]
     (is (= ["docs" "site"] (ids "https://a.example/docs/x") (ids "https://A.example/docs/")
@@ -92,6 +92,14 @@
     (is (= (cache/manual-id "https://a.example/docs" "US") (cache/manual-id "https://a.example/docs/" "US")))
     (is (not= (cache/manual-id "https://a.example/docs" "US") (cache/manual-id "https://a.example/docs" "JP")))))
 
+(deftest a-manual-of-one-version-does-not-stand-for-another
+  (let [manuals [{:id "plain" :kind :manual :about "https://a.example/docs"}
+                 {:id "second" :kind :manual :about "https://a.example/docs?v=2"}]]
+    (is (= [["plain"] ["second"] [] ["plain"]]
+           (map #(cache/manual-ids manuals % nil)
+                ["https://a.example/docs/x" "https://a.example/docs?v=2" "https://a.example/docs?v=1"
+                 "https://a.example/docs?utm_source=y"])))))
+
 (deftest the-search-that-found-a-page-tells-what-it-was-wanted-for
   (let [found (fn [about hours & addresses]
                 {:kind :search :about about :saved-at (str (.minusSeconds noon (* 3600 hours)))
@@ -100,7 +108,7 @@
     (is (= "tea"
            (question [(found "leaves" 0 "https://b.example/" nil "https://b.example/a|b" "not an address")
                       (found "tea" 0 "https://b.example/" "https://A.example/x#part")
-                            (found "older" 0 "https://a.example/x")])))
+                      (found "older" 0 "https://a.example/x")])))
     (is (= [nil nil nil] (map question [[] [(found "tea" 1 "https://a.example/x")]
                                         [{:kind :page :about "https://a.example/x" :saved-at (str noon)}]])))))
 
@@ -119,8 +127,8 @@
   (is (= [true true true true true true true true true false false false]
          (map cache/old-copy-may-help?
               [:monthly-limit :credit-floor :ledger-unavailable :api-key-unavailable :rate-limited
-                                        :provider-refused :provider-unreachable :unexpected-answer :no-free-slot
-                                        :page-error :empty-page :excluded-site]))))
+               :provider-refused :provider-unreachable :unexpected-answer :no-free-slot
+               :page-error :empty-page :excluded-site]))))
 
 (deftest copies-go-when-long-expired-or-when-there-is-no-room
   (testing "long expired ones always"

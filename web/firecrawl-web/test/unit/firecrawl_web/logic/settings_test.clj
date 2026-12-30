@@ -107,7 +107,7 @@
                          [:search :limit] [nil 0 101 "5"]
                          [:search :max-characters] [nil 99 20001 "400"]
                          [:page :max-pages] [nil 0 1001 "20"]
-                         [:page :inline-characters] [nil 0 "15000"]
+                         [:page :inline-characters] [nil 0 99 "15000"]
                          [:cache :enabled] [nil "yes"]
                          [:cache :ttl-hours :manual] [nil -1]
                          [:cache :ttl-hours :tool] [nil -1]

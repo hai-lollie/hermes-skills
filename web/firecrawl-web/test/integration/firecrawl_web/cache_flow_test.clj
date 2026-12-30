@@ -4,7 +4,8 @@
             [clojure.string :as str]
             [firecrawl-web.workbench :refer [answer-with! asked-bodies booked clear-workbench! hours-pass! page-answer
                                              web! workbench!]]
-            [state-flow.api :as flow :refer [defflow match?]]))
+            [state-flow.api :as flow :refer [defflow match?]])
+  (:import [java.io IOException]))
 
 (def ^:private manual
   "A page long enough to be saved, with two headings."
@@ -70,11 +71,11 @@
               pages
               (flow/invoke #(do (answer-with! bench "/v2/scrape"
                                               [(page-answer manual) (page-answer (str manual " New."))
-                                                                        (page-answer "Short.")])
-                                      (mapv (fn [command-line] (get-in (web! bench command-line) [:page :text]))
-                                            [["read" "https://a.example/"] ["read" "https://a.example/" "--fresh"]
-                                             ["read" "https://a.example/"] ["read" "https://b.example/"]
-                                             ["read" "https://b.example/"]])))]
+                                               (page-answer "Short.")])
+                                (mapv (fn [command-line] (get-in (web! bench command-line) [:page :text]))
+                                      [["read" "https://a.example/"] ["read" "https://a.example/" "--fresh"]
+                                       ["read" "https://a.example/"] ["read" "https://b.example/"]
+                                       ["read" "https://b.example/"]])))]
              (match? {:pages [manual (str manual " New.") (str manual " New.") "Short." "Short."] :asked 4}
                      {:pages pages :asked (times-asked bench "/v2/scrape")})))
 
@@ -91,7 +92,7 @@
                                   fresh (web! bench ["read" "https://a.example/" "--fresh"])]
                               (answer-with! bench "/v2/scrape"
                                             (assoc-in (page-answer "Gone") [:body :data :metadata :statusCode]
-                                                                         404))
+                                                      404))
                               {:old old :fresh fresh :gone (web! bench ["read" "https://a.example/"])})))]
              (match? {:old {:page {:text manual} :saved {:age-seconds 259200 :instead-of :provider-refused}}
                       :fresh {:refusal {:reason :provider-refused}}
@@ -105,8 +106,8 @@
               _
               (flow/invoke #(do (answer-with! bench "/v2/scrape"
                                               [{:status 500 :body {:success false}} (page-answer manual)])
-                                  (web! bench ["read" "https://a.example/"])
-                                  (web! bench ["read" "https://a.example/"])))]
+                                (web! bench ["read" "https://a.example/"])
+                                (web! bench ["read" "https://a.example/"])))]
              (match? {:asked 2 :booked [["US" "failed"] ["BR" "ok"] ["BR" "cached"]]}
                      {:asked (times-asked bench "/v2/scrape")
                       :booked (mapv (juxt :country :outcome) (booked bench))})))
@@ -176,7 +177,7 @@
                                                                                   "https://b.example/"))
                                        (mapv (fn [_]
                                                (get-in (web! bench ["read" "https://a.example/"])
-                                                         [:page :redirected-to]))
+                                                       [:page :redirected-to]))
                                              [1 2])))]
              (match? ["https://b.example/" "https://b.example/"] places)))
 
@@ -232,6 +233,26 @@
                                      (set (map :about (:copies (web! bench ["cache" "list"]))))))]
              (match? #{"https://a.example/" "https://c.example/"} kept)))
 
+(defflow a-page-larger-than-all-the-room-is-shown-whole-flow
+  {:init workbench! :cleanup clear-workbench!}
+  (flow/flow "because its file is gone again at once"
+             [bench (flow/get-state #(assoc-in % [:settings :cache :max-total-bytes] 1))
+              answer (flow/invoke #(do (answer-with! bench "/v2/scrape" (page-answer manual))
+                                       (web! bench ["read" "https://a.example/"])))]
+             (match? {:whole true :saved nil}
+                     {:whole (str/includes? (:text answer) manual) :saved (:saved answer)})))
+
+(defflow a-copy-that-cannot-be-written-leaves-nothing-behind-flow
+  {:init workbench! :cleanup clear-workbench!}
+  (flow/flow "the page is shown whole, and its draft is gone"
+             [bench (flow/get-state identity)
+              answer (flow/invoke #(do (answer-with! bench "/v2/scrape" (page-answer manual))
+                                       (with-redefs [fs/move (fn [& _] (throw (IOException. "disk full")))]
+                                         (web! bench ["read" "https://a.example/"]))))]
+             (match? {:whole true :left []}
+                     {:whole (str/includes? (:text answer) manual)
+                      :left (mapv str (fs/glob (get-in bench [:settings :cache :dir]) "draft*"))})))
+
 (defflow two-jobs-asking-for-the-same-page-pay-once-flow
   {:init workbench! :cleanup clear-workbench!}
   (flow/flow "the second waits for the first and gets its copy"
@@ -243,9 +264,9 @@
                           (->> (repeatedly 3
                                            (fn []
                                              (process/process {:cmd
-                                                                 ["bb" "--config" (str (fs/path folder "bb.edn")) "web"
-                                                                            "read" "https://192.0.2.1/"]
-                                                                      :out :string :err :string})))
+                                                               ["bb" "--config" (str (fs/path folder "bb.edn")) "web"
+                                                                "read" "https://192.0.2.1/"]
+                                                               :out :string :err :string})))
                                doall
                                (mapv (fn [job] (:exit (deref job 60000 nil)))))))]
              (match? {:exits [0 0 0] :asked 1}
@@ -281,6 +302,18 @@
                                      (fs/set-posix-file-permissions dir "rwxr-x---")
                                      (web! bench ["read" "https://a.example/"])))]
              (match? {:answer {:refusal {:reason :cache-unavailable}} :asked 0}
+                     {:answer answer :asked (times-asked bench "/v2/scrape")})))
+
+(defflow copies-in-a-folder-opened-to-others-since-are-not-used-flow
+  {:init workbench! :cleanup clear-workbench!}
+  (flow/flow "it is refused, and the page is not paid for again"
+             [bench (flow/get-state identity)
+              answer (flow/invoke #(do (answer-with! bench "/v2/scrape" (page-answer manual))
+                                       (web! bench ["read" "https://a.example/"])
+                                       (fs/set-posix-file-permissions (get-in bench [:settings :cache :dir])
+                                                                      "rwxr-x---")
+                                       (web! bench ["read" "https://a.example/"])))]
+             (match? {:answer {:refusal {:reason :cache-unavailable}} :asked 1}
                      {:answer answer :asked (times-asked bench "/v2/scrape")})))
 
 (defflow a-copy-of-a-page-that-led-to-a-site-excluded-since-is-not-shown-flow

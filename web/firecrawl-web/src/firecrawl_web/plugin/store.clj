@@ -25,8 +25,11 @@
   "Write a file in one step, so that nobody ever reads half of it."
   [{:keys [dir]} file text]
   (let [draft (fs/create-temp-file {:dir dir :prefix "draft" :posix-file-permissions "rw-------"})]
-    (spit (str draft) text)
-    (fs/move draft file {:atomic-move true})))
+    (try
+      (spit (str draft) text)
+      (fs/move draft file {:atomic-move true})
+      (finally
+        (fs/delete-if-exists draft)))))
 
 (defn- description!
   "What was noted about a copy; nil when it is missing or damaged."
@@ -43,6 +46,7 @@
   "A saved copy with its text, noted as used now; nil when it is missing or damaged."
   [rules id ^Instant now]
   (when-let [{:keys [kind bytes] :as entry} (description! rules id)]
+    (prepare-folder! rules)
     (let [text-file (file-of rules id "md")]
       (try
         (fs/set-last-modified-time (file-of rules id "edn") (.toEpochMilli now))
@@ -87,7 +91,7 @@
       (write-whole! rules description-file (pr-str (assoc entry :saved-at (str now))))
       (fs/set-last-modified-time description-file (.toEpochMilli now))
       (remove! rules (cache/ids-to-remove rules (copies! rules) now))
-      (when text
+      (when (fs/exists? text-file)
         (str text-file)))
     (catch IOException _ nil)))
 

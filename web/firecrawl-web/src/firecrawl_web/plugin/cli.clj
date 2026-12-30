@@ -17,7 +17,8 @@
             [firecrawl-web.plugin.manuals :as manuals]
             [firecrawl-web.plugin.secret :as secret]
             [firecrawl-web.plugin.web :as web])
-  (:import [java.net InetAddress UnknownHostException]
+  (:import [java.io IOException]
+           [java.net InetAddress UnknownHostException]
            [java.time Instant]))
 
 (defn- settings-in!
@@ -25,6 +26,7 @@
   [file]
   (let [found (try
                 (edn/read-string (slurp (str file)))
+                (catch IOException _ nil)
                 (catch RuntimeException _ nil))]
     (when-not (map? found)
       (throw (ex-info "A settings file cannot be read; it must hold one map"
@@ -99,26 +101,27 @@
       :usage (usage! settings effects asked))))
 
 (defn- printed
-  "Data as the command line asks for it: JSON or EDN."
-  [command-line data]
-  (if (some #{"--json"} command-line)
+  "Data in the format asked for: JSON, or else EDN."
+  [data-format data]
+  (if (= :json data-format)
     (text/as-json data)
     (pr-str data)))
 
 (defn main!
   "Run the command line beside a config file, print the outcome and exit."
   [beside-file command-line]
-  (try
-    (let [settings (load-settings! (fs/path (fs/parent (fs/absolutize beside-file)) "config.edn"))
-          effects {:now! #(Instant/now) :sleep! #(Thread/sleep (long %)) :addresses-of! addresses-of!}
-          outcome (dissoc (command! settings effects command-line) :tokens-full)]
-      (println (cond
-                 (some #{"--json"} command-line) (printed command-line outcome)
-                 (some #{"--edn"} command-line) (printed command-line (dissoc outcome :text))
-                 :else (:text outcome))))
-    (catch clojure.lang.ExceptionInfo refusal
-      (let [{:keys [reason] :as details} (ex-data refusal)]
-        (binding [*out* *err*]
-          (println (printed command-line (merge {:refused reason :explanation (ex-message refusal)}
-                                                (dissoc details :reason)))))
-        (System/exit 1)))))
+  (let [data-format (request/format-asked command-line)]
+    (try
+      (let [settings (load-settings! (fs/path (fs/parent (fs/absolutize beside-file)) "config.edn"))
+            effects {:now! #(Instant/now) :sleep! #(Thread/sleep (long %)) :addresses-of! addresses-of!}
+            outcome (dissoc (command! settings effects command-line) :tokens-full)]
+        (println (case data-format
+                   :json (printed :json outcome)
+                   :edn (printed :edn (dissoc outcome :text))
+                   (:text outcome))))
+      (catch clojure.lang.ExceptionInfo refusal
+        (let [{:keys [reason] :as details} (ex-data refusal)]
+          (binding [*out* *err*]
+            (println (printed data-format (merge {:refused reason :explanation (ex-message refusal)}
+                                                 (dissoc details :reason)))))
+          (System/exit 1))))))

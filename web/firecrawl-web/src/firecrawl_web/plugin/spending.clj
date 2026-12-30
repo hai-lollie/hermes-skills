@@ -24,14 +24,14 @@
         (throw (ex-info "The credit balance is too close to its floor"
                         {:reason :credit-floor :floor credit-floor :remaining remaining :needed most-credits}))))))
 
-(defn- booking-on-refusal!
-  "Do one step of a call; when it is refused, book the call as failed and refuse too."
+(defn- booking-on-failure!
+  "Do one step of a call; when it fails, book the call as failed and pass the failure on."
   [settle! credits-on step!]
   (try
     (step!)
-    (catch clojure.lang.ExceptionInfo refusal
-      (settle! {:outcome :failed :credits (credits-on (ex-data refusal))})
-      (throw refusal))))
+    (catch Exception failure
+      (settle! {:outcome :failed :credits (credits-on (ex-data failure))})
+      (throw failure))))
 
 (defn- credits-of-refusal
   "None when the provider itself says that a request failed; nil when nobody can tell."
@@ -47,13 +47,13 @@
         call-id (ledger/reserve! budget call started)
         settle! #(ledger/settle! budget call-id
                                  (assoc % :duration-ms (.toMillis (Duration/between started (now!)))))
-        accepted (booking-on-refusal! settle!
+        accepted (booking-on-failure! settle!
                                       credits-of-refusal
                                       (fn [] (ask! request)))
-        answer (booking-on-refusal! settle! (constantly nil) (fn [] (if complete! (complete! ask! accepted) accepted)))
+        answer (booking-on-failure! settle! (constantly nil) (fn [] (if complete! (complete! ask! accepted) accepted)))
         told (credits-used answer)
         credits (when (nat-int? told) told)
-        outcome (booking-on-refusal! settle! (constantly credits) (fn [] (outcome-of answer)))]
+        outcome (booking-on-failure! settle! (constantly credits) (fn [] (outcome-of answer)))]
     (settle! {:outcome :ok
               :credits credits
               :tokens-returned (usage/estimated-tokens (:text outcome))

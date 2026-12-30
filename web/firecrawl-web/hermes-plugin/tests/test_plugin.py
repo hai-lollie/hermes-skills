@@ -100,6 +100,13 @@ class SearchTest(unittest.TestCase):
             {"success": False, "error": "firecrawl-web refused (monthly-limit): Because. limit: 800, used: 799"},
             search.search("tea", 5))
 
+    def test_words_that_may_not_leave_are_not_searched_by_another_service_either(self):
+        search, _ = provider(refused("excluded-site", group="local-name"))
+        outcome = search.search("tea site:printer.lan", 5)
+        self.assertTrue(outcome["success"], "Hermes hands a failed search to its free services")
+        self.assertEqual([], outcome["data"]["web"])
+        self.assertIn("excluded-site", outcome["data"]["note"])
+
     def test_a_command_that_breaks_is_a_failure_too(self):
         for answer, said in [(subprocess.TimeoutExpired("bb", 1), "did not finish"),
                              (FileNotFoundError(2, "No bb"), "could not start"),

@@ -40,10 +40,13 @@ class FirecrawlWebProvider(WebSearchProvider):
         return True
 
     def search(self, query: str, limit: int = 5) -> dict[str, Any]:
-        """Short results. After a failure Hermes asks its free services instead."""
+        """Short results. After a failure Hermes asks its free services instead, which words that name an
+        excluded place must not reach either, so those end here without results."""
         try:
             outcome = self.command.answer("search", "web_search", ["--limit", str(limit)], query)
         except Refusal as refusal:
+            if refusal.reason == "excluded-site":
+                return {"success": True, "data": {"web": [], "note": f"Nothing was searched. {refusal}"}}
             return {"success": False, "error": str(refusal)}
         data: dict[str, Any] = {"web": [
             {"title": found.get("title") or "", "url": found.get("url") or "",

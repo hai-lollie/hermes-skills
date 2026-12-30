@@ -119,7 +119,7 @@
    [[:search :limit] #(and (int? %) (<= 1 % 100))]
    [[:search :max-characters] #(and (int? %) (<= 100 % 20000))]
    [[:page :max-pages] #(and (int? %) (<= 1 % 1000))]
-   [[:page :inline-characters] pos-int?]
+   [[:page :inline-characters] #(and (int? %) (<= 100 %))]
    [[:ask :max-characters] #(and (int? %) (<= 100 % 20000))]
    [[:alexandria :mode] #{:off :free :paid}]
    [[:alexandria :max-suggestions] nat-int?]

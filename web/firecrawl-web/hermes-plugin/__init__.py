@@ -18,5 +18,5 @@ def web_ask(ctx: ToolCall, urls: list[str], question: str) -> str:
     """Return only the passages of one to five web pages that answer a question, about 500 tokens a page.
     Prefer it to web_extract when you look for something specific. Passages are matched by keyword, so ask in
     the language of the page, with words it is likely to use. The answer names words that were not found.
-    A page that was read before, or a saved manual, is searched again at no cost."""
+    A page that was saved a short while ago, or a saved manual, is searched again at no cost."""
     return answers(_command, urls, question)

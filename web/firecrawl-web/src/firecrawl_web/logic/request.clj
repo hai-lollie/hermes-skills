@@ -159,3 +159,11 @@
               {:command command
                :subject (if (= :library-action subject) (library-subject args) (subject-of subject args))
                :options (merge {:via "terminal"} opts)}))))
+
+(defn format-asked
+  "The data format a command line asks for, :json or :edn; nil for text."
+  [command-line]
+  (let [options (set (take-while #(not= "--" %) command-line))]
+    (cond
+      (options "--json") :json
+      (options "--edn") :edn)))

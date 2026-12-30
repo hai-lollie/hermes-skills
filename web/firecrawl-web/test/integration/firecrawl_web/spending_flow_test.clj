@@ -5,7 +5,8 @@
             [firecrawl-web.plugin.ledger :as ledger]
             [firecrawl-web.plugin.spending :as spending]
             [state-flow.api :as flow :refer [defflow match?]])
-  (:import [java.time Instant]))
+  (:import [java.io IOException]
+           [java.time Instant]))
 
 (def ^:private noon (Instant/parse "2026-03-15T12:00:00Z"))
 (def ^:private api-key "synthetic-key-0000")
@@ -86,11 +87,11 @@
              [bench (flow/get-state identity)
               refused
               (flow/invoke #(do (swap! (:answers (:provider bench)) assoc fake/balance-path (fake/balance-answer 503))
-                                        (spend! bench)))
+                                (spend! bench)))
               allowed
               (flow/invoke #(do (swap! (:answers (:provider bench)) assoc fake/balance-path (fake/balance-answer 504))
-                                        (reset! (:clock bench) (.plusSeconds noon 900))
-                                        (spend! bench)))]
+                                (reset! (:clock bench) (.plusSeconds noon 900))
+                                (spend! bench)))]
              (match? {:refused {:refusal {:reason :credit-floor :floor 500 :remaining 503 :needed 4}}
                       :allowed {:text "12345678"}
                       :booked [{:outcome "ok"}]}
@@ -102,9 +103,9 @@
              [bench (flow/get-state #(assoc-in % [:settings :budget :max-credits-per-month] nil))
               refused
               (flow/invoke #(do (swap! (:answers (:provider bench)) assoc fake/balance-path (fake/balance-answer 505))
-                                        (spend! bench)
-                                        (swap! (:clock bench) (fn [at] (.plusSeconds at 899)))
-                                        (spend! bench)))
+                                (spend! bench)
+                                (swap! (:clock bench) (fn [at] (.plusSeconds at 899)))
+                                (spend! bench)))
               paths-before (flow/invoke #(paths bench))
               _ (flow/invoke #(do (swap! (:clock bench) (fn [at] (.plusSeconds at 1)))
                                   (spend! bench)))]
@@ -138,11 +139,11 @@
              [bench (flow/get-state identity)
               unreadable
               (flow/invoke #(do (swap! (:answers (:provider bench)) assoc "/v2/search" {:status 200 :body "<html>"})
-                                           (spend! bench)))
+                                (spend! bench)))
               silent
               (flow/invoke #(do (swap! (:answers (:provider bench)) assoc "/v2/search"
                                        {:status 200 :body {:success true}})
-                                       (spend! bench)))]
+                                (spend! bench)))]
              (match? {:unreadable {:refusal {:reason :unexpected-answer}}
                       :silent {:text "12345678"}
                       :booked [{:outcome "failed" :credits 4} {:outcome "ok" :credits 4}]}
@@ -158,6 +159,16 @@
              (match? {:refused {:refusal {:reason :page-error :status 404}}
                       :booked [{:outcome "failed" :credits 2}]}
                      {:refused refused :booked (booked bench)})))
+
+(defflow a-file-trouble-after-paying-keeps-the-real-cost-flow
+  {:init workbench! :cleanup clear-workbench!}
+  (flow/flow "the trouble itself is passed on"
+             [bench (flow/get-state identity)
+              trouble (flow/invoke #(try
+                                      (spend! bench (fn [_] (throw (IOException. "disk full"))))
+                                      (catch IOException trouble (ex-message trouble))))]
+             (match? {:trouble "disk full" :booked [{:outcome "failed" :credits 2}]}
+                     {:trouble trouble :booked (booked bench)})))
 
 (defflow without-a-key-nothing-is-asked-or-booked-flow
   {:init workbench! :cleanup clear-workbench!}

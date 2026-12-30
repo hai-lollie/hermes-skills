@@ -51,7 +51,8 @@
    (try
      (cli/command! settings
                    {:now! #(deref clock)
-                    :sleep! #(swap! waits conj %)
+                    :sleep! #(do (swap! waits conj %)
+                                 (swap! clock (fn [^Instant at] (.plusMillis at %))))
                     :addresses-of! (fn [host] [(InetAddress/getByName (get address-of host "192.0.2.1"))])}
                    command-line)
      (catch clojure.lang.ExceptionInfo refusal

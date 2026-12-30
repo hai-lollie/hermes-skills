@@ -6,7 +6,8 @@
             [firecrawl-web.logic.site :as site]
             [firecrawl-web.plugin.spending :as spending]
             [firecrawl-web.plugin.store :as store]
-            [firecrawl-web.plugin.web :as web]))
+            [firecrawl-web.plugin.web :as web])
+  (:import [java.time Instant]))
 
 (defn- outcome
   "What is told about a saved manual."
@@ -92,20 +93,26 @@
         (recur (ask! {:method :get :path path}) documents)
         {:creditsUsed creditsUsed :documents documents}))))
 
+(defn- completed!
+  "Wait until a batch is complete, stopping one that fails or takes too long."
+  [{{:keys [max-wait-ms]} :manual} {:keys [now! sleep!]} ask! path]
+  (let [deadline (.plusMillis ^Instant (now!) max-wait-ms)]
+    (try
+      (loop []
+        (sleep! manual/poll-ms)
+        (let [{:keys [status] :as answer} (progress! ask! path)]
+          (cond
+            (= "completed" status) answer
+            (and (= "scraping" status) (.isBefore ^Instant (now!) deadline)) (recur)
+            :else (throw (ex-info "The provider did not finish reading the manual" {:reason :manual-not-finished})))))
+      (catch clojure.lang.ExceptionInfo refusal
+        (cancel! ask! path)
+        (throw refusal)))))
+
 (defn- finished!
   "Wait until a batch is ready and return its pages."
-  [{{:keys [max-wait-ms]} :manual :as settings} {:keys [sleep!]} ask! started]
-  (let [path (manual/batch-path started)
-        not-finished #(ex-info "The provider did not finish reading the manual" {:reason :manual-not-finished})]
-    (loop [waited-ms manual/poll-ms]
-      (sleep! manual/poll-ms)
-      (let [{:keys [status] :as answer} (progress! ask! path)]
-        (cond
-          (= "completed" status) (all-documents! settings ask! answer)
-          (not= "scraping" status) (throw (not-finished))
-          (<= max-wait-ms waited-ms) (do (cancel! ask! path)
-                                         (throw (not-finished)))
-          :else (recur (+ waited-ms manual/poll-ms)))))))
+  [settings effects ask! started]
+  (all-documents! settings ask! (completed! settings effects ask! (manual/batch-path started))))
 
 (defn- every-page!
   "Save a manual of several pages."

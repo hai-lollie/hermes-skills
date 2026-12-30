@@ -1,5 +1,6 @@
 (ns firecrawl-web.logic.markdown-test
-  (:require [clojure.test :refer [deftest is testing]]
+  (:require [clojure.string :as str]
+            [clojure.test :refer [deftest is testing]]
             [firecrawl-web.logic.markdown :as markdown]))
 
 (deftest lines-know-their-number-heading-level-and-page
@@ -9,3 +10,11 @@
     (is (= [[nil false] ["https://a.example/" true] ["https://a.example/" false]]
            (map (juxt :source :starts-page?) (markdown/lines "```\n<!-- source: https://a.example/ -->\n# x"))))
     (is (= 1 (:level (last (markdown/lines "```\n<!-- source: https://a.example/ -->\n# x")))))))
+
+(deftest a-code-block-ends-only-at-a-line-like-the-one-that-opened-it
+  (let [headings (fn [& lines] (keep #(when (:level %) (:line %)) (markdown/lines (str/join "\n" lines))))]
+    (testing "with the same sign, at least as often, and nothing after it"
+      (is (= ["# out"] (headings "````clojure" "```" "# in" "```" "````" "# out")))
+      (is (= ["# out"] (headings "~~~" "```" "# in" "~~~ x" "# in" "~~~~  " "# out"))))
+    (testing "and signs that open and close on one line start none"
+      (is (= ["# out"] (headings "```tea```" "# out"))))))

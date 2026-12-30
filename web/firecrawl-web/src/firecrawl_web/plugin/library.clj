@@ -86,6 +86,7 @@
   "Run a tool, or give the saved result of the same run."
   [settings effects via id options fresh]
   (let [{:keys [provider]} (tool-named settings id)
+        _ (run! #(web/allowed-words settings %) (library/texts-in options))
         _ (run! #(web/allowed-address! settings effects %) (library/addresses-in options))
         call {:via via :command "library" :host provider}]
     (store/remembered! settings effects {:ids [(cache/tool-id id options)] :fresh fresh}

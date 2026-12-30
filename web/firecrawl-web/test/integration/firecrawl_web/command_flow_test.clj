@@ -28,7 +28,7 @@
                                                {:status 200 :body {:success true :creditsUsed 2 :data {:web []}}})
                                         (web! bench
                                               ["search" "tea" "--limit" "20" "--country" "jp" "--since" "2026-01-01"
-                                                     "--site" "a.example" "--category" "gov"])))]
+                                               "--site" "a.example" "--category" "gov"])))]
              (match? {:outcome {:text "No results." :results []}
                       :asked [{:limit 20 :country "JP" :date {:from "2026-01-01"} :includeDomains ["a.example"]
                                :categories ["gov"]}]}
@@ -42,7 +42,7 @@
              (match? {:outcome
                       {:text
                        (str report/untrusted-note "\n\n# Guide\nhttps://WWW.a.example/guide?page=2\n\nBoil water.")
-                                :page {:title "Guide" :text "Boil water."}}
+                       :page {:title "Guide" :text "Boil water."}}
                       :asked [{:url "https://WWW.a.example/guide?page=2" :location {:country "US"}
                                :parsers [{:type "pdf" :maxPages 20}]}]
                       :booked [{:command "read" :host "www.a.example" :country "US" :credits 1}]}
@@ -106,8 +106,8 @@
              (match? [{:remaining 3000 :plan 1000 :monthly-limit 800 :used-this-month 2 :left-this-month 798
                        :text
                        (str "Balance: 3000 credits (plan 1000, period ends 2026-03-20)\n"
-                                 "This month: 2 of 800 used, 798 left\n"
-                                 "Pages at once: 4 for the account, 3 for this skill, 1 being read now")
+                            "This month: 2 of 800 used, 798 left\n"
+                            "Pages at once: 4 for the account, 3 for this skill, 1 being read now")
                        :parallel {:account 4 :skill 3 :active 1}}
                       {:month "2026-03" :total {:calls 1 :credits 2} :groups [{:group "search" :calls 1}]}
                       {:month "2026-02" :total {:calls 0} :groups []}]
@@ -124,7 +124,7 @@
                                  (select-keys (deref (process/process {:cmd
                                                                        (into ["bb" "--config"
                                                                               (str (fs/path folder "bb.edn"))
-                                                                                   "web"] arguments)
+                                                                              "web"] arguments)
                                                                        :dir "/" :out :string :err :string})
                                                      60000 nil)
                                               [:exit :out :err]))
@@ -155,10 +155,10 @@
                                     (deref (process/process {:cmd
                                                              ["bb" (str "-Duser.home=" folder "/house") "-cp"
                                                               (str (fs/absolutize "src")) "-e"
-                                                                   (str "(require '[firecrawl-web.plugin.cli :as cli])"
-                                                                        "(print (get-in (cli/load-settings! \"" folder
-                                                                        "/config.edn\")"
-                                                                        " [:budget :ledger]))")]
+                                                              (str "(require '[firecrawl-web.plugin.cli :as cli])"
+                                                                   "(print (get-in (cli/load-settings! \"" folder
+                                                                   "/config.edn\")"
+                                                                   " [:budget :ledger]))")]
                                                              :env (merge {"PATH" (System/getenv "PATH")} environment)
                                                              :out :string :err :string})
                                            60000 nil))
@@ -206,6 +206,18 @@
                                            ["{:budget" "[1 2]"]))]
              (match? (repeat 2 {:reason :unreadable-settings :file (str (fs/path folder "config.local.edn"))})
                      refusals)))
+
+(defflow a-settings-file-that-is-a-folder-is-refused-too-flow
+  {:init workbench! :cleanup clear-workbench!}
+  (flow/flow "by its name, like one that holds nonsense"
+             [{:keys [folder]} (flow/get-state identity)
+              refusal (flow/invoke #(let [local-file (fs/path folder "config.local.edn")]
+                                      (fs/delete local-file)
+                                      (fs/create-dir local-file)
+                                      (try
+                                        (cli/load-settings! (str (fs/path folder "config.edn")))
+                                        (catch clojure.lang.ExceptionInfo refusal (ex-data refusal)))))]
+             (match? {:reason :unreadable-settings :file (str (fs/path folder "config.local.edn"))} refusal)))
 
 (defflow an-excluded-place-is-not-searched-for-either-flow
   {:init workbench! :cleanup clear-workbench!}

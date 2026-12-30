@@ -1,6 +1,7 @@
 (ns firecrawl-web.logic.library
   (:require [clojure.string :as str]
-            [clojure.walk :as walk]))
+            [clojure.walk :as walk]
+            [firecrawl-web.logic.text :as text]))
 
 (defn named
   "The provider and capability a tool is named by; nil when a text names no tool."
@@ -12,7 +13,7 @@
   "Tell whether a tool is denied by itself, its provider, its kind (*/kind) or its shop."
   [{:keys [excluded-sites] {:keys [deny]} :alexandria} id]
   (let [any-provider (str/replace-first id #"^[^/]+" "*")
-        shops (map #(str/replace % "." "-") excluded-sites)]
+        shops (map #(str/replace (text/lower %) "." "-") excluded-sites)]
     (boolean (some (fn [entry]
                      (some #(str/starts-with? (str % "/") (str entry "/")) [id any-provider]))
                    (concat deny shops)))))
@@ -66,12 +67,15 @@
    :path "/scrape"
    :body {:alexandria {:provider provider :capability capability :options options}}})
 
-(defn addresses-in
-  "The web addresses among the inputs of a tool, at any depth."
+(defn texts-in
+  "Every text among the inputs of a tool, at any depth."
   [options]
-  (into []
-        (comp (filter string?) (map str/trim) (filter #(re-find #"(?i)^https?:" %)))
-        (tree-seq coll? seq options)))
+  (filterv string? (tree-seq coll? seq options)))
+
+(defn addresses-in
+  "The inputs of a tool that are web addresses as a whole, at any depth."
+  [options]
+  (into [] (comp (map str/trim) (filter #(re-find #"(?i)^https?:" %))) (texts-in options)))
 
 (defn contract-request
   "What to ask the provider for the price and inputs of a tool."

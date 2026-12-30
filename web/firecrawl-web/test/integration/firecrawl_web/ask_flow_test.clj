@@ -109,7 +109,7 @@
               answers (flow/invoke
                        #(do (answer-with! bench "/v2/scrape"
                                           (assoc-in (page-answer guide) [:body :data :metadata :contentType]
-                                                                       "text/plain; charset=utf-8"))
+                                                    "text/plain; charset=utf-8"))
                             {:saved (web! bench ["manual" "https://a.example"])
                              :found (web! bench ["search" "site:a.example boil water"])
                              :elsewhere (web! bench ["search" "boil water"])
@@ -170,7 +170,7 @@
                                                   "https://evil.example/v2/batch/scrape/batch-1?skip=1")
                                     (batch-status "failed" 0 [])])))]
              (match? {:refusals [:manual-not-finished :unexpected-answer :manual-not-finished]
-                      :cancelled 1
+                      :cancelled 2
                       :times-followed 4
                       :booked [["manual" "ok" 1] ["manual" "failed" 3] ["manual" "ok" 1] ["manual" "failed" 3]
                                ["manual" "ok" 1] ["manual" "failed" 3]]}
@@ -179,6 +179,26 @@
                       :times-followed (count (filter #(= ["GET" "/v2/batch/scrape/batch-1"] ((juxt :method :path) %))
                                                      @(:requests (:provider bench))))
                       :booked (outcomes bench)})))
+
+(defflow a-batch-is-stopped-before-its-places-are-given-back-flow
+  {:init workbench! :cleanup clear-workbench!}
+  (flow/flow "when the provider refuses to say how it is doing, and when slow answers use up the time"
+             [{{:keys [requests]} :provider :as bench} (flow/get-state identity)
+              refusals (flow/invoke
+                        #(let [reason (fn [status]
+                                        (answer-with! bench "/v2/batch/scrape/batch-1" status)
+                                        (get-in (web! bench ["manual" "https://a.example/docs"]) [:refusal :reason]))]
+                           (small-manual! bench)
+                           [(reason {:status 500 :body {:success false}})
+                            (do (add-watch requests :slow-answers
+                                           (fn [_ _ _ asked]
+                                             (when (= "GET" (:method (peek asked)))
+                                               (hours-pass! bench 1))))
+                                (reason (batch-status "scraping" 1 [])))]))]
+             (match? {:refusals [:provider-refused :manual-not-finished] :steps ["GET" "DELETE" "GET" "DELETE"]}
+                     {:refusals refusals
+                      :steps (into [] (comp (filter (comp #{"/v2/batch/scrape/batch-1"} :path)) (map :method))
+                                   @requests)})))
 
 (defflow a-manual-needs-a-place-to-be-kept-flow
   {:init workbench! :cleanup clear-workbench!}
@@ -256,7 +276,7 @@
                                   (web! bench ["manual" "https://a.example"])
                                   (doseq [narrower
                                           [["--since" "2026-01-01"] ["--until" "2026-01-01"] ["--category" "gov"]
-                                                    ["--site" "b.example"] ["--fresh"]]]
+                                           ["--site" "b.example"] ["--fresh"]]]
                                     (web! bench (into ["search" "boil water" "--site" "a.example"] narrower)))))]
              (match? 5 (count (asked-bodies bench "/v2/search")))))
 

@@ -50,12 +50,14 @@
 (defn manual-ids
   "The saved manuals that hold an address, of one country or any, the closest first."
   [copies address country]
-  (->> copies
-       (filter #(and (= :manual (:kind %))
-                     (or (nil? country) (= country (:country %)))
-                     (site/under? (:about %) address)))
-       (sort-by (comp - count :about))
-       (mapv :id)))
+  (let [version #(nth (page-address %) 4)]
+    (->> copies
+         (filter #(and (= :manual (:kind %))
+                       (or (nil? country) (= country (:country %)))
+                       (site/under? (:about %) address)
+                       (= (version (:about %)) (version address))))
+         (sort-by (comp - count :about))
+         (mapv :id))))
 
 (defn tool-id
   "The name of the saved result of a tool run with some inputs, in any order."

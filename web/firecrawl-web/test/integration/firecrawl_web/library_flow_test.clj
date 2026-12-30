@@ -2,7 +2,7 @@
   (:require [clojure.string :as str]
             [firecrawl-web.workbench :refer
              [answer-with! asked-bodies booked clear-workbench! hours-pass! tea-results web!
-                                             workbench!]]
+              workbench!]]
             [state-flow.api :as flow :refer [defflow match?]]))
 
 (defn- library-answer
@@ -41,9 +41,9 @@
              [bench (flow/get-state identity)
               answers
               (flow/invoke #(do (answer-with! bench "/v2/scrape" [(contract 0) (library-answer 0 papers) (contract 0)
-                                                                          (library-answer 0 papers)])
-                                        [(run-tool! bench) (run-tool! bench)
-                                         (do (hours-pass! bench 24) (run-tool! bench))]))]
+                                                                  (library-answer 0 papers)])
+                                [(run-tool! bench) (run-tool! bench)
+                                 (do (hours-pass! bench 24) (run-tool! bench))]))]
              (match? {:results (repeat 3 {"results" [{"title" "Tea"}]})
                       :shown true
                       :calls ["find-tools" "papers" "find-tools" "papers"]
@@ -81,7 +81,7 @@
              (match? {:answers
                       [{:refusal {:reason :tool-not-free :price 5}}
                        {:refusal {:reason :tool-too-expensive :price 6 :limit 5}}
-                                {:result {"results" [{"title" "Tea"}]}}]
+                       {:result {"results" [{"title" "Tea"}]}}]
                       :calls ["find-tools" "find-tools" "find-tools" "papers"]
                       :booked [["library" "a" "ok" 4]]}
                      {:answers answers :calls (calls bench) :booked (outcomes bench)})))
@@ -108,6 +108,15 @@
              (match? {:refused {:refusal {:reason :excluded-site :group :local-name}} :requests []}
                      {:refused refused :requests @(:requests (:provider bench))})))
 
+(defflow words-for-a-tool-may-not-name-an-excluded-place-either-flow
+  {:init workbench! :cleanup clear-workbench!}
+  (flow/flow "in the middle of a text"
+             [bench (flow/get-state identity)
+              refused (flow/invoke #(web! bench ["library" "run" "a/papers" "--options"
+                                                 "{\"query\":\"summarize https://a.example/?token=TEST\"}"]))]
+             (match? {:refused {:refusal {:reason :excluded-site :group :carries-secret}} :requests []}
+                     {:refused refused :requests @(:requests (:provider bench))})))
+
 (defflow tools-are-found-and-shown-for-nothing-flow
   {:init workbench! :cleanup clear-workbench!}
   (flow/flow "with their price and whether they may run"
@@ -116,8 +125,8 @@
                        #(do (answer-with! bench "/v2/search"
                                           {:status 200 :body
                                            {:success true :data {:tools [{:id "a/papers" :creditsCost 0}
-                                                                                           {:id "b/papers" :creditsCost
-                                                                                            5}]}}})
+                                                                         {:id "b/papers" :creditsCost
+                                                                          5}]}}})
                             (answer-with! bench "/v2/scrape" (contract 0))
                             [(web! bench ["library" "find" "papers on tea" "--limit" "2"])
                              (web! bench ["library" "show" "a/papers"])]))]
@@ -151,7 +160,7 @@
                                                      {:status 200 :body {:success true :creditsUsed 0
                                                                          :data
                                                                          {:papers [{:title "Tea" :abstract "Leaves."
-                                                                                          :ids {:doi ["10.1/x"]}}]}}})
+                                                                                    :ids {:doi ["10.1/x"]}}]}}})
                                        (web! bench ["search" "tea" "--source" "papers"])))]
              (match? {:results [{:url "https://doi.org/10.1/x"}] :sources [["papers"]] :booked [["search" nil "ok" 0]]}
                      {:results (:results answer)

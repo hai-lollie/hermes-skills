@@ -125,14 +125,17 @@
   [host]
   (boolean (re-find #"(?:^|\.)(?:\d+|0x[0-9a-f]*)$" host)))
 
-(defn- name-exclusion
-  "Why a host name must not leave this machine, or nil."
+(defn- configured?
+  "Tell whether a host belongs to an excluded site and to none of the allowed ones."
   [{:keys [excluded-sites allowed-sites]} host]
+  (boolean (and (some #(of-site? host %) excluded-sites)
+                (not-any? #(of-site? host %) allowed-sites))))
+
+(defn- name-exclusion
+  "Why a host name must not leave this machine whatever is configured, or nil."
+  [host]
   (or (some (fn [[group ending]] (when (of-site? host ending) group)) private-names)
-      (when-not (str/includes? host ".") :local-name)
-      (when (and (some #(of-site? host %) excluded-sites)
-                 (not-any? #(of-site? host %) allowed-sites))
-        :configured-site)))
+      (when-not (str/includes? host ".") :local-name)))
 
 (defn exclusion
   "Why an address must not be sent to the provider, or nil when it may be."
@@ -142,15 +145,21 @@
           address-bytes (ip-bytes host)]
       (cond
         (carries-secret? uri) :carries-secret
-        address-bytes (network-exclusion address-bytes)
-        (odd-number? host) :unclear-address
-        :else (name-exclusion site-rules host)))
+        (and (nil? address-bytes) (odd-number? host)) :unclear-address
+        :else (or (if address-bytes (network-exclusion address-bytes) (name-exclusion host))
+                  (when (configured? site-rules host) :configured-site))))
     :unclear-address))
+
+(defn- addresses-among
+  "The web addresses in a text, without the punctuation that ends the words around them."
+  [text]
+  (map #(str/replace % #"(?<![])'*`.,;:!?])[])'*`.,;:!?]+$" "")
+       (re-seq #"(?i)https?://[^\s<>\"]+" text)))
 
 (defn exclusion-among
   "Why words must not be sent to the provider, for a site or address they name; else nil."
   [site-rules text]
-  (let [sites (map second (re-seq #"(?i)(?<!\S)site:([a-z0-9.-]+)" text))
-        named (concat (map #(str "https://" % "/") (filter site-name? sites))
-                      (re-seq #"(?i)https?://[^\s<>\"'()]+" text))]
-    (first (remove #{:unclear-address} (keep #(exclusion site-rules %) named)))))
+  (let [sites (map second (re-seq #"(?i)(?<!\S)site:([a-z0-9.-]+)" text))]
+    (some #(exclusion site-rules %)
+          (concat (map #(str "https://" % "/") (filter site-name? sites))
+                  (addresses-among text)))))

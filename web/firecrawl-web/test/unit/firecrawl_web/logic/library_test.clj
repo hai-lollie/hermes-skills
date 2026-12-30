@@ -27,6 +27,10 @@
                "shop-example-br/products"
                "closed-door/papers" "open/secrets-list" "any/peoples/search" "any/find/people"]))))
 
+(deftest a-shop-is-denied-however-its-name-is-written
+  (is (= :tool-denied
+         (library/closed (assoc settings :excluded-sites ["SHOP.Example.BR"]) "shop-example-br/products"))))
+
 (deftest tools-are-named-by-provider-and-capability
   (is (= {:provider "a-b" :capability "papers/get_paper"} (library/named "a-b/papers/get_paper")))
   (is (= [nil nil nil nil nil] (map library/named ["a" "a/" "/b" "a/b c" "a/../b"]))))
@@ -71,8 +75,8 @@
         listed
         (fn [& ids]
           (library-answer {:data {:items (mapv #(hash-map :id % :creditsCost 0 :perRecord false :description "D"
-                                                                         :options options)
-                                                                ids)}}))]
+                                                          :options options)
+                                               ids)}}))]
     (is (= {:id "a/b" :price 0 :per-record false :description "D" :options options}
            (library/contract "a/b" (listed "a/bc" "a/b"))))
     (is (= [{:reason :unknown-tool} {:reason :unknown-tool} {:reason :unknown-tool}]
@@ -95,3 +99,9 @@
          (library/addresses-in {:url " https://a.example/ " :limit 5 :note "see https://c.example/"
                                 :pages [{:at ["HTTP://b.example/x" nil true]}]})))
   (is (= [] (library/addresses-in {}))))
+
+(deftest every-text-of-the-inputs-is-found-at-any-depth
+  (is (= #{"tea" "see https://c.example/" "deep"}
+         (set (library/texts-in {:query "tea" :limit 5
+                                 :pages [{:note "see https://c.example/" :at ["deep" nil true]}]}))))
+  (is (= [] (library/texts-in {}))))

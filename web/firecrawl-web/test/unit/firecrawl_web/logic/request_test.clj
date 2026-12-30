@@ -55,7 +55,11 @@
 (deftest the-format-asked-for-is-an-option-and-never-a-word-of-the-search
   (is (= [:json :edn :json nil nil nil]
          (map request/format-asked [["search" "tea" "--json"] ["search" "tea" "--edn"] ["credits" "--edn" "--json"]
-                                    ["search" "--" "--json"] ["search" "--" "--edn"] []]))))
+                                    ["search" "--" "--json"] ["search" "--" "--edn"] []])))
+  (testing "in every way that switches it on"
+    (is (= [:json :edn nil nil]
+           (map request/format-asked [["credits" "--json=true"] ["credits" "--edn=TRUE"] ["credits" "--json=false"]
+                                      ["search" "tea--json"]])))))
 
 (deftest a-search-may-start-with-a-clojure-keyword
   (is (= {:command :search :subject ":parallel option" :options {:via "terminal" :limit 3}}

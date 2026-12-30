@@ -16,5 +16,8 @@
     (testing "with the same sign, at least as often, and nothing after it"
       (is (= ["# out"] (headings "````clojure" "```" "# in" "```" "````" "# out")))
       (is (= ["# out"] (headings "~~~" "```" "# in" "~~~ x" "# in" "~~~~  " "# out"))))
+    (testing "and at most three places further to the right"
+      (is (= ["# out"] (headings "```" "    ```" "# in" "   ```" "# out")))
+      (is (= ["# out"] (headings "    ```" "        ```" "# in" "       ```" "# out"))))
     (testing "and signs that open and close on one line start none"
       (is (= ["# out"] (headings "```tea```" "# out"))))))

@@ -61,7 +61,10 @@
   (let [group (partial site/exclusion {:excluded-sites ["192.0.2.7" "192.0.2.8"]
                                        :allowed-sites ["192.0.2.8" "127.0.0.1"]})]
     (is (= [:configured-site nil nil :this-machine]
-           (map group ["https://192.0.2.7/" "https://192.0.2.8/" "https://192.0.2.9/" "http://127.0.0.1/"])))))
+           (map group ["https://192.0.2.7/" "https://192.0.2.8/" "https://192.0.2.9/" "http://127.0.0.1/"])))
+    (testing "also when it is written as an IPv6 address"
+      (is (= [:configured-site nil :this-machine]
+             (map group ["https://[::ffff:192.0.2.7]/" "https://[::ffff:c000:208]/" "http://[::ffff:127.0.0.1]/"]))))))
 
 (deftest addresses-that-hide-where-they-lead-are-excluded
   (testing "numbers written in an unusual way, and text that is not a web address"
@@ -132,8 +135,9 @@
            (map group ["tea" "tea -site:market.example" "website:market.example" "site:br tea site:a..b"
                        "https://a.example/ https://"])))
     (testing "an address counts as a whole, without the punctuation of the sentence around it"
-      (is (= [:carries-secret :carries-secret]
-             (map group ["https://a.example/report(1)?token=x" "what is 'https://a.example/x'y?token=x'?"])))
+      (is (= [:carries-secret :carries-secret :carries-secret]
+             (map group ["https://a.example/report(1)?token=x" "what is 'https://a.example/x'y?token=x'?"
+                         "https://a.example/report(1)?token=***"])))
       (is (= [nil nil nil]
              (map group ["see (https://a.example/a_(b))." "[Tea](https://a.example), or **https://b.example**!"
                          "'https://a.example'"]))))

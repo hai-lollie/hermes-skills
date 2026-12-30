@@ -97,6 +97,11 @@
   (when (or (plain-ipv4? host) (str/starts-with? host "["))
     (.getAddress (InetAddress/getByName (str/replace host #"%[^\]]*" "")))))
 
+(defn- plain-number
+  "The usual way to write an IP address, whatever way it was written in."
+  [address-bytes]
+  (.getHostAddress (InetAddress/getByAddress address-bytes)))
+
 (defn- block-number
   "The leading bits of an address as one number."
   [address-bytes bits]
@@ -147,19 +152,22 @@
         (carries-secret? uri) :carries-secret
         (and (nil? address-bytes) (odd-number? host)) :unclear-address
         :else (or (if address-bytes (network-exclusion address-bytes) (name-exclusion host))
-                  (when (configured? site-rules host) :configured-site))))
+                  (when (configured? site-rules (if address-bytes (plain-number address-bytes) host))
+                    :configured-site))))
     :unclear-address))
 
-(defn- addresses-among
-  "The web addresses in a text, without the punctuation that ends the words around them."
-  [text]
-  (map #(str/replace % #"(?<![])'*`.,;:!?])[])'*`.,;:!?]+$" "")
-       (re-seq #"(?i)https?://[^\s<>\"]+" text)))
+(defn- without-end-punctuation
+  "An address without the punctuation that ends the words around it."
+  [address]
+  (str/replace address #"(?<![])'*`.,;:!?])[])'*`.,;:!?]+$" ""))
 
 (defn exclusion-among
   "Why words must not be sent to the provider, for a site or address they name; else nil."
   [site-rules text]
-  (let [sites (map second (re-seq #"(?i)(?<!\S)site:([a-z0-9.-]+)" text))]
-    (some #(exclusion site-rules %)
-          (concat (map #(str "https://" % "/") (filter site-name? sites))
-                  (addresses-among text)))))
+  (let [sites (map second (re-seq #"(?i)(?<!\S)site:([a-z0-9.-]+)" text))
+        addresses (re-seq #"(?i)https?://[^\s<>\"]+" text)]
+    (or (when (some #(some-> (web-uri %) carries-secret?) addresses)
+          :carries-secret)
+        (some #(exclusion site-rules %)
+              (concat (map #(str "https://" % "/") (filter site-name? sites))
+                      (map without-end-punctuation addresses))))))

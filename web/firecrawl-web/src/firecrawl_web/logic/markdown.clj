@@ -6,13 +6,15 @@
   #"<!-- source: (\S+) -->")
 
 (defn- fence-after
-  "The signs that opened the code block a line leaves open; nil outside one."
+  "The code block a line leaves open: its opening signs and deepest end; nil outside one."
   [open line]
-  (let [[_ signs more] (re-matches #"\s*(`{3,}(?=[^`]*$)|~{3,})(.*)" line)]
+  (let [[_ indent signs more] (re-matches #"(\s*)(`{3,}(?=[^`]*$)|~{3,})(.*)" line)]
     (cond
       (nil? signs) open
-      (nil? open) signs
-      (and (str/blank? more) (str/starts-with? signs open)) nil
+      (nil? open) {:signs signs :deepest-end (+ 3 (count indent))}
+      (and (str/blank? more)
+           (str/starts-with? signs (:signs open))
+           (<= (count indent) (:deepest-end open))) nil
       :else open)))
 
 (defn- after-line

@@ -163,7 +163,8 @@
 (defn format-asked
   "The data format a command line asks for, :json or :edn; nil for text."
   [command-line]
-  (let [options (set (take-while #(not= "--" %) command-line))]
+  (let [options (take-while #(not= "--" %) command-line)
+        asked? (fn [switched-on] (some #(re-matches switched-on %) options))]
     (cond
-      (options "--json") :json
-      (options "--edn") :edn)))
+      (asked? #"--json(?:=(?i:true))?") :json
+      (asked? #"--edn(?:=(?i:true))?") :edn)))

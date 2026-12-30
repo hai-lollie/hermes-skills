@@ -85,6 +85,7 @@
                    [[:ask :max-characters] 20000]
                    [[:page :max-pages] 1]
                    [[:page :max-pages] 1000]
+                   [[:page :inline-characters] 100]
                    [[:region :read] ["US" "BR"]]
                    [[:excluded-sites] []]]))))
 

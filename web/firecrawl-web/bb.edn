@@ -1,0 +1,4 @@
+{:paths ["src"]
+ :tasks {:requires ([firecrawl-web.plugin.cli :as cli])
+         web {:doc "Search and read the web within a credit budget; `bb web help` lists the commands."
+              :task (cli/main! (System/getProperty "babashka.config") *command-line-args*)}}}

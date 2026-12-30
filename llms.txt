@@ -25,6 +25,10 @@ Requirements: Hermes Agent, Git, Java JDK 17+, and the Clojure CLI. Babashka and
   - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/command.md)
   - Provider references: [Gmail](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/gmail.md), [himalaya](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/himalaya.md), [MCP staging](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/mcp-staging.md), [Proton Mail](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/email-reader/references/proton-mail.md)
 
+- [Firecrawl Web](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/web/firecrawl-web/SKILL.md): Search and read the web with short passages, saved copies, questions over whole manuals, and a monthly credit limit
+  - [Overview, requirements, installation, Hermes plugin, settings, and privacy](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/web/firecrawl-web/README.md)
+  - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/web/firecrawl-web/command.md)
+
 - [Newsletter Unsubscribe](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/newsletter-unsubscribe/SKILL.md): Find frequent newsletters and prepare approval-gated unsubscribe or Trash actions
   - [Overview, requirements, installation, configuration, and development](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/newsletter-unsubscribe/README.md)
   - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/email/newsletter-unsubscribe/command.md)

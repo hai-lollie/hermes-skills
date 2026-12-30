@@ -1,0 +1,10 @@
+;; Copy to config.local.edn (ignored by git) and keep it private: chmod 600 config.local.edn
+{;; Required: a command that prints your Firecrawl API key on its first line.
+ :api-key-command ["pass" "show" "firecrawl/api-key"]
+ ;; Required: your own zone, as an IANA name; it decides when a month starts.
+ :budget          {:timezone "Europe/Lisbon"
+                   :max-credits-per-month 800}
+ ;; Countries to read from, in order.
+ :region          {:read ["US"]}
+ ;; Added to the public list; subdomains are included.
+ :excluded-sites  ["market.example"]}

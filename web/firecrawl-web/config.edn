@@ -1,0 +1,44 @@
+{:api-url        "https://api.firecrawl.dev/v2"
+ :timeout-ms     60000
+ :max-wait-ms    30000
+ :concurrency    {:max         :auto
+                  :leave-free  1
+                  :max-wait-ms 60000}
+ :skill-steer    "${HERMES_HOME}/local/firecrawl-web/skill-steer.md"
+ :budget         {:max-credits-per-month 800
+                  :credit-floor          500
+                  :ledger                "${HERMES_HOME}/local/firecrawl-web/usage.sqlite"}
+ :region         {:read   ["US"]
+                  :search "US"}
+ :search         {:limit          5
+                  :max-characters 400}
+ :page           {:max-pages         20
+                  :inline-characters 6000}
+ :ask            {:max-characters 2000}
+ :alexandria     {:mode                 :free
+                  :max-suggestions      2
+                  :max-credits-per-call 5
+                  :deny                 ["*/contact" "*/contacts" "*/people"]}
+ :manual         {:max-credits 50
+                  :max-wait-ms 600000}
+ :cache          {:enabled            true
+                  :dir                "${HERMES_HOME}/cache/firecrawl-web"
+                  :min-bytes          5000
+                  :max-entry-bytes    10000000
+                  :max-total-bytes    500000000
+                  :ttl-hours          {:page 24 :search 1 :manual 720 :tool 24}
+                  :host-ttl-hours     {}
+                  :keep-expired-hours 168
+                  :stale-if-error     true}
+ :costly-sites   {"instagram.com" 21
+                  "linkedin.com"  11
+                  "tiktok.com"    30
+                  "twitter.com"   5
+                  "x.com"         5}
+ :excluded-sites ["aliexpress.com"
+                  "amazon.com"
+                  "ebay.com"
+                  "etsy.com"
+                  "shein.com"
+                  "temu.com"]
+ :allowed-sites  ["aws.amazon.com"]}

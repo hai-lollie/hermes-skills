@@ -1,0 +1,9 @@
+name: firecrawl-web
+version: 1.0.0
+description: "Web search and page reading through the firecrawl-web skill: short answers, saved copies, a credit limit."
+author: hai-lollie
+kind: backend
+provides_web_providers:
+  - firecrawl-web
+provides_tools:
+  - web_ask

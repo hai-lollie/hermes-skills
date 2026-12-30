@@ -11,6 +11,7 @@ Looking for a machine-readable map? See [llms.txt](llms.txt) for direct links to
 | Skill | Path | Requires | Description |
 | --- | --- | --- | --- |
 | [Email Reader](email/email-reader/README.md) | `email/email-reader` | | Searches and reads mail through injected providers, with provider-neutral messages, resumable pagination, explicit coverage gaps, and opt-in marking as read. |
+| [Firecrawl Web](web/firecrawl-web/README.md) | `web/firecrawl-web` | | Searches and reads the web through Firecrawl with short passages, saved copies, questions over whole manuals, and a monthly credit limit. Includes a Hermes plugin. |
 | [Newsletter Unsubscribe](email/newsletter-unsubscribe/README.md) | `email/newsletter-unsubscribe` | Email Reader | Finds frequent newsletter senders, extracts verified unsubscribe links, and prepares an approval report for unsubscribe or Trash actions. |
 | [NFe Archiver](productivity/nfe-archiver/README.md) | `productivity/nfe-archiver` | Email Reader, Proton Drive Handler | Reads Brazilian fiscal PDFs from email, names and classifies them, and archives verified uploads with durable pending state. |
 | [Obsidian](productivity/obsidian/README.md) | `productivity/obsidian` | | Reads, searches, and edits Obsidian-style Markdown notes with configurable shared-memory pointers, validated paths, and privacy boundaries. |
@@ -133,6 +134,7 @@ The table in [The skill shelf](#the-skill-shelf-) lists skill-to-skill dependenc
 | Skills | Extra requirements |
 | --- | --- |
 | Email Reader | [himalaya 3](https://github.com/pimalaya/himalaya) for `:himalaya` providers, with configured mail accounts. Linux `setsid` and `kill` provide full process-group cleanup. MCP and generic command providers are also supported. |
+| Firecrawl Web | [Babashka](https://github.com/babashka/babashka), the [`sqlite3`](https://www.sqlite.org/download.html) command-line program (`sudo dnf install sqlite`, `sudo apt install sqlite3`, or `brew install sqlite`), and a Firecrawl API key. |
 | Newsletter Unsubscribe, Package Tracker, Unanswered Email Follow-up | Email Reader with at least one configured provider. Babashka is needed for their integration fixture commands. Package Tracker can optionally use the Conduit plugin with Pulse. |
 | NFe Archiver | Email Reader, Proton Drive Handler, `curl`, and a configured Proton Drive destination. Its attachment flow uses a himalaya provider. |
 | Proton Pass, Shopping Protocol | [Proton Pass CLI 2.8+](https://protonpass.github.io/pass-cli/get-started/installation/), [`pass`](https://www.passwordstore.org/), a Proton Pass AI access token, and Chromium for browser fills. Linux `setsid` and `pgrep` are required. Shopping Protocol also needs Hermes's managed browser. |

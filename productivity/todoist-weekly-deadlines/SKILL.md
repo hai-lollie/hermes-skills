@@ -14,7 +14,7 @@ metadata:
 
 Show today's top Todoist tasks (three by default) and, right after them, every deadline from today to the end of the week. An open deadline from before today is overdue: the strategies find it, the week's list does not hold it.
 
-The commands do all the choosing: configured **strategies** take turns to pick the top tasks. The skill also decides where the result goes: Conduit's Pulse screen, or else the answer itself, which Hermes files in its Inbox for a scheduled job. Pure Clojure lives in `logic/`, everything that plugs in lives in `plugin/`, and a thin Hermes plugin in `hermes-plugin/` carries data between Todoist, the commands and Conduit. Exact commands are in [command.md](command.md); setup is in [README.md](README.md).
+The commands do all the choosing: configured **strategies** take turns to pick the top tasks. The skill also decides where the result goes: Conduit's Pulse screen, or else the answer itself, which Hermes files in its Inbox for a scheduled job that delivers to `inbox`. Pure Clojure lives in `logic/`, everything that plugs in lives in `plugin/`, and a thin Hermes plugin in `hermes-plugin/` carries data between Todoist, the commands and Conduit. Exact commands are in [command.md](command.md); setup is in [README.md](README.md).
 
 ## Two tools
 
@@ -40,7 +40,7 @@ There is no choice for the place of delivery or for the questions put to Todoist
    - `unreadable-dates` lists tasks whose date could not be read. Mention them.
 4. After a delivery, also say where it went:
    - `delivered` is `pulse`: the card is on the Pulse screen. Only then say that a card was updated.
-   - `delivered` is `answer`: Pulse could not take the card, for the reason in `pulse-problem`. End with `text` as it is, in your final answer. Hermes takes that answer to `answer-goes-to`: the user's Inbox (`inbox`), another platform, or this chat. An empty list means that it is only saved, so say that the job should deliver to `inbox`.
+   - `delivered` is `answer`: Pulse could not take the card, for the reason in `pulse-problem`. End with `text` as it is, in your final answer. In a scheduled job, `answer-goes-to` names where Hermes takes that answer, such as the user's `inbox`. An empty list means that it is only saved, so say that the job should deliver to `inbox`.
    - With `put_off_until`, the user put the card off. It was refreshed quietly and comes back at that time.
 
 ## Strategies

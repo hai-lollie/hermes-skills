@@ -51,8 +51,8 @@ def todoist_week_deliver(ctx: ToolCall, strategies: list[str] | None = None, max
     """Deliver today's top Todoist tasks and every deadline that ends this week, and answer the same as todoist_week.
     It takes the same choices. Where it goes is not one of them: the one Todoist card on Conduit's Pulse screen is
     refreshed or added (`delivered` is `pulse`). When Pulse cannot take it, `delivered` is `answer`: your final answer
-    must then hold `text` as it is, and Hermes takes that to `answer-goes-to`, for a scheduled job usually the user's
-    Inbox. `pulse-problem` says why. Changes no task."""
+    must then hold `text` as it is. In a scheduled job, `answer-goes-to` names where Hermes takes that answer, such as
+    the user's `inbox`. `pulse-problem` says why. Changes no task."""
     try:
         outcome = _read(ctx, strategies, max_top, current_task)
     except Refusal as refusal:
@@ -62,6 +62,6 @@ def todoist_week_deliver(ctx: ToolCall, strategies: list[str] | None = None, max
                  **put_on_pulse(outcome.pop("card"), ctx.services.profile_home, ctx.services.data_dir, time.time())}
     except Refusal as refusal:
         platforms = ctx.services.cron.delivery_platforms()
-        where = {"delivered": "answer", "answer-goes-to": ["chat"] if platforms is None else list(platforms),
-                 "pulse-problem": str(refusal)}
+        where = {"delivered": "answer", "pulse-problem": str(refusal),
+                 **({} if platforms is None else {"answer-goes-to": list(platforms)})}
     return _told("todoist_week_deliver", {**where, **outcome})

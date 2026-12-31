@@ -14,7 +14,7 @@
 - **Picks the top tasks** with nine strategies that take turns, in your order
 - **Finds deadlines** wherever your Todoist plan keeps them
 - **Keeps one card**: a refresh moves it to the top instead of adding another
-- **Falls back to the answer** when Pulse cannot take the card. A scheduled job's answer lands in Hermes' Inbox
+- **Falls back to the answer** when Pulse cannot take the card. A scheduled job that delivers to `inbox` files that answer in Hermes' Inbox
 - **Gives the same list as text**, for a morning brief
 - **Only reads Todoist.** It never completes, changes or creates a task
 

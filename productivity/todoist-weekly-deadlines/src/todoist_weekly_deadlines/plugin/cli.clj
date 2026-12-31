@@ -4,8 +4,10 @@
             [clojure.java.io :as io]
             [clojure.string :as str]
             [todoist-weekly-deadlines.logic.command :as command]
-            [todoist-weekly-deadlines.logic.settings :as settings])
-  (:import [java.io File IOException]
+            [todoist-weekly-deadlines.logic.settings :as settings]
+            [todoist-weekly-deadlines.plugin.strategies :as strategies])
+  (:import [java.io File]
+           [java.nio.file Files LinkOption]
            [java.time Instant]))
 
 (defn- refuse!
@@ -13,14 +15,18 @@
   [reason]
   (throw (ex-info (command/explanations reason) {:refused reason})))
 
+(defn- only-map!
+  "The one map that a reader finds in a text and nothing beside it, or a refusal."
+  [reader text reason]
+  (let [[found & more] (try
+                         (reader (str "[" text "\n]"))
+                         (catch Exception _ nil))]
+    (if (and (map? found) (empty? more)) found (refuse! reason))))
+
 (defn- settings-in!
   "The map a settings file holds."
   [^File file]
-  (let [found (try
-                (edn/read-string (slurp file))
-                (catch IOException _ nil)
-                (catch RuntimeException _ nil))]
-    (if (map? found) found (refuse! :unreadable-settings))))
+  (only-map! edn/read-string (try (slurp file) (catch java.io.IOException _ "")) :unreadable-settings))
 
 (defn hermes-home!
   "The home of Hermes, which HERMES_HOME may name."
@@ -30,32 +36,31 @@
       (str (System/getenv "HOME") "/.hermes")
       named)))
 
+(defn- there?
+  "Tell whether a file exists, a link to a missing one included."
+  [^File file]
+  (Files/exists (.toPath file) (into-array LinkOption [LinkOption/NOFOLLOW_LINKS])))
+
 (defn load-settings!
   "The public settings with config.local.edn laid over them and the Hermes home filled in."
   [^File config-file hermes-home]
   (let [local-file (io/file (.getParentFile (.getAbsoluteFile config-file)) "config.local.edn")
-        found (settings/merged (settings-in! config-file) (when (.exists local-file) (settings-in! local-file)))]
+        found (settings/merged (settings-in! config-file) (when (there? local-file) (settings-in! local-file)))]
     (cond-> found
       (string? (:skill-steer found)) (update :skill-steer str/replace "${HERMES_HOME}" hermes-home))))
-
-(defn- input!
-  "The JSON object on standard input."
-  []
-  (let [found (try
-                (json/read-str (slurp *in*) :key-fn keyword)
-                (catch Exception _ nil))]
-    (if (map? found) found (refuse! :unreadable-input))))
 
 (defn- outcome!
   "Answer a command line with the settings beside a file."
   [beside-file command-line]
   (try
-    (let [{:keys [command] :as request} (command/request command-line)
+    (let [{:keys [command refused] :as request} (command/request command-line)
           config-file (io/file (.getParentFile (.getAbsoluteFile (io/file beside-file))) "config.edn")]
-      (command/answer (load-settings! config-file (hermes-home!))
+      (command/answer (when-not (or refused (= :help command)) (load-settings! config-file (hermes-home!)))
+                      strategies/all
                       (Instant/now)
                       request
-                      (when (#{:queries :review :card} command) (input!))))
+                      (when (#{:queries :card} command)
+                        (only-map! #(json/read-str % :key-fn keyword) (slurp *in*) :unreadable-input))))
     (catch clojure.lang.ExceptionInfo refusal
       (ex-data refusal))))
 

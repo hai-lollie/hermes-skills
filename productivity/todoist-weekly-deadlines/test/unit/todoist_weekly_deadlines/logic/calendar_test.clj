@@ -19,7 +19,11 @@
   (testing "text that names no real day"
     (is (nil? (calendar/day-of "UTC" "2027-02-30")))
     (is (nil? (calendar/day-of "UTC" "someday")))
-    (is (nil? (calendar/day-of "UTC" nil)))))
+    (is (nil? (calendar/day-of "UTC" "2027-01-020")))))
+
+(deftest a-written-deadline-is-exactly-one-day
+  (is (= thursday (calendar/day-named "2026-12-31")))
+  (is (= [nil nil nil] (map calendar/day-named ["2026-12-31T10:00" "2026-12-32" ""]))))
 
 (deftest a-day-is-shown-by-how-it-relates-to-today
   (is (= "Thu 31 Dec" (calendar/shown thursday thursday)))

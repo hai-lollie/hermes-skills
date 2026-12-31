@@ -20,21 +20,24 @@
     (boolean (and (string? value) (ZoneId/of value)))
     (catch DateTimeException _ false)))
 
-(defn- day-written
+(defn- read-with
   "The day a reader finds in the text, or nil."
   [reader text]
   (try
     (reader text)
     (catch DateTimeException _ nil)))
 
+(defn day-named
+  "The day a text such as 2030-01-31 names, or nil when it is not exactly one."
+  [text]
+  (read-with #(LocalDate/parse %) text))
+
 (defn day-of
   "The calendar day a Todoist date names in a time zone, or nil when it names none."
   [timezone text]
-  (when (string? text)
-    (some #(day-written % text)
-          [#(LocalDate/parse %)
-           #(.toLocalDate (LocalDateTime/parse %))
-           #(.toLocalDate (.atZoneSameInstant (OffsetDateTime/parse %) (ZoneId/of timezone)))])))
+  (or (day-named text)
+      (read-with #(.toLocalDate (LocalDateTime/parse %)) text)
+      (read-with #(.toLocalDate (.atZoneSameInstant (OffsetDateTime/parse %) (ZoneId/of timezone))) text)))
 
 (defn- written
   "A day in a date pattern, in English on every system."
@@ -46,6 +49,6 @@
   [^LocalDate today ^LocalDate day]
   (cond
     (nil? day) "No date"
-    (.isBefore day today) (str "Overdue " (written day "d MMM yyyy"))
-    (.isAfter day (.plusMonths today 6)) (written day "EEE d MMM yyyy")
+    (.isBefore day today) (str "Overdue " (written day "d MMM uuuu"))
+    (.isAfter day (.plusMonths today 6)) (written day "EEE d MMM uuuu")
     :else (written day "EEE d MMM")))

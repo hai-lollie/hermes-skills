@@ -73,5 +73,5 @@
 (deftest letter-case-never-depends-on-the-systems-language
   (is (= [] (for [source-file (source-files)
                   [number line] (map-indexed vector (str/split-lines (slurp source-file)))
-                  :when (re-find #"str/(lower|upper)-case|\.to(Lower|Upper)Case(?! \^String \w+ Locale/ROOT)" line)]
+                  :when (re-find #"str/(lower|upper)-case|\.to(Lower|Upper)Case(?! \^String [\w%]+ Locale/ROOT)" line)]
               (str source-file ":" (inc number))))))

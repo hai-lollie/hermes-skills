@@ -1,81 +1,134 @@
 (ns todoist-weekly-deadlines.logic.task
   (:require [clojure.string :as str]
             [todoist-weekly-deadlines.logic.calendar :as calendar])
-  (:import [java.util.regex Pattern]))
+  (:import [java.util Locale]
+           [java.util.regex Pattern]))
 
-(defn- filled-text?
-  "Tell whether a value is text with something in it."
+(defn- text-or-none?
+  "Tell whether a value is text or missing."
   [value]
-  (and (string? value) (not (str/blank? value))))
+  (or (nil? value) (string? value)))
 
 (defn- whole?
   "Tell whether an answer holds a task the commands can read."
-  [{:keys [id content description labels] :as answer}]
+  [{:keys [id content description labels priority] :as answer}]
   (and (map? answer)
-       (filled-text? id)
+       (string? id)
+       (re-matches #"[\w-]+" id)
        (string? content)
-       (or (nil? description) (string? description))
+       (text-or-none? description)
+       (contains? #{nil "p1" "p2" "p3" "p4"} priority)
        (or (nil? labels) (and (sequential? labels) (every? string? labels)))))
 
 (defn readable?
   "Tell whether these are Todoist tasks, each one whole."
   [answers]
-  (and (sequential? answers) (every? #(and (map? %) (whole? %)) answers)))
+  (and (sequential? answers) (every? whole? answers)))
+
+(defn- filled
+  "A text with something in it, or nil."
+  [value]
+  (when (and (string? value) (not (str/blank? value))) value))
 
 (defn- cut?
   "Tell whether Todoist gave only the beginning of a description."
   [{:keys [description descriptionPreview]}]
-  (and (nil? description) (some? descriptionPreview)))
+  (boolean (and (filled descriptionPreview) (not (filled description)))))
 
-(defn- once-each
-  "Every task once, preferring the copy that has its whole description."
-  [answers]
-  (vals (reduce (fn [by-id {:keys [id] :as answer}]
-                  (cond-> by-id
-                    (or (not (by-id id)) (cut? (by-id id))) (assoc id answer)))
-                {} answers)))
+(defn- fullest
+  "Of the copies of one task, the one that tells most about its description."
+  [copies]
+  (first (sort-by #(cond (filled (:description %)) 0 (cut? %) 1 :else 2) copies)))
 
-(defn- excluded?
-  "Tell whether a task has a label that keeps it off the card."
-  [{:keys [excluded-labels]} {:keys [labels]}]
-  (boolean (some (set excluded-labels) labels)))
+(defn- out?
+  "A check for answers that are no open task of the user's choice."
+  [{:keys [excluded-labels excluded-projects]}]
+  (let [label? (set excluded-labels)
+        project? (set excluded-projects)]
+    (fn [{:keys [labels projectId checked isUncompletable content]}]
+      (boolean (or checked
+                   isUncompletable
+                   (str/starts-with? content "* ")
+                   (project? projectId)
+                   (some label? labels))))))
+
+(defn- open-tasks
+  "Every task once, without those that any of their copies keeps off the card."
+  [settings answers]
+  (->> (vals (group-by :id answers))
+       (remove #(some (out? settings) %))
+       (map fullest)))
 
 (defn- field-deadline
   "What the deadline field says, on an account that has one."
   [{:keys [deadlines-in]} {:keys [deadlineDate]}]
-  (when (= :field deadlines-in) deadlineDate))
+  (when (= :field deadlines-in) (filled deadlineDate)))
 
-(defn- described-deadline
-  "What follows the last marker in a description, or nil without a marker."
-  [marker {:keys [description]}]
-  (->> (str description)
-       (re-seq (re-pattern (str "(?iu)" (Pattern/quote marker) "\\s*(\\d{4}-\\d{2}-\\d{2})?")))
-       last
-       (#(when % (str (second %))))))
+(defn- marked-date
+  "A reader of what follows the last marker in a description, or nil without a marker."
+  [marker]
+  (let [pattern (re-pattern (str "(?iu)" (Pattern/quote marker) "[\\s\\p{Z}*_]*([^\\s\\p{Z}]*)"))]
+    (fn [{:keys [description]}]
+      (when-let [[_ word] (last (re-seq pattern (str description)))]
+        (str/replace word #"[^\p{L}\p{N}]+$" "")))))
 
-(defn- read-task
+(defn- minutes
+  "The length of a Todoist duration such as 1h30m, or nil when it names none."
+  [duration]
+  (when-let [[_ & parts] (some->> (filled duration) (re-matches #"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?"))]
+    (reduce + (map #(* (or (some-> %1 parse-long) 0) %2) parts [1440 60 1]))))
+
+(defn- plain-title
+  "A title as one line, without link addresses and signs that turn or break a line."
+  [content]
+  (let [title (-> content
+                  (str/replace #"\[([^\[\]]*)\]\([^()]*\)" "$1")
+                  (str/replace #"[\p{Cc}\p{Zl}\p{Zp}]" " ")
+                  (str/replace #"[\u200e\u200f\u202a-\u202e\u2066-\u2069]" "")
+                  (str/replace #"[\s\p{Z}]+" " ")
+                  str/trim)]
+    (if (= "" title) "Untitled task" title)))
+
+(defn- dated
   "A task with its deadline, or its due date, and whether a date could not be read."
-  [{:keys [deadline-marker]} {:keys [timezone] :as account} {:keys [id content dueDate priority labels] :as answer}]
-  (let [dates (remove nil? [(or (field-deadline account answer) (described-deadline deadline-marker answer)) dueDate])
-        days (map #(calendar/day-of timezone %) dates)
-        title (-> content (str/replace #"\[([^\]]*)\]\([^)]*\)" "$1") (str/replace #"\s+" " ") str/trim)]
-    {:unreadable? (boolean (some nil? days))
-     :task {:id id :title (if (= "" title) "Untitled task" title) :day (first (remove nil? days))
-            :priority priority :labels (vec labels)}}))
+  [marked {:keys [timezone] :as account}
+   {:keys [id content dueDate priority labels projectId sectionId parentId duration] :as answer}]
+  (let [deadline (or (field-deadline account answer) (marked answer))
+        days [(some-> deadline calendar/day-named) (some->> (filled dueDate) (calendar/day-of timezone))]]
+    {:unreadable? (boolean (or (and deadline (nil? (first days))) (and (filled dueDate) (nil? (second days)))))
+     :task {:id id :title (plain-title content) :day (first (remove nil? days)) :priority priority
+            :labels (vec labels) :project projectId :section sectionId :parent parentId
+            :minutes (minutes duration)}}))
 
 (defn tasks
-  "The tasks that may go on the card, the ids kept off it, and those with a bad date."
+  "The open tasks that may go on the card, and the ids of those with a bad date."
   [settings account answers]
-  (let [{out true in false} (group-by #(excluded? settings %) (once-each answers))
-        read-tasks (map #(read-task settings account %) in)]
-    {:tasks (mapv :task read-tasks)
-     :excluded (set (map :id out))
-     :unreadable (mapv (comp :id :task) (filter :unreadable? read-tasks))}))
+  (let [marked (marked-date (:deadline-marker settings))
+        found (mapv #(dated marked account %) (open-tasks settings answers))]
+    {:tasks (mapv :task found)
+     :unreadable (mapv (comp :id :task) (filter :unreadable? found))}))
 
 (defn unread
   "The ids of tasks whose deadline may hide in the part of a description that was cut."
   [settings account answers]
-  (->> (once-each answers)
-       (filter cut?)
-       (remove #(or (excluded? settings %) (field-deadline account %)))
+  (->> (open-tasks settings answers)
+       (filter #(and (cut? %) (not (field-deadline account %))))
        (mapv :id)))
+
+(defn finished
+  "The finished tasks with their place and the moment they were finished."
+  [answers]
+  (vec (for [{:keys [id projectId sectionId parentId labels completedAt]} answers
+             :when (filled completedAt)]
+         {:id id :project projectId :section sectionId :parent parentId :labels (vec labels)
+          :finished-at completedAt})))
+
+(defn named
+  "The one task with this id or title, or whose title holds these words; nil for several."
+  [tasks words]
+  (let [lower #(.toLowerCase ^String % Locale/ROOT)
+        wanted (lower words)
+        only (fn [fits?] (let [[found & more] (filter fits? tasks)] (when-not more found)))]
+    (or (only #(= words (:id %)))
+        (only #(= wanted (lower (:title %))))
+        (only #(str/includes? (lower (:title %)) wanted)))))

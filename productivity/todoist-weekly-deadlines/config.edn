@@ -1,11 +1,22 @@
-{:timezone        nil
- :week-ends-on    :sunday
- :excluded-labels []
- :deadline-marker "Deadline:"
- :todoist         {:server  "todoist"
-                   :filters ["p1"]}
- :focus           {:max          3
-                   :days-ahead   14
-                   :most-offered 40}
- :card            {:title "Todoist focus"}
- :skill-steer     "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}
+{:timezone          nil
+ :week-ends-on      :sunday
+ :excluded-labels   []
+ :excluded-projects []
+ :deadline-marker   "Deadline:"
+ :todoist           {:server "todoist"}
+ :top               {:max        3
+                     :days-ahead 14
+                     :strategies [:nearest-deadline
+                                  :priority-and-overdue
+                                  :oldest-overdue
+                                  :related-to-last-done
+                                  :quick-win
+                                  :next-step
+                                  :quiet-area
+                                  :due-today-and-tomorrow
+                                  :random]}
+ :quick-win         {:labels       ["quick-win"]
+                     :most-minutes 30}
+ :card              {:title "Todoist this week"}
+ :inbox             {:feed "Todoist"}
+ :skill-steer       "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}

@@ -1,28 +1,38 @@
 ;; Copy this file to config.local.edn, which git ignores, and keep only what you want to change.
 {; The time zone that decides what "today" is. Leave it out to use the one of your Todoist account.
- :timezone        "Europe/Lisbon"
+ :timezone          "Europe/Lisbon"
  ; The last day of your week, from :monday to :sunday.
- :week-ends-on    :sunday
+ :week-ends-on      :sunday
  ; Tasks with one of these labels never appear on the card, not even with a deadline this week.
  ; Write a label exactly as in Todoist, without the @.
- :excluded-labels ["someday"
-                   "waiting"]
+ :excluded-labels   ["someday"
+                     "waiting"]
+ ; Neither do tasks of these projects. A project's id is the last part of its address in the
+ ; Todoist web app, after the final dash.
+ :excluded-projects ["0000000000000000"]
  ; Todoist Free has no deadline field, so a deadline is a line in the task description: this text
  ; followed by a date, such as "Deadline: 2030-01-31". Letter case does not matter. On Pro and
  ; Business the deadline field is read first.
- :deadline-marker "Deadline:"
- ; :server is the name of your Todoist MCP server in Hermes. :filters are Todoist filters for more
- ; tasks to pick a focus from, beside the overdue ones and those of the days ahead.
- :todoist         {:server  "todoist"
-                   :filters ["p1"
-                             "@important"]}
- ; :max is the most focus tasks (1 to 10), :days-ahead how far to look for them (0 to 29) and
- ; :most-offered how many the agent is shown (1 to 200).
- :focus           {:max          3
-                   :days-ahead   14
-                   :most-offered 40}
+ :deadline-marker   "Deadline:"
+ ; The name of your Todoist MCP server in Hermes. The plugin's mcp_allowlist must name the same.
+ :todoist           {:server "todoist"}
+ ; :max is the number of top tasks (1 to 10) and :days-ahead how far :nearest-deadline looks (0 to
+ ; 90). The :strategies take turns in this order: each adds its best task that is not on the card
+ ; yet, and they start again until there are enough. `bb week strategies` lists all of them.
+ :top               {:max        3
+                     :days-ahead 14
+                     :strategies [:nearest-deadline
+                                  :priority-and-overdue
+                                  :quick-win]}
+ ; What :quick-win takes for quick: tasks up to this many minutes long (1 to 480), or with one of
+ ; these labels.
+ :quick-win         {:labels       ["quick-win"]
+                     :most-minutes 30}
  ; The heading of the card, up to 80 characters.
- :card            {:title "My week"}
- ; A private Markdown file with your own rules for picking the focus. Keep it outside the
- ; repository.
- :skill-steer     "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}
+ :card              {:title "My week"}
+ ; The feed in Conduit's Inbox that gets the text when Pulse cannot take the card. Hermes needs
+ ; your permission to file reports in it.
+ :inbox             {:feed "Todoist"}
+ ; A private Markdown file with your own notes on when to use which strategies. Keep it outside
+ ; the repository.
+ :skill-steer       "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}

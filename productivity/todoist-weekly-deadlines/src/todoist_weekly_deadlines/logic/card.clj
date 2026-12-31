@@ -13,10 +13,9 @@
 (defn- fitted
   "A title that fits its cell, never cut through the middle of a character."
   [^String title]
-  (if (<= (count title) longest-cell)
+  (if (<= (.codePointCount title 0 (count title)) longest-cell)
     title
-    (let [end (dec longest-cell)]
-      (str (subs title 0 (if (Character/isHighSurrogate (.charAt title (dec end))) (dec end) end)) "…"))))
+    (str (subs title 0 (.offsetByCodePoints title 0 (dec longest-cell))) "…")))
 
 (defn- none-this-week
   "What is said of a week without deadlines."
@@ -35,25 +34,20 @@
                     [["This week" (str "+" left-out " more in Todoist") "–"]]))))
 
 (defn- rows
-  "The rows of the whole table: the focus first, then the week."
-  [{:keys [today focus] :as selected}]
+  "The rows of the whole table: the top tasks first, right after them the week."
+  [{:keys [today top] :as selected}]
   (into (vec (map-indexed (fn [index {:keys [title day]}]
-                            [(str "Focus " (inc index)) (fitted title) (calendar/shown today day)])
-                          focus))
-        (week-rows selected (- most-rows (count focus)))))
-
-(defn- counted
-  "A number with its noun, in the plural unless it is one."
-  [number noun]
-  (str number " " noun (when (not= 1 number) "s")))
+                            [(str "Top " (inc index)) (fitted title) (calendar/shown today day)])
+                          top))
+        (week-rows selected (- most-rows (count top)))))
 
 (defn card
   "The Pulse card for a selection, as Conduit's own card checker takes it."
-  [title {:keys [today week-end focus deadlines] :as selected}]
+  [title {:keys [today week-end top deadlines] :as selected}]
   {:title title
-   :why "The Todoist tasks picked as today's focus, and the deadlines ending this week."
-   :entry {:line (str "Todoist: " (counted (count focus) "focus task") ", "
-                      (counted (count deadlines) "deadline") " this week")
+   :why "Today's top Todoist tasks, then every deadline that ends this week."
+   :entry {:line (str "Todoist: top " (count top) " and " (count deadlines)
+                      (if (= 1 (count deadlines)) " deadline" " deadlines") " this week")
            :detail (str "Deadlines through " (calendar/shown today week-end) ".")
            :shape "drawn"
            :facts {:body {:type "table"
@@ -62,16 +56,23 @@
            :actions []
            :subject subject}})
 
-(defn- listed
-  "Tasks as lines of a list, each with its day."
-  [today mark tasks]
-  (map-indexed (fn [index {:keys [title day]}] (str (mark index) title " (" (calendar/shown today day) ")")) tasks))
+(defn- top-line
+  "A top task as a line of a numbered list, with its day and the strategy that found it."
+  [today index {:keys [title day strategy]}]
+  (str (inc index) ". " title " (" (calendar/shown today day) ", " (str/replace (name strategy) "-" " ") ")"))
 
 (defn text
-  "The selection in words, for a written brief."
-  [{:keys [today focus deadlines] :as selected}]
-  (str/join "\n" (concat ["**Focus**"]
-                         (or (seq (listed today #(str (inc %) ". ") focus)) ["- No task picked"])
+  "The selection in words, for a written brief or the Inbox."
+  [{:keys [today max top deadlines] :as selected}]
+  (str/join "\n" (concat [(str "**Top " max "**")]
+                         (or (seq (map-indexed (partial top-line today) top)) ["- No open task found"])
                          ["" "**Deadlines this week**"]
-                         (or (seq (listed today (constantly "- ") deadlines))
+                         (or (seq (map (fn [{:keys [title day]}] (str "- " title " (" (calendar/shown today day) ")"))
+                                       deadlines))
                              [(str "- " (none-this-week selected))]))))
+
+(defn report
+  "The selection for the Inbox. The same text on the same day keeps its id."
+  [title {:keys [today] :as selected}]
+  (let [body (text selected)]
+    {:title title :body body :id (str "todoist-week:" today ":" (Integer/toHexString (.hashCode ^String body)))}))

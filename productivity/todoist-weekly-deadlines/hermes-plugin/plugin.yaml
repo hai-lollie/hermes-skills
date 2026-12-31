@@ -1,6 +1,6 @@
 name: todoist-weekly-deadlines
 version: 1.0.0
-description: "Today's top Todoist tasks and this week's deadlines as one card on Conduit's Pulse screen, or in its Inbox."
+description: "Today's top Todoist tasks and this week's deadlines as one card on Conduit's Pulse screen, or as text."
 author: hai-lollie
 provides_tools:
   - todoist_week

@@ -1,7 +1,6 @@
 (ns todoist-weekly-deadlines.logic.card
   (:require [clojure.string :as str]
-            [todoist-weekly-deadlines.logic.calendar :as calendar])
-  (:import [java.util UUID]))
+            [todoist-weekly-deadlines.logic.calendar :as calendar]))
 
 (def subject
   "What tells this card apart from others, so that a refresh changes it instead of adding one."
@@ -63,7 +62,7 @@
   (str (inc index) ". " title " (" (calendar/shown today day) ", " (str/replace (name strategy) "-" " ") ")"))
 
 (defn text
-  "The selection in words, for a written brief or the Inbox."
+  "The selection in words, for an answer or a written brief."
   [{:keys [today top deadlines] :as selected}]
   (str/join "\n" (concat [(if (seq top) (str "**Top " (count top) "**") "**Top tasks**")]
                          (or (seq (map-indexed (partial top-line today) top)) ["- The strategies found no task"])
@@ -71,10 +70,3 @@
                          (or (seq (map (fn [{:keys [title day]}] (str "- " title " (" (calendar/shown today day) ")"))
                                        deadlines))
                              [(str "- " (none-this-week selected))]))))
-
-(defn report
-  "The selection for the Inbox. The same title and text on the same day keep their id."
-  [title {:keys [today] :as selected}]
-  (let [body (text selected)
-        digest (UUID/nameUUIDFromBytes (.getBytes (str title "\n" body) "UTF-8"))]
-    {:title title :body body :id (str "todoist-week:" today ":" digest)}))

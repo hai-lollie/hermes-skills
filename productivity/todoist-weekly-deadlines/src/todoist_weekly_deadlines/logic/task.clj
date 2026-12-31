@@ -81,7 +81,7 @@
   "A title as one line, without link addresses, unseen signs and turned text."
   [content]
   (let [title (-> content
-                  (str/replace #"\[([^\[\]]*)\]\([^()]*\)" "$1")
+                  (str/replace #"\[([^\[\]]*)\]\([^()]*+(?:\([^()]*+\)[^()]*+)*+\)" "$1")
                   (str/replace #"[\p{Cc}\p{Zl}\p{Zp}]" " ")
                   (str/replace #"[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]" "")
                   (str/replace #"[\s\p{Z}]+" " ")

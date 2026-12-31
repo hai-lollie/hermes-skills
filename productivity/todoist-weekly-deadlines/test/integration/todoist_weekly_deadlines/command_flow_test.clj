@@ -62,7 +62,6 @@
                      :out #"Água 1/2 🎀"
                      :answer {:top [{:id "a1" :when "Overdue 2 Jan 2020" :strategy "priority-and-overdue"}]
                               :card {:entry {:subject "todoist:focus-and-week-deadlines"}}
-                              :report {:feed "Todoist"}
                               :skill-steer "/home/user/.hermes/local/todoist-weekly-deadlines/skill-steer.md"}}
                     (week! folder input "card")))
         (is (match? {:exit 0 :answer {:top [{:id "a1" :strategy "random"}]}}

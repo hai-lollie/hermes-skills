@@ -111,6 +111,7 @@
 (deftest a-title-is-one-plain-line
   (let [title (fn [content] (:title (first (:tasks (task/tasks settings free [(raw :content content)])))))]
     (is (= "Read the guide now" (title "Read  [the guide](https://example.com/a)\nnow")))
+    (is (= "Read Function (again) now" (title "Read [Function](https://example.com/F_(maths)_(a)) (again) now")))
     (is (= "a b" (title "a\u2028\u202eb")) "signs that turn or break a line go")
     (is (= "👩‍💻 🎀" (title "👩‍💻 🎀")))
     (is (= "Untitled task" (title " ") (title "\u200e") (title "\u200b\ufeff")))

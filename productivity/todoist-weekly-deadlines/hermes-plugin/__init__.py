@@ -6,7 +6,7 @@ import time
 
 from hermes_sdk import Plugin, ToolCall
 
-from .conduit import deliver
+from .conduit import put_on_pulse
 from .week import Refusal, Week
 
 _week = Week()
@@ -41,21 +41,27 @@ def todoist_week(ctx: ToolCall, strategies: list[str] | None = None, max_top: in
         outcome = _read(ctx, strategies, max_top, current_task)
     except Refusal as refusal:
         return _told("todoist_week", refusal.told())
-    return _told("todoist_week", {key: value for key, value in outcome.items() if key not in ("card", "report")})
+    return _told("todoist_week", {key: value for key, value in outcome.items() if key != "card"})
 
 
 @plugin.tool(available=_week.ready, emoji="🎀",
-             summary="Deliver today's top Todoist tasks and this week's deadlines to the user's Pulse card or Inbox")
+             summary="Put today's top Todoist tasks and this week's deadlines on the user's Pulse screen")
 def todoist_week_deliver(ctx: ToolCall, strategies: list[str] | None = None, max_top: int | None = None,
                          current_task: str | None = None) -> str:
     """Deliver today's top Todoist tasks and every deadline that ends this week, and answer the same as todoist_week.
     It takes the same choices. Where it goes is not one of them: the one Todoist card on Conduit's Pulse screen is
-    refreshed or added, and when Pulse cannot take it, the text goes to Conduit's Inbox. `delivered` says where it
-    went (`pulse`, `inbox` or `nowhere`) and `problems` why another place was passed over. Changes no task."""
+    refreshed or added (`delivered` is `pulse`). When Pulse cannot take it, `delivered` is `answer`: your final answer
+    must then hold `text` as it is, and Hermes takes that to `answer-goes-to`, for a scheduled job usually the user's
+    Inbox. `pulse-problem` says why. Changes no task."""
     try:
         outcome = _read(ctx, strategies, max_top, current_task)
     except Refusal as refusal:
         return _told("todoist_week_deliver", refusal.told())
-    where = deliver(outcome.pop("card"), outcome.pop("report"), ctx.services.profile_home, ctx.services.data_dir,
-                    time.time())
+    try:
+        where = {"delivered": "pulse",
+                 **put_on_pulse(outcome.pop("card"), ctx.services.profile_home, ctx.services.data_dir, time.time())}
+    except Refusal as refusal:
+        platforms = ctx.services.cron.delivery_platforms()
+        where = {"delivered": "answer", "answer-goes-to": ["chat"] if platforms is None else list(platforms),
+                 "pulse-problem": str(refusal)}
     return _told("todoist_week_deliver", {**where, **outcome})

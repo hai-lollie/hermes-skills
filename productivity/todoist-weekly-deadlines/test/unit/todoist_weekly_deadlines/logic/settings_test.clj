@@ -5,7 +5,7 @@
 (def usable {:timezone nil :week-ends-on :sunday :excluded-labels ["someday"] :excluded-projects ["6abc"]
              :deadline-marker "Hard deadline:" :todoist {:server "todoist"}
              :top {:max 3 :days-ahead 14 :strategies [:oldest :random]}
-             :quick-win {:labels ["quick"] :most-minutes 30} :card {:title "Week"} :inbox {:feed "Todoist"}
+             :quick-win {:labels ["quick"] :most-minutes 30} :card {:title "Week"}
              :skill-steer "/home/user/steer.md"})
 
 (defn- problems
@@ -25,8 +25,7 @@
 (deftest usable-settings-have-no-problems
   (is (= [] (problems usable)))
   (is (= [] (problems (assoc usable :timezone "America/Halifax" :excluded-labels [] :excluded-projects []
-                             :quick-win {:labels [] :most-minutes 1} :card {:title (apply str (repeat 80 "🎀"))}
-                             :inbox {:feed (apply str (repeat 60 "a"))}))))
+                             :quick-win {:labels [] :most-minutes 1} :card {:title (apply str (repeat 80 "🎀"))}))))
   (testing "the outermost numbers still fit"
     (is (= [] (problems (update usable :top merge {:max 1 :days-ahead 0 :strategies [:random]}))))
     (is (= [] (problems (-> (update usable :top merge {:max 10 :days-ahead 90})
@@ -44,8 +43,7 @@
                            [[:top :strategies] [nil [] :random [:random :random] ["random"] [:random :fortune]]]
                            [[:quick-win :labels] [nil "quick"]]
                            [[:quick-win :most-minutes] [nil 0 481]]
-                           [[:card :title] [nil " " 5 " Week" (apply str (repeat 81 "a"))]]
-                           [[:inbox :feed] [nil " " 5 "Todoist " "\u00a0Todoist" (apply str (repeat 61 "a"))]]
+                           [[:card :title] [nil " " 5 (apply str (repeat 81 "a"))]]
                            [[:skill-steer] [nil "" "steer.md" "/a/${HOME}/steer.md"]]]
           value unusable]
     (is (= [path] (problems (assoc-in usable path value))) (pr-str path value)))
@@ -54,4 +52,4 @@
     (is (= [[:exclude-labels]] (problems (assoc usable :exclude-labels {}))))
     (is (= [[:top :maximum]] (problems (assoc-in usable [:top :maximum] 3)))))
   (testing "a value where a group of settings belongs"
-    (is (= [[:inbox :feed]] (problems (assoc usable :inbox "Todoist"))))))
+    (is (= [[:card :title]] (problems (assoc usable :card "Todoist"))))))

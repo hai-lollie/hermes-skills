@@ -86,7 +86,7 @@
             (needs-finished? chosen) (conj (assoc (query/finished-tasks today) :into "finished")))})
 
 (defn- selection
-  "The card, its text and its Inbox report for the tasks that were read."
+  "The card and its text for the tasks that were read."
   [settings account today chosen most {:keys [tasks unreadable]} finished current]
   (let [week-end (calendar/week-end today (:week-ends-on settings))
         context {:today today :settings settings :tasks tasks :finished finished :current current}
@@ -95,15 +95,13 @@
                   :top (top/top most (mapv (fn [{:keys [candidates] :as strategy}]
                                              [(:name strategy) (candidates context)])
                                            chosen))
-                  :deadlines (week/deadlines today week-end tasks)}
-        title (get-in settings [:card :title])]
+                  :deadlines (week/deadlines today week-end tasks)}]
     {:today (str today)
      :week-end (str week-end)
      :top (mapv #(told today %) (:top selected))
      :deadlines (mapv #(told today %) (:deadlines selected))
-     :card (card/card title selected)
+     :card (card/card (get-in settings [:card :title]) selected)
      :text (card/text selected)
-     :report (assoc (card/report title selected) :feed (get-in settings [:inbox :feed]))
      :unreadable-dates (mapv :title (filter (comp (set unreadable) :id) tasks))
      :new-deadlines (account/how-to-write account (:deadline-marker settings))
      :skill-steer (:skill-steer settings)}))

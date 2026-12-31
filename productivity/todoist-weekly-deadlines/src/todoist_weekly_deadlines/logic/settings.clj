@@ -19,12 +19,10 @@
   [value]
   (and (vector? value) (every? filled-text? value)))
 
-(defn- short-text
-  "A check for filled text up to some characters, without spaces around it."
-  [most]
-  #(and (filled-text? %)
-        (not (re-find #"^[\s\p{Z}]|[\s\p{Z}]$" %))
-        (<= (.codePointCount ^String % 0 (count %)) most)))
+(defn- card-title?
+  "Tell whether a value is text that Conduit keeps whole; an emoji is one character."
+  [value]
+  (and (filled-text? value) (<= (.codePointCount ^String value 0 (count value)) 80)))
 
 (defn- whole-number
   "A check for a whole number within two bounds, both included."
@@ -50,8 +48,7 @@
    [[:top :strategies] (strategy-list strategies)]
    [[:quick-win :labels] texts?]
    [[:quick-win :most-minutes] (whole-number 1 480)]
-   [[:card :title] (short-text 80)]
-   [[:inbox :feed] (short-text 60)]
+   [[:card :title] card-title?]
    [[:skill-steer] #(and (string? %) (str/starts-with? % "/") (not (str/includes? % "${")))]])
 
 (defn- setting-paths

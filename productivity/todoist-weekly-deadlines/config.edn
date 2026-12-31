@@ -18,5 +18,4 @@
  :quick-win         {:labels       ["quick-win"]
                      :most-minutes 30}
  :card              {:title "Todoist this week"}
- :inbox             {:feed "Todoist"}
  :skill-steer       "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}

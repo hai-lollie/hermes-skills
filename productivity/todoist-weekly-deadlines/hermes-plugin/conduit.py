@@ -1,42 +1,29 @@
-"""Delivering the week through Conduit: its Pulse screen, or else its Inbox. Conduit has no command for a drawn card,
-so its own code writes it."""
+"""Putting the week on Conduit's Pulse screen. Conduit has no command for a drawn card, so its own code writes it."""
 
 from __future__ import annotations
 
 import fcntl
 import importlib
-import json
 import sys
 from pathlib import Path
 from types import ModuleType
-from typing import Any, Callable, Mapping
+from typing import Any, Mapping
 
 from .week import Refusal
 
 CONDUIT = "hermes_plugins.conduit_push"
 
 
-def deliver(card: dict[str, Any], report: dict[str, Any], home: Path, data_dir: Path, now: float,
-            modules: Mapping[str, ModuleType] = sys.modules) -> dict[str, Any]:
-    """Put the card on Pulse, or the report in the Inbox when Pulse cannot take it. The caller has no say in it."""
-    problems: list[str] = []
-    for place, put in (("pulse", lambda conduit: _on_pulse(conduit, card, Path(home), Path(data_dir), now)),
-                       ("inbox", lambda conduit: _in_inbox(conduit, report, Path(home)))):
-        try:
-            return {"delivered": place, **_with_conduit(modules, put), "problems": problems}
-        except Refusal as refusal:
-            problems.append(f"{place}: {refusal}")
-    return {"delivered": "nowhere", "problems": problems}
-
-
-def _with_conduit(modules: Mapping[str, ModuleType], put: Callable[[str], dict[str, Any]]) -> dict[str, Any]:
-    """Use Conduit's modules. They are no interface: any surprise in them ends here, told by its kind."""
+def put_on_pulse(card: dict[str, Any], home: Path, data_dir: Path, now: float,
+                 modules: Mapping[str, ModuleType] = sys.modules) -> dict[str, Any]:
+    """Put the card on the Pulse screen, or raise why Pulse cannot take it. Conduit's modules are no interface: any
+    surprise in them ends here, told by its kind."""
     conduit = next((module.__name__ for name, module in list(modules.items())
                     if name == CONDUIT or name.startswith(CONDUIT + "__home_")), None)
     if conduit is None:
         raise Refusal("no-conduit", "the Conduit plugin is not loaded in Hermes")
     try:
-        return put(conduit)
+        return _on_pulse(conduit, card, Path(home), Path(data_dir), now)
     except Refusal:
         raise
     except Exception as failure:
@@ -90,21 +77,3 @@ def _read_back(store: Any, card_id: int, shown: dict[str, Any], subject: str) ->
     if [card["id"] for card in held] != [card_id] or any(held[0].get(key) != value for key, value in shown.items()):
         raise Refusal("not-saved", "Pulse does not hold the card as it was written")
     return {"card_id": card_id}
-
-
-def _in_inbox(conduit: str, report: dict[str, Any], home: Path) -> dict[str, Any]:
-    """File the text in the configured feed. Conduit itself checks that the user lets Hermes file there."""
-    feeds = importlib.import_module(f"{conduit}.feed_store")
-    store = feeds.FeedStore(home)
-    found = [feed["id"] for feed in store.feeds() if feed["name"] == report["feed"]]
-    if len(found) != 1:
-        raise Refusal("no-feed", f"Conduit's Inbox has {len(found) or 'no'} feeds named {report['feed']}")
-    try:
-        checked = feeds.parse_report(json.dumps({key: report[key] for key in ("title", "body", "id")}).encode())
-        filed = store.post(found[0], checked, by_hermes=True)
-        held = store.report(filed["id"])
-    except feeds.FeedError as failure:
-        raise Refusal("feed-refused", str(failure)) from None
-    if any(held[key] != checked[key] for key in ("title", "body")):
-        raise Refusal("not-saved", "the Inbox does not hold the report as it was written")
-    return {"report_id": filed["id"], "already_there": filed["duplicate"]}

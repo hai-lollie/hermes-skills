@@ -14,7 +14,7 @@
 - **Picks the top tasks** with nine strategies that take turns, in your order
 - **Finds deadlines** wherever your Todoist plan keeps them
 - **Keeps one card**: a refresh moves it to the top instead of adding another
-- **Falls back to the Inbox** when Pulse cannot take the card
+- **Falls back to the answer** when Pulse cannot take the card. A scheduled job's answer lands in Hermes' Inbox
 - **Gives the same list as text**, for a morning brief
 - **Only reads Todoist.** It never completes, changes or creates a task
 
@@ -70,7 +70,7 @@ bb --config "$PWD/bb.edn" week check-config
 
 The `mcp_allowlist` lets the plugin use Hermes' own Todoist connection, so no token is stored anywhere else. When your server has another name, use it here and in `:todoist :server`. Hermes gives that permission for a whole server, including tools that change tasks. This plugin calls four reading tools only (`user-info`, `find-tasks`, `find-completed-tasks`, `fetch-object`) and refuses any other.
 
-For the card, turn on Pulse in Conduit. For the Inbox, add a feed named `Todoist` in Conduit's Inbox and let Hermes file reports in it.
+For the card, turn on Pulse in Conduit. For the fallback, let the scheduled job deliver to `inbox`; Hermes' Inbox needs no other setup.
 
 Start a new chat afterwards and ask for your Todoist week.
 
@@ -103,7 +103,6 @@ chmod 600 config.local.edn
 | `:quick-win :most-minutes` | `30` | Longest task that is a quick win, 1 to 480 |
 | `:quick-win :labels` | `["quick-win"]` | Labels that make a task a quick win |
 | `:card :title` | `"Todoist this week"` | Heading of the card, up to 80 characters |
-| `:inbox :feed` | `"Todoist"` | Conduit feed for the text when Pulse cannot take the card |
 | `:skill-steer` | `${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md` | Your private notes for the agent |
 
 The marker also matches inside longer text: `Deadline:` finds `Hard deadline: 2030-01-31` too. Dates are written `YYYY-MM-DD`. One that cannot be read is reported and never guessed; the due date is used instead.
@@ -113,11 +112,11 @@ The marker also matches inside longer text: `Deadline:` finds `Hard deadline: 20
 ## Limits worth knowing
 
 - "This week" runs from today to `:week-ends-on`. An open deadline from before today is overdue: `priority-and-overdue` and `oldest-overdue` find it, and the week's list does not hold it.
-- The card and the Inbox report are written through Conduit's own Python code, because Conduit has no command for a drawn card. A Conduit update can change that code; the plugin then says `conduit-changed`.
-- When Pulse took a card but it cannot be read back as written, the text goes to the Inbox as well. Twice is better than not at all.
+- The card is written through Conduit's own Python code, because Conduit has no command for a drawn card. A Conduit update can change that code; the plugin then says `conduit-changed`.
+- When Pulse took a card but it cannot be read back as written, the text goes into the answer as well. Twice is better than not at all.
 - `next-step` needs one clear number in a series: `01 …`, `1. …` or `Study 2: …`. "3 lemons" and "2 bottles" alone are no steps.
 - A card you marked as done or put away stays away, and the next run adds a new one. A card you put off with "Not now" is refreshed without coming back early.
-- The table holds 50 rows. A fuller week ends with a row that counts the rest; the text always has all of them. Conduit's Inbox takes about 65,000 characters, some 600 deadlines; a longer text is refused, never cut.
+- The table holds 50 rows. A fuller week ends with a row that counts the rest; the text always has all of them.
 - All open tasks assigned to you or to nobody are read, up to 5,000. When Todoist gives less than it has, the plugin refuses instead of showing part of a week.
 
 ## Privacy

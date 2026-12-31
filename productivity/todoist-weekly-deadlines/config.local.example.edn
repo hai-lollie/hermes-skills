@@ -30,9 +30,6 @@
                      :most-minutes 30}
  ; The heading of the card, up to 80 characters.
  :card              {:title "My week"}
- ; The feed in Conduit's Inbox that gets the text when Pulse cannot take the card. Hermes needs
- ; your permission to file reports in it.
- :inbox             {:feed "Todoist"}
  ; A private Markdown file with your own notes on when to use which strategies. Keep it outside
  ; the repository.
  :skill-steer       "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}

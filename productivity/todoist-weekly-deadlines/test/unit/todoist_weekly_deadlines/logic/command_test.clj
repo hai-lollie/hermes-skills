@@ -9,7 +9,7 @@
                :deadline-marker "Hard deadline:" :todoist {:server "todoist"}
                :top {:max 3 :days-ahead 14 :strategies [:nearest-deadline :oldest-overdue]}
                :quick-win {:labels ["quick"] :most-minutes 30}
-               :card {:title "My week"} :inbox {:feed "Todoist"} :skill-steer "/home/user/steer.md"})
+               :card {:title "My week"} :skill-steer "/home/user/steer.md"})
 
 (def new-years-eve
   "Already 2027 in UTC."
@@ -75,7 +75,7 @@
          (answer ["queries" "--strategies=fortune"] {:account free})))
   (is (= {:refused :unknown-current-task} (answer ["card" "--current=the moon"] found))))
 
-(deftest the-card-its-text-and-its-inbox-report-say-the-same
+(deftest the-card-and-its-text-say-the-same
   (is (match? {:today "2026-12-31"
                :week-end "2027-01-03"
                :top [{:id "form" :title "Send the form" :when "Sat 2 Jan" :strategy "nearest-deadline"}]
@@ -84,7 +84,6 @@
                       :entry {:facts {:body {:table {:rows [["Top 1" "Send the form" "Sat 2 Jan"]
                                                             ["This week" "Send the form" "Sat 2 Jan"]]}}}}}
                :text #"(?s)^\*\*Top 1\*\*\n1\. Send the form.*Deadlines this week"
-               :report {:feed "Todoist" :title "My week" :body #"Send the form"}
                :unreadable-dates []
                :new-deadlines "Add this line to the task description: Hard deadline: YYYY-MM-DD"
                :skill-steer "/home/user/steer.md"}

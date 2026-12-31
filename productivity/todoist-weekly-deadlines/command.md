@@ -40,7 +40,7 @@ echo '{"account": {"plan": "Todoist Free", "timezone": "Europe/Lisbon"},
 
 When Todoist cut a description that may hold a deadline, `card` answers `unread` with the questions that fetch those tasks whole. Add each answer's `object` to `tasks` and run the command again.
 
-`card` prints the card, its text and the Inbox report. It delivers nothing; the plugin's `todoist_week_deliver` does.
+`card` prints the card and its text. It delivers nothing; the plugin's `todoist_week_deliver` does.
 
 ## Development
 
@@ -51,7 +51,7 @@ bash hermes-plugin/run-tests.sh
 clojure -M:test:nrepl
 ```
 
-The plugin tests need the Python that runs Hermes; `run-tests.sh` looks for it, or set `HERMES_PYTHON`. Those that deliver use the installed Conduit plugin with an empty Pulse and Inbox of their own, and are skipped without it.
+The plugin tests need the Python that runs Hermes; `run-tests.sh` looks for it, or set `HERMES_PYTHON`. Those that deliver use the installed Conduit plugin with an empty Pulse of their own, and are skipped without it.
 
 Mutation tests go through the repository's `scripts/mutation-suite.sh`. Trust a score only after its `--check` passes:
 

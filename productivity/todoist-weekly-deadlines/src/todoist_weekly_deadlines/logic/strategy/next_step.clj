@@ -22,6 +22,6 @@
   (->> (keep step tasks)
        (group-by :series)
        vals
-       (filter #(or (some :clear? %) (next %)))
+       (filter #(or (next %) (:clear? (first %))))
        (map #(:task (first (sort-by :number %))))
        (sort-by (juxt order/importance (partial order/days-away today) :title))))

@@ -65,7 +65,7 @@ def _drawn(picks: Any, card: dict[str, Any], home: Path) -> dict[str, Any]:
     entry = card["entry"]
     pick, problem = picks.parse(entry, drawn_types=picks.drawn_types(home))
     kept = ((pick or {}).get("facts") or {}).get("body") or {}
-    if problem or len((kept.get("table") or {}).get("rows") or []) != len(entry["facts"]["body"]["table"]["rows"]):
+    if len((kept.get("table") or {}).get("rows") or []) != len(entry["facts"]["body"]["table"]["rows"]):
         raise Refusal("cannot-draw", f"Conduit cannot draw this card ({problem or 'rows are missing'}); "
                                      "is the app up to date?")
     return {"title": card["title"], "why": card["why"], "news": picks.news(pick), "look": picks.dumps(pick)}

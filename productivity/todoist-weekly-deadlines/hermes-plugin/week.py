@@ -119,7 +119,7 @@ def _every_page(mcp: Any, server: str, query: dict[str, Any]) -> list[Any]:
     for _ in range(MOST_PAGES):
         page = _called(mcp, server, {"tool": query["tool"], "arguments": arguments}, "tasks")
         cursor, more = page.get("nextCursor"), page.get("hasMore")
-        if not isinstance(page["tasks"], list) or more not in (True, False) or bool(cursor) != more:
+        if not isinstance(page["tasks"], list) or bool(cursor) != more:
             break
         tasks += page["tasks"]
         if not more:

@@ -13,9 +13,9 @@
          (ids (related-to-last-done/candidates
                {:today today
                 :finished (shuffle done)
-                :tasks [(task "project" nil :project "garden")
+                :tasks [(task "project" nil :project "garden" :labels ["dry"])
                         (task "stranger" nil :project "other" :priority "p1")
-                        (task "label" nil :project "garden" :labels ["outside" "dry"])
+                        (task "label" nil :project "garden" :labels ["outside"])
                         (task "section" nil :project "garden" :section "beds")
                         (task "sibling" nil :project "garden" :section "beds" :parent "spring")]})))))
 

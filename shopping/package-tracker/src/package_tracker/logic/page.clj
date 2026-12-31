@@ -25,6 +25,11 @@
        (<= (count value) limit)
        (nil? (re-find #"\p{Cntrl}" value))))
 
+(defn delivery-code?
+  "Whether a value is a code for the courier: 3 to 20 letters or digits as text."
+  [value]
+  (boolean (and (string? value) (re-matches #"[\p{L}\p{N}]{3,20}" value))))
+
 (defn link?
   "Whether a value is a full web address with one of the allowed schemes."
   [value schemes]

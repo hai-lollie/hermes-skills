@@ -37,7 +37,7 @@ Out-for-delivery alerts are the exception to this section: send them first, unva
 5. If Pulse fails, do not acknowledge. Leave the entry pending and continue with other validated entries.
 6. Identical sweeps must not create duplicate Pulse cards.
 7. After a successful corrected or fresher validated card, search open Pulse items for the exact order ID or tracking code. Close any superseded failure-only item as done and verify its old item ID is no longer open; never close the just-created card or an unrelated brief line. This prevents a stale failure reminder from competing with the validated update.
-8. Pulse owns notification timing. Cron uses `deliver: "inbox"` for the scheduler fallback, so finish `[SILENT]` after successful Pulse writes to avoid a duplicate Inbox report.
+8. Pulse owns notification timing. Cron uses `deliver: "inbox"` for the scheduler fallback, so finish `[SILENT]` after successful Pulse writes to avoid a duplicate Inbox report. A delivery code is the exception: it always goes in the final response, per [delivery-codes.md](delivery-codes.md).
 
 ## Reconcile a confirmed delivery
 

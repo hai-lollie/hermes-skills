@@ -33,6 +33,10 @@
                 {:status :shipped :patterns ["(?i)(?:\\b(?:pedido|pacote|compra)\\b(?:(?!\\bnão\\s+foi\\s+enviad[oa]\\b)(?!\\be-?mail\\s+foi\\s+enviad[oa]\\b)[^\\r\\n]){0,50}\\bfoi enviad[oa]\\b|\\bpedido enviado\\b|\\bremessa\\b[^\\r\\n]{0,50}\\bfoi enviada\\b)"]}
                 {:status :shipped :patterns ["(?iu)(?<!\\p{L})(?<!não\\s)(?:foi|está|acab(?:a|ou)\\sde\\sser|objeto|pedido|pacote|encomenda|remessa|compra)\\s+(?:\\p{L}+mente\\s+)?entregue\\s+(?:à|a|aos?|para(?:\\s+[ao]s?)?)\\s+(?:(?:noss|su)[ao]\\s+)?(?:transportador|correios|parceir[ao]\\s+log[ií]stic|empresa\\s+de\\s+(?:transporte|entrega|log[ií]stica))"]}
                 {:status :order-confirmed :patterns ["(?im)^\\s*(?:o\\s+)?seu pedido\\b[^\\r\\n]*\\bconfirmado\\b|\\bpedido confirmado\\b"]}]
+ :delivery-code-patterns ["(?iu)\\bsenha\\s+de\\s+recebimento\\s+é\\s*:?\\s*(\\d{6})(?![\\p{L}\\p{N}])"
+                          "(?iu:palavra-chave)\\s*:\\s*(\\p{Lu}{3,20})(?![\\p{L}\\p{N}-])(?!\\s+(?:\\p{Ll}|\\p{Lu}(?!\\p{Ll})))"
+                          "(?iu:palavra-chave)\\s+(\\p{Lu}{3,20})\\s+(?iu:pelo valor da compra)"]
+ :order-link-patterns ["/my_purchases/(\\d{10,20})/status\\?(?:[^#]*&)?packId=(\\d{10,20})(?=[&#]|$)"]
  :delivery-dates [{:pattern "(?i)(?:previsão de entrega|entrega prevista|data de entrega)\\D{0,30}(\\d{1,2}) de ([a-zà-ÿ]+) de (\\d{4})"
                    :date-format "d MMMM uuuu" :locale "pt-BR" :portuguese-word-date true}
                   {:pattern "(?i)(?:previsão de entrega|entrega prevista|data de entrega|até)\\D{0,30}(\\d{1,2})/(\\d{1,2})/(\\d{4})"

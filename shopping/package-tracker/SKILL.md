@@ -14,7 +14,7 @@ The [`email-reader`](../../email/email-reader/SKILL.md) skill, installed at `ema
 ## Safety and privacy
 
 - Mail access is read-only. Never mark seen, move, delete, flag or answer messages.
-- Do not print message bodies or recipient addresses in chat, cron reports or logs.
+- Do not print message bodies or recipient addresses in chat, cron reports or logs. A delivery code goes only where [references/delivery-codes.md](references/delivery-codes.md) says.
 - Runtime paths default outside the skill through `${HERMES_HOME}` in `config.edn`.
 - Only extract fields supported by message text. Omit unknown product names, dates, codes and carriers.
 - Treat future expectations and marketplace progress labels as non-events: "await the delivery attempt" is not a failed delivery, "will be shipped" is not a shipment, and an upcoming "Saiu para entrega Entregue" timeline is not out for delivery or delivered. "We will tell you when it is out for delivery" is an announcement: each locale lists such phrases under `:anticipated-status-patterns`. The same goes for delivery: `:delivered` rules match only wording that states it ("was delivered", "foi entregue", a "Delivered" label), never a bare "delivered" that a promise, a condition or a courier's slogan also holds. "Could not be delivered" is a failed attempt and "delivered to the carrier" only means shipped. Require a separate actual status sentence for the event.
@@ -62,7 +62,7 @@ Some marketplaces, Mercado Livre for example, can send no shipping mail, so `:sc
 
 The command refuses an unlisted shop, a missing parcel ID and unusable values. Repeating it for a tracked parcel changes nothing, so run it for every open parcel in every sweep. It creates no notification: `:record-lookup` queues what changes later.
 
-A lost sign-in hides every update from such a marketplace, so have the sweep tell the user once when it meets a login page, even in a quiet sweep. When a page shows the order as cancelled, tell the user and run `:remove-shipment`.
+A lost sign-in hides every update from such a marketplace, its delivery codes included, so have the sweep tell the user once when it meets a login page, even in a quiet sweep. When a page shows the order as cancelled, tell the user and run `:remove-shipment`.
 
 ## Track a mailed order the sweeps missed
 
@@ -140,7 +140,7 @@ When the user says a parcel arrived, run `:confirm-delivery` ([command.md](comma
 
 Read [command.md](command.md) for exact CLI invocations before running commands. Run them from the skill directory.
 
-1. Run the documented `:fetch` command. It reads every configured provider through email-reader, read-only, and writes one normalized JSON file per message into `messages-dir`: provider, mailbox, message ID, sent-at, subject, sender and body only.
+1. Run the documented `:fetch` command. It reads every configured provider through email-reader, read-only, and writes one normalized JSON file per message into `messages-dir`: provider, mailbox, message ID, sent-at, subject, sender, body and the page links of an HTML mail (`:links`, which can be the only thing that names a parcel).
 2. Check the printed summary:
    - `:errors` lists providers or messages that could not be read. Report them; never hide one.
    - `:coverage` notes caps, such as `:envelope-cap-reached` when more than `:max-envelopes` messages matched. They are normal and not failures, but mail older than the listed messages was not read in this sweep.
@@ -148,13 +148,13 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 3. Search hits are candidates only: IMAP text searches can return unrelated messages, and extraction reads the message itself.
 4. Run the documented `:scan` command.
    - Treat order confirmations as pre-shipment updates. Baseline those older than two days instead of creating historical cards.
-5. Run the documented `:alerts` command and send each out-for-delivery alert at once, following [references/out-for-delivery.md](references/out-for-delivery.md). The shipping mail is enough evidence for this one status: do not wait for a carrier check.
+5. Run the documented `:codes` command, then `:alerts`. Queue each delivery code following [references/delivery-codes.md](references/delivery-codes.md), and send each out-for-delivery alert to Pulse at once, or queue it for the final response when Pulse cannot deliver it, following [references/out-for-delivery.md](references/out-for-delivery.md). The shipping mail is enough evidence for both: do not wait for a carrier check.
 6. Run `:open-shipments`. For each shop in its `:no-mail-merchants`, first add the open parcels (see "Track an order that sends no mail"), then run it again when any was added. Try an online check for every shipment it lists and record each one with `:record-lookup`, following [references/carrier-lookups.md](references/carrier-lookups.md). Never skip one because its mail looks recent. Its answer holds exactly what to send: mail and page news share one outbox.
 7. Choose the delivery plugin for the remaining entries:
    - If Conduit Pulse is available, read [references/pulse.md](references/pulse.md) and follow it for every remaining entry.
    - Otherwise, read [references/scheduler-chat.md](references/scheduler-chat.md) and deliver through the regular scheduler chat. This is the default and requires no Conduit installation.
    - Identical sweeps must not create duplicate deliveries.
-8. Finish `[SILENT]` when nothing changed, nothing failed, every reminder was sent through Pulse and no out-for-delivery alert used the fallback. Otherwise report only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, drop the routine counts, failed lookups and unchanged lookup results: report only fallback alerts, reminders printed by `:deliver` or otherwise not sent to Pulse, and mail or command failures.
+8. Finish `[SILENT]` when nothing changed, nothing failed, no delivery code was due, every reminder was sent through Pulse and no out-for-delivery alert used the fallback. Otherwise report the delivery codes as printed, and beside them only counts, failures and fallback alerts, never private mail contents. When the job's prompt calls it a quiet sweep, drop the routine counts, failed lookups and unchanged lookup results: report only delivery codes, fallback alerts, reminders printed by `:deliver` or otherwise not sent to Pulse, and mail or command failures.
 
 ## Install or update cron entries
 
@@ -163,9 +163,9 @@ Read [command.md](command.md) for exact CLI invocations before running commands.
 3. Create exactly one enabled job per returned time. Edit existing jobs rather than duplicating them.
 4. Use `skills: ["email-reader", "package-tracker"]`, the returned expression and timezone, `catch_up: false`, `deliver: "inbox"`, `failure_deliver: "inbox"`, and this prompt. `deliver: "local"` would hide a fallback alert. On create, also name `enabled_toolsets` (at least `web`, `browser`, `terminal`, `file` and `skills`, plus `conduit` when that plugin is installed): a new job that only messages the user otherwise gets read-only tools and cannot run the sweep commands:
 
-   > Run one package tracking sweep exactly as defined in the loaded package-tracker skill. Use read-only mail access and the durable outbox. Right after the scan, send out-for-delivery alerts per references/out-for-delivery.md. Load references/pulse.md only when Conduit Pulse is available; otherwise load references/scheduler-chat.md. Acknowledge only successful plugin writes. Finish [SILENT] when nothing changed.
+   > Run one package tracking sweep exactly as defined in the loaded package-tracker skill. Use read-only mail access and the durable outbox. Right after the scan, send delivery codes per references/delivery-codes.md and out-for-delivery alerts per references/out-for-delivery.md. Load references/pulse.md only when Conduit Pulse is available; otherwise load references/scheduler-chat.md. Acknowledge only successful plugin writes. Finish [SILENT] when nothing changed.
 
-5. When the user wants a single routine report a day, append this to every other job's prompt: `This is a quiet sweep: finish [SILENT] unless an out-for-delivery alert used the fallback, :deliver printed reminders, a changed carrier result was not sent to Pulse, or mail or a command failed.`
+5. When the user wants a single routine report a day, append this to every other job's prompt: `This is a quiet sweep: finish [SILENT] unless a delivery code was due, an out-for-delivery alert used the fallback, :deliver printed reminders, a changed carrier result was not sent to Pulse, or mail or a command failed.`
 6. List jobs again and verify names, times, timezone, delivery target and enabled state.
 
 ## Development

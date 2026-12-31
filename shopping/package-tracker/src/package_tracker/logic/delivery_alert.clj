@@ -12,6 +12,11 @@
       (and started? unfinished?)
       (or started? unfinished?))))
 
+(defn quiet-now?
+  "Whether a moment falls inside the user's quiet hours, if any are set."
+  [{:keys [timezone quiet-hours]} now]
+  (boolean (and quiet-hours (quiet? (t/time (t/in (t/instant now) timezone)) quiet-hours))))
+
 (defn- quiet-end
   "The first end of quiet hours after a local moment."
   [moment {:keys [to]}]

@@ -1,6 +1,6 @@
 # Out-for-delivery alerts
 
-A parcel that is out for delivery arrives within hours, so this one status does not wait for the ordinary outbox: it is sent as soon as a sweep reads it, once per package, without checking the carrier page first.
+A parcel that is out for delivery arrives within hours, so this one status does not wait for the ordinary outbox: Pulse gets it as soon as a sweep reads it, once per package, without checking the carrier page first. The fallback below goes out with the run's final response. A parcel whose delivery code is due with `:occasion :delivery-day` is told through [delivery-codes.md](delivery-codes.md) instead, and `:alerts` leaves it out.
 
 ## What counts
 
@@ -34,7 +34,7 @@ For each entry, in order:
 
 2. **Fallback**, when Pulse is unavailable, out of budget, or refuses or fails the call:
    - Put `:what` in the final response, which the cron job delivers to the Inbox. Never finish `[SILENT]` in a run with a fallback alert.
-   - When `conduit_notify` is available, call it once with the title `Out for delivery` and the alert text, several alerts joined in one body. It words the phone notification of that same response. When `:when` is the end of quiet hours, pass `quiet: true`: the Inbox message is there at once and the phone stays silent.
+   - When `conduit_notify` is available, the alert goes into the run's one phone notification. After the carrier lookups, run `:alerts` once more and use only what it prints, in the final response too: a parcel that arrived meanwhile or got a delivery code is gone from it, and `:when` fits the present moment. Then call the tool once, with the title `Out for delivery` and all alerts joined in one body. When a delivery code is due as well, add the alerts to that notification instead ([delivery-codes.md](delivery-codes.md), step 3): a second call would replace the first. When `:when` is the end of quiet hours, pass `quiet: true`: the Inbox message is there at once and the phone stays silent.
    - Acknowledge with the printed `:news-id` and `:pulse-id '"inbox"'` after the carrier lookups and before the ordinary delivery step. A run that dies during the lookups then leaves the alert for the next sweep, and `:deliver` cannot send it a second time. Until then, `:alerts` prints it again: skip entries already queued for the final response.
 
 Use one route per package, never both. If neither route works, do not acknowledge: the next sweep tries again while the evidence is less than one day old.

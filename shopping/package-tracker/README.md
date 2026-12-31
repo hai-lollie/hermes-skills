@@ -15,6 +15,7 @@ This repository is a **Hermes skill**: a reusable operating procedure plus a Clo
 - Extracts merchant, product name, order, carrier, tracking code, precise delivery status and estimated delivery
 - Deduplicates shipments across providers and repeated runs
 - Alerts once per package, right away, when it is out for delivery
+- Finds the code a courier asks for at the door (Amazon Brazil, Mercado Livre) and sends it to the Inbox and the phone
 - Follows orders from shops that send no shipping mail, added from their order page
 - Sends what tracking pages show through the same outbox as mail, so the same news is never told twice
 - Keeps a persistent outbox until the configured delivery adapter confirms each reminder
@@ -87,7 +88,7 @@ Each sweep then reads their order pages in the signed-in browser and adds new pa
 
 ### Schedule and runtime paths
 
-Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone's IANA name. There is no default: without it, `:schedules`, `:scan`, `:alerts`, `:record-lookup`, `:ack` and `:deliver` are refused, because they depend on your local day.
+Set `{:schedule {:timezone "Area/City"}}` in `config.local.edn`, with your zone's IANA name. There is no default: without it, `:schedules`, `:scan`, `:codes`, `:ack-code`, `:alerts`, `:record-lookup`, `:ack` and `:deliver` are refused, because they depend on your local day.
 
 **Upgrading:** earlier versions shipped a timezone, so set yours before the next sweep.
 
@@ -120,7 +121,7 @@ Delivery uses Clojure `defprotocol` and `defrecord` behind `DeliveryPlugin`:
 
 Pulse text names the product when the mail identifies one and distinguishes damaged returns, returns to sender, recipient-unavailable attempts and delays. Long product names are shortened before they can hide the exception or tracking code, and returned parcels do not retain stale delivery estimates.
 
-For Conduit response fields, read `references/pulse.md`. For the fallback, read `references/scheduler-chat.md`. For the once-per-package out-for-delivery alert, read `references/out-for-delivery.md`.
+For Conduit response fields, read `references/pulse.md`. For the fallback, read `references/scheduler-chat.md`. For the once-per-package out-for-delivery alert, read `references/out-for-delivery.md`. For the codes a courier asks for, which go to the Inbox and never to Pulse, read `references/delivery-codes.md`.
 
 ## Use the Clojure commands
 
@@ -130,6 +131,7 @@ The entrypoint is `package-tracker.plugin.cli/main!`. Clojure CLI passes it an E
 clojure -X:run :command :schedules
 clojure -X:run :command :fetch
 clojure -X:run :command :scan
+clojure -X:run :command :codes
 clojure -X:run :command :alerts
 clojure -X:run :command :pending
 clojure -X:run :command :deliver

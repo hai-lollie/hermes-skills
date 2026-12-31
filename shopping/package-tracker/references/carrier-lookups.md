@@ -52,6 +52,7 @@ clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' :
 ```
 
 - `:found` means the page returned events for this shipment. Give the status those events state, and `:eta`, `:event-at` and `:carrier` only when the page shows them.
+- `:delivery-code` is the code the page shows for the courier, if any. See [delivery-codes.md](delivery-codes.md).
 - Without `:eta`, the known date stays. When the status changes to a delay, an exception or a failed attempt, that date is withdrawn, unless the page gives a new one.
 - `:failed` needs a `:reason`: `:no-tracking-link`, `:captcha`, `:blocked`, `:page-error`, `:browser-unavailable` or `:no-events`. It never changes the shipment or a saved link.
 - Values that cannot be right are refused by field, and nothing is saved.
@@ -63,6 +64,7 @@ What a page shows goes through the same outbox as mail, so the command has alrea
 | The answer has | Do this |
 |---|---|
 | `:send {:what … :when … :news-id …}` | This page confirms or changed the reminder: send `:what` exactly as printed, with `:when` if present, then acknowledge it. |
+| `:next :codes` | Send what `:codes` prints, per [delivery-codes.md](delivery-codes.md). When `:send` is there too, do both. |
 | `:next :alerts` | Send what `:alerts` prints, per [out-for-delivery.md](out-for-delivery.md). |
 | `:waiting? true` | The check failed, so the waiting reminder is not validated: leave it unacknowledged. |
 | none of these | The user knows this already: send nothing. |

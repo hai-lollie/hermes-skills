@@ -1,5 +1,6 @@
 (ns package-tracker.logic.tracking
   (:require [clojure.string :as str]
+            [package-tracker.logic.held-code :as held-code]
             [package-tracker.logic.page :as page]
             [package-tracker.logic.shipment :as shipment]
             [tick.core :as t])
@@ -86,7 +87,7 @@
              (= incoming-order (order-identity stored))
              (or (nil? incoming-tracking) (nil? stored-tracking))))))
 
-(defn- matching-shipment-ids
+(defn matching-shipment-ids
   "Find unambiguous stored parcels sharing a normalized identity."
   [state parcel]
   (let [matches (->> (:shipments state)
@@ -298,7 +299,8 @@
                                         (keep #(message-identity (:shipment %)) entries)
                                         [(message-identity latest)]))
         merged (apply merge-with (fn [earlier-value later-value] (or later-value earlier-value)) entries)]
-    (cond-> (assoc merged :shipment latest :fingerprint fingerprint :message-identities consumed-messages)
+    (cond-> (assoc (merge merged (held-code/merged entries))
+                   :shipment latest :fingerprint fingerprint :message-identities consumed-messages)
       acknowledged (assoc :last-pulse (:last-pulse acknowledged))
       last-notified (assoc :last-notified-fingerprint last-notified))))
 

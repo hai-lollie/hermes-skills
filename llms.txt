@@ -61,6 +61,7 @@ Requirements: Hermes Agent, Git, Java JDK 17+, and the Clojure CLI. Babashka and
 - [Proton Pass](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/SKILL.md): Read scoped Proton Pass credentials and fill browser forms without exposing secrets in the transcript
   - [Overview, requirements, token scope, installation, configuration, origin rules, and security](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/README.md)
   - [Command reference](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/command.md)
+  - References: [Item website URLs](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/security/proton-pass/references/item-website-urls.md)
 
 - [Shopping Protocol](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/SKILL.md): Research and purchase online with site allowlists, seller and price checks, budget limits, and explicit order approval
   - [Overview, requirements, installation, configuration, allowlists, addresses, cards, and safety](https://raw.githubusercontent.com/hai-lollie/hermes-skills/main/shopping/shopping-protocol/README.md)

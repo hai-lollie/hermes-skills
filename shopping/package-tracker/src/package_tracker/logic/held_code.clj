@@ -21,9 +21,9 @@
       (and delivery-day (empty? other-days)) (assoc :delivery-day delivery-day))))
 
 (defn merged
-  "The delivery code and its sending history of entries that become one parcel."
+  "The delivery codes and their sending history of entries that become one parcel."
   [entries]
-  (let [held (reduce latest nil (keep :delivery-code entries))
+  (let [held (apply merge-with latest (keep :delivery-code entries))
         tolds (keep :delivery-code-told entries)]
     (cond-> {}
       held (assoc :delivery-code held)

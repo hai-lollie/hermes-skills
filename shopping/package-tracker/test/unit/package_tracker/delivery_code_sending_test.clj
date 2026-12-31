@@ -242,14 +242,44 @@
   (let [now "2027-01-04T13:00:00Z"
         mail (assoc tea-mail :sent-at now :body "Sua compra está a caminho. Palavra-chave: JARDIM.")]
     (is (match? [{:shipment-id tea-id :what #"^Delivery code JARDIM\. "}]
-                (due (scanned tracking-tea [mail] now) now)))))
+                (due (scanned tracking-tea [mail] now) now)))
+    (testing "the shop may be named only in the subject"
+      (is (match? [{:shipment-id tea-id}]
+                  (due (scanned tracking-tea
+                                [(assoc mail :from {:email "orders@example.invalid"} :body "Palavra-chave: JARDIM."
+                                        :subject "Mercado Livre: sua compra")]
+                                now)
+                       now))))
+    (testing "the link decides against another parcel's tracking code in the text"
+      (let [state (reduce tracking/add-parcel {}
+                          [(assoc tea :tracking-code "AA000000001")
+                           (assoc tea :tracking-code "BB000000002" :order-id "2000000000000003/2000000000000004")])
+            conflicting (assoc mail :body "Código de rastreio: BB000000002. Palavra-chave: JARDIM.")]
+        (is (match? [{:shipment-id "tracking:AA000000001"}] (due (scanned state [conflicting] now) now)))))))
 
-(deftest a-word-beside-digits-is-not-lost-with-them-test
-  (let [mail (assoc (lamp-mail "012345" "2027-01-04T13:00:00Z") :subject "Seu pedido"
+(deftest digits-and-a-word-of-one-mail-have-their-own-lifetimes-test
+  (let [mail (assoc (lamp-mail "012345" "2027-01-04T13:00:00Z") :message-id "lamp" :subject "Seu pedido"
                     :body (str "Pedido nº 701-0000000-0000001. Seu pedido está a caminho. "
                                "Sua senha de recebimento é 012345. Palavra-chave: JARDIM."))
-        state (scanned {} [mail] "2027-01-04T14:00:00Z")]
-    (is (match? [{:what #"^Delivery code 012345 or JARDIM\. "}] (due state "2027-01-05T13:00:00Z")))))
+        state (scanned {} [mail] "2027-01-04T14:00:00Z")
+        next-day (scanned state [] "2027-01-05T13:00:00Z")
+        renewed (scanned state [(lamp-mail "543210" "2027-01-05T11:00:00Z")] "2027-01-05T13:00:00Z")]
+    (is (match? [{:what #"^Delivery code 012345 or JARDIM\. "}] (due state "2027-01-04T14:00:00Z")))
+    (is (match? [{:what #"^Delivery code JARDIM\. "}] (due state "2027-01-05T13:00:00Z")))
+    (is (not (str/includes? (pr-str next-day) "012345")) "expired digits are forgotten")
+    (is (match? [{:what #"^Delivery code 543210 or JARDIM\. "}] (due renewed "2027-01-05T13:00:00Z"))
+        "new digits replace the old ones and leave the word")))
+
+(deftest digits-of-any-script-end-with-their-day-test
+  (let [state (on-page tracking-tea :in-transit "０１２３４５" "2027-01-04T13:00:00Z")]
+    (is (= [1 0] (mapv #(count (due state %)) ["2027-01-04T14:00:00Z" "2027-01-05T13:00:00Z"])))))
+
+(deftest a-long-list-of-codes-is-never-cut-test
+  (let [codes (mapv #(format "%06d" %) (range 1 41))
+        state (reduce #(on-page %1 :out-for-delivery %2 "2027-01-04T13:00:00Z") tracking-tea codes)
+        text (:what (first (due state "2027-01-04T13:00:00Z")))]
+    (is (every? #(str/includes? text %) codes))
+    (is (str/starts-with? text (str "Delivery code " (str/join " or " codes) ". ")))))
 
 (deftest a-merge-never-hides-a-delivery-day-test
   (let [order {:merchant "Amazon.com.br" :order-id "701-0000000-0000001"
@@ -261,14 +291,18 @@
         joining {:provider "shop" :message-id "join" :sent-at "2027-01-05T14:00:00Z" :from {:name "Amazon.com.br"}
                  :subject "Seu pacote" :body (str "Pedido nº 701-0000000-0000001 está em rota de entrega. "
                                                   "Código de rastreio: AA000000001")}
-        state (-> (reduce tracking/add-parcel {} [order parcel])
-                  (read-page lamp-id :out-for-delivery "222222" "2027-01-05T13:00:00Z")
-                  (read-page "tracking:AA000000001" :in-transit "111111" "2027-01-05T13:00:00Z")
-                  (told "2027-01-05T13:01:00Z")
-                  (scanned [joining] "2027-01-05T14:01:00Z"))]
-    (is (match? [{:occasion :delivery-day :what #"^Delivery code 111111 or 222222\. "}]
-                (due state "2027-01-05T14:01:00Z"))
-        "one of the codes was only told as found, so both are told on the delivery day")))
+        separate (-> (reduce tracking/add-parcel {} [order parcel])
+                     (read-page lamp-id :out-for-delivery "222222" "2027-01-05T13:00:00Z"))
+        merged-after (fn [status]
+                       (-> separate
+                           (read-page "tracking:AA000000001" status "111111" "2027-01-05T13:00:00Z")
+                           (told "2027-01-05T13:01:00Z")
+                           (scanned [joining] "2027-01-05T14:01:00Z")
+                           (due "2027-01-05T14:01:00Z")))]
+    (is (match? [{:occasion :delivery-day :what #"^Delivery code 111111 or 222222\. "}] (merged-after :in-transit))
+        "one of the codes was only told as found, so both are told on the delivery day")
+    (is (= [] (merged-after :out-for-delivery))
+        "both were told on this delivery day, so nothing is told again")))
 
 (deftest an-acknowledgement-names-the-message-that-was-sent-test
   (let [state (scanned tracking-tea [tea-mail] "2027-01-02T13:00:00Z")
@@ -322,8 +356,24 @@
                   (get-in state [:shipments lamp-id :shipment]))
           subject))
     (testing "digits inside an order ID are not the code"
-      (let [mail (assoc (lamp-mail "000000" "2027-01-05T11:08:00Z") :message-id "lamp")]
-        (is (= [lamp-id] (keys (:shipments (scanned {} [mail] now)))))))))
+      (let [mail (assoc (lamp-mail "000000" "2027-01-05T11:08:00Z") :message-id "lamp")
+            segment (assoc mail :body (str "Pedido nº 701-012345-0000001. Seu pacote está em rota de entrega. "
+                                           "Sua senha de recebimento é 012345."))]
+        (is (= [lamp-id] (keys (:shipments (scanned {} [mail] now)))))
+        (is (= ["order:amazon.com.br:701-012345-0000001"] (keys (:shipments (scanned {} [segment] now)))))))))
+
+(deftest a-code-that-is-an-ordinary-word-leaves-the-status-alone-test
+  (let [now "2027-01-05T13:00:00Z"
+        tracked (tracking/add-parcel {} (assoc tea :tracking-code "AA000000001" :status :in-transit))
+        known (-> tracked
+                  (delivery-code/record-page-code "tracking:AA000000001" {:delivery-code "rota"} timezone
+                                                  "2027-01-04T12:00:00Z")
+                  (told "2027-01-04T12:01:00Z"))
+        mail (assoc tea-mail :sent-at now :subject "Sua compra"
+                    :body (str "Sua compra está em ROTA de entrega. Código de rastreio: AA000000001. "
+                               "Palavra-chave: ROTA."))]
+    (is (match? [{:occasion :delivery-day :what #"^Delivery code ROTA\. .*Out for delivery"}]
+                (due (scanned known [mail] now) now)))))
 
 (deftest a-long-product-name-never-cuts-the-code-test
   (let [state (scanned (tracking/add-parcel {} (assoc tea :product-name (apply str (repeat 400 "x"))

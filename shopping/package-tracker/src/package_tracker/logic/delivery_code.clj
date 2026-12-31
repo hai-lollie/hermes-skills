@@ -37,13 +37,19 @@
   (let [text (plain-text (str subject "\n" body))]
     (into #{} (comp (mapcat #(re-seq % text)) (map second) (map upper-case)) (code-patterns locales))))
 
+(defn- code-kind
+  "Digits, which end with their day, or a word, which holds until delivery."
+  [code]
+  (if (re-matches #"\p{N}+" code) :digits :words))
+
 (defn without-codes
-  "A mail without its delivery codes, so none ends up in an ordinary shipment field."
+  "A mail without its delivery codes; a word stays elsewhere, where it may be ordinary text."
   [locales message]
   (if-let [codes (seq (mailed-codes locales message))]
-    (let [alone (re-pattern (str "(?<![\\p{L}\\p{N}-])(?:" (str/join "|" codes) ")(?![\\p{L}\\p{N}-])"))
-          cleared (fn [text] (-> (reduce #(str/replace %1 %2 " ") (plain-text text) (code-patterns locales))
-                                 (str/replace alone " ")))]
+    (let [digits (:digits (group-by code-kind codes))
+          alone (map #(re-pattern (str "(?<![\\p{L}\\p{N}-])" % "(?![\\p{L}\\p{N}-])")) digits)
+          every-pattern (concat (code-patterns locales) alone)
+          cleared (fn [text] (reduce #(str/replace %1 %2 " ") (plain-text text) every-pattern))]
       (-> message (update :subject cleared) (update :body cleared)))
     message))
 
@@ -61,30 +67,38 @@
   (contains? tracking/finished-statuses (get-in entry [:shipment :status])))
 
 (defn- with-codes
-  "Keep codes with one parcel: digits hold for the day they were read, words until delivery."
+  "Keep codes with one parcel, digits and words apart, as each kind ends at another time."
   [state shipment-id codes seen-at timezone]
-  (update-in state [:shipments shipment-id :delivery-code] held-code/latest
-             (cond-> {:codes codes :seen-at seen-at}
-               (every? #(re-matches #"\d+" %) codes) (assoc :valid-on (local-day seen-at timezone)))))
+  (reduce-kv (fn [kept kind kind-codes]
+               (update-in kept [:shipments shipment-id :delivery-code kind] held-code/latest
+                          (cond-> {:codes (set kind-codes) :seen-at seen-at}
+                            (= :digits kind) (assoc :valid-on (local-day seen-at timezone)))))
+             state
+             (group-by code-kind codes)))
+
+(defn- without-spent
+  "One entry without the codes whose day has passed, or without any once it is finished."
+  [entry today]
+  (let [held (into {} (remove #(some-> (:valid-on (val %)) (compare today) neg?)) (:delivery-code entry))]
+    (cond
+      (finished? entry) (dissoc entry :delivery-code :delivery-code-told)
+      (seq held) (assoc entry :delivery-code held)
+      :else (dissoc entry :delivery-code))))
 
 (defn- without-spent-codes
   "Forget the codes of finished parcels and the codes whose day has passed."
   [state timezone now]
-  (let [today (local-day now timezone)
-        spent? (fn [{:keys [valid-on]}] (and valid-on (neg? (compare valid-on today))))]
-    (update state :shipments
-            update-vals #(cond
-                           (finished? %) (dissoc % :delivery-code :delivery-code-told)
-                           (spent? (:delivery-code %)) (dissoc % :delivery-code)
-                           :else %))))
+  (let [today (local-day now timezone)]
+    (update state :shipments update-vals #(without-spent % today))))
 
 (defn- one-parcel
   "The one tracked parcel a mail names by its link, else by its text, never a guessed one."
   [locales state message]
   (let [[linked-order & other-orders] (linked-orders locales message)
+        named (shipment/order-in-message locales message)
         parcel (if linked-order
-                 {:merchant (get-in message [:from :name]) :order-id linked-order}
-                 (shipment/order-in-message locales message))
+                 (assoc (select-keys named [:merchant]) :order-id linked-order)
+                 named)
         [shipment-id & others] (when (empty? other-orders) (tracking/matching-shipment-ids state parcel))]
     (when (empty? others)
       shipment-id)))
@@ -118,37 +132,42 @@
                       (tracking/sent-at-instant {:sent-at status-confirmed-at}))
                timezone)))
 
+(defn- valid-codes
+  "The codes a parcel's courier accepts today: its words, and digits of this very day."
+  [{:keys [delivery-code]} today]
+  (into #{} (comp (filter #(= today (:valid-on % today))) (mapcat :codes)) (vals delivery-code)))
+
 (defn- occasion
   "Why a parcel's code is to be sent now: this is its delivery day, or it was found."
-  [{:keys [shipment delivery-code delivery-code-told] :as entry} timezone now]
-  (let [{:keys [codes valid-on]} delivery-code
-        today (local-day now timezone)
+  [{:keys [shipment delivery-code-told] :as entry} timezone now]
+  (let [today (local-day now timezone)
+        codes (valid-codes entry today)
         told? (set/subset? codes (:codes delivery-code-told))]
     (cond
       (or (empty? codes) (finished? entry)) nil
-      (and valid-on (not= valid-on today)) nil
       (and (= today (arriving-on shipment timezone))
            (not (and told? (= today (:delivery-day delivery-code-told))))) :delivery-day
       (not told?) :found)))
 
 (defn- code-text
-  "One message that starts with the code, so nothing can cut it off."
-  [{:keys [shipment delivery-code]}]
-  (let [text (str "Delivery code " (str/join " or " (sort (:codes delivery-code))) ". " (tracking/pulse-text shipment))]
+  "One message that starts with every code; only the parcel's details are ever cut."
+  [codes shipment]
+  (let [stated (str "Delivery code " (str/join " or " (sort codes)) ". ")
+        text (str stated (tracking/pulse-text shipment))]
     (if (> (count text) message-limit)
-      (str (subs text 0 (dec message-limit)) "…")
+      (str (subs text 0 (max (count stated) (dec message-limit))) "…")
       text)))
 
 (defn- due-code
   "What to send about one parcel's code now, with a short code naming exactly this message."
   [[shipment-id entry] timezone now]
   (when-let [reason (occasion entry timezone now)]
-    (let [text (code-text entry)
-          delivery-day (when (= :delivery-day reason) (local-day now timezone))]
+    (let [today (local-day now timezone)
+          text (code-text (valid-codes entry today) (:shipment entry))]
       {:shipment-id shipment-id
        :occasion reason
        :what text
-       :code-id (format "%08x" (hash [shipment-id text delivery-day]))})))
+       :code-id (format "%08x" (hash [shipment-id text (when (= :delivery-day reason) today)]))})))
 
 (defn due-codes
   "Every delivery code the user has to hear now, with what to send and its acknowledgement."
@@ -177,8 +196,9 @@
   [state parcel-id code-id timezone now]
   (let [shipment-id (tracking/known-shipment-id state parcel-id)
         entry (get-in state [:shipments shipment-id])
+        today (local-day now timezone)
         due (due-code [shipment-id entry] timezone now)
-        told {:codes (get-in entry [:delivery-code :codes])}]
+        told {:codes (valid-codes entry today)}]
     (cond
       (nil? due)
       (throw (page/refusal :nothing-pending [[:shipment-id "has no delivery code to send"]]))
@@ -188,7 +208,7 @@
 
       (= :delivery-day (:occasion due))
       (-> state
-          (assoc-in [:shipments shipment-id :delivery-code-told] (assoc told :delivery-day (local-day now timezone)))
+          (assoc-in [:shipments shipment-id :delivery-code-told] (assoc told :delivery-day today))
           (alert-answered shipment-id now timezone))
 
       :else

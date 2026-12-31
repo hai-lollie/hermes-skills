@@ -1,0 +1,11 @@
+{:timezone        nil
+ :week-ends-on    :sunday
+ :excluded-labels []
+ :deadline-marker "Deadline:"
+ :todoist         {:server  "todoist"
+                   :filters ["p1"]}
+ :focus           {:max          3
+                   :days-ahead   14
+                   :most-offered 40}
+ :card            {:title "Todoist focus"}
+ :skill-steer     "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}

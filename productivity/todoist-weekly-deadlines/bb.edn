@@ -1,0 +1,4 @@
+{:paths ["src"]
+ :tasks {:requires ([todoist-weekly-deadlines.plugin.cli :as cli])
+         week {:doc "Choose this week's Todoist deadlines and focus tasks; `bb week help` lists the commands."
+               :task (cli/main! (System/getProperty "babashka.config") *command-line-args*)}}}

@@ -115,7 +115,7 @@ The marker also matches inside longer text: `Deadline:` finds `Hard deadline: 20
 - "This week" runs from today to `:week-ends-on`. An open deadline from before today is overdue: `priority-and-overdue` and `oldest-overdue` find it, and the week's list does not hold it.
 - The card and the Inbox report are written through Conduit's own Python code, because Conduit has no command for a drawn card. A Conduit update can change that code; the plugin then says `conduit-changed`.
 - When Pulse took a card but it cannot be read back as written, the text goes to the Inbox as well. Twice is better than not at all.
-- `next-step` needs a clear number: `01 …`, `1. …`, `Study 2: …`. "3 lemons" is no step.
+- `next-step` needs one clear number in a series: `01 …`, `1. …` or `Study 2: …`. "3 lemons" and "2 bottles" alone are no steps.
 - A card you marked as done or put away stays away, and the next run adds a new one. A card you put off with "Not now" is refreshed without coming back early.
 - The table holds 50 rows. A fuller week ends with a row that counts the rest; the text always has all of them. Conduit's Inbox takes about 65,000 characters, some 600 deadlines; a longer text is refused, never cut.
 - All open tasks assigned to you or to nobody are read, up to 5,000. When Todoist gives less than it has, the plugin refuses instead of showing part of a week.

@@ -66,10 +66,10 @@
 (defn- marked-date
   "A reader of what follows the last marker on its line, or nil without a marker."
   [marker]
-  (let [pattern (re-pattern (str "(?iu)" (Pattern/quote marker) "[\\t\\p{Zs}*_]*([^\\s\\p{Z}]{0,40})"))]
+  (let [pattern (re-pattern (str "(?iu)" (Pattern/quote marker) "(?=[\\t\\p{Zs}*_]*([^\\s\\p{Z}]*))"))]
     (fn [{:keys [description]}]
       (when-let [[_ word] (last (re-seq pattern (str description)))]
-        (str/replace word #"[^\p{L}\p{N}]+$" "")))))
+        (str/replace word #"(?<![^\p{L}\p{N}])[^\p{L}\p{N}]+$" "")))))
 
 (defn- minutes
   "The length of a Todoist duration such as 1h30m, or nil when it names none."

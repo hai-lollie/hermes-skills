@@ -102,7 +102,9 @@ def _in_inbox(conduit: str, report: dict[str, Any], home: Path) -> dict[str, Any
     try:
         checked = feeds.parse_report(json.dumps({key: report[key] for key in ("title", "body", "id")}).encode())
         filed = store.post(found[0], checked, by_hermes=True)
-        store.report(filed["id"])
+        held = store.report(filed["id"])
     except feeds.FeedError as failure:
         raise Refusal("feed-refused", str(failure)) from None
+    if any(held[key] != checked[key] for key in ("title", "body")):
+        raise Refusal("not-saved", "the Inbox does not hold the report as it was written")
     return {"report_id": filed["id"], "already_there": filed["duplicate"]}

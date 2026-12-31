@@ -22,7 +22,9 @@
 (defn- short-text
   "A check for filled text up to some characters, without spaces around it."
   [most]
-  #(and (filled-text? %) (= % (str/trim %)) (<= (.codePointCount ^String % 0 (count %)) most)))
+  #(and (filled-text? %)
+        (not (re-find #"^[\s\p{Z}]|[\s\p{Z}]$" %))
+        (<= (.codePointCount ^String % 0 (count %)) most)))
 
 (defn- whole-number
   "A check for a whole number within two bounds, both included."

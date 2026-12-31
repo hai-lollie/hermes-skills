@@ -18,6 +18,10 @@
 
 (deftest a-number-alone-does-not-make-a-series
   (is (= #{} (offered "3 lemons for the cake" "2 bottles of milk" "Read volume 15 (last one)" "Buy tea")))
+  (testing "one clear number is enough for its whole series, wherever it is"
+    (is (= ["a"] (ids (next-step/candidates {:today today
+                                             :tasks [(task "a" nil :title "2 Mix" :priority "p1")
+                                                     (task "b" nil :title "03 Bake")]})))))
   (testing "a lone step that is clearly numbered is one"
     (is (= #{"Study 10: Storage" "07 Read on"} (offered "Study 10: Storage" "07 Read on")))
     (is (= #{"1. Boil water"} (offered "1. Boil water")))))

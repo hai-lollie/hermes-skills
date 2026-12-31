@@ -35,14 +35,17 @@
   (let [minutes (fn [duration] (:minutes (first (:tasks (task/tasks settings free [(raw :duration duration)])))))]
     (is (= [15 120 150 1440] (map minutes ["15m" "2h" "2h30m" "1d"])))
     (is (= [nil nil nil] (map minutes [nil "" "a while"])))
-    (is (= [nil nil] (map minutes ["9223372036854775807d" "99999999999999999999m"])) "no task takes that long")))
+    (is (= [9999 nil nil nil nil] (map minutes ["9999m" "10000m" "00001h" "1h00001m" "9223372036854775807d"]))
+        "four digits are enough for any task")))
 
 (deftest a-deadline-in-the-description-wins-over-the-due-date
   (doseq [description ["Notes.\n\n**Hard deadline: 2027-01-02.**" "HARD DEADLINE:2027-01-02"
                        "**Hard deadline:** 2027-01-02"
                        "Hard deadline:\u00a02027-01-02, then rest" "(Hard deadline: 2027-01-02)"
                        "Hard deadline: 2027-01-05\nHard deadline: 2027-01-02"
-                       "Hard deadline:\nHard deadline: 2027-01-02"]]
+                       "Hard deadline:\nHard deadline: 2027-01-02"
+                       "Hard deadline: 2027-01-05;Hard deadline: 2027-01-02!!"
+                       "Hard deadline:Hard deadline: 2027-01-02"]]
     (is (= "2027-01-02" (day-in free :dueDate "2027-01-09" :description description)) description)))
 
 (deftest on-a-paid-plan-the-deadline-field-comes-first
@@ -62,6 +65,7 @@
                             [free {:description "Hard deadline:"}]
                             [free {:description "Hard deadline:\n\n2027-01-05 is when we met"}]
                             [free {:description "Hard deadline: 2027-01-020"}]
+                            [free {:description (str "Hard deadline: 2027-01-02" (str/join (repeat 90 "!")) "or so")}]
                             [free {:description "Hard deadline: 2027-01-02T10:00"}]
                             [paid {:deadlineDate "soon"}]]]
     (let [answers [(merge (raw :dueDate "2027-01-09") fields)]

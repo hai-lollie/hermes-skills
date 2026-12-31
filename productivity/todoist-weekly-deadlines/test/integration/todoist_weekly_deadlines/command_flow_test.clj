@@ -101,7 +101,8 @@
       (is (match? {:exit 1 :answer {:refused "unknown-command"}} (week! folder "" "publish"))))))
 
 (deftest settings-that-cannot-be-read-stop-everything-but-help
-  (doseq [local ["{:top " "" "[]" "{} {:excluded-labels [\"waiting\"]}" "{}] {:top {:max 2}}" :broken-link]]
+  (doseq [local ["{:top " "" "[]" "{} {:excluded-labels [\"waiting\"]}" "{}] {:top {:max 2}}"
+                 "{} :todoist-weekly-deadlines.plugin.cli/end {:top {:max 2}}" :broken-link]]
     (with-installed-skill!
       local
       (fn [folder]

@@ -384,6 +384,14 @@ class DeliveryTest(unittest.TestCase):
         told = self.deliver(report={**REPORT, "body": "a" * 70_000})
         self.assertEqual("nowhere", told["delivered"])
         self.assertIn("feed-refused: body is at most", told["problems"][1])
+        real = type(self.feeds).post
+        for part in ("title", "body"):
+            self.stand_in(type(self.feeds), "post", lambda store, feed, report, **options: real(
+                store, feed, {**report, part: "Half", "id": part}, **options))
+            with self.subTest(part=part):
+                told = self.deliver()
+                self.assertEqual("nowhere", told["delivered"])
+                self.assertIn("inbox: not-saved", told["problems"][1])
         self.stand_in(type(self.feeds), "post", lambda store, *a, **k: {"id": "r_0000000000000000", "duplicate": True})
         told = self.deliver()
         self.assertEqual("nowhere", told["delivered"])

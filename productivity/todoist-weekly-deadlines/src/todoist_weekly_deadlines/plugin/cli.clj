@@ -19,20 +19,21 @@
   "The one map that a reader finds in a text and nothing after it, or a refusal."
   [read-next! ^String text reason]
   (let [source (PushbackReader. (StringReader. text) 64)
-        [found end] (try
-                      [(read-next! source) (read-next! source)]
-                      (catch Exception _ nil))]
-    (if (and (map? found) (= ::end end)) found (refuse! reason))))
+        end (Object.)
+        [found after] (try
+                        [(read-next! source end) (read-next! source end)]
+                        (catch Exception _ nil))]
+    (if (and (map? found) (identical? end after)) found (refuse! reason))))
 
 (defn- settings-in!
   "The map a settings file holds."
   [^File file]
-  (only-map! #(edn/read {:eof ::end} %) (try (slurp file) (catch IOException _ "")) :unreadable-settings))
+  (only-map! #(edn/read {:eof %2} %1) (try (slurp file) (catch IOException _ "")) :unreadable-settings))
 
 (defn- input!
   "The JSON object on standard input."
   []
-  (only-map! #(json/read % :eof-error? false :eof-value ::end :key-fn keyword) (slurp *in*) :unreadable-input))
+  (only-map! #(json/read %1 :eof-error? false :eof-value %2 :key-fn keyword) (slurp *in*) :unreadable-input))
 
 (defn hermes-home!
   "The home of Hermes, which HERMES_HOME may name."

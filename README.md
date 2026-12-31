@@ -20,6 +20,7 @@ Looking for a machine-readable map? See [llms.txt](llms.txt) for direct links to
 | [Proton Drive Handler](file-management/proton-drive-handler/README.md) | `file-management/proton-drive-handler` | Proton Pass for the browser fallback | Provides Proton Drive navigation, metadata, uploads, downloads, PDF reading, SHA-256 verification, and configurable duplicate handling. |
 | [Proton Pass](security/proton-pass/README.md) | `security/proton-pass` | | Reads credentials through an AI agent token, keeps the session alive, and fills browser sign-in forms without exposing secrets in the transcript. |
 | [Shopping Protocol](shopping/shopping-protocol/README.md) | `shopping/shopping-protocol` | Proton Pass | Sources and buys online with allowlisted HTTPS sites, ranked sellers, price and budget checks, and explicit approval of the exact order before the final click. |
+| [Todoist Weekly Deadlines](productivity/todoist-weekly-deadlines/README.md) | `productivity/todoist-weekly-deadlines` | | Shows today's top Todoist tasks, picked by configurable strategies, and the deadlines of the week as one card on Conduit's Pulse screen (up to 50 rows), or all of them as text. Includes a Hermes plugin. |
 | [Unanswered Email Follow-up](email/unanswered-email-follow-up/README.md) | `email/unanswered-email-follow-up` | Email Reader | Finds older unanswered threads, assembles their context, and prepares language-matching summaries and reply drafts without sending or modifying mail. |
 
 Only the skills listed above are published here. Other local Hermes skills are not part of this project.
@@ -139,6 +140,7 @@ The table in [The skill shelf](#the-skill-shelf-) lists skill-to-skill dependenc
 | NFe Archiver | Email Reader, Proton Drive Handler, `curl`, and a configured Proton Drive destination. Its attachment flow uses a himalaya provider. |
 | Proton Pass, Shopping Protocol | [Proton Pass CLI 2.8+](https://protonpass.github.io/pass-cli/get-started/installation/), [`pass`](https://www.passwordstore.org/), a Proton Pass AI access token, and Chromium for browser fills. Linux `setsid` and `pgrep` are required. Shopping Protocol also needs Hermes's managed browser. |
 | Proton Drive Handler | [Proton Drive CLI 0.9+](https://proton.me/support/drive-cli), `pass`, and Linux `setsid` and `pgrep`. Proton Pass and Hermes's managed browser are used only for the browser fallback. |
+| Todoist Weekly Deadlines | [Babashka](https://github.com/babashka/babashka) and Todoist's official MCP server connected to Hermes. The card needs the Conduit plugin with Pulse turned on. |
 | Obsidian, Obsidian Knowledge | A directory of Markdown notes. Their READMEs also show how to link optional command wrappers into `~/.local/bin`. |
 
 ### Optional: Firecrawl remote browsers 🌐

@@ -1,0 +1,21 @@
+{:timezone          nil
+ :week-ends-on      :sunday
+ :excluded-labels   []
+ :excluded-projects []
+ :deadline-marker   "Deadline:"
+ :todoist           {:server "todoist"}
+ :top               {:max        3
+                     :days-ahead 14
+                     :strategies [:nearest-deadline
+                                  :priority-and-overdue
+                                  :oldest-overdue
+                                  :related-to-last-done
+                                  :quick-win
+                                  :next-step
+                                  :quiet-area
+                                  :due-today-and-tomorrow
+                                  :random]}
+ :quick-win         {:labels       ["quick-win"]
+                     :most-minutes 30}
+ :card              {:title "Todoist this week"}
+ :skill-steer       "${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md"}

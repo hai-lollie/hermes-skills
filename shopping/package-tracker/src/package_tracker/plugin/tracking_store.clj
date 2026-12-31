@@ -128,11 +128,12 @@
       [])))
 
 (defn write-messages!
-  "Write normalized messages as JSON files in the runtime directory."
+  "Write normalized messages as private JSON files in the runtime directory."
   [messages-directory messages]
   (.mkdirs (io/file messages-directory))
   (mapv (fn [message]
           (let [message-file (io/file messages-directory (str (java.util.UUID/randomUUID) ".json"))]
+            (Files/createFile (.toPath message-file) (owner-only))
             (spit message-file (json/write-str message))
             message-file))
         messages))

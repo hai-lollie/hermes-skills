@@ -55,21 +55,25 @@
 
 (defn- found-problems
   "Each unusable field of a lookup whose page showed the parcel."
-  [{:keys [status eta product]}]
+  [{:keys [status eta product delivery-code]}]
   [(when-not (contains? tracking/status-labels status)
      [:status (str "must be one of " (str/join ", " (sort (keys tracking/status-labels))))])
    (when-not (or (nil? eta) (page/iso-date? eta))
      [:eta "must be a date such as 2027-01-31, or left out"])
    (when-not (or (nil? product) (page/short-text? product text-limit))
-     [:product "must be a short name, or left out"])])
+     [:product "must be a short name, or left out"])
+   (when-not (or (nil? delivery-code) (page/delivery-code? delivery-code))
+     [:delivery-code "must be the page's code as quoted text, 3 to 20 letters or digits, or left out"])])
 
 (defn- failed-problems
   "Each unusable field of a lookup whose page showed nothing."
-  [{:keys [reason status]}]
+  [{:keys [reason status delivery-code]}]
   [(when-not (failure-reasons reason)
      [:reason (str "must be one of " (str/join ", " (sort failure-reasons)))])
    (when status
-     [:status "belongs to a :found lookup only"])])
+     [:status "belongs to a :found lookup only"])
+   (when (some? delivery-code)
+     [:delivery-code "belongs to a :found lookup only"])])
 
 (defn- lookup-problems
   "Each unusable field of a lookup, with what it must be."

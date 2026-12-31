@@ -1,5 +1,6 @@
 (ns package-tracker.plugin.page-commands
-  (:require [package-tracker.logic.lookup :as lookup]
+  (:require [package-tracker.logic.delivery-code :as delivery-code]
+            [package-tracker.logic.lookup :as lookup]
             [package-tracker.logic.order-page :as order-page]
             [package-tracker.logic.tracking :as tracking]
             [package-tracker.plugin.tracking-store :as store]))
@@ -41,12 +42,14 @@
 
 (defn record-lookup!
   "Record one page check and answer with exactly what is left to send or do."
-  [settings {:keys [shipment-id] :as reading} now]
+  [{:keys [timezone] :as settings} {:keys [shipment-id] :as reading} now]
   (let [{:keys [state log] :as before} (saved! settings)
-        after (lookup/record state log shipment-id reading now)
+        after (update (lookup/record state log shipment-id reading now)
+                      :state delivery-code/record-page-code shipment-id reading timezone now)
         answer (lookup/answer (:state after) shipment-id reading (page-settings settings) now)]
     (save! settings before after)
-    answer))
+    (cond-> answer
+      (delivery-code/code-due? (:state after) (:shipment-id answer) timezone now) (assoc :next :codes))))
 
 (defn remove-shipment!
   "Forget one shipment's lookups, then stop tracking it and drop its reminder."

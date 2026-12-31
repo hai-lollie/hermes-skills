@@ -1,5 +1,6 @@
 (ns package-tracker.plugin.cli
   (:require [package-tracker.logic.delivery-alert :as delivery-alert]
+            [package-tracker.logic.delivery-code :as delivery-code]
             [package-tracker.logic.delivery-schedule :as schedule]
             [package-tracker.logic.page :as page]
             [package-tracker.logic.tracking :as tracking]
@@ -20,7 +21,7 @@
           :timezone (get-in settings [:schedule :timezone])}
          (select-keys settings [:messages-dir :state-file :tempfile :lookup-log :no-mail-merchants :mail])
          (select-keys options [:messages-dir :provider :staged-file :at :shipment-id :pulse-id :comes-at :news-id
-                               :lock-wait-ms])))
+                               :code-id :lock-wait-ms])))
 
 (defn- waiting-reminders
   "Every unsent reminder with the code that acknowledges it."
@@ -57,13 +58,17 @@
 
 (defn- scan-mail!
   "Scan runtime mail and save state through the configured tempfile."
-  [options locales]
-  (let [messages (store/read-messages! (:messages-dir options))
-        previous-state (store/read-state! (:state-file options))
-        state (tracking/record-messages locales previous-state messages (current-instant! options))]
+  [{:keys [timezone] :as options} locales]
+  (let [now (current-instant! options)
+        messages (store/read-messages! (:messages-dir options))
+        shipping-news (mapv #(delivery-code/without-codes locales %) messages)
+        state (-> (store/read-state! (:state-file options))
+                  (as-> previous-state (tracking/record-messages locales previous-state shipping-news now))
+                  (delivery-code/record-mailed-codes locales messages timezone now))]
     (store/save-state! (:state-file options) (:tempfile options) state)
     (store/delete-messages! (:messages-dir options))
     (print-edn! {:messages-read (count messages)
+                 :codes (count (delivery-code/due-codes state timezone now))
                  :pending (waiting-reminders state)})))
 
 (defn- confirm-delivery!
@@ -88,17 +93,35 @@
                  :alerts (count (tracking/out-for-delivery-alerts next-state now))})))
 
 (defn- alerts!
-  "Print unsent out-for-delivery alerts with the local time each should come."
-  [options settings]
+  "Print unsent out-for-delivery alerts, without those a waiting delivery code will tell."
+  [{:keys [timezone] :as options} settings]
   (let [now (current-instant! options)
         state (store/read-state! (:state-file options))
-        alert-time (delivery-alert/alert-time (assoc (:alerts settings)
-                                                     :timezone (get-in settings [:schedule :timezone]))
-                                              now)]
-    (print-edn! (mapv #(assoc %
-                              :when alert-time
-                              :news-id (:news-id (tracking/reminder state (:shipment-id %))))
+        told-by-code (delivery-code/told-by-code state timezone now)
+        alert-time (delivery-alert/alert-time (assoc (:alerts settings) :timezone timezone) now)]
+    (print-edn! (into []
+                      (comp (remove (comp told-by-code :shipment-id))
+                            (map #(assoc %
+                                         :when alert-time
+                                         :news-id (:news-id (tracking/reminder state (:shipment-id %))))))
                       (tracking/out-for-delivery-alerts state now)))))
+
+(defn- codes!
+  "Print the delivery codes the user has to hear now, and whether that must be silent."
+  [{:keys [timezone] :as options} settings]
+  (let [now (current-instant! options)
+        quiet? (delivery-alert/quiet-now? (assoc (:alerts settings) :timezone timezone) now)]
+    (print-edn! (mapv #(assoc % :quiet? quiet?)
+                      (delivery-code/due-codes (store/read-state! (:state-file options)) timezone now)))))
+
+(defn- acknowledge-code!
+  "Persist that one delivery code reached the user, only while it is still the one due."
+  [{:keys [shipment-id code-id timezone] :as options}]
+  (let [now (current-instant! options)
+        next-state (delivery-code/acknowledge-code (store/read-state! (:state-file options)) shipment-id code-id
+                                                   timezone now)]
+    (store/save-state! (:state-file options) (:tempfile options) next-state)
+    (print-edn! {:acknowledged shipment-id :codes (count (delivery-code/due-codes next-state timezone now))})))
 
 (defn- acknowledge-pulse!
   "Persist that one reminder reached the user, only while it still holds that news."
@@ -138,11 +161,12 @@
   (print-edn! (schedule/cron-schedules (:schedule settings))))
 
 (def ^:private saving-commands
-  #{:scan :confirm-delivery :confirm-out-for-delivery :ack :deliver :add-order :record-lookup :remove-shipment})
+  #{:scan :confirm-delivery :confirm-out-for-delivery :ack :ack-code :deliver :add-order :record-lookup
+    :remove-shipment})
 
 (def ^:private local-day-commands
   "Commands whose answer depends on the user's local time."
-  #{:scan :alerts :record-lookup :ack :deliver})
+  #{:scan :alerts :codes :ack-code :record-lookup :ack :deliver})
 
 (defn- run-command!
   "Execute one command with its loaded settings and delivery plugin."
@@ -153,17 +177,19 @@
     :scan (scan-mail! runtime (config/load-locales! settings))
     :pending (pending! runtime)
     :alerts (alerts! runtime settings)
+    :codes (codes! runtime settings)
     :confirm-delivery (confirm-delivery! runtime)
     :confirm-out-for-delivery (confirm-out-for-delivery! runtime)
     :ack (acknowledge-pulse! runtime)
+    :ack-code (acknowledge-code! runtime)
     :deliver (deliver-reminders! runtime plugin)
     :add-order (print-edn! (pages/add-order! runtime options (current-instant! runtime)))
     :open-shipments (print-edn! (pages/open-shipments! runtime (current-instant! runtime)))
     :record-lookup (print-edn! (pages/record-lookup! runtime options (current-instant! runtime)))
     :remove-shipment (print-edn! (pages/remove-shipment! runtime options))
-    (throw (ex-info (str "Unknown command. Use schedules, fetch, scan, pending, alerts, confirm-delivery, "
-                         "confirm-out-for-delivery, ack, deliver, add-order, open-shipments, record-lookup "
-                         "or remove-shipment.")
+    (throw (ex-info (str "Unknown command. Use schedules, fetch, scan, pending, alerts, codes, confirm-delivery, "
+                         "confirm-out-for-delivery, ack, ack-code, deliver, add-order, open-shipments, "
+                         "record-lookup or remove-shipment.")
                     {:command command}))))
 
 (defn main!

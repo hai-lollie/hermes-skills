@@ -1,6 +1,6 @@
 # Out-for-delivery alerts
 
-A parcel that is out for delivery arrives within hours, so this one status does not wait for the ordinary outbox: it is sent as soon as a sweep reads it, once per package, without checking the carrier page first.
+A parcel that is out for delivery arrives within hours, so this one status does not wait for the ordinary outbox: it is sent as soon as a sweep reads it, once per package, without checking the carrier page first. A parcel whose delivery code is due with `:occasion :delivery-day` is told through [delivery-codes.md](delivery-codes.md) instead, and `:alerts` leaves it out.
 
 ## What counts
 

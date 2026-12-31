@@ -46,3 +46,22 @@
 (deftest tracker-message-identity-fallback-test
   (testing "a message without a Message-ID is identified by its provider envelope id"
     (is (= "41" (:message-id (mail/tracker-message (assoc canonical :message-id nil)))))))
+
+(deftest tracker-message-keeps-short-page-links-test
+  (testing "the page addresses of an HTML mail are kept once each, without long redirects or other schemes"
+    (is (= ["https://shop.example/orders/1?parcel=2" "https://shop.example/help"]
+           (:links (mail/tracker-message
+                    (assoc canonical :html (str "<a href=\"https://shop.example/orders/1?parcel=2\">Track</a>"
+                                                "<a href='https://shop.example/help'>Help</a>"
+                                                "<a href=\"https://shop.example/orders/1?parcel&#x3D;2\">Encoded</a>"
+                                                "<a href=\"https://shop.example/orders/1?parcel=2\">Again</a>"
+                                                "<a href=\"mailto:shop@example.invalid\">Mail</a>"
+                                                "<a href=\"https://shop.example/" (apply str (repeat 500 "x"))
+                                                "\">Ad</a>"))))))))
+
+(deftest tracker-message-link-limit-test
+  (testing "an address of 500 characters is kept and a longer one is not"
+    (let [address #(str "https://shop.example/" (apply str (repeat (- % 21) "x")))
+          links #(:links (mail/tracker-message (assoc canonical :html (str "<a href=\"" (address %) "\">Go</a>"))))]
+      (is (= [(address 500)] (links 500)))
+      (is (nil? (links 501))))))

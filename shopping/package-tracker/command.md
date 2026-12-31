@@ -12,7 +12,7 @@ Run from the skill directory. `main!` loads `config.edn` and the locale maps bef
 clojure -X:run :command :schedules
 ```
 
-The default `:command` is `:scan`. `:schedules`, `:scan`, `:alerts`, `:record-lookup`, `:ack` and `:deliver` need `:schedule :timezone` in `config.local.edn` and are refused with `:invalid-timezone` without it.
+The default `:command` is `:scan`. `:schedules`, `:scan`, `:codes`, `:ack-code`, `:alerts`, `:record-lookup`, `:ack` and `:deliver` need `:schedule :timezone` in `config.local.edn` and are refused with `:invalid-timezone` without it.
 
 Commands that save run one at a time. Each waits up to a minute for the one that is running, then is refused with `:tracker-busy` and changes nothing. A refusal names its `:reason`, and `:problems` lists the fields or settings to fix.
 
@@ -54,13 +54,22 @@ clojure -X:run :command :pending
 
 Entries remain pending until a successful delivery plugin write is acknowledged.
 
+## Print delivery codes
+
+```bash
+clojure -X:run :command :codes
+clojure -X:run :command :ack-code :shipment-id '"order:example market:1001/A"' :code-id '"1a2b3c4d"'
+```
+
+`:codes` prints the codes the courier will ask for that the user has not heard on this occasion, each with its `:shipment-id`, `:what`, `:occasion`, `:code-id` and `:quiet?`. Nothing is written until `:ack-code`, which also settles that parcel's out-for-delivery alert on a `:delivery-day` occasion, and is refused with `:code-changed` when another code, text or day is due by now. `:scan` prints only how many are due. See [references/delivery-codes.md](references/delivery-codes.md).
+
 ## Print out-for-delivery alerts
 
 ```bash
 clojure -X:run :command :alerts
 ```
 
-Prints the unsent out-for-delivery alerts whose evidence is less than a day old, each with its `:shipment-id`, `:what` and the local `:when` to send it. Nothing is written until `:ack`.
+Prints the unsent out-for-delivery alerts whose evidence is less than a day old, each with its `:shipment-id`, `:what` and the local `:when` to send it. A parcel whose delivery code is due on its delivery day is left out, because the code's message tells both. Nothing is written until `:ack`.
 
 ## Confirm out for delivery without a page
 
@@ -109,7 +118,7 @@ clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' \
 clojure -X:run :command :record-lookup :shipment-id '"tracking:AB123456789CD"' :result :failed :reason :blocked
 ```
 
-A found lookup replaces the stored status, date and, with `:product`, the product name. News joins the outbox. The answer holds what to do: `:send` with the text, date and `:news-id` of the waiting reminder, `:next :alerts` for a parcel out for delivery, or `:waiting? true` when a failed check leaves a reminder unvalidated. See [references/carrier-lookups.md](references/carrier-lookups.md).
+A found lookup replaces the stored status, date and, with `:product`, the product name. `:delivery-code` keeps the code the page shows for the courier, 3 to 20 letters or digits as quoted text. News joins the outbox. The answer holds what to do: `:send` with the text, date and `:news-id` of the waiting reminder, `:next :codes` for a delivery code to send, `:next :alerts` for a parcel out for delivery, or `:waiting? true` when a failed check leaves a reminder unvalidated. See [references/carrier-lookups.md](references/carrier-lookups.md).
 
 ## Remove a shipment
 

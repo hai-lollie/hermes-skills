@@ -164,6 +164,15 @@
                     delivery-dates)))
           locales)))
 
+(defn order-in-message
+  "The shop, order and tracking code a mail names, whether or not it holds shipping news."
+  [locales message]
+  (let [text (clean-text message)]
+    {:merchant (merchant message)
+     :order-id (order-id locales text)
+     :tracking-code (tracking-code locales text)
+     :source (select-keys message [:provider :message-id])}))
+
 (defn shipment-from-message
   "Build a shipment only from evidence found with injected locale rules."
   [locales message]

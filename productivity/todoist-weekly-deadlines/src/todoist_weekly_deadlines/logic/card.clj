@@ -1,6 +1,7 @@
 (ns todoist-weekly-deadlines.logic.card
   (:require [clojure.string :as str]
-            [todoist-weekly-deadlines.logic.calendar :as calendar]))
+            [todoist-weekly-deadlines.logic.calendar :as calendar])
+  (:import [java.util UUID]))
 
 (def subject
   "What tells this card apart from others, so that a refresh changes it instead of adding one."
@@ -63,16 +64,17 @@
 
 (defn text
   "The selection in words, for a written brief or the Inbox."
-  [{:keys [today max top deadlines] :as selected}]
-  (str/join "\n" (concat [(str "**Top " max "**")]
-                         (or (seq (map-indexed (partial top-line today) top)) ["- No open task found"])
+  [{:keys [today top deadlines] :as selected}]
+  (str/join "\n" (concat [(if (seq top) (str "**Top " (count top) "**") "**Top tasks**")]
+                         (or (seq (map-indexed (partial top-line today) top)) ["- The strategies found no task"])
                          ["" "**Deadlines this week**"]
                          (or (seq (map (fn [{:keys [title day]}] (str "- " title " (" (calendar/shown today day) ")"))
                                        deadlines))
                              [(str "- " (none-this-week selected))]))))
 
 (defn report
-  "The selection for the Inbox. The same text on the same day keeps its id."
+  "The selection for the Inbox. The same title and text on the same day keep their id."
   [title {:keys [today] :as selected}]
-  (let [body (text selected)]
-    {:title title :body body :id (str "todoist-week:" today ":" (Integer/toHexString (.hashCode ^String body)))}))
+  (let [body (text selected)
+        digest (UUID/nameUUIDFromBytes (.getBytes (str title "\n" body) "UTF-8"))]
+    {:title title :body body :id (str "todoist-week:" today ":" digest)}))

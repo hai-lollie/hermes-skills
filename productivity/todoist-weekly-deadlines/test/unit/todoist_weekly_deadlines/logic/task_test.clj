@@ -34,13 +34,15 @@
 (deftest a-duration-is-counted-in-minutes
   (let [minutes (fn [duration] (:minutes (first (:tasks (task/tasks settings free [(raw :duration duration)])))))]
     (is (= [15 120 150 1440] (map minutes ["15m" "2h" "2h30m" "1d"])))
-    (is (= [nil nil nil] (map minutes [nil "" "a while"])))))
+    (is (= [nil nil nil] (map minutes [nil "" "a while"])))
+    (is (= [nil nil] (map minutes ["9223372036854775807d" "99999999999999999999m"])) "no task takes that long")))
 
 (deftest a-deadline-in-the-description-wins-over-the-due-date
   (doseq [description ["Notes.\n\n**Hard deadline: 2027-01-02.**" "HARD DEADLINE:2027-01-02"
                        "**Hard deadline:** 2027-01-02"
                        "Hard deadline:\u00a02027-01-02, then rest" "(Hard deadline: 2027-01-02)"
-                       "Hard deadline: 2027-01-05\nHard deadline: 2027-01-02"]]
+                       "Hard deadline: 2027-01-05\nHard deadline: 2027-01-02"
+                       "Hard deadline:\nHard deadline: 2027-01-02"]]
     (is (= "2027-01-02" (day-in free :dueDate "2027-01-09" :description description)) description)))
 
 (deftest on-a-paid-plan-the-deadline-field-comes-first
@@ -58,6 +60,7 @@
   (doseq [[account fields] [[free {:description "Hard deadline: 2027-02-30"}]
                             [free {:description "Hard deadline: soon"}]
                             [free {:description "Hard deadline:"}]
+                            [free {:description "Hard deadline:\n\n2027-01-05 is when we met"}]
                             [free {:description "Hard deadline: 2027-01-020"}]
                             [free {:description "Hard deadline: 2027-01-02T10:00"}]
                             [paid {:deadlineDate "soon"}]]]
@@ -79,17 +82,19 @@
       (is (= [] (:tasks (task/tasks settings free copies)))))))
 
 (deftest a-task-found-twice-is-one-task
-  (is (= ["a1" "a2"] (sort (map :id (:tasks (task/tasks settings free [(raw) (raw :id "a2") (raw)]))))))
-  (testing "the copy with a description counts, in any order"
-    (let [whole (raw :description "Hard deadline: 2027-01-02")]
-      (doseq [other [(cut) (raw) (dissoc (raw) :description)]
-              answers [[other whole] [whole other]]]
-        (is (= ["2027-01-02"] (map (comp str :day) (:tasks (task/tasks settings free answers)))))
-        (is (= [] (task/unread settings free answers)))))))
+  (is (= ["a1" "a2" "a3"]
+         (map :id (:tasks (task/tasks settings free [(raw :id "a3") (raw) (raw :id "a2") (raw)]))))
+      "in an order that does not depend on Todoist's")
+  (testing "its newest copy counts, since a task may change while the pages are read"
+    (let [on (fn [day] (raw :description (str "Hard deadline: " day)))
+          day-of (fn [& answers] (str (:day (first (:tasks (task/tasks settings free answers))))))]
+      (is (= "2027-01-02" (day-of (on "2027-01-05") (on "2027-01-02"))))
+      (is (= "2027-01-05" (day-of (on "2027-01-02") (on "2027-01-05"))))
+      (is (= "" (day-of (on "2027-01-02") (raw)))))))
 
 (deftest a-cut-description-has-to-be-read-in-full-first
-  (is (= ["a1"] (task/unread settings free [(cut) (cut)])))
-  (is (= ["a1"] (task/unread settings free [(cut) (raw)])) "an empty copy proves nothing about a cut one")
+  (is (= ["a1"] (task/unread settings free [(raw) (cut)])))
+  (is (= [] (task/unread settings free [(cut) (raw)])) "it may have been emptied before it was read in full")
   (is (= ["a1"] (task/unread settings free [(raw :descriptionPreview "Long…")])))
   (testing "not when the deadline field already tells"
     (is (= [] (task/unread settings paid [(cut :deadlineDate "2027-01-01")])))
@@ -104,8 +109,8 @@
     (is (= "Read the guide now" (title "Read  [the guide](https://example.com/a)\nnow")))
     (is (= "a b" (title "a\u2028\u202eb")) "signs that turn or break a line go")
     (is (= "👩‍💻 🎀" (title "👩‍💻 🎀")))
-    (is (= "Untitled task" (title " ") (title "\u200e")))
-    (is (= 500 (count (title (str/join (repeat 500 "[")))))))) 
+    (is (= "Untitled task" (title " ") (title "\u200e") (title "\u200b\ufeff")))
+    (is (= 500 (count (title (str/join (repeat 500 "["))))))))
 
 (deftest finished-tasks-keep-their-place-and-time
   (is (= [{:id "a1" :project "p" :section "s" :parent nil :labels ["quick"] :finished-at "2026-12-30T10:00:00Z"}]
@@ -123,5 +128,7 @@
   (is (task/readable? [(raw) (dissoc (raw) :labels :description :priority)]))
   (doseq [broken [nil {} "tasks" ["text"] [(raw :id nil)] [(raw :id "a b")] [(raw :id "a,b")] [(raw :content nil)]
                   [(raw) (raw :labels "waiting")] [(raw :labels [1])] [(raw :description 5)] [(raw :priority 4)]
-                  [(raw :priority "p5")]]]
+                  [(raw :priority "p5")] [(raw :dueDate 20270102)] [(raw :deadlineDate {})]
+                  [(raw :descriptionPreview 1)] [(raw :projectId ["tour"])] [(raw :duration 15)]
+                  [(raw :completedAt 1)] [(raw :checked "false")] [(raw :isUncompletable "no")]]]
     (is (not (task/readable? broken)) (pr-str broken))))

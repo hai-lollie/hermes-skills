@@ -19,9 +19,10 @@
 (defn candidates
   "The first open step of every numbered series, the most pressing first."
   [{:keys [today tasks]}]
-  (->> (keep step tasks)
-       (group-by :series)
-       vals
-       (filter #(or (next %) (:clear? (first %))))
-       (map #(:task (first (sort-by :number %))))
-       (sort-by (juxt order/importance (partial order/days-away today) :title))))
+  (let [pressing-first #(sort-by (juxt order/importance (partial order/days-away today) :title) %)]
+    (->> (keep step (pressing-first tasks))
+         (group-by :series)
+         vals
+         (filter #(some :clear? %))
+         (map #(:task (first (sort-by :number %))))
+         pressing-first)))

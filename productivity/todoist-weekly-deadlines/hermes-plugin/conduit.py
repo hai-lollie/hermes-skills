@@ -99,9 +99,10 @@ def _in_inbox(conduit: str, report: dict[str, Any], home: Path) -> dict[str, Any
     found = [feed["id"] for feed in store.feeds() if feed["name"] == report["feed"]]
     if len(found) != 1:
         raise Refusal("no-feed", f"Conduit's Inbox has {len(found) or 'no'} feeds named {report['feed']}")
-    checked = feeds.parse_report(json.dumps({key: report[key] for key in ("title", "body", "id")}).encode())
     try:
+        checked = feeds.parse_report(json.dumps({key: report[key] for key in ("title", "body", "id")}).encode())
         filed = store.post(found[0], checked, by_hermes=True)
+        store.report(filed["id"])
     except feeds.FeedError as failure:
         raise Refusal("feed-refused", str(failure)) from None
     return {"report_id": filed["id"], "already_there": filed["duplicate"]}

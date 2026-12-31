@@ -96,12 +96,12 @@
   (with-installed-skill!
     nil
     (fn [folder]
-      (doseq [input ["{\"account\":" "" "[]" "{} {}" "{}, {}" "{} rest"]]
+      (doseq [input ["{\"account\":" "" "[]" "{} {}" "{}, {}" "{} rest" "{}] rest"]]
         (is (match? {:exit 1 :out "" :answer {:refused "unreadable-input"}} (week! folder input "card")) input))
       (is (match? {:exit 1 :answer {:refused "unknown-command"}} (week! folder "" "publish"))))))
 
 (deftest settings-that-cannot-be-read-stop-everything-but-help
-  (doseq [local ["{:top " "[]" "{} {:excluded-labels [\"waiting\"]}" :broken-link]]
+  (doseq [local ["{:top " "" "[]" "{} {:excluded-labels [\"waiting\"]}" "{}] {:top {:max 2}}" :broken-link]]
     (with-installed-skill!
       local
       (fn [folder]

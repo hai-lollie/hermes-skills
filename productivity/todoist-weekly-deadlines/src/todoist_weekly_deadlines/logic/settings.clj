@@ -20,9 +20,9 @@
   (and (vector? value) (every? filled-text? value)))
 
 (defn- short-text
-  "A check for filled text of at most some characters, an emoji counting as one."
+  "A check for filled text up to some characters, without spaces around it."
   [most]
-  #(and (filled-text? %) (<= (.codePointCount ^String % 0 (count %)) most)))
+  #(and (filled-text? %) (= % (str/trim %)) (<= (.codePointCount ^String % 0 (count %)) most)))
 
 (defn- whole-number
   "A check for a whole number within two bounds, both included."

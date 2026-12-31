@@ -289,11 +289,14 @@ class DeliveryTest(unittest.TestCase):
                 pass
             return found
         self.stand_in(self.stores.PulseStore, "open_cards_with", slow)
-        jobs = [threading.Thread(target=self.deliver, args=(1000.0 + n,)) for n in range(2)]
+        told = []
+        jobs = [threading.Thread(target=lambda now=now: told.append(self.deliver(now))) for now in (1000.0, 1001.0)]
         for job in jobs:
             job.start()
         for job in jobs:
             job.join()
+        self.assertEqual([("pulse", False), ("pulse", True)],
+                         sorted((one["delivered"], one["refreshed"]) for one in told))
         self.assertEqual(1, len(real(store, [SUBJECT], 0.0)))
 
     def test_a_second_open_card_is_closed(self):
@@ -376,6 +379,16 @@ class DeliveryTest(unittest.TestCase):
         self.feeds.create_feed("Todoist", hermes_reports=True)
         self.assertEqual("no-feed", inbox_problem(), "two feeds have the name")
 
+    def test_a_report_the_inbox_does_not_hold_is_not_called_delivered(self):
+        self.feeds.create_feed("Todoist", hermes_reports=True)
+        told = self.deliver(report={**REPORT, "body": "a" * 70_000})
+        self.assertEqual("nowhere", told["delivered"])
+        self.assertIn("feed-refused: body is at most", told["problems"][1])
+        self.stand_in(type(self.feeds), "post", lambda store, *a, **k: {"id": "r_0000000000000000", "duplicate": True})
+        told = self.deliver()
+        self.assertEqual("nowhere", told["delivered"])
+        self.assertIn("feed-refused: No such report", told["problems"][1])
+
 
 class NoConduitTest(unittest.TestCase):
     def test_without_conduit_nothing_is_delivered(self):
@@ -415,7 +428,7 @@ class ToolTest(unittest.TestCase):
                          lambda *arguments: delivered.append(arguments) or {"delivered": "pulse", "problems": []},
                          strategies=["random"], max_top=2, current_task="Task a")
         self.assertEqual("pulse", told["delivered"])
-        self.assertIn("**Top 2**\n1. Task a", told["text"])
+        self.assertIn("**Top 1**\n1. Task a", told["text"])
         self.assertFalse({"card", "report"} & set(told))
         [(shown, report, home, data_dir, _)] = delivered
         self.assertEqual((SUBJECT, "Todoist", HOME, Path("/data")),

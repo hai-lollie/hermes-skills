@@ -17,10 +17,16 @@
     (is (= #{"study 2: b"} (offered "Study 03: c" "study 2: b")))))
 
 (deftest a-number-alone-does-not-make-a-series
-  (is (= #{} (offered "3 lemons for the cake" "Read volume 15 (last one)" "Buy tea")))
+  (is (= #{} (offered "3 lemons for the cake" "2 bottles of milk" "Read volume 15 (last one)" "Buy tea")))
   (testing "a lone step that is clearly numbered is one"
     (is (= #{"Study 10: Storage" "07 Read on"} (offered "Study 10: Storage" "07 Read on")))
     (is (= #{"1. Boil water"} (offered "1. Boil water")))))
+
+(deftest of-two-steps-with-one-number-the-more-important-is-offered
+  (let [steps [(task "a" nil :title "01 Dig") (task "b" nil :title "01 Rake" :priority "p1")]]
+    (is (= ["b"]
+           (ids (next-step/candidates {:today today :tasks steps}))
+           (ids (next-step/candidates {:today today :tasks (reverse steps)}))))))
 
 (deftest each-place-has-its-own-series
   (is (= ["b1" "a1"]

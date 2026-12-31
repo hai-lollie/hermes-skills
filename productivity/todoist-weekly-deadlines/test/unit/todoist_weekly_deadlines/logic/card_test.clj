@@ -5,7 +5,7 @@
             [todoist-weekly-deadlines.tasks :refer [task today]])
   (:import [java.time LocalDate]))
 
-(def chosen {:today today :week-end (LocalDate/parse "2027-01-03") :max 3
+(def chosen {:today today :week-end (LocalDate/parse "2027-01-03")
              :top [(task "1" "2027-01-12" :title "Water the ferns" :strategy :nearest-deadline)
                    (task "2" "2026-12-07" :title "Return the book" :strategy :random)]
              :deadlines [(task "3" "2027-01-02" :title "Send the form")]})
@@ -54,16 +54,19 @@
       (is (= (str (letters 78) "🎀…") (title-of (str (letters 78) "🎀🎀🎀")))))))
 
 (deftest the-text-says-what-the-card-says-and-why-a-task-is-there
-  (is (= (str "**Top 3**\n1. Water the ferns (Tue 12 Jan, nearest deadline)\n"
+  (is (= (str "**Top 2**\n1. Water the ferns (Tue 12 Jan, nearest deadline)\n"
               "2. Return the book (Overdue 7 Dec 2026, random)\n\n"
               "**Deadlines this week**\n- Send the form (Sat 2 Jan)")
          (card/text chosen)))
-  (is (= "**Top 3**\n- No open task found\n\n**Deadlines this week**\n- No deadlines through Sun 3 Jan"
+  (is (= (str "**Top tasks**\n- The strategies found no task\n\n"
+              "**Deadlines this week**\n- No deadlines through Sun 3 Jan")
          (card/text (assoc chosen :top [] :deadlines [])))))
 
 (deftest the-inbox-report-holds-the-text-once-a-day-and-content
-  (let [report (card/report "My week" chosen)]
+  (let [report (card/report "My week" chosen)
+        id-of (fn [title task-title] (:id (card/report title (assoc-in chosen [:top 0 :title] task-title))))]
     (is (= {:title "My week" :body (card/text chosen)} (select-keys report [:title :body])))
-    (is (re-matches #"todoist-week:2026-12-31:[0-9a-f]{1,8}" (:id report)))
+    (is (str/starts-with? (:id report) "todoist-week:2026-12-31:"))
     (is (= report (card/report "My week" chosen)))
-    (is (not= (:id report) (:id (card/report "My week" (assoc chosen :top [])))))))
+    (is (distinct? (id-of "My week" "Aa") (id-of "My week" "BB") (id-of "Our week" "Aa")))
+    (is (>= 128 (count (:id report))) "Conduit takes no longer id")))

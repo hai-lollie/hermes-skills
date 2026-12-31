@@ -11,12 +11,14 @@
 
 (defn- whole?
   "Tell whether an answer holds a task the commands can read."
-  [{:keys [id content description labels priority] :as answer}]
+  [{:keys [id content labels priority checked isUncompletable] :as answer}]
   (and (map? answer)
        (string? id)
        (re-matches #"[\w-]+" id)
        (string? content)
-       (text-or-none? description)
+       (every? #(text-or-none? (% answer)) [:description :descriptionPreview :dueDate :deadlineDate :duration
+                                            :projectId :sectionId :parentId :completedAt])
+       (every? #(contains? #{nil true false} %) [checked isUncompletable])
        (contains? #{nil "p1" "p2" "p3" "p4"} priority)
        (or (nil? labels) (and (sequential? labels) (every? string? labels)))))
 
@@ -35,11 +37,6 @@
   [{:keys [description descriptionPreview]}]
   (boolean (and (filled descriptionPreview) (not (filled description)))))
 
-(defn- fullest
-  "Of the copies of one task, the one that tells most about its description."
-  [copies]
-  (first (sort-by #(cond (filled (:description %)) 0 (cut? %) 1 :else 2) copies)))
-
 (defn- out?
   "A check for answers that are no open task of the user's choice."
   [{:keys [excluded-labels excluded-projects]}]
@@ -53,11 +50,13 @@
                    (some label? labels))))))
 
 (defn- open-tasks
-  "Every task once, without those that any of their copies keeps off the card."
+  "The newest copy of every task by id, without those that any copy keeps off the card."
   [settings answers]
-  (->> (vals (group-by :id answers))
-       (remove #(some (out? settings) %))
-       (map fullest)))
+  (let [keeps-off? (out? settings)]
+    (->> (vals (group-by :id answers))
+         (remove #(some keeps-off? %))
+         (map peek)
+         (sort-by :id))))
 
 (defn- field-deadline
   "What the deadline field says, on an account that has one."
@@ -65,9 +64,9 @@
   (when (= :field deadlines-in) (filled deadlineDate)))
 
 (defn- marked-date
-  "A reader of what follows the last marker in a description, or nil without a marker."
+  "A reader of what follows the last marker on its line, or nil without a marker."
   [marker]
-  (let [pattern (re-pattern (str "(?iu)" (Pattern/quote marker) "[\\s\\p{Z}*_]*([^\\s\\p{Z}]*)"))]
+  (let [pattern (re-pattern (str "(?iu)" (Pattern/quote marker) "[\\t\\p{Zs}*_]*([^\\s\\p{Z}]{0,40})"))]
     (fn [{:keys [description]}]
       (when-let [[_ word] (last (re-seq pattern (str description)))]
         (str/replace word #"[^\p{L}\p{N}]+$" "")))))
@@ -75,16 +74,16 @@
 (defn- minutes
   "The length of a Todoist duration such as 1h30m, or nil when it names none."
   [duration]
-  (when-let [[_ & parts] (some->> (filled duration) (re-matches #"(?:(\d+)d)?(?:(\d+)h)?(?:(\d+)m)?"))]
+  (when-let [[_ & parts] (some->> (filled duration) (re-matches #"(?:(\d{1,4})d)?(?:(\d{1,4})h)?(?:(\d{1,4})m)?"))]
     (reduce + (map #(* (or (some-> %1 parse-long) 0) %2) parts [1440 60 1]))))
 
 (defn- plain-title
-  "A title as one line, without link addresses and signs that turn or break a line."
+  "A title as one line, without link addresses, unseen signs and turned text."
   [content]
   (let [title (-> content
                   (str/replace #"\[([^\[\]]*)\]\([^()]*\)" "$1")
                   (str/replace #"[\p{Cc}\p{Zl}\p{Zp}]" " ")
-                  (str/replace #"[\u200e\u200f\u202a-\u202e\u2066-\u2069]" "")
+                  (str/replace #"[\u200b\u200e\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]" "")
                   (str/replace #"[\s\p{Z}]+" " ")
                   str/trim)]
     (if (= "" title) "Untitled task" title)))

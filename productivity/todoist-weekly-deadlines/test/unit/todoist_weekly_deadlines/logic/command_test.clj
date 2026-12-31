@@ -66,7 +66,10 @@
   (is (= [["stamps" "related-to-last-done"]]
          (top ["card" "--strategies=related-to-last-done" "--current=return the BOOK"]
               (update found :tasks conj {:id "stamps" :content "Buy stamps" :projectId "town"}))))
-  (is (= {:refused :too-many-top-tasks :max 3} (answer ["card" "--max=4"] found)))
+  (is (= {:refused :too-many-top-tasks :max 3}
+         (answer ["card" "--max=4"] found)
+         (answer ["queries" "--max=4"] {:account free}))
+      "before any task is read")
   (is (= {:refused :unknown-strategy :strategies ["fortune"]}
          (answer ["card" "--strategies=random,fortune"] found)
          (answer ["queries" "--strategies=fortune"] {:account free})))

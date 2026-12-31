@@ -44,8 +44,8 @@
                            [[:top :strategies] [nil [] :random [:random :random] ["random"] [:random :fortune]]]
                            [[:quick-win :labels] [nil "quick"]]
                            [[:quick-win :most-minutes] [nil 0 481]]
-                           [[:card :title] [nil " " 5 (apply str (repeat 81 "a"))]]
-                           [[:inbox :feed] [nil " " 5 (apply str (repeat 61 "a"))]]
+                           [[:card :title] [nil " " 5 " Week" (apply str (repeat 81 "a"))]]
+                           [[:inbox :feed] [nil " " 5 "Todoist " (apply str (repeat 61 "a"))]]
                            [[:skill-steer] [nil "" "steer.md" "/a/${HOME}/steer.md"]]]
           value unusable]
     (is (= [path] (problems (assoc-in usable path value))) (pr-str path value)))

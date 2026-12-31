@@ -12,7 +12,7 @@ metadata:
 
 # Todoist Weekly Deadlines
 
-Show today's top Todoist tasks (three by default) and, right after them, every deadline that ends this week.
+Show today's top Todoist tasks (three by default) and, right after them, every deadline from today to the end of the week. An open deadline from before today is overdue: the strategies find it, the week's list does not hold it.
 
 The commands do all the choosing: configured **strategies** take turns to pick the top tasks. The skill also decides where the result goes, Conduit's Pulse screen or else its Inbox. Pure Clojure lives in `logic/`, everything that plugs in lives in `plugin/`, and a thin Hermes plugin in `hermes-plugin/` carries data between Todoist, the commands and Conduit. Exact commands are in [command.md](command.md); setup is in [README.md](README.md).
 
@@ -33,14 +33,15 @@ There is no choice for the place of delivery or for the questions put to Todoist
 
 ## Steps
 
-1. Read the file named by `skill-steer` when it exists. It holds the user's own notes, such as which strategies suit a weekend.
-2. Call `todoist_week_deliver`, without choices unless the user, the job or the notes ask for some.
+1. Read the user's own notes when the file exists, such as which strategies suit a weekend. It is `${HERMES_HOME}/local/todoist-weekly-deadlines/skill-steer.md` unless the settings name another; every answer gives its path as `skill-steer`.
+2. To look, call `todoist_week`. To deliver, call `todoist_week_deliver`. Pass choices only when the user, the job or the notes ask for some.
 3. Report from the answer:
-   - `delivered` is `pulse`, `inbox` or `nowhere`. Say that a card was updated only for `pulse`. `problems` tells why another place was passed over.
    - `text` holds the top tasks and the deadlines. Use it in a written brief, so that both say the same.
    - `unreadable-dates` lists tasks whose date could not be read. Mention them.
+4. After a delivery, also say where it went:
+   - `delivered` is `pulse`, `inbox` or `nowhere`. Say that a card was updated only for `pulse`. `problems` tells why another place was passed over.
    - With `put_off_until`, the user put the card off. It was refreshed quietly and comes back at that time.
-4. With `nowhere`, give the user the text yourself and name the problems.
+   - With `nowhere`, give the user the text yourself and name the problems.
 
 ## Strategies
 

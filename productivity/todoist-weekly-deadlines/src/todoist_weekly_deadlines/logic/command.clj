@@ -92,7 +92,6 @@
         context {:today today :settings settings :tasks tasks :finished finished :current current}
         selected {:today today
                   :week-end week-end
-                  :max most
                   :top (top/top most (mapv (fn [{:keys [candidates] :as strategy}]
                                              [(:name strategy) (candidates context)])
                                            chosen))
@@ -111,15 +110,13 @@
 
 (defn- with-tasks
   "Answer the card command once every task it needs has been read whole, today."
-  [settings account today chosen request {:keys [tasks finished] :as input}]
-  (let [most (or (:max request) (get-in settings [:top :max]))
-        read-whole? (and (task/readable? tasks)
+  [settings account today chosen most request {:keys [tasks finished] :as input}]
+  (let [read-whole? (and (task/readable? tasks)
                          (task/readable? (if (needs-finished? chosen) finished (or finished []))))
         unread (delay (task/unread settings account tasks))
         found (delay (task/tasks settings account tasks))
         current (delay (some->> (:current request) (task/named (:tasks @found))))]
     (cond
-      (> most (get-in settings [:top :max])) {:refused :too-many-top-tasks :max (get-in settings [:top :max])}
       (not read-whole?) {:refused :unreadable-tasks}
       (not= (str today) (:today input)) {:refused :day-changed}
       (seq @unread) {:unread (query/whole-task-queries @unread)}
@@ -131,12 +128,15 @@
   [settings strategies ^Instant now {:keys [command] :as request} input]
   (let [{:keys [timezone] :as account} (account/account settings (:account input))
         {:keys [chosen] :as choice} (chosen-strategies settings strategies request)
+        allowed (get-in settings [:top :max])
+        most (:max request allowed)
         today (delay (.toLocalDate (.atZone now (ZoneId/of timezone))))]
     (cond
       (:refused account) account
       (:refused choice) choice
+      (> most allowed) {:refused :too-many-top-tasks :max allowed}
       (= :queries command) (queries @today chosen)
-      :else (with-tasks settings account @today chosen request input))))
+      :else (with-tasks settings account @today chosen most request input))))
 
 (defn answer
   "What a command answers at a moment, or why it refuses."

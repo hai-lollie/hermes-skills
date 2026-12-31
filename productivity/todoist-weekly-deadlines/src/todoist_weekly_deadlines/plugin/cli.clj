@@ -6,7 +6,7 @@
             [todoist-weekly-deadlines.logic.command :as command]
             [todoist-weekly-deadlines.logic.settings :as settings]
             [todoist-weekly-deadlines.plugin.strategies :as strategies])
-  (:import [java.io File]
+  (:import [java.io File IOException PushbackReader StringReader]
            [java.nio.file Files LinkOption]
            [java.time Instant]))
 
@@ -16,17 +16,23 @@
   (throw (ex-info (command/explanations reason) {:refused reason})))
 
 (defn- only-map!
-  "The one map that a reader finds in a text and nothing beside it, or a refusal."
-  [reader text reason]
-  (let [[found & more] (try
-                         (reader (str "[" text "\n]"))
-                         (catch Exception _ nil))]
-    (if (and (map? found) (empty? more)) found (refuse! reason))))
+  "The one map that a reader finds in a text and nothing after it, or a refusal."
+  [read-next! ^String text reason]
+  (let [source (PushbackReader. (StringReader. text) 64)
+        [found end] (try
+                      [(read-next! source) (read-next! source)]
+                      (catch Exception _ nil))]
+    (if (and (map? found) (= ::end end)) found (refuse! reason))))
 
 (defn- settings-in!
   "The map a settings file holds."
   [^File file]
-  (only-map! edn/read-string (try (slurp file) (catch java.io.IOException _ "")) :unreadable-settings))
+  (only-map! #(edn/read {:eof ::end} %) (try (slurp file) (catch IOException _ "")) :unreadable-settings))
+
+(defn- input!
+  "The JSON object on standard input."
+  []
+  (only-map! #(json/read % :eof-error? false :eof-value ::end :key-fn keyword) (slurp *in*) :unreadable-input))
 
 (defn hermes-home!
   "The home of Hermes, which HERMES_HOME may name."
@@ -59,8 +65,7 @@
                       strategies/all
                       (Instant/now)
                       request
-                      (when (#{:queries :card} command)
-                        (only-map! #(json/read-str % :key-fn keyword) (slurp *in*) :unreadable-input))))
+                      (when (#{:queries :card} command) (input!))))
     (catch clojure.lang.ExceptionInfo refusal
       (ex-data refusal))))
 

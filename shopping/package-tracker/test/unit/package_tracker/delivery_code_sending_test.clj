@@ -321,6 +321,36 @@
     (is (= [] (merged-after :out-for-delivery))
         "both were told on this delivery day, so nothing is told again")))
 
+(deftest a-merge-repeats-nothing-that-was-told-today-test
+  (let [order {:merchant "Amazon.com.br" :order-id "701-0000000-0000001"
+               :status :shipped :sent-at "2027-01-03T08:00:00Z"}
+        parcel {:merchant "Courier" :tracking-code "AA000000001" :status :shipped :sent-at "2027-01-03T08:00:00Z"}
+        parcel-id "tracking:AA000000001"
+        read-page (fn [state shipment-id status code at]
+                    (-> (tracking/record-page state shipment-id {:status status} at)
+                        (delivery-code/record-page-code shipment-id {:delivery-code code} timezone at)))
+        joining {:provider "shop" :message-id "join" :sent-at "2027-01-05T14:00:00Z" :from {:name "Amazon.com.br"}
+                 :subject "Seu pacote" :body (str "Pedido nº 701-0000000-0000001 está em rota de entrega. "
+                                                  "Código de rastreio: AA000000001")}
+        separate (reduce tracking/add-parcel {} [order parcel])
+        merged-due (fn [state] (due (scanned state [joining] "2027-01-05T14:01:00Z") "2027-01-05T14:01:00Z"))]
+    (testing "an older word that the merge drops does not make the told one due again"
+      (is (= [] (-> separate
+                    (read-page lamp-id :in-transit "jardim" "2027-01-04T13:00:00Z")
+                    (told "2027-01-04T13:01:00Z")
+                    (read-page parcel-id :out-for-delivery "castelo" "2027-01-05T13:00:00Z")
+                    (told "2027-01-05T13:01:00Z")
+                    merged-due))))
+    (testing "digits of an earlier day do not either"
+      (is (= [] (-> separate
+                    (read-page lamp-id :in-transit "012345" "2027-01-04T13:00:00Z")
+                    (told "2027-01-04T13:01:00Z")
+                    (tracking/record-page parcel-id {:status :out-for-delivery} "2027-01-05T13:00:00Z")
+                    (assoc-in [:shipments parcel-id :delivery-code]
+                              {:words {:codes #{"CASTELO"} :seen-at "2027-01-05T13:00:00Z"}})
+                    (told "2027-01-05T13:01:00Z")
+                    merged-due))))))
+
 (deftest an-acknowledgement-names-the-message-that-was-sent-test
   (let [state (scanned tracking-tea [tea-mail] "2027-01-02T13:00:00Z")
         refusal (fn [work] (try {:returned (work)} (catch clojure.lang.ExceptionInfo refused (ex-data refused))))

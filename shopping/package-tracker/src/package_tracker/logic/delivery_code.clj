@@ -143,16 +143,11 @@
                       (tracking/sent-at-instant {:sent-at status-confirmed-at}))
                timezone)))
 
-(defn- valid-codes
-  "The codes a parcel's courier accepts today: its words, and digits of this very day."
-  [{:keys [delivery-code]} today]
-  (into #{} (comp (filter #(= today (:valid-on % today))) (mapcat :codes)) (vals delivery-code)))
-
 (defn- occasion
   "Why a parcel's code is to be sent now: this is its delivery day, or it was found."
-  [{:keys [shipment delivery-code-told] :as entry} timezone now]
+  [{:keys [shipment delivery-code delivery-code-told] :as entry} timezone now]
   (let [today (local-day now timezone)
-        codes (valid-codes entry today)
+        codes (held-code/valid-codes delivery-code today)
         told? (set/subset? codes (:codes delivery-code-told))]
     (cond
       (or (empty? codes) (finished? entry)) nil
@@ -174,7 +169,7 @@
   [[shipment-id entry] timezone now]
   (when-let [reason (occasion entry timezone now)]
     (let [today (local-day now timezone)
-          text (code-text (valid-codes entry today) (:shipment entry))]
+          text (code-text (held-code/valid-codes (:delivery-code entry) today) (:shipment entry))]
       {:shipment-id shipment-id
        :occasion reason
        :what text
@@ -209,7 +204,7 @@
         entry (get-in state [:shipments shipment-id])
         today (local-day now timezone)
         due (due-code [shipment-id entry] timezone now)
-        told {:codes (valid-codes entry today)}]
+        told {:codes (held-code/valid-codes (:delivery-code entry) today)}]
     (cond
       (nil? due)
       (throw (page/refusal :nothing-pending [[:shipment-id "has no delivery code to send"]]))

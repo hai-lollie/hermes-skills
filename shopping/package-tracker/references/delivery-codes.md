@@ -33,7 +33,7 @@ clojure -X:run :command :codes
 It prints `[{:shipment-id … :occasion :found :what "Delivery code EXAMPLE. …" :code-id "1a2b3c4d" :quiet? false}]`, or `[]`. `:occasion` is `:found` for a code known before the delivery day and `:delivery-day` once the parcel is out. A code known early is therefore sent twice, once on each occasion. Digits of one order that came on one day are sent together (`012345 or 543210`), because each may open another package. A newer word replaces the older one.
 
 1. Queue every `:what` for the final response, exactly as printed. The cron job delivers it to the Inbox. `:codes` prints a code until it is acknowledged, so skip one already queued under the same `:code-id`, and replace a queued text when its parcel's `:code-id` changed. Never finish `[SILENT]` in a run with a code, not even after successful Pulse writes.
-2. After the page checks and before the ordinary delivery step (`:deliver` or Pulse), acknowledge each queued code:
+2. After the page checks and before the ordinary delivery step (`:deliver` or Pulse), run `:codes` once more, so texts and `:quiet?` fit the present moment, and acknowledge each queued code:
 
    ```bash
    clojure -X:run :command :ack-code :shipment-id '"order:example market:1001/A"' :code-id '"1a2b3c4d"'
@@ -43,7 +43,7 @@ It prints `[{:shipment-id … :occasion :found :what "Delivery code EXAMPLE. …
    - `:nothing-pending`: the code expired or the parcel arrived meanwhile. Take its text out of the final response.
 
    A `:delivery-day` message also answers that parcel's out-for-delivery alert, which `:alerts` then leaves out and `:ack-code` settles. Without this order, `:deliver` would send that alert a second time.
-3. When `conduit_notify` is available, call it once, with the title `Delivery code` and the `:what` text as the body. Join several codes in one body. When they do not fit in its 300 characters, name the codes and shops only, and if even that is too long, say how many codes wait in the Inbox. Pass `quiet: true` when `:quiet?` is true. A run has one notification, and a second call replaces the first, so add the queued fallback out-for-delivery alerts to the same body.
+3. When `conduit_notify` is available, call it once, with the title `Delivery code` and the `:what` text as the body. A run has one notification, and a second call replaces the first, so join several codes, and any fallback out-for-delivery alerts after them, in that one body. When the whole body does not fit in its 300 characters, name the codes and shops only, and if even that is too long, say how many codes wait in the Inbox, where the final response keeps every full text. Pass `quiet: true` when `:quiet?` is true.
 4. The phone shows this text only when Conduit's **Settings > Notifications > Show in notifications** is on **Full previews**. With Chat names (Conduit's default) or Generic, the push arrives without the code and `conduit_notify` still answers `ok`. Hermes can neither read nor change that setting, so ask the user to set it once, then prove it with an invented code sent by a one-time job.
 5. Do not use Pulse for a code: it words its messages itself, can hide them on the lock screen and holds them at night.
 

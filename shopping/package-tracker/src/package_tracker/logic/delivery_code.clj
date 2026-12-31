@@ -31,10 +31,15 @@
   [code]
   (.toUpperCase ^String code Locale/ROOT))
 
+(defn- whole-text
+  "A mail's subject on the first line and its body after it, as one plain text."
+  [{:keys [subject body]}]
+  (plain-text (str (str/replace (str subject) #"\s+" " ") "\n" body)))
+
 (defn mailed-codes
   "The codes a mail states for the courier, one per package."
-  [locales {:keys [subject body]}]
-  (let [text (plain-text (str subject "\n" body))]
+  [locales message]
+  (let [text (whole-text message)]
     (into #{} (comp (mapcat #(re-seq % text)) (map second) (map upper-case)) (code-patterns locales))))
 
 (defn- code-kind
@@ -42,15 +47,21 @@
   [code]
   (if (re-matches #"\p{N}+" code) :digits :words))
 
+(defn- cut
+  "A text without what a pattern matches, keeping the line break a match spans."
+  [text pattern]
+  (str/replace text pattern (fn [match]
+                              (if (str/includes? (if (string? match) match (first match)) "\n") "\n" " "))))
+
 (defn without-codes
   "A mail without its delivery codes; a word stays elsewhere, where it may be ordinary text."
   [locales message]
   (if-let [codes (seq (mailed-codes locales message))]
     (let [digits (:digits (group-by code-kind codes))
           alone (map #(re-pattern (str "(?<![\\p{L}\\p{N}-])" % "(?![\\p{L}\\p{N}-])")) digits)
-          every-pattern (concat (code-patterns locales) alone)
-          cleared (fn [text] (reduce #(str/replace %1 %2 " ") (plain-text text) every-pattern))]
-      (-> message (update :subject cleared) (update :body cleared)))
+          cleared (reduce cut (whole-text message) (concat (code-patterns locales) alone))
+          [subject body] (str/split cleared #"\n" 2)]
+      (assoc message :subject subject :body body))
     message))
 
 (defn- linked-orders

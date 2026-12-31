@@ -47,3 +47,15 @@
                 ""]]
     (testing body
       (is (= #{} (code-in body))))))
+
+(deftest a-cleared-mail-keeps-its-subject-and-body-apart-test
+  (doseq [[subject body cleared-subject cleared-body]
+          [["Palavra-chave:" "JARDIM. Até logo" "" ". Até logo"]
+           ["Senha de recebimento é 012345 hoje" "Olá\nAté logo" "  hoje" "Olá\nAté logo"]
+           ["Pacote 012345" "Sua senha de recebimento é 012345" "Pacote  " "Sua  "]
+           ["Compra" "Sua senha de\nrecebimento é 012345. Até logo" "Compra" "Sua \n. Até logo"]]]
+    (is (= {:subject cleared-subject :body cleared-body :message-id "1"}
+           (delivery-code/without-codes locales {:subject subject :body body :message-id "1"}))))
+  (testing "a mail without a code is not touched"
+    (let [message {:subject "Compra\u200b" :body nil}]
+      (is (= message (delivery-code/without-codes locales message))))))

@@ -270,6 +270,23 @@
     (is (match? [{:what #"^Delivery code 543210 or JARDIM\. "}] (due renewed "2027-01-05T13:00:00Z"))
         "new digits replace the old ones and leave the word")))
 
+(deftest a-word-split-between-subject-and-body-is-no-status-test
+  (let [now "2027-01-05T13:00:00Z"
+        mail (assoc tea-mail :links [] :from {:name "Amazon.com.br"} :sent-at now :subject "Palavra-chave:"
+                    :body (str "ENTREGUE. Pedido nº 701-0000000-0000001. Sua compra está a caminho. "
+                               "Código de rastreio: AA000000001."))]
+    (is (match? [{:shipment-id "tracking:AA000000001" :what #"^Delivery code ENTREGUE\. .*In transit"}]
+                (due (scanned {} [mail] now) now)))))
+
+(deftest only-the-codes-of-today-are-recorded-as-sent-test
+  (let [next-day "2027-01-05T13:00:00Z"
+        state (-> tracking-tea
+                  (on-page :in-transit "012345" "2027-01-04T13:00:00Z")
+                  (on-page :in-transit "jardim" "2027-01-04T13:00:00Z")
+                  (told next-day))]
+    (is (= {:codes #{"JARDIM"}} (get-in state [:shipments tea-id :delivery-code-told])))
+    (is (= [] (due state next-day)))))
+
 (deftest digits-of-any-script-end-with-their-day-test
   (let [state (on-page tracking-tea :in-transit "０１２３４５" "2027-01-04T13:00:00Z")]
     (is (= [1 0] (mapv #(count (due state %)) ["2027-01-04T14:00:00Z" "2027-01-05T13:00:00Z"])))))

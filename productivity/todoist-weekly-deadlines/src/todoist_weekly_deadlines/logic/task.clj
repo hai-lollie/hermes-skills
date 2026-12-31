@@ -95,16 +95,16 @@
   (let [deadline (or (field-deadline account answer) (marked answer))
         days [(some-> deadline calendar/day-named) (some->> (filled dueDate) (calendar/day-of timezone))]]
     {:unreadable? (boolean (or (and deadline (nil? (first days))) (and (filled dueDate) (nil? (second days)))))
-     :task {:id id :title (plain-title content) :day (first (remove nil? days)) :priority priority
-            :labels (vec labels) :project projectId :section sectionId :parent parentId
-            :minutes (minutes duration)}}))
+     :task        {:id id :title (plain-title content) :day (first (remove nil? days)) :priority priority
+                   :labels (vec labels) :project projectId :section sectionId :parent parentId
+                   :minutes (minutes duration)}}))
 
 (defn tasks
   "The open tasks that may go on the card, and the ids of those with a bad date."
   [settings account answers]
   (let [marked (marked-date (:deadline-marker settings))
         found (mapv #(dated marked account %) (open-tasks settings answers))]
-    {:tasks (mapv :task found)
+    {:tasks      (mapv :task found)
      :unreadable (mapv (comp :id :task) (filter :unreadable? found))}))
 
 (defn unread

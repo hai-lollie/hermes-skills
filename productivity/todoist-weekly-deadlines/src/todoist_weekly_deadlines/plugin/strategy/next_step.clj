@@ -3,7 +3,7 @@
 
 (def strategy
   "The first open step of each numbered series."
-  {:name :next-step
-   :about "The first open step of each numbered series"
-   :needs #{}
+  {:name       :next-step
+   :about      "The first open step of each numbered series"
+   :needs      #{}
    :candidates next-step/candidates})

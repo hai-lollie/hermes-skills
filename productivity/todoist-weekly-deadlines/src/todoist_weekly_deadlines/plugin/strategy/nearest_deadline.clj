@@ -3,7 +3,7 @@
 
 (def strategy
   "The next deadline within the days looked ahead."
-  {:name :nearest-deadline
-   :about "The next deadline within the days looked ahead"
-   :needs #{}
+  {:name       :nearest-deadline
+   :about      "The next deadline within the days looked ahead"
+   :needs      #{}
    :candidates nearest-deadline/candidates})

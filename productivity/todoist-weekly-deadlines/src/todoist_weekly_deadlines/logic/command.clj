@@ -12,16 +12,16 @@
 
 (def explanations
   "Why a command may refuse, in words."
-  {:unknown-command "No such command or option; `bb week help` lists them"
-   :invalid-settings "These settings are missing, unusable or unknown; correct them in config.local.edn"
-   :unreadable-settings "A settings file cannot be read; it must hold exactly one EDN map"
-   :unreadable-input "The input is not exactly one JSON object"
-   :unknown-plan "Todoist did not name a plan this skill knows (Free, Pro or Business)"
-   :unknown-timezone "Todoist named no usable time zone; set :timezone in config.local.edn"
-   :unreadable-tasks "The input lacks tasks, or holds something that is not a whole Todoist task"
-   :day-changed "The tasks were read on another day; read them again"
-   :unknown-strategy "There is no such strategy; `bb week strategies` lists them"
-   :too-many-top-tasks "More top tasks were asked for than the settings allow"
+  {:unknown-command      "No such command or option; `bb week help` lists them"
+   :invalid-settings     "These settings are missing, unusable or unknown; correct them in config.local.edn"
+   :unreadable-settings  "A settings file cannot be read; it must hold exactly one EDN map"
+   :unreadable-input     "The input is not exactly one JSON object"
+   :unknown-plan         "Todoist did not name a plan this skill knows (Free, Pro or Business)"
+   :unknown-timezone     "Todoist named no usable time zone; set :timezone in config.local.edn"
+   :unreadable-tasks     "The input lacks tasks, or holds something that is not a whole Todoist task"
+   :day-changed          "The tasks were read on another day; read them again"
+   :unknown-strategy     "There is no such strategy; `bb week strategies` lists them"
+   :too-many-top-tasks   "More top tasks were asked for than the settings allow"
    :unknown-current-task "Not exactly one open task has this id or these words in its title"})
 
 (def ^:private usage
@@ -90,21 +90,21 @@
   [settings account today chosen most {:keys [tasks unreadable]} finished current]
   (let [week-end (calendar/week-end today (:week-ends-on settings))
         context {:today today :settings settings :tasks tasks :finished finished :current current}
-        selected {:today today
-                  :week-end week-end
-                  :top (top/top most (mapv (fn [{:keys [candidates] :as strategy}]
-                                             [(:name strategy) (candidates context)])
-                                           chosen))
+        selected {:today     today
+                  :week-end  week-end
+                  :top       (top/top most (mapv (fn [{:keys [candidates] :as strategy}]
+                                                   [(:name strategy) (candidates context)])
+                                                 chosen))
                   :deadlines (week/deadlines today week-end tasks)}]
-    {:today (str today)
-     :week-end (str week-end)
-     :top (mapv #(told today %) (:top selected))
-     :deadlines (mapv #(told today %) (:deadlines selected))
-     :card (card/card (get-in settings [:card :title]) selected)
-     :text (card/text selected)
+    {:today            (str today)
+     :week-end         (str week-end)
+     :top              (mapv #(told today %) (:top selected))
+     :deadlines        (mapv #(told today %) (:deadlines selected))
+     :card             (card/card (get-in settings [:card :title]) selected)
+     :text             (card/text selected)
      :unreadable-dates (mapv :title (filter (comp (set unreadable) :id) tasks))
-     :new-deadlines (account/how-to-write account (:deadline-marker settings))
-     :skill-steer (:skill-steer settings)}))
+     :new-deadlines    (account/how-to-write account (:deadline-marker settings))
+     :skill-steer      (:skill-steer settings)}))
 
 (defn- with-tasks
   "Answer the card command once every task it needs has been read whole, today."

@@ -3,7 +3,7 @@
 
 (def strategy
   "A draw that holds for the whole day."
-  {:name :random
-   :about "A draw that holds for the whole day"
-   :needs #{}
+  {:name       :random
+   :about      "A draw that holds for the whole day"
+   :needs      #{}
    :candidates random/candidates})

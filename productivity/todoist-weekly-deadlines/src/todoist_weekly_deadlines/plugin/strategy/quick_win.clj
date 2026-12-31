@@ -3,7 +3,7 @@
 
 (def strategy
   "Short tasks, or those with a quick label."
-  {:name :quick-win
-   :about "Short tasks, or those with a quick label"
-   :needs #{}
+  {:name       :quick-win
+   :about      "Short tasks, or those with a quick label"
+   :needs      #{}
    :candidates quick-win/candidates})

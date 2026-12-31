@@ -3,7 +3,7 @@
 
 (def strategy
   "Tasks that end today or tomorrow."
-  {:name :due-today-and-tomorrow
-   :about "Tasks that end today or tomorrow"
-   :needs #{}
+  {:name       :due-today-and-tomorrow
+   :about      "Tasks that end today or tomorrow"
+   :needs      #{}
    :candidates due-today-and-tomorrow/candidates})

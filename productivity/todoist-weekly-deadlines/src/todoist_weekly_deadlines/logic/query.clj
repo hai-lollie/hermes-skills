@@ -15,7 +15,7 @@
 (defn finished-tasks
   "The question for the tasks finished lately."
   [^LocalDate today]
-  {:tool "find-completed-tasks"
+  {:tool      "find-completed-tasks"
    :arguments {:getBy "completion" :since (str (.minusDays today days-back)) :until (str today) :limit 200}})
 
 (defn whole-task-queries

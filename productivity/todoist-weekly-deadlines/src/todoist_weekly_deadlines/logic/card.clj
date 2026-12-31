@@ -45,14 +45,14 @@
   "The Pulse card for a selection, as Conduit's own card checker takes it."
   [title {:keys [today week-end top deadlines] :as selected}]
   {:title title
-   :why "Today's top Todoist tasks, then every deadline that ends this week."
-   :entry {:line (str "Todoist: top " (count top) " and " (count deadlines)
-                      (if (= 1 (count deadlines)) " deadline" " deadlines") " this week")
-           :detail (str "Deadlines through " (calendar/shown today week-end) ".")
-           :shape "drawn"
-           :facts {:body {:type "table"
-                          :title title
-                          :table {:columns ["Group" "Task" "Deadline"] :rows (rows selected)}}}
+   :why   "Today's top Todoist tasks, then every deadline that ends this week."
+   :entry {:line    (str "Todoist: top " (count top) " and " (count deadlines)
+                         (if (= 1 (count deadlines)) " deadline" " deadlines") " this week")
+           :detail  (str "Deadlines through " (calendar/shown today week-end) ".")
+           :shape   "drawn"
+           :facts   {:body {:type  "table"
+                            :title title
+                            :table {:columns ["Group" "Task" "Deadline"] :rows (rows selected)}}}
            :actions []
            :subject subject}})
 

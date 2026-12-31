@@ -3,7 +3,7 @@
 
 (def strategy
   "Overdue tasks, the longest overdue first."
-  {:name :oldest-overdue
-   :about "Overdue tasks, the longest overdue first"
-   :needs #{}
+  {:name       :oldest-overdue
+   :about      "Overdue tasks, the longest overdue first"
+   :needs      #{}
    :candidates oldest-overdue/candidates})

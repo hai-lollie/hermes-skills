@@ -3,7 +3,7 @@
 
 (def strategy
   "Tasks where nothing was finished for the longest time."
-  {:name :quiet-area
-   :about "Tasks where nothing was finished for the longest time"
-   :needs #{:finished-tasks}
+  {:name       :quiet-area
+   :about      "Tasks where nothing was finished for the longest time"
+   :needs      #{:finished-tasks}
    :candidates quiet-area/candidates})
